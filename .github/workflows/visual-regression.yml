@@ -51,7 +51,12 @@ jobs:
 
       - name: One-shot PR146 Linux baseline refresh
         if: github.event_name == 'push' && github.ref == 'refs/heads/fix/release-hardening-20261129' && contains(github.event.head_commit.message, '[linux-baseline]')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -eE
+          exec > >(tee /tmp/pr146-baseline.log) 2>&1
+          trap 'status=$?; printf "Baseline step failed. Last output:\n\n\`\`\`text\n" > /tmp/pr146-baseline-comment.md; tail -40 /tmp/pr146-baseline.log >> /tmp/pr146-baseline-comment.md; printf "\n\`\`\`\n" >> /tmp/pr146-baseline-comment.md; gh pr comment 146 --body-file /tmp/pr146-baseline-comment.md || true; exit "$status"' ERR
           cd apps/web && pnpm exec playwright test --grep "visual: case-studies" --update-snapshots
           cd ../..
           git config user.name "visual-regression-bot"
