@@ -8,7 +8,7 @@ on:
   pull_request:
     paths: ["apps/web/**", ".github/workflows/visual-regression.yml"]
   push:
-    branches: [main, fix/release-hardening-20261129]
+    branches: [main]
     paths: ["apps/web/**", ".github/workflows/visual-regression.yml"]
   # [v5] 有意视觉变更后手动刷新基线（避免有意变更被旧基线误判为回归）
   workflow_dispatch:
@@ -30,8 +30,6 @@ jobs:
       # [AUDIT FIX 2026-09-17 B2-007] 与 ci.yml 统一按 SHA pin（本工作流持
       # contents: write 且可回提 main，供应链加固不能留缺口）。
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [pin]
-        with:
-          fetch-depth: 0
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
 
@@ -48,23 +46,6 @@ jobs:
 
       - name: Build web (static export)
         run: pnpm --filter @fidesorigin/web run build
-
-      - name: One-shot PR146 Linux baseline refresh
-        if: github.event_name == 'push' && github.ref == 'refs/heads/fix/release-hardening-20261129' && contains(github.event.head_commit.message, '[linux-baseline]')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eE
-          exec > >(tee /tmp/pr146-baseline.log) 2>&1
-          trap 'status=$?; printf "Baseline step failed. Last output:\n\n\`\`\`text\n" > /tmp/pr146-baseline-comment.md; tail -40 /tmp/pr146-baseline.log >> /tmp/pr146-baseline-comment.md; printf "\n\`\`\`\n" >> /tmp/pr146-baseline-comment.md; gh pr comment 146 --body-file /tmp/pr146-baseline-comment.md || true; exit "$status"' ERR
-          cd apps/web && pnpm exec playwright test --grep "visual: case-studies" --update-snapshots
-          cd ../..
-          git config user.name "visual-regression-bot"
-          git config user.email "bot@fidesorigin.com"
-          git add apps/web/test/visual/visual.spec.ts-snapshots/case-studies-linux.png
-          git commit -m "test(web): refresh PR146 Linux baseline"
-          git push origin HEAD:fix/release-hardening-20261129
-          git checkout 70b2875e996b559318449f650d9400e6fb63e175 -- .github/workflows/visual-regression.yml
 
       - name: Manual baseline refresh (workflow_dispatch)
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.update_snapshots == 'true'
