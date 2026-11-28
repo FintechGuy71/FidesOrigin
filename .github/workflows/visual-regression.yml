@@ -26,6 +26,7 @@ permissions:
 jobs:
   visual:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # [AUDIT FIX 2026-09-17 B2-007] 与 ci.yml 统一按 SHA pin（本工作流持
       # contents: write 且可回提 main，供应链加固不能留缺口）。
@@ -110,7 +111,7 @@ jobs:
       - name: Cross-browser functional and resilience matrix
         if: steps.bootstrap.outputs.bootstrap != 'true' && github.event.inputs.update_snapshots != 'true'
         working-directory: apps/web
-        run: pnpm exec playwright test --config playwright.cross-browser.config.ts --grep-invert "visual:" --reporter=line
+        run: pnpm exec playwright test --config playwright.cross-browser.config.ts --grep-invert "visual:" --reporter=github
 
       - name: Upload diff report on failure
         if: failure()
