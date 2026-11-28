@@ -62,9 +62,9 @@ jobs:
           git config user.name "visual-regression-bot"
           git config user.email "bot@fidesorigin.com"
           git add apps/web/test/visual/visual.spec.ts-snapshots/case-studies-linux.png
-          git checkout 70b2875e996b559318449f650d9400e6fb63e175 -- .github/workflows/visual-regression.yml
-          git commit -m "test(web): refresh PR146 Linux baseline and restore workflow"
+          git commit -m "test(web): refresh PR146 Linux baseline"
           git push origin HEAD:fix/release-hardening-20261129
+          git checkout 70b2875e996b559318449f650d9400e6fb63e175 -- .github/workflows/visual-regression.yml
 
       - name: Manual baseline refresh (workflow_dispatch)
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.update_snapshots == 'true'
