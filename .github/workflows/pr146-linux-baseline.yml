@@ -1,15 +1,15 @@
 name: One-shot PR146 Linux baseline
 
 on:
-  pull_request:
-    types: [synchronize]
+  push:
+    branches: [fix/release-hardening-20261129]
 
 permissions:
   contents: write
 
 jobs:
   update:
-    if: github.event.pull_request.number == 146 && github.event.pull_request.head.repo.full_name == 'FintechGuy71/FidesOrigin'
+    if: github.repository == 'FintechGuy71/FidesOrigin' && github.ref == 'refs/heads/fix/release-hardening-20261129'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [pin]
