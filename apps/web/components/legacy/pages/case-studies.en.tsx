@@ -45,7 +45,7 @@ export default function ContentCaseStudiesEN() {
             </div>
             <div className="uc-code">
               <div className="uc-code-header"><span>PolicyConfig.sol</span><span>Illustrative interface</span></div>
-              <pre><code>{`// Map reviewed requirements to explicit controls
+              <pre tabIndex={0}><code>{`// Map reviewed requirements to explicit controls
 function configurePolicies() external onlyGovernance {
     policy.setDailyLimit(reviewedLimit);
     policy.enableSanctionsScreening(true);
@@ -69,7 +69,7 @@ function configurePolicies() external onlyGovernance {
             </div>
             <div className="uc-code">
               <div className="uc-code-header"><span>MultiPolicy.sol</span><span>Illustrative interface</span></div>
-              <pre><code>{`// Assign a reviewed policy to each asset
+              <pre tabIndex={0}><code>{`// Assign a reviewed policy to each asset
 function assignPolicy(address token, Policy calldata policy)
     external onlyGovernance {
     policies[token] = policy;
@@ -95,7 +95,7 @@ function assignPolicy(address token, Policy calldata policy)
             </div>
             <div className="uc-code">
               <div className="uc-code-header"><span>WalletValidation.sol</span><span>Illustrative interface</span></div>
-              <pre><code>{`// Validate every covered userOp path
+              <pre tabIndex={0}><code>{`// Validate every covered userOp path
 function validateUserOp(UserOperation calldata userOp)
     external override returns (uint256) {
     require(fides.isCompliant(userOp), "Policy rejected");

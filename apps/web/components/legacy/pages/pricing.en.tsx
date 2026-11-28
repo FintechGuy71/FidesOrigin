@@ -188,7 +188,7 @@ export default function ContentPricingEN() {
           <p className="micro">Compare</p>
           <h2 className="h2 section-title">Feature comparison</h2>
         </div>
-        <div className="compare-table-wrap reveal">
+        <div className="compare-table-wrap reveal" tabIndex={0} role="region" aria-label="Pricing comparison">
           <table className="compare-table">
             <thead>
               <tr>

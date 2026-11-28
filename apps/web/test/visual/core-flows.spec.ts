@@ -25,6 +25,7 @@ test("documentation copy control invokes the real clipboard with the displayed c
   await observeCopyPayload(page);
   await page.goto("/docs", { waitUntil: "networkidle" });
   const copy = page.locator(".docs-code-copy").first();
+  await expect(copy).toHaveAttribute("aria-live", "polite");
   const code = await copy.locator("xpath=ancestor::div[contains(@class,'docs-code-block')]").locator("pre").textContent();
   await copy.click();
   await expect(copy).toHaveText("Copied");
@@ -35,6 +36,7 @@ test("documentation copy falls back after permission denial and reports total fa
   await observeCopyPayload(page, true);
   await page.goto("/docs", { waitUntil: "networkidle" });
   const copy = page.locator(".docs-code-copy").first();
+  await expect(copy).toHaveAttribute("aria-live", "polite");
   await copy.click();
   await expect(copy).toHaveText("Copied");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __copyEvents?: number }).__copyEvents)).toBe(1);
