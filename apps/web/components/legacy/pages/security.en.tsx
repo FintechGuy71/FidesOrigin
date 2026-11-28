@@ -113,7 +113,7 @@ export default function ContentSecurityEN() {
         <div className="reveal">
           <p className="micro">Security</p>
           <h1 className="display">Triple-audited, <span>battle-tested</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>Three rounds of independent security audits. 300+ findings identified and resolved. Production-ready infrastructure.</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>Three documented engineering audit rounds with 300+ findings addressed. Review the evidence and scope; no audit eliminates all risk.</p>
         </div>
         <div className="audit-stats reveal">
           <div className="audit-stat">

@@ -42,6 +42,7 @@ const en = {
     terms: "Terms",
     rights: "© 2026 FidesOrigin. All rights reserved.",
     builtFor: "Built with ♥ for the on-chain financial world.",
+    articleDisclaimer: "Technical commentary only. Regulatory obligations depend on jurisdiction and implementation; this is not legal advice or a guarantee of compliance.",
   },
   demo: {
     micro: "Demo",
@@ -117,7 +118,8 @@ const en = {
     lowRisk: "Low Risk",
     sanctioned: "Sanctioned",
     notInDatabase: "Not in Database",
-    backendUnavailable: "Backend API unavailable. Showing cached data.",
+    unavailable: "Unable to verify",
+    backendUnavailable: "Risk services are unavailable. No risk result was verified.",
     backendSource: "FidesOrigin Backend",
     subgraphSource: "FidesOrigin Subgraph (The Graph)",
     localSource: "Local Database",
@@ -127,6 +129,7 @@ const en = {
   docs: {
     copy: "Copy",
     copied: "Copied",
+    copyFailed: "Copy failed",
     sidebarToggle: "Toggle documentation sidebar",
   },
   home: {

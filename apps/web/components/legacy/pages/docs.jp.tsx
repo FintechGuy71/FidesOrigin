@@ -101,7 +101,7 @@ export default function ContentDocsJP() {
       <div className="docs-concept-grid">
         <div className="docs-concept">
           <h3>オンチェーン・リスク・エンフォースメント</h3>
-          <p>リスクチェックはトランザクション内で実行され、外部 API 呼び出しではありません。決定論的、ゼロレイテンシ、回避不可能。</p>
+          <p>リスクチェックは統合されたコントラクト呼び出し内で実行され、外部インターフェースだけに依存しません。決定論的で、独立に検証できます。</p>
         </div>
         <div className="docs-concept">
           <h3>トランザクション前 Guard</h3>

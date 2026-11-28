@@ -103,6 +103,15 @@ jobs:
           fi
           cd apps/web && pnpm exec playwright test
 
+      - name: Install Firefox and WebKit
+        if: steps.bootstrap.outputs.bootstrap != 'true' && github.event.inputs.update_snapshots != 'true'
+        run: pnpm --filter @fidesorigin/web exec playwright install --with-deps firefox webkit
+
+      - name: Cross-browser functional and resilience matrix
+        if: steps.bootstrap.outputs.bootstrap != 'true' && github.event.inputs.update_snapshots != 'true'
+        working-directory: apps/web
+        run: pnpm exec playwright test --config playwright.cross-browser.config.ts --grep-invert "visual:" --reporter=line
+
       - name: Upload diff report on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 [pin]

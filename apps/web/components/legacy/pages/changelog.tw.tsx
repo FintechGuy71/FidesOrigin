@@ -74,7 +74,7 @@ export default function ContentChangelogTW() {
             <h2>v3.1.0 — 安全審計修復版本</h2>
             <div className="date">2026 年 8 月</div>
             <ul>
-              <li>完整修復獨立安全審計發現的全部 53 項問題（High 6 / Medium 15 / Low 26 / Info 6）</li>
+              <li>完整修復已記錄安全審計中的全部 53 項問題（High 6 / Medium 15 / Low 26 / Info 6）</li>
               <li>合約、閘道 API 與資料鏈路共 9 項 Breaking Changes——詳見 CHANGELOG.md</li>
               <li>Sepolia 全新部署 v3.1.0 合約集；發布 DEPLOYED.md 作為權威合約註冊表</li>
               <li>合約測試 449/449 全綠（新增 15 項回歸測試）</li>

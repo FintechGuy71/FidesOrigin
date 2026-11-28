@@ -104,7 +104,7 @@ export default function ContentDocsEN() {
       <div className="docs-concept-grid">
         <div className="docs-concept">
           <h3>On-Chain Risk Enforcement</h3>
-          <p>Risk checks execute inside the transaction, not via external API calls. Deterministic, zero-latency, un-bypassable.</p>
+          <p>Risk checks execute inside integrated contract calls, not only in an external interface. Deterministic and independently verifiable.</p>
         </div>
         <div className="docs-concept">
           <h3>Pre-Transaction Guard</h3>

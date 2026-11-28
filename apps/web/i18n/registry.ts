@@ -185,17 +185,17 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Why On-Chain: The End of API-Based Compliance — FidesOrigin", description: "API-based compliance is an architectural mistake. The future is on-chain risk enforcement: deterministic, zero-latency, and impossible to bypass." },
-      cn: { title: "为何链上：API 合规模式的终结 — FidesOrigin", description: "基于 API 的合规是一种架构层面的错误。未来属于链上风险执行：确定性、零延迟、无法绕过的原生执行。" },
-      tw: { title: "為何鏈上：API 合規模式的終結 — FidesOrigin", description: "基於 API 的合規是一種架構層面的錯誤。未來屬於鏈上風險執行：確定性、零延遲、無法繞過的原生執行。" },
-      jp: { title: "なぜオンチェーンか：API ベースコンプライアンスの終焉 — FidesOrigin", description: "API ベースのコンプライアンスはアーキテクチャ的な誤りだ。未来はオンチェーンリスクエンフォースメント：決定論的、ゼロレイテンシー、迂回不可能。" },
+      en: { title: "Why On-Chain: The End of API-Based Compliance — FidesOrigin", description: "API-based screening has architectural limits. On-chain enforcement adds deterministic, independently verifiable checks at the execution layer." },
+      cn: { title: "为何链上：API 合规模式的终结 — FidesOrigin", description: "基于 API 的外围筛查存在架构边界。链上风险执行在执行层提供确定性、可独立验证的检查。" },
+      tw: { title: "為何鏈上：API 合規模式的終結 — FidesOrigin", description: "基於 API 的外圍篩查存在架構邊界。鏈上風險執行在執行層提供確定性、可獨立驗證的檢查。" },
+      jp: { title: "なぜオンチェーンか：API ベースコンプライアンスの終焉 — FidesOrigin", description: "API ベースの周辺スクリーニングにはアーキテクチャ上の限界があります。オンチェーン実行は、決定論的で独立に検証可能なチェックを実行層に追加します。" },
       },
     },
     "case-studies": {
       available: ["en"] as const,
       wallet: false,
       meta: {
-      en: { title: "Case Studies — FidesOrigin | On-Chain Compliance in Production", description: "See how leading stablecoin issuers, RWA platforms, and DeFi protocols use FidesOrigin for deterministic on-chain compliance." },
+      en: { title: "Compliance Scenarios — FidesOrigin | Integration Patterns", description: "Explore anonymized composite scenarios for stablecoin, RWA, and smart-wallet integrations, with explicit evaluation criteria rather than customer performance claims." },
       },
     },
     "changelog": {
@@ -279,10 +279,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Security & Audits — FidesOrigin | Triple-Audited On-Chain Compliance", description: "FidesOrigin has completed 3 rounds of comprehensive security audits, covering 300+ findings. View our audit reports and security posture." },
-      cn: { title: "安全与审计 — FidesOrigin | 三轮审计的链上合规", description: "FidesOrigin 已完成三轮全面安全审计，覆盖 300+ 项发现。查看我们的审计报告与安全态势。" },
-      tw: { title: "安全與審計 — FidesOrigin | 三輪審計的鏈上合規", description: "FidesOrigin 已完成三輪全面安全審計，覆蓋 300+ 項發現。查看我們的審計報告與安全態勢。" },
-      jp: { title: "セキュリティと監査 — FidesOrigin | 三度の監査を経たオンチェーン・コンプライアンス", description: "FidesOrigin は 3 ラウンドの包括的なセキュリティ監査を完了し、300 件以上の指摘に対応しました。監査レポートとセキュリティ体制をご覧ください。" },
+      en: { title: "Security & Engineering Audits — FidesOrigin", description: "Review three documented engineering audit rounds, 300+ addressed findings, their scope, and FidesOrigin's current security posture." },
+      cn: { title: "安全与工程审计 — FidesOrigin", description: "查看三轮有记录的工程审计、300+ 项已处理发现、审计范围与当前安全态势。" },
+      tw: { title: "安全與工程審計 — FidesOrigin", description: "查看三輪有記錄的工程審計、超過 300 項已處理發現、審計範圍與目前安全態勢。" },
+      jp: { title: "セキュリティと工程監査 — FidesOrigin", description: "記録された3ラウンドの工程監査、300件超の対応済み指摘、対象範囲と現在のセキュリティ体制をご覧ください。" },
       },
     },
     "terms": {

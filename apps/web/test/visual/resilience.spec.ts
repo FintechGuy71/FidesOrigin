@@ -1,0 +1,112 @@
+import { test, expect, type Page } from "@playwright/test";
+
+const ADDRESS = `0x${"1".repeat(40)}`;
+
+async function fillContact(page: Page) {
+  await page.goto("/contact", { waitUntil: "networkidle" });
+  await page.getByLabel("Full Name").fill("Resilience Test");
+  await page.getByLabel("Work Email").fill("release-acceptance@fidesorigin.com");
+  await page.getByLabel("Message", { exact: true }).fill("Mocked failure-path verification; no production request.");
+}
+
+test("contact timeout restores the form and never retries the write", async ({ page }) => {
+  test.setTimeout(50_000);
+  let posts = 0;
+  await page.route("**/api/v1/contact", async route => {
+    posts += 1;
+    await new Promise(resolve => setTimeout(resolve, 31_000));
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true }) }).catch(() => {});
+  });
+  await fillContact(page);
+  const button = page.getByRole("button", { name: "Send Message", exact: true });
+  await button.click();
+  await page.getByLabel("Work Email").press("Enter");
+  await expect(page.getByRole("button", { name: "Sending...", exact: true })).toBeDisabled();
+  await expect(page.locator("#contactForm").getByRole("alert")).toContainText("Request timed out", { timeout: 35_000 });
+  await expect(button).toBeEnabled();
+  expect(posts).toBe(1);
+});
+
+for (const scenario of [
+  { name: "offline", status: 0, payload: "", error: "Network error" },
+  { name: "rate limited", status: 429, payload: { success: false }, error: "Too many submissions" },
+  { name: "server error", status: 503, payload: { success: false }, error: "Server error" },
+  { name: "invalid payload", status: 400, payload: { success: false }, error: "Please check your input" },
+  { name: "unprocessable input", status: 422, payload: { detail: [] }, error: "Please check your input" },
+  { name: "false success payload", status: 200, payload: { success: false }, error: "Server error" },
+]) {
+  test(`contact handles ${scenario.name} without a false success or retry`, async ({ page }) => {
+    let posts = 0;
+    await page.route("**/api/v1/contact", route => {
+      posts += 1;
+      return scenario.status === 0
+        ? route.abort("internetdisconnected")
+        : route.fulfill({ status: scenario.status, contentType: "application/json", body: JSON.stringify(scenario.payload) });
+    });
+    await fillContact(page);
+    await page.getByRole("button", { name: "Send Message", exact: true }).click();
+    await expect(page.locator("#contactForm").getByRole("alert")).toContainText(scenario.error);
+    await expect(page.locator("#contactForm").getByRole("alert")).toContainText("contact@fidesorigin.com");
+    await expect(page.getByText("Message sent!", { exact: false })).toHaveCount(0);
+    await page.waitForTimeout(200);
+    expect(posts).toBe(1);
+  });
+}
+
+test("address check never presents an unavailable result as low risk", async ({ page }) => {
+  await page.route("**/v1/public/risk-check*", route => route.abort("internetdisconnected"));
+  await page.route("https://api.studio.thegraph.com/**", route => route.abort("internetdisconnected"));
+  await page.goto("/address-check", { waitUntil: "networkidle" });
+  await page.locator(".ac-search input").fill(ADDRESS);
+  await page.getByRole("button", { name: "Check Risk Level" }).click();
+  await expect(page.locator(".ac-result")).toContainText("Unable to verify");
+  await expect(page.locator(".ac-result")).not.toContainText("Low Risk");
+  await expect(page.locator(".ac-result .risk-safe")).toHaveCount(0);
+});
+
+test("address check uses a labeled Subgraph fallback when the backend fails", async ({ page }) => {
+  await page.route("**/v1/public/risk-check*", route => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await page.route("https://api.studio.thegraph.com/**", route => {
+    const query = route.request().postData() || "";
+    const data = query.includes("riskProfile(id:")
+      ? { riskProfile: { id: ADDRESS, riskScore: 55, tier: "MEDIUM", isSanctioned: false, tags: ["REVIEW"] } }
+      : { protocolStats: { totalComplianceChecks: 12, totalBlocked: 1, totalFlagged: 2, totalHeld: 0, totalSanctioned: 3 } };
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data }) });
+  });
+  await page.goto("/address-check", { waitUntil: "networkidle" });
+  await page.locator(".ac-search input").fill(ADDRESS);
+  await page.getByRole("button", { name: "Check Risk Level" }).click();
+  await expect(page.locator(".ac-result")).toContainText("Medium Risk");
+  await expect(page.locator(".ac-result")).toContainText("Subgraph");
+});
+
+test("address check coalesces Enter and click during a slow request", async ({ page }) => {
+  let queries = 0;
+  await page.route("**/v1/public/risk-check*", async route => {
+    queries += 1;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_score: 0, risk_level: "low", tags: [], risk_factors: [] }) });
+  });
+  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { protocolStats: null } }) }));
+  await page.goto("/address-check", { waitUntil: "networkidle" });
+  await page.locator(".ac-search input").fill(ADDRESS);
+  await page.getByRole("button", { name: "Check Risk Level" }).click();
+  await page.locator(".ac-search input").press("Enter");
+  await expect(page.locator(".ac-result")).toContainText("Low Risk");
+  expect(queries).toBe(1);
+});
+
+test("an expired cached metrics snapshot remains explicitly cached and dated", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2030-01-01T00:00:00Z"));
+  await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await page.goto("/verification", { waitUntil: "networkidle" });
+  await expect(page.locator('[data-metrics-status="cached"]')).toBeVisible();
+  await expect(page.getByText("Cached snapshot", { exact: true })).toBeVisible();
+  const timestamp = page.locator('[data-metrics-status="cached"] time');
+  const date = await timestamp.getAttribute("datetime");
+  expect(date && Date.parse(date)).toBeTruthy();
+  expect(Number(date && Date.parse(date))).toBeLessThan(Date.parse("2030-01-01T00:00:00Z"));
+  await expect(timestamp).toBeVisible();
+  await expect(page.getByText("Live verified", { exact: true })).toHaveCount(0);
+});

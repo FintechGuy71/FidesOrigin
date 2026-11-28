@@ -185,29 +185,27 @@ export default function ContentBlogWhyOnChainComplianceEN() {
 
       <h2>The Right Way: On-Chain Native Execution</h2>
 
-      <p>Here's what the right way looks like. The risk data lives on-chain. The policy engine lives on-chain. The evaluation happens in the same transaction, in the same block, in the same execution context. There is no API call. There is no latency. There is no bypass. There is no trust assumption.</p>
+      <p>For an integrated token or protocol, risk data and policy evaluation can share the transaction's execution context. This removes a separate off-chain API request from that execution path. It does not remove blockchain confirmation time, data-update latency, or the need to assess the upstream data source.</p>
 
-      <p>When a user tries to transfer a token, the smart contract itself checks the risk profile of the recipient. If the recipient is sanctioned, the transfer reverts. If the risk score is too high, the transfer is quarantined. If everything is clean, the transfer proceeds. All of this happens in <em>one atomic transaction</em>. The blockchain doesn't ask permission from a server. It knows the answer because the answer is already on-chain.</p>
+      <p>When an integrated contract checks a recipient, a rejected policy evaluation can revert the transfer or route it to a defined control flow. These outcomes are part of the same atomic transaction and can be independently replayed against the same chain state.</p>
 
-      <p>This is not a small improvement. This is a paradigm shift.</p>
+      <p>Five engineering properties matter:</p>
 
-      <p>There are five advantages that matter:</p>
+      <p><strong>1. Deterministic execution.</strong> The same chain state and transaction inputs produce the same result. Risk data can still be updated between blocks, so integrators must define freshness and update policies rather than assume a profile is permanent.</p>
 
-      <p><strong>1. Determinism.</strong> The same input always produces the same output. If address A is sanctioned, it is <em>always</em> sanctioned. No race conditions, no stale data, no "the API was updating while the transaction happened." The risk profile is a consensus fact. Every node on the network agrees on it.</p>
+      <p><strong>2. No separate off-chain request.</strong> An integrated contract reads the available on-chain state without making an HTTP request during execution. Gas costs, block confirmation, RPC availability, and oracle synchronization still belong in the performance and reliability model.</p>
 
-      <p><strong>2. Zero latency.</strong> The risk check is part of the transaction execution. It costs the same gas as any other storage read. There is no network round-trip. No HTTP timeout. No connection pool exhaustion. The check is as fast as reading from a local variable — because that's what it is.</p>
+      <p><strong>3. An explicit execution boundary.</strong> A failing check reverts a correctly integrated call. This protection applies only to entry points that actually invoke the policy; alternative entry points and unintegrated contracts require separate review.</p>
 
-      <p><strong>3. Un-bypassable.</strong> The check happens in the smart contract. If the check fails, the transaction reverts. There is no way to route around it. You cannot call the contract directly and skip the compliance layer because the compliance layer <em>is</em> the contract. The security boundary is the execution boundary. This is the difference between a guard and a wall.</p>
+      <p><strong>4. Verifiable execution evidence.</strong> Transaction receipts and implemented events provide an auditable record of executed calls. They do not replace legal analysis, organizational controls, source-data review, or an independent security assessment.</p>
 
-      <p><strong>4. Transparent and auditable.</strong> Every risk check is recorded on-chain. Anyone can see what happened and why. You don't need to trust the provider's black-box algorithm. You don't need a SOC-2 report to verify compliance. The compliance is the transaction history. Regulators can verify it directly. Auditors can verify it directly. Your users can verify it directly. Transparency is not a feature you add — it's the default.</p>
-
-      <p><strong>5. Protocol-level integration.</strong> Because the risk engine is a smart contract, any other smart contract can inherit it. Your stablecoin, your wallet, your DEX, your RWA token — they all call the same on-chain registry. Integration is not "add our SDK and make API calls." Integration is "import our contract and inherit the checks." It's three lines of Solidity. The difference between a dependency and a protocol.</p>
+      <p><strong>5. Contract-level integration.</strong> Tokens, wallets, and other protocols can invoke the same registry and policy interfaces. Integration still requires access-control, upgrade, failure-mode, and coverage testing.</p>
 
       <div className="callout">
-        <p><strong>The analogy:</strong> API-based compliance is like writing your database constraints in a separate microservice. Every insert calls a REST API to check if the data is valid. If the API is down, you either halt all writes or risk dirty data. On-chain compliance is like a database trigger. The constraint runs inside the transaction. If it fails, the transaction fails. No network calls. No separate service. No way to bypass it.</p>
+        <p><strong>The analogy:</strong> API-based screening places a check in a separate service, while integrated on-chain enforcement behaves more like a database constraint inside the transaction. The analogy is about the execution boundary, not a claim that every possible system path is automatically covered.</p>
       </div>
 
-      <p>This is the shift from <em>backend API</em> to <em>database trigger</em>. It's not about making the API faster or more reliable. It's about realizing that the API shouldn't exist at all.</p>
+      <p>This is a shift from an external screening dependency toward an execution-layer control. Its value depends on correct integration, current data, and explicit failure handling.</p>
 
       <h2>How FidesOrigin Does It</h2>
 
@@ -245,7 +243,7 @@ export default function ContentBlogWhyOnChainComplianceEN() {
 
       <p>No API key. No rate limit. No service dependency. The compliance logic is in the same execution context as the transfer itself. The transaction is either valid or it is not. There is no "maybe."</p>
 
-      <p>The data layer is autonomous. OFAC SDN, Chainalysis, OpenSanctions — the feeds are pulled and synced to the chain continuously. But the sync is a background process, not a transaction dependency. The transaction only reads from what is already on-chain. The read is instant. The write is asynchronous. The system decouples data freshness from transaction execution.</p>
+      <p>The data layer refreshes supported sources on a recurring schedule. Synchronization is a background process, not an off-chain request during transaction execution. An integrated transaction reads the current on-chain state; its evidence is only as current as the latest confirmed update.</p>
 
       <p>This is the difference between <em>asking</em> and <em>knowing</em>. The API model asks. The on-chain model knows.</p>
 
@@ -263,7 +261,7 @@ export default function ContentBlogWhyOnChainComplianceEN() {
 
       <p>The future is contracts that enforce their own rules. Protocols that screen their own transactions. Wallets that don't ask permission because they already know the answer.</p>
 
-      <p>This is what FidesOrigin builds. Not a compliance API. Not an oracle. An on-chain risk engine that runs inside the transaction. Deterministic. Zero-latency. Transparent. Un-bypassable. Protocol-native.</p>
+      <p>FidesOrigin builds an on-chain risk engine for integrated transactions: deterministic execution, verifiable evidence, explicit coverage boundaries, and no separate off-chain request in the covered execution path.</p>
 
       <p>If you're building the next generation of on-chain finance, you don't need a compliance vendor. You need a compliance protocol.</p>
 

@@ -74,7 +74,7 @@ export default function ContentChangelogJP() {
             <h2>v3.1.0 — セキュリティ監査リリース</h2>
             <div className="date">2026年8月</div>
             <ul>
-              <li>独立セキュリティ監査で指摘された全 53 件を完全修復（High 6 / Medium 15 / Low 26 / Info 6）</li>
+              <li>記録されたセキュリティ監査で指摘された全 53 件に対応（High 6 / Medium 15 / Low 26 / Info 6）</li>
               <li>コントラクト・ゲートウェイ API・データパイプラインで 9 件の Breaking Changes——詳細は CHANGELOG.md</li>
               <li>Sepolia に v3.1.0 コントラクト群を新規デプロイ；DEPLOYED.md を権威レジストリとして公開</li>
               <li>コントラクトテスト 449/449 合格（回帰テスト 15 件を追加）</li>

@@ -3,7 +3,7 @@
 /* 联系表单——真实收单版（本轮重写）。
    原 "Auto-generated from public/contact.html" 注释已过时：源文件 public/contact.html
    并不存在（生成器也找不到），本文件现为手维护的真实收单实现。 */
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 type SubmitStatus = "idle" | "submitting" | "success" | "error";
 
@@ -12,22 +12,25 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api/v1";
 export default function ContentContactEN() {
   const [status, setStatus] = useState<SubmitStatus>("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const submitting = useRef(false);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // [AUDIT FIX 2026-09-18 R3-M3] 重入守卫：表单内 Enter 绕过按钮 disabled → 重复 POST
-    if (status === "submitting") return;
+    // A synchronous guard covers Enter and double-clicks before React re-renders the disabled button.
+    if (submitting.current) return;
     const form = e.currentTarget;
+    if (!form.reportValidity()) return;
     const fd = new FormData(form);
+    submitting.current = true;
     setStatus("submitting");
     setErrorMsg(null);
-    /* 单次最长 30 秒；写入请求绝不自动重试，避免重复收单。 */
+    /* A contact write is never automatically retried, including after a timeout. */
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30000);
     try {
       const res = await fetch(`${API_BASE}/contact`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
           name: fd.get("name"),
@@ -35,13 +38,14 @@ export default function ContentContactEN() {
           company: fd.get("company") || "",
           use_case: fd.get("use-case") || "",
           message: fd.get("message") || "",
-          website: fd.get("website") || "", // 蜜罐字段，正常用户留空
+          website: fd.get("website") || "",
         }),
       });
-      if (res.ok) {
+      const payload = await res.json().catch(() => null) as { success?: boolean } | null;
+      if (res.ok && payload?.success === true) {
         setStatus("success");
         form.reset();
-      } else if (res.status === 400) {
+      } else if (res.status === 400 || res.status === 422) {
         setStatus("error");
         setErrorMsg("Please check your input and try again.");
       } else if (res.status === 429) {
@@ -51,10 +55,13 @@ export default function ContentContactEN() {
         setStatus("error");
         setErrorMsg("Server error. Please try again later.");
       }
-    } catch {
+    } catch (error) {
       setStatus("error");
-      setErrorMsg("Network error. Please try again later.");
+      setErrorMsg(error instanceof DOMException && error.name === "AbortError"
+        ? "Request timed out. No automatic retry was made; please try again later."
+        : "Network error. No automatic retry was made; please try again later.");
     } finally {
+      submitting.current = false;
       clearTimeout(timeoutId);
     }
   };

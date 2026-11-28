@@ -43,6 +43,7 @@ const tw: Dict = {
     terms: "服務條款",
     rights: "© 2026 FidesOrigin. 保留所有權利。",
     builtFor: "為鏈上金融世界而構建",
+    articleDisclaimer: "本文僅作技術評論。監管義務取決於司法管轄區與實際實作；本文不構成法律意見或合規保證。",
   },
   demo: {
     micro: "演示",
@@ -118,7 +119,8 @@ const tw: Dict = {
     lowRisk: "低風險",
     sanctioned: "已制裁",
     notInDatabase: "未在資料庫中",
-    backendUnavailable: "後端 API 暫不可用，顯示緩存數據",
+    unavailable: "暫時無法驗證",
+    backendUnavailable: "風險查詢服務暫時無法使用，尚未取得已驗證的風險結果。",
     backendSource: "FidesOrigin 後端",
     subgraphSource: "FidesOrigin Subgraph (The Graph)",
     localSource: "本地資料庫",
@@ -128,6 +130,7 @@ const tw: Dict = {
   docs: {
     copy: "複製",
     copied: "已複製",
+    copyFailed: "複製失敗",
     sidebarToggle: "切換文檔側欄",
   },
   home: {

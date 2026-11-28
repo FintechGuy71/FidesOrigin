@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { copyText } from "@/lib/clipboard";
 /* [AUDIT FIX] 未使用的 Dict 类型导入已删（组件 props 只用 string） */
 
 /* ================================================================
@@ -46,13 +47,13 @@ export default function LegacyFx({ scrollTopLabel }: { scrollTopLabel: string })
       if (!el) return;
       const value = el.getAttribute("data-copy");
       if (!value) return;
-      try {
-        await navigator.clipboard.writeText(value);
-        el.classList.add("copied");
-        setTimeout(() => el.classList.remove("copied"), 1200);
-      } catch {
-        /* 剪贴板权限被拒时静默（title 提示仍在） */
-      }
+      const copied = await copyText(value);
+      el.classList.toggle("copied", copied);
+      el.setAttribute("data-copy-state", copied ? "copied" : "failed");
+      setTimeout(() => {
+        el.classList.remove("copied");
+        el.removeAttribute("data-copy-state");
+      }, 1200);
     };
     document.addEventListener("click", onCopyClick);
 

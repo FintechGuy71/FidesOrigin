@@ -1,33 +1,31 @@
-# 视觉回归测试
+# 浏览器与视觉回归测试
 
 ## 运行
 
 ```bash
-pnpm test:visual          # 或 npx playwright test
+npm run build
+npx playwright test
+npx playwright test --config playwright.cross-browser.config.ts --grep-invert "visual:"
 ```
 
-自动起静态服务（test/visual/static-server.mjs → out/），无需手动起 dev server。
-先 `npm run build` 生成最新 out/。
+测试自动启动 `test/visual/static-server.mjs`，托管最新 `out/`。默认配置使用 Chromium；跨浏览器配置使用 Firefox 与 WebKit，不共用截图基线。
 
 ## 基线更新（重要）
 
-基线截图（`*-linux.png`）是 **Linux 渲染结果**，由 CI 生成/回提。
-Windows/macOS 本地字体亚像素渲染不同，不要在本地 `--update-snapshots` 提交基线。
-
-**有意的视觉变更后**（设计系统、组件、文案改动），必须在 Linux 环境重生成：
+截图基线按操作系统分别保存为 `*-win32.png` 与 `*-linux.png`，不可互相复用。有意的视觉变更后，分别在实际 Windows 和 Linux 环境更新：
 
 ```bash
-# CI 容器或 WSL 内
-npx playwright test --update-snapshots
+npx playwright test --grep "^visual:" --update-snapshots
 ```
 
-然后连快照目录一起提交。2% 像素阈值只拦真实回归，不拦亚像素差。
+Linux 基线由 CI 或真实 Linux 环境生成。2% 像素阈值只用于容忍少量亚像素差异，不应被用来忽略布局变化。
 
 ## 覆盖面
 
-- `visual.spec.ts`：9 个桌面页面首屏 + 2 个移动端首屏 + 页脚法律行
-- `mobile-audit.spec.ts`：28 个页面 375px 横向溢出检测（含元凶元素定位）
-- `interaction.spec.ts`：交互路径
+- `visual.spec.ts`：四语种首页、核心页面与移动页面的 Chromium 截图基线。
+- `mobile-audit.spec.ts`、`responsive-matrix.spec.ts`：320／375／768／1024／1440、横屏、200% 文字放大与强制颜色模式。
+- `accessibility.spec.ts`、`keyboard-a11y.spec.ts`：全路由 Axe、动态状态、真实键盘顺序、焦点恢复、可访问性树。
+- `core-flows.spec.ts`、`interaction.spec.ts`、`hero.spec.ts`、`admin.spec.ts`：导航、菜单、复制、表单、地址检查、管理入口与画布。
+- `resilience.spec.ts`：API／Subgraph 中断、超时、离线、限流、无效响应、重复提交及过期缓存。
 
-动效确定性：全程 `reducedMotion: 'reduce'`（全站动效遵循该媒体查询），
-canvas 与实时筛查结果遮罩。
+系统剪贴板、实体手机、NVDA 与 VoiceOver 不能由这些模拟测试替代；跨浏览器复制测试验证真实页面调用和载荷，并保留权限拒绝时的降级验证。

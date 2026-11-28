@@ -1,13 +1,47 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
-test("documentation copy control copies real code and confirms the result", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:8310" });
+async function observeCopyPayload(page: Page, denyPermission = false) {
+  await page.addInitScript(({ deny }) => {
+    const observed = window as unknown as { __copyPayload?: string; __copyEvents?: number };
+    const original = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+    if (original) {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: async (text: string) => {
+          observed.__copyPayload = text;
+          if (deny) throw new DOMException("Intentional permission denial", "NotAllowedError");
+          return original(text);
+        },
+      });
+    }
+    document.addEventListener("copy", () => {
+      observed.__copyEvents = (observed.__copyEvents || 0) + 1;
+      observed.__copyPayload = window.getSelection()?.toString() || observed.__copyPayload;
+    });
+  }, { deny: denyPermission });
+}
+
+test("documentation copy control invokes the real clipboard with the displayed code", async ({ page }) => {
+  await observeCopyPayload(page);
+  await page.goto("/docs", { waitUntil: "networkidle" });
+  const copy = page.locator(".docs-code-copy").first();
+  const code = await copy.locator("xpath=ancestor::div[contains(@class,'docs-code-block')]").locator("pre").textContent();
+  await copy.click();
+  await expect(copy).toHaveText("Copied");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __copyPayload?: string }).__copyPayload)).toBe(code);
+});
+
+test("documentation copy falls back after permission denial and reports total failure", async ({ page }) => {
+  await observeCopyPayload(page, true);
   await page.goto("/docs", { waitUntil: "networkidle" });
   const copy = page.locator(".docs-code-copy").first();
   await copy.click();
   await expect(copy).toHaveText("Copied");
-  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-  expect(clipboard).toContain("curl");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __copyEvents?: number }).__copyEvents)).toBe(1);
+  await page.evaluate(() => { document.execCommand = () => false; });
+  await copy.click();
+  await expect(copy).toHaveText("Copy failed");
+  await expect(copy).toHaveAttribute("aria-label", "Copy failed");
 });
 
 test("demo tabs are keyboard operable and both queries render API results", async ({ page }) => {

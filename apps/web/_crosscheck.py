@@ -156,7 +156,7 @@ check("admin 无恒显 35/28/15/22 分布", not ("value: 35" in adm and "value: 
 reg = read(os.path.join("i18n", "registry.ts"))
 check("registry：about cn/tw/jp 已翻译", "关于我们" in reg and "關於我們" in reg and "私たちについて" in reg, "")
 check("registry：changelog cn/tw/jp 已翻译", "更新日志" in reg and "更新日誌" in reg and "変更履歴" in reg, "")
-check("registry：security cn/tw/jp 已翻译", "安全与审计" in reg and "安全與審計" in reg, "")
+check("registry：security cn/tw/jp 已翻译", "安全与工程审计" in reg and "安全與工程審計" in reg and "セキュリティと工程監査" in reg, "")
 check("registry：pricing tw/jp 已翻译", "定價" in reg and "料金プラン" in reg, "")
 
 # ═══ 11. sitemap（报告 §三-3.2）═══

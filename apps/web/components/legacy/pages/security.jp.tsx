@@ -113,7 +113,7 @@ export default function ContentSecurityJP() {
         <div className="reveal">
           <p className="micro">セキュリティ</p>
           <h1 className="display">3度の監査済み、<span>実績を持つ</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>3ラウンドの独立セキュリティ監査を実施。300 件超の指摘事項を特定・解決済み。本番運用に対応したインフラストラクチャ。</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>記録された3ラウンドの工程監査で300件超の指摘に対応。証拠と対象範囲をご確認ください。監査ですべてのリスクを排除できるわけではありません。</p>
         </div>
         <div className="audit-stats reveal">
           <div className="audit-stat">

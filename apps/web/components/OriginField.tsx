@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 
 type Point3 = { x: number; y: number; z: number };
 type Route = { from: [number, number]; to: [number, number]; color: "sun" | "sky" };
+type Rotation = { cosAngle: number; sinAngle: number; cosTilt: number; sinTilt: number };
 
 const ROUTES: Route[] = [
   { from: [1.29, 103.85], to: [22.32, 114.17], color: "sun" },
@@ -18,10 +19,10 @@ function latLon(lat: number, lon: number): Point3 {
   return { x: Math.cos(p) * Math.cos(t), y: Math.sin(p), z: Math.cos(p) * Math.sin(t) };
 }
 
-function rotate(point: Point3, angle: number, tilt: number): Point3 {
-  const x = point.x * Math.cos(angle) - point.z * Math.sin(angle);
-  const z = point.x * Math.sin(angle) + point.z * Math.cos(angle);
-  return { x, y: point.y * Math.cos(tilt) - z * Math.sin(tilt), z: point.y * Math.sin(tilt) + z * Math.cos(tilt) };
+function rotate(point: Point3, { cosAngle, sinAngle, cosTilt, sinTilt }: Rotation): Point3 {
+  const x = point.x * cosAngle - point.z * sinAngle;
+  const z = point.x * sinAngle + point.z * cosAngle;
+  return { x, y: point.y * cosTilt - z * sinTilt, z: point.y * sinTilt + z * cosTilt };
 }
 
 function routePoint(route: Route, progress: number): Point3 {
@@ -35,6 +36,9 @@ function routePoint(route: Route, progress: number): Point3 {
   const lift = 1 + Math.sin(progress * Math.PI) * 0.24;
   return { x: (a.x * u + b.x * v) * lift, y: (a.y * u + b.y * v) * lift, z: (a.z * u + b.z * v) * lift };
 }
+
+// The route geometry never changes; only its shared rotation changes per frame.
+const ROUTE_PATHS = ROUTES.map(route => Array.from({ length: 73 }, (_, step) => routePoint(route, step / 72)));
 
 export default function OriginField({ label, detail }: { label: string; detail: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -51,19 +55,23 @@ export default function OriginField({ label, detail }: { label: string; detail: 
     const white = styles.getPropertyValue("--p-white").trim();
     const sun = styles.getPropertyValue("--p-sun").trim();
     const sky = styles.getPropertyValue("--p-sky").trim();
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let reduced = motionQuery.matches;
     const lowPower = (navigator.hardwareConcurrency ?? 8) <= 4;
+    const frameInterval = 1000 / (lowPower ? 24 : 30);
     let width = 0;
     let height = 0;
+    let projectionRadius = 0;
     let raf = 0;
+    let lastFrame = 0;
     let inView = true;
-    const angle = -0.5;
+    const initialAngle = -0.5;
     let pointerX = 0;
     let pointerY = 0;
-    let started = performance.now();
+    const started = performance.now();
 
     const points: Point3[] = [];
-    const count = lowPower ? 780 : 1500;
+    const count = lowPower ? 640 : 1100;
     const golden = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < count; i += 1) {
       const y = 1 - (i / (count - 1)) * 2;
@@ -77,6 +85,7 @@ export default function OriginField({ label, detail }: { label: string; detail: 
       const dpr = Math.min(window.devicePixelRatio || 1, 1.6);
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
+      projectionRadius = Math.min(width, height) * (width < 640 ? 0.37 : 0.39);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       canvas.style.width = `${width}px`;
@@ -85,11 +94,10 @@ export default function OriginField({ label, detail }: { label: string; detail: 
     };
 
     const project = (point: Point3) => {
-      const radius = Math.min(width, height) * (width < 640 ? 0.37 : 0.39);
       const perspective = 2.8 / (3.25 - point.z);
       return {
-        x: width * 0.5 + point.x * radius * perspective,
-        y: height * 0.49 - point.y * radius * perspective,
+        x: width * 0.5 + point.x * projectionRadius * perspective,
+        y: height * 0.49 - point.y * projectionRadius * perspective,
         z: point.z,
         scale: perspective,
       };
@@ -98,11 +106,11 @@ export default function OriginField({ label, detail }: { label: string; detail: 
     const draw = (now: number) => {
       ctx.clearRect(0, 0, width, height);
       const elapsed = reduced ? 0 : (now - started) / 1000;
-      const currentAngle = angle + elapsed * 0.055 + pointerX * 0.16;
+      const currentAngle = initialAngle + elapsed * 0.055 + pointerX * 0.16;
       const tilt = -0.18 + pointerY * 0.08;
-      const rotated = points.map((point) => project(rotate(point, currentAngle, tilt)));
+      const rotation = { cosAngle: Math.cos(currentAngle), sinAngle: Math.sin(currentAngle), cosTilt: Math.cos(tilt), sinTilt: Math.sin(tilt) };
+      const rotated = points.map(point => project(rotate(point, rotation)));
 
-      /* Rear hemisphere first: a dim but readable field, never a black canvas. */
       for (const point of rotated) {
         const front = point.z > 0;
         ctx.globalAlpha = front ? 0.24 + point.z * 0.6 : 0.055 + (point.z + 1) * 0.045;
@@ -114,11 +122,11 @@ export default function OriginField({ label, detail }: { label: string; detail: 
       }
 
       ROUTES.forEach((route, routeIndex) => {
+        const path = ROUTE_PATHS[routeIndex];
         ctx.beginPath();
         let drawing = false;
-        for (let step = 0; step <= 72; step += 1) {
-          const progress = step / 72;
-          const point = project(rotate(routePoint(route, progress), currentAngle, tilt));
+        for (const basePoint of path) {
+          const point = project(rotate(basePoint, rotation));
           if (point.z < -0.18) {
             drawing = false;
             continue;
@@ -132,8 +140,8 @@ export default function OriginField({ label, detail }: { label: string; detail: 
         ctx.lineWidth = 1.15;
         ctx.stroke();
 
-        for (const endpoint of [0, 1]) {
-          const point = project(rotate(routePoint(route, endpoint), currentAngle, tilt));
+        for (const basePoint of [path[0], path[path.length - 1]]) {
+          const point = project(rotate(basePoint, rotation));
           if (point.z < -0.1) continue;
           const pulse = reduced ? 0 : Math.sin(elapsed * 2 + routeIndex) * 1.2;
           ctx.globalAlpha = 0.2;
@@ -148,7 +156,7 @@ export default function OriginField({ label, detail }: { label: string; detail: 
         }
 
         const travel = reduced ? 0.55 : (elapsed * 0.09 + routeIndex * 0.23) % 1;
-        const packet = project(rotate(routePoint(route, travel), currentAngle, tilt));
+        const packet = project(rotate(routePoint(route, travel), rotation));
         if (packet.z > -0.1) {
           ctx.globalAlpha = 1;
           ctx.fillStyle = white;
@@ -161,33 +169,43 @@ export default function OriginField({ label, detail }: { label: string; detail: 
     };
 
     const loop = (now: number) => {
-      if (inView && !document.hidden) draw(now);
+      if (inView && !document.hidden && now - lastFrame >= frameInterval) {
+        draw(now);
+        lastFrame = now;
+      }
       raf = requestAnimationFrame(loop);
     };
+    const startAnimation = () => {
+      cancelAnimationFrame(raf);
+      lastFrame = 0;
+      if (reduced) draw(performance.now());
+      else raf = requestAnimationFrame(loop);
+    };
+    const onMotionChange = () => { reduced = motionQuery.matches; startAnimation(); };
     const onPointer = (event: PointerEvent) => {
       const rect = frame.getBoundingClientRect();
       pointerX = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
       pointerY = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
     };
     const onLeave = () => { pointerX = 0; pointerY = 0; };
-    const observer = new IntersectionObserver((entries) => { inView = entries[0].isIntersecting; });
+    const observer = new IntersectionObserver(entries => { inView = entries[0].isIntersecting; });
     const resizeObserver = new ResizeObserver(() => { resize(); draw(performance.now()); });
 
     resize();
     observer.observe(frame);
     resizeObserver.observe(frame);
+    motionQuery.addEventListener("change", onMotionChange);
     frame.addEventListener("pointermove", onPointer, { passive: true });
     frame.addEventListener("pointerleave", onLeave);
-    if (reduced) draw(performance.now());
-    else raf = requestAnimationFrame(loop);
+    startAnimation();
 
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
       resizeObserver.disconnect();
+      motionQuery.removeEventListener("change", onMotionChange);
       frame.removeEventListener("pointermove", onPointer);
       frame.removeEventListener("pointerleave", onLeave);
-      started = 0;
     };
   }, []);
 

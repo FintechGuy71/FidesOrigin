@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect } from "react";
+import { copyText } from "@/lib/clipboard";
 
-type Props = { copyLabel: string; copiedLabel: string; sidebarLabel: string };
+type Props = { copyLabel: string; copiedLabel: string; copyFailedLabel: string; sidebarLabel: string };
 
-export default function DocsFx({ copyLabel, copiedLabel, sidebarLabel }: Props) {
+export default function DocsFx({ copyLabel, copiedLabel, copyFailedLabel, sidebarLabel }: Props) {
   useEffect(() => {
     const sidebar = document.getElementById("docsSidebar");
     const toggle = document.getElementById("sidebarToggle");
@@ -20,29 +21,32 @@ export default function DocsFx({ copyLabel, copiedLabel, sidebarLabel }: Props) 
     toggle?.addEventListener("click", onToggle);
 
     const timers = new Map<Element, ReturnType<typeof setTimeout>>();
-    document.querySelectorAll(".docs-code-copy").forEach((btn) => { btn.textContent = copyLabel; });
+    document.querySelectorAll<HTMLButtonElement>(".docs-code-copy").forEach((btn) => {
+      btn.textContent = copyLabel;
+      btn.setAttribute("aria-live", "polite");
+    });
 
     document.querySelectorAll<HTMLElement>(".docs-code-block > pre").forEach((pre) => {
       if (pre.scrollWidth > pre.clientWidth && !pre.hasAttribute("tabindex")) pre.setAttribute("tabindex", "0");
     });
 
-    const onCopy = (event: Event) => {
-      const btn = (event.target as Element).closest(".docs-code-copy");
-      if (!btn) return;
-      const code = btn.closest(".docs-code-block")?.querySelector("pre");
+    const onCopy = async (event: Event) => {
+      const btn = (event.target as Element).closest<HTMLButtonElement>(".docs-code-copy");
+      if (!btn || btn.disabled) return;
+      const code = btn.closest(".docs-code-block")?.querySelector("pre")?.textContent || "";
       if (!code) return;
-      navigator.clipboard.writeText(code.textContent || "").then(() => {
-        btn.textContent = copiedLabel;
-        btn.classList.add("copied");
-        clearTimeout(timers.get(btn));
-        timers.set(btn, setTimeout(() => {
-          btn.textContent = copyLabel;
-          btn.classList.remove("copied");
-        }, 2000));
-      }).catch(() => {
+      btn.disabled = true;
+      const copied = await copyText(code);
+      btn.disabled = false;
+      btn.textContent = copied ? copiedLabel : copyFailedLabel;
+      btn.setAttribute("aria-label", copied ? copiedLabel : copyFailedLabel);
+      btn.classList.toggle("copied", copied);
+      clearTimeout(timers.get(btn));
+      timers.set(btn, setTimeout(() => {
         btn.textContent = copyLabel;
+        btn.setAttribute("aria-label", copyLabel);
         btn.classList.remove("copied");
-      });
+      }, 2000));
     };
     document.addEventListener("click", onCopy);
 
@@ -51,7 +55,7 @@ export default function DocsFx({ copyLabel, copiedLabel, sidebarLabel }: Props) 
       document.removeEventListener("click", onCopy);
       timers.forEach((timer) => clearTimeout(timer));
     };
-  }, [copyLabel, copiedLabel, sidebarLabel]);
+  }, [copyLabel, copiedLabel, copyFailedLabel, sidebarLabel]);
 
   return null;
 }
