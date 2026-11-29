@@ -28,7 +28,9 @@ const CONTRACTS = Object.fromEntries(
 );
 const EVIDENCE_HREF = 'https://github.com/FintechGuy71/FidesOrigin/releases/latest/download/fidesorigin-verification-evidence.zip';
 
-function observe(page, name) {
+async function observe(page, name) {
+  // Core production checks must not emit analytics or depend on a third-party telemetry network.
+  await page.route('https://plausible.io/api/event', route => route.fulfill({ status: 202, body: 'ok' }));
   page.on('console', message => {
     if (message.type() === 'error') result.consoleErrors.push({ page: name, text: message.text() });
   });
@@ -82,7 +84,7 @@ async function screenshot(page, filename, fullPage = false) {
 async function openHome(browser, name, locale, viewport, expected, image) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
-  observe(page, name);
+  await observe(page, name);
   await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.evaluate(() => document.fonts.ready);
   for (const text of expected) {
@@ -113,7 +115,7 @@ async function openHome(browser, name, locale, viewport, expected, image) {
 async function openVerification(browser, name, locale, viewport, expected, image) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
-  observe(page, name);
+  await observe(page, name);
   await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.evaluate(() => document.fonts.ready);
   for (const text of expected) {
@@ -136,7 +138,7 @@ async function openVerification(browser, name, locale, viewport, expected, image
 async function openContact(browser) {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
-  observe(page, 'mobile-contact');
+  await observe(page, 'mobile-contact');
   await page.goto(`${base}/contact`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.getByText("Let's build", { exact: false }).waitFor({ state: 'visible' });
   await page.locator('#message[required]').waitFor({ state: 'visible' });
@@ -149,7 +151,7 @@ async function openContact(browser) {
 async function verifyLiveQuery(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
-  observe(page, 'live-query');
+  await observe(page, 'live-query');
   await page.goto(`${base}/verification`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await readMetrics(page);
   const input = page.locator('input[placeholder*="0x"]').first();
@@ -170,7 +172,7 @@ async function verifyLiveQuery(browser) {
 async function verifyContact(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
-  observe(page, 'contact-submit');
+  await observe(page, 'contact-submit');
   const marker = `Automated production release acceptance ${new Date().toISOString()}`;
   let postCount = 0;
   page.on('request', request => {
