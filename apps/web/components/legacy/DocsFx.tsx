@@ -10,7 +10,7 @@ export default function DocsFx({ copyLabel, copiedLabel, copyFailedLabel, sideba
     const sidebar = document.getElementById("docsSidebar");
     const toggle = document.getElementById("sidebarToggle");
     if (toggle) {
-      const visible = toggle.textContent?.trim() || "Documentation Menu";
+      const visible = (toggle.textContent || "Documentation Menu").replace(/\s+/g, " ").trim();
       toggle.setAttribute("aria-label", `${sidebarLabel}: ${visible}`);
     }
     const onToggle = () => {
@@ -26,8 +26,9 @@ export default function DocsFx({ copyLabel, copiedLabel, copyFailedLabel, sideba
       btn.setAttribute("aria-live", "polite");
     });
 
+    // Code regions can overflow after font loading; a stable focus stop is valid before and after resize.
     document.querySelectorAll<HTMLElement>(".docs-code-block > pre").forEach((pre) => {
-      if (pre.scrollWidth > pre.clientWidth && !pre.hasAttribute("tabindex")) pre.setAttribute("tabindex", "0");
+      pre.tabIndex = 0;
     });
 
     const onCopy = async (event: Event) => {
@@ -49,11 +50,13 @@ export default function DocsFx({ copyLabel, copiedLabel, copyFailedLabel, sideba
       }, 2000));
     };
     document.addEventListener("click", onCopy);
+    document.documentElement.dataset.docsReady = "true";
 
     return () => {
       toggle?.removeEventListener("click", onToggle);
       document.removeEventListener("click", onCopy);
       timers.forEach((timer) => clearTimeout(timer));
+      delete document.documentElement.dataset.docsReady;
     };
   }, [copyLabel, copiedLabel, copyFailedLabel, sidebarLabel]);
 
