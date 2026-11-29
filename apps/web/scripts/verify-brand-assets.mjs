@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const expected = {
-  "public/brand/logo-dark-icon.svg": "ae1e2098a8d886ce96ec9cf52a0338b115eb3b9500e942c47e9ae191ea0cb926",
+  "public/brand/logo-dark-icon.svg": "582d1d9bb35f7c82b98d6c9078cd4fce57cda377d74a8780ae7ca039a9ac013b",
   "public/brand/logo-dark-icon.png": "2fdbdd0d707e73145c902adb32cc592438c60d66aa3e47b255a37c64311025d0",
   "public/brand/logo-dark-icon.webp": "8c08a1b129ac44012e975446c78d393a59ca2bd50d89795c9ae9c93185f5855a",
   "public/brand/logo-dark-full.png": "255647b81c4d929b5ae6d843cd70480707f6796327308a49b566f3076f895863",
@@ -23,7 +23,11 @@ const expected = {
 };
 const failures = [];
 for (const [file, hash] of Object.entries(expected)) {
-  const actual = createHash("sha256").update(readFileSync(path.join(root, file))).digest("hex");
+  const bytes = readFileSync(path.join(root, file));
+  // Git may check out text with CRLF on Windows and LF on Linux. Only normalize
+  // line endings for text; every binary logo byte remains strictly hashed.
+  const content = file.endsWith(".svg") ? Buffer.from(bytes.toString("utf8").replace(/\r\n/g, "\n")) : bytes;
+  const actual = createHash("sha256").update(content).digest("hex");
   if (actual !== hash) failures.push(`${file}: original designer asset changed`);
 }
 const component = readFileSync(path.join(root, "components/BrandMark.tsx"), "utf8");
