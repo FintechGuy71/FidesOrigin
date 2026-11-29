@@ -9,6 +9,12 @@ const args = process.argv;
 const requestedRuns = args.find(argument => /^--collect\.numberOfRuns=\d+$/.test(argument));
 if (requestedRuns) config.collect.numberOfRuns = Number(requestedRuns.split("=")[1]);
 config.collect.chromePath = process.env.CHROME_PATH || config.collect.chromePath;
+config.upload = {
+  target: "filesystem",
+  urlReplacementPatterns: ["s#:[0-9]{3,5}/#:PORT/#", "s/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/UUID/ig"],
+  reportFilenamePattern: "%%HOSTNAME%%-%%PATHNAME%%-%%DATETIME%%.report.%%EXTENSION%%",
+  ...config.upload,
+};
 await require(join(root, "src/collect/collect.js")).runCommand(config.collect);
 if (config.upload) await require(join(root, "src/upload/upload.js")).runCommand(config.upload);
 await require(join(root, "src/assert/assert.js")).runCommand(config.assert);
