@@ -23,7 +23,7 @@ export default function ContentPrivacyCN() {
 <div className="legal-page">
     <div className="container">
       <h1>隐私政策</h1>
-      <p className="last-updated">最后更新：2026年7月</p>
+      <p className="last-updated">最后更新：2026年11月</p>
 
       <section className="legal-section">
         <h2>1. 概述</h2>
@@ -34,6 +34,7 @@ export default function ContentPrivacyCN() {
         <h2>2. 我们收集的信息</h2>
         <p><strong>链上数据：</strong>所有风险评估和合规检查都在链上进行。交易数据根据区块链技术的本质是公开的，不由我们收集。</p>
         <p><strong>网站分析：</strong>我们使用最低限度的分析来了解网站使用情况。这可能包括 IP 地址（匿名化）、浏览器类型和访问的页面。</p>
+        <p><strong>Web Vitals：</strong>我们通过 Plausible 收集性能指标名称、数值、评级、页面路径和导航类型，不发送钱包地址、表单内容、查询字符串、持久用户标识或性能条目详情。</p>
         <p><strong>钱包连接：</strong>当您连接钱包时，我们只读取您的公开地址。我们从不请求交易签名或访问私钥。</p>
       </section>
 
@@ -57,6 +58,7 @@ export default function ContentPrivacyCN() {
         <p>我们使用以下第三方服务：</p>
         <ul>
           <li><strong>Vercel：</strong>网站托管</li>
+          <li><strong>Plausible：</strong>最低限度的网站与 Web Vitals 分析</li>
           <li><strong>The Graph：</strong>区块链数据索引</li>
           <li><strong>RPC 提供商：</strong>区块链节点访问</li>
         </ul>

@@ -21,6 +21,7 @@
     "verify:content": "node scripts/verify-content.mjs",
     "verify:routes": "node scripts/verify-all-routes.mjs",
     "perf:budget": "node scripts/perf-budget.mjs",
+    "verify:rum": "node scripts/verify-production-rum.mjs",
     "clean": "rm -rf .next dist",
     "test:visual": "playwright test"
   },
@@ -28,7 +29,8 @@
     "@fidesorigin/ui": "workspace:*",
     "next": "15.5.29",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "web-vitals": "^5.3.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

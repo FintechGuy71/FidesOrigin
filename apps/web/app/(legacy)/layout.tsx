@@ -1,3 +1,4 @@
+import WebVitalsRum from "@/components/WebVitalsRum";
 import { fontVariableClassNames } from "../_lib/fonts";
 import { jsonLd, siteMetadata } from "../_lib/site";
 import "@/css/style.css";
@@ -13,7 +14,7 @@ export default function LegacyRootLayout({ children }: { children: React.ReactNo
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
         <script dangerouslySetInnerHTML={{ __html: 'document.documentElement.classList.add("js");' }} />
       </head>
-      <body className={`${fontVariableClassNames} font-sans antialiased`}>{children}</body>
+      <body className={`${fontVariableClassNames} font-sans antialiased`}>{children}<WebVitalsRum /></body>
     </html>
   );
 }

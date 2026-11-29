@@ -23,7 +23,7 @@ export default function ContentPrivacyTW() {
 <div className="legal-page">
     <div className="container">
       <h1>隱私政策</h1>
-      <p className="last-updated">最後更新：2026年7月</p>
+      <p className="last-updated">最後更新：2026年11月</p>
 
       <section className="legal-section">
         <h2>1. 概述</h2>
@@ -34,6 +34,7 @@ export default function ContentPrivacyTW() {
         <h2>2. 我們收集的信息</h2>
         <p><strong>鏈上數據：</strong>所有風險評估和合規檢查都在鏈上進行。交易數據根據區塊鏈技術的本質是公開的，不由我們收集。</p>
         <p><strong>網站分析：</strong>我們使用最低限度的分析來了解網站使用情況。這可能包括 IP 地址（匿名化）、瀏覽器類型和訪問的頁面。</p>
+        <p><strong>Web Vitals：</strong>我們透過 Plausible 收集性能指標名稱、數值、評級、頁面路徑和導航類型，不發送錢包地址、表單內容、查詢字符串、持久用戶標識或性能條目詳情。</p>
         <p><strong>錢包連接：</strong>當您連接錢包時，我們只讀取您的公開地址。我們從不請求交易簽名或訪問私鑰。</p>
       </section>
 
@@ -57,6 +58,7 @@ export default function ContentPrivacyTW() {
         <p>我們使用以下第三方服務：</p>
         <ul>
           <li><strong>Vercel：</strong>網站託管</li>
+          <li><strong>Plausible：</strong>最低限度的網站與 Web Vitals 分析</li>
           <li><strong>The Graph：</strong>區塊鏈數據索引</li>
           <li><strong>RPC 提供商：</strong>區塊鏈節點訪問</li>
         </ul>

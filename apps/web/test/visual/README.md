@@ -27,5 +27,6 @@ Linux 基线由 CI 或真实 Linux 环境生成。2% 像素阈值只用于容忍
 - `accessibility.spec.ts`、`keyboard-a11y.spec.ts`：全路由 Axe、动态状态、真实键盘顺序、焦点恢复、可访问性树。
 - `core-flows.spec.ts`、`interaction.spec.ts`、`hero.spec.ts`、`admin.spec.ts`：导航、菜单、复制、表单、地址检查、管理入口与画布。
 - `resilience.spec.ts`：API／Subgraph 中断、超时、离线、限流、无效响应、重复提交及过期缓存。
+- `rum.spec.ts`：Web Vitals 载荷隐私、数值归一化、无效指标拒绝及非生产主机隔离；`npm run verify:rum` 用于生产事件验收。
 
 系统剪贴板、实体手机、NVDA 与 VoiceOver 不能由这些模拟测试替代；跨浏览器复制测试验证真实页面调用和载荷，并保留权限拒绝时的降级验证。

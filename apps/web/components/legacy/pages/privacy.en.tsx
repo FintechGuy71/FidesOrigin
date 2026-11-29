@@ -23,7 +23,7 @@ export default function ContentPrivacyEN() {
 <div className="legal-page">
     <div className="container">
       <h1>Privacy Policy</h1>
-      <p className="last-updated">Last updated: July 2026</p>
+      <p className="last-updated">Last updated: November 2026</p>
 
       <section className="legal-section">
         <h2>1. Overview</h2>
@@ -34,6 +34,7 @@ export default function ContentPrivacyEN() {
         <h2>2. Information We Collect</h2>
         <p><strong>On-chain data:</strong> All risk assessments and compliance checks happen on-chain. Transaction data is public by nature of blockchain technology and is not collected by us.</p>
         <p><strong>Website analytics:</strong> We use minimal analytics to understand website usage. This may include IP address (anonymized), browser type, and pages visited.</p>
+        <p><strong>Web Vitals:</strong> We collect performance metric names, values, ratings, page paths, and navigation types through Plausible. We do not send wallet addresses, form contents, query strings, persistent user identifiers, or performance entry details.</p>
         <p><strong>Wallet connections:</strong> When you connect a wallet, we only read your public address. We never request transaction signing or access to private keys.</p>
       </section>
 
@@ -57,6 +58,7 @@ export default function ContentPrivacyEN() {
         <p>We use the following third-party services:</p>
         <ul>
           <li><strong>Vercel:</strong> Website hosting</li>
+          <li><strong>Plausible:</strong> Minimal website and Web Vitals analytics</li>
           <li><strong>The Graph:</strong> Blockchain data indexing</li>
           <li><strong>RPC Providers:</strong> Blockchain node access</li>
         </ul>
