@@ -1,4 +1,5 @@
 import HomeChrome from "@/components/home-chrome";
+import WebVitalsRum from "@/components/WebVitalsRum";
 import { fontVariableClassNames } from "../_lib/fonts";
 import { jsonLd, siteMetadata } from "../_lib/site";
 import "@/css/style.css";
@@ -14,6 +15,7 @@ export default function DefaultRootLayout({ children }: { children: React.ReactN
       </head>
       <body className={`${fontVariableClassNames} font-sans antialiased`}>
         <HomeChrome lang="en">{children}</HomeChrome>
+        <WebVitalsRum />
       </body>
     </html>
   );

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import WebVitalsRum from "@/components/WebVitalsRum";
 import { htmlLang, isPrefixedLocale, prefixedLocales } from "@/i18n/locales";
 import { fontVariableClassNames } from "../_lib/fonts";
 import { jsonLd, localeMetadata } from "../_lib/site";
@@ -23,7 +24,7 @@ export default async function LocaleRootLayout({ children, params }: { children:
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
         <script dangerouslySetInnerHTML={{ __html: 'document.documentElement.classList.add("js");' }} />
       </head>
-      <body className={`${fontVariableClassNames} font-sans antialiased`}>{children}</body>
+      <body className={`${fontVariableClassNames} font-sans antialiased`}>{children}<WebVitalsRum /></body>
     </html>
   );
 }
