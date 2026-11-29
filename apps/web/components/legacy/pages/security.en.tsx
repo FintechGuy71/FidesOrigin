@@ -1,4 +1,5 @@
 /* Auto-generated from public/security.html — do not edit by hand. */
+import Image from "next/image";
 const PAGE_CSS = `
 .sec-hero { padding: 140px 0 60px; text-align: center; }
     .sec-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
@@ -110,6 +111,7 @@ export default function ContentSecurityEN() {
     
     <section className="sec-hero">
       <div className="container">
+        <Image className="editorial-hero-art" src="/art/security-review.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">Security</p>
           <h1 className="display">Triple-audited, <span>battle-tested</span></h1>

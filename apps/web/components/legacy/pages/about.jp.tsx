@@ -1,4 +1,5 @@
 /* Auto-generated from public/jp/about.html — do not edit by hand. */
+import Image from "next/image";
 const PAGE_CSS = `
 .about-hero { padding: 140px 0 60px; text-align: center; }
     .about-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
@@ -56,6 +57,7 @@ export default function ContentAboutJP() {
 
     <section className="about-hero">
       <div className="container">
+        <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">私たちについて</p>
           <h1 className="display">オンチェーンで <span>信頼を構築</span></h1>

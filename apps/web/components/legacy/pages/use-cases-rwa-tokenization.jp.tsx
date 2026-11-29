@@ -1,4 +1,5 @@
 /* Auto-generated from public/jp/use-cases/rwa-tokenization.html — do not edit by hand. */
+import Image from "next/image";
 import Link from "next/link";
 
 const PAGE_CSS = `
@@ -62,6 +63,7 @@ export default function ContentUseCasesRwaTokenizationJP() {
     
     <section className="uc-hero">
       <div className="container">
+        <Image className="editorial-hero-art" src="/art/use-case-rwa.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">ユースケース</p>
           <h1 className="display">RWA <span>トークン化コンプライアンス</span></h1>

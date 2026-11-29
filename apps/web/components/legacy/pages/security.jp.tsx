@@ -1,4 +1,5 @@
 /* Auto-generated from public/jp/security.html — do not edit by hand. */
+import Image from "next/image";
 const PAGE_CSS = `
 .sec-hero { padding: 140px 0 60px; text-align: center; }
     .sec-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
@@ -110,6 +111,7 @@ export default function ContentSecurityJP() {
     
     <section className="sec-hero">
       <div className="container">
+        <Image className="editorial-hero-art" src="/art/security-review.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">セキュリティ</p>
           <h1 className="display">3度の監査済み、<span>実績を持つ</span></h1>

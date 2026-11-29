@@ -1,4 +1,5 @@
 /* Auto-generated from public/use-cases/stablecoin-compliance.html — do not edit by hand. */
+import Image from "next/image";
 import Link from "next/link";
 
 const PAGE_CSS = `
@@ -55,6 +56,7 @@ export default function ContentUseCasesStablecoinComplianceEN() {
     
     <section className="uc-hero">
       <div className="container">
+        <Image className="editorial-hero-art" src="/art/use-case-stablecoin.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">Use Case</p>
           <h1 className="display">Stablecoin <span>Compliance</span></h1>

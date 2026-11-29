@@ -138,7 +138,7 @@ export default function ContentBlogTW() {
       <div className="container">
         <div className="reveal">
           <Link href="/tw/blog/travel-rule-on-chain" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/brand/covers/travel-rule-on-chain.svg" alt="" loading="lazy" />
+            <img className="blog-thumb" src="/art/travel-rule-on-chain.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">監管</span>
@@ -153,7 +153,7 @@ export default function ContentBlogTW() {
 
         <div className="reveal" style={{ "marginTop": "16px" }}>
           <Link href="/tw/blog/why-on-chain-compliance" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/brand/covers/why-on-chain-compliance.svg" alt="" loading="lazy" />
+            <img className="blog-thumb" src="/art/why-on-chain-compliance.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">概念定義</span>
@@ -167,7 +167,7 @@ export default function ContentBlogTW() {
         </div>
         <div className="reveal" style={{ "marginTop": "16px" }}>
           <Link href="/tw/blog/ofac-sanctions-screening-blockchain" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/brand/covers/ofac-sanctions-screening-blockchain.svg" alt="" loading="lazy" />
+            <img className="blog-thumb" src="/art/ofac-sanctions-screening-blockchain.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">合規</span>
@@ -181,7 +181,7 @@ export default function ContentBlogTW() {
         </div>
         <div className="reveal" style={{ "marginTop": "16px" }}>
           <Link href="/tw/blog/hong-kong-stablecoin-license" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/brand/covers/hong-kong-stablecoin-license.svg" alt="" loading="lazy" />
+            <img className="blog-thumb" src="/art/hong-kong-stablecoin-license.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">監管</span>
@@ -195,7 +195,7 @@ export default function ContentBlogTW() {
         </div>
         <div className="reveal" style={{ "marginTop": "16px" }}>
           <Link href="/tw/blog/mica-stablecoin-compliance" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/brand/covers/mica-stablecoin-compliance.svg" alt="" loading="lazy" />
+            <img className="blog-thumb" src="/art/mica-stablecoin-compliance.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">監管</span>
