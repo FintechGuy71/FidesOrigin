@@ -10,7 +10,7 @@ on:
   schedule:
     - cron: '17 1 * * *'
   push:
-    branches: [main, chore/production-ui-verification]
+    branches: [main, chore/production-ui-verification, fix/post-release-verification]
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
         env:
           UI_BASE_URL: https://fidesorigin.com
           UI_TEST_LIVE_QUERY: 'true'
-          UI_TEST_CONTACT: ${{ github.event_name == 'workflow_dispatch' && inputs.contact == true }}
+          UI_TEST_CONTACT: ${{ (github.event_name == 'workflow_dispatch' && inputs.contact == true) || (github.event_name == 'push' && github.ref == 'refs/heads/fix/post-release-verification' && contains(github.event.head_commit.message, '[contact-acceptance]')) }}
         run: node scripts/verify-release-ui.mjs
       - name: Upload verification evidence
         if: always()
