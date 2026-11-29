@@ -44,17 +44,15 @@ const DEMO_CSS = `
 .demo-btn {
   width: 100%;
   padding: 12px;
-  background: var(--accent);
-  color: var(--bg);
-  border: none;
-  border-radius: var(--radius-sm);
+  background: var(--p-sun);
+  color: var(--p-black);
+  border: 1px solid var(--p-black);
+  border-radius: var(--radius-md);
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.2s, color 0.2s;
 }
-/* ⚠ 原为 background: var(--gold) —— 与基线 var(--accent) 同为
-   var(--fio-gold) #c9a96e，hover 零视觉反馈，用户以为按钮点不动。 */
-.demo-btn:hover { background: var(--gold-bright); }
+.demo-btn:hover { background: var(--p-black); color: var(--p-sun); }
 .demo-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 /* 基础态 display:none 是不可达分支：JSX 恒以 "demo-result safe/warning/danger" 渲染 */
 .demo-result {

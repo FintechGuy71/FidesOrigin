@@ -31,7 +31,8 @@ const AC_CSS = `
 /* 仅改 border-color 不足以作为焦点指示（WCAG 2.4.7），补金色焦点环 */
 .ac-search input:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 /* 原为 color: #0a0a0a（孤儿 styles.css 的遗留值），与全站 --bg 系按钮不一致 */
-.ac-search button { width: 100%; margin-top: 12px; padding: 14px; background: var(--accent); color: var(--bg); border: none; border-radius: var(--radius-md); font-size: 1rem; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.ac-search button { width: 100%; margin-top: 12px; padding: 14px; background: var(--p-sun); color: var(--p-black); border: 1px solid var(--p-black); border-radius: var(--radius-md); font-size: 1rem; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; transition: background-color 0.2s, color 0.2s; }
+.ac-search button:hover:not(:disabled) { background: var(--p-black); color: var(--p-sun); }
 .ac-search button:disabled { opacity: 0.6; cursor: not-allowed; }
 .ac-search button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 /* 基础态 display:none 是不可达分支：JSX 恒以 "ac-result show" 渲染 */

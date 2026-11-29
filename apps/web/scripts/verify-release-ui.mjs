@@ -164,6 +164,9 @@ async function verifyProductionContent(browser) {
   assert.ok((await page.locator('body').innerText()).includes('Web Vitals and reliability'), 'Production privacy notice is stale');
   await page.goto(`${base}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => !document.querySelector('#hero-address')?.disabled, null, { timeout: 30000 });
+  const originalLogo = page.locator('.site-header img[data-original-designer-logo="true"]');
+  assert.strictEqual(await originalLogo.getAttribute('src'), '/brand/logo-icon-56.png', 'Production header is not using the original designer logo');
+  assert.ok(await originalLogo.evaluate(image => image.complete && image.naturalWidth > 0), 'Original production logo did not load');
   const telemetryChunk = await page.evaluate(async () => {
     const scripts = performance.getEntriesByType('resource').filter(entry => new URL(entry.name).pathname.endsWith('.js')).map(entry => entry.name);
     for (const script of scripts) {

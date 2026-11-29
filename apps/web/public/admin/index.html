@@ -45,10 +45,10 @@
             --text-primary: #f4f1e9;
             --text-secondary: #b3ac9c;
             --text-muted: #98917f;
-            /* 原名 --accent-purple，但取值一直是品牌金 #af915f；
+            /* 原名 --accent-purple，但取值一直是品牌金 #35c5dc；
        名字与值矛盾，且仓库根 admin/index.html 的同名变量却是紫色 #8b5cf6。
        这里保持取值不变、仅纠正命名，避免与另一份拷贝混淆。 */
-      --accent-gold: #af915f;
+      --accent-gold: #35c5dc;
             --accent-cyan: #7aa8c9;
             /* --accent-pink(#ec4899) 与 --info(#3b82f6) 已删除：定义后全文件
                零引用（--accent-pink 还是 Tailwind 默认 pink-500，不属品牌色）。
@@ -734,7 +734,7 @@
         .table-loading .spinner { margin-bottom: 8px; width: 24px; height: 24px; }
     </style>
     <link rel="stylesheet" href="admin-theme.css">
-    <link rel="icon" href="/brand/brand-mark.svg" type="image/svg+xml">
+    <link rel="icon" href="/brand/logo-icon-56.png" type="image/svg+xml">
   <!-- [AUDIT FIX R2-009] 移除 plausible 统计脚本：
        ① 运营后台为 noindex 内部页，无需公开站点分析；
        ② 该脚本的 src(plausible.io) 从未被本页 meta CSP 的 script-src 允许，
@@ -772,18 +772,30 @@
     function renderLogin() {
 
     var wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0a141f;font-family:Inter,system-ui,sans-serif;padding:16px;';
+    wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0b1219;font-family:Inter,system-ui,sans-serif;padding:16px;';
 
     var form = document.createElement('form');
-    form.style.cssText = 'width:100%;max-width:360px;background:#12202f;border:1px solid rgba(244,241,233,0.2);border-radius:12px;padding:32px;';
+    form.style.cssText = 'width:100%;max-width:400px;background:#101922;border:1px solid rgba(255,255,255,0.14);border-radius:14px;padding:32px;';
+    form.setAttribute('aria-labelledby', 'admin-login-title');
+
+    var brand = document.createElement('img');
+    brand.src = '/brand/logo-icon-56.png';
+    brand.alt = 'FidesOrigin';
+    brand.width = 44;
+    brand.height = 44;
+    brand.style.cssText = 'display:block;width:44px;height:44px;margin-bottom:20px;';
+    form.appendChild(brand);
 
     var title = document.createElement('h1');
+    title.id = 'admin-login-title';
     title.textContent = '管理员登录';
-    title.style.cssText = 'font-size:1.25rem;font-weight:600;color:#f4f1e9;margin-bottom:8px;';
+    title.style.cssText = 'font-size:1.5rem;font-weight:600;color:#f4f8fa;margin:0 0 8px;';
+    form.appendChild(title);
 
     var sub = document.createElement('p');
     sub.textContent = '使用管理员账户登录以继续。';
-    sub.style.cssText = 'font-size:0.875rem;color:#b3ac9c;margin-bottom:24px;';
+    sub.style.cssText = 'font-size:0.875rem;color:#a9b6c0;margin:0 0 24px;';
+    form.appendChild(sub);
 
     function makeInput(id, type, placeholder, labelText, autoComplete) {
       var label = document.createElement('label');
@@ -814,7 +826,7 @@
     var btn = document.createElement('button');
     btn.type = 'submit';
     btn.textContent = '登录';
-    btn.style.cssText = 'width:100%;background:#af915f;color:#0a141f;border:none;border-radius:8px;padding:12px 16px;font-weight:500;font-size:0.9rem;cursor:pointer;';
+    btn.style.cssText = 'width:100%;background:#35c5dc;color:#0a141f;border:none;border-radius:8px;padding:12px 16px;font-weight:500;font-size:0.9rem;cursor:pointer;';
     form.appendChild(btn);
 
     form.addEventListener('submit', function (e) {
@@ -868,7 +880,7 @@
         <aside class="sidebar">
             <div class="logo">
                 <a href="/" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit;">
-                <div class="logo-icon" style="width:40px;height:40px;border-radius:10px;overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center;"><img src="/brand/brand-mark.svg" alt="FidesOrigin" style="width:100%;height:100%;object-fit:cover;display:block;"></div>
+                <div class="logo-icon" style="width:40px;height:40px;border-radius:10px;overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center;"><img src="/brand/logo-icon-56.png" alt="FidesOrigin" style="width:100%;height:100%;object-fit:cover;display:block;"></div>
                 <div>
                     <h1 class="logo-text">FidesOrigin</h1>
                     <div class="logo-sub">运营后台</div>
