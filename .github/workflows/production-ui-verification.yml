@@ -14,8 +14,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
-  pull-requests: write
 
 concurrency:
   group: production-ui-verification
@@ -27,17 +25,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [pin]
-      - name: Inspect previous controlled contact run without another write
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[inspect-contact]')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh run download 46233449829 -D /tmp/contact-evidence
-          REPORT=$(find /tmp/contact-evidence -name ui-verification.json -print -quit)
-          printf 'Previous controlled contact run report:\n\n```json\n' > /tmp/contact-comment.md
-          cat "$REPORT" >> /tmp/contact-comment.md
-          printf '\n```\n' >> /tmp/contact-comment.md
-          gh pr comment 147 --body-file /tmp/contact-comment.md
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 [pin]
         with:
@@ -50,7 +37,7 @@ jobs:
         env:
           UI_BASE_URL: https://fidesorigin.com
           UI_TEST_LIVE_QUERY: 'true'
-          UI_TEST_CONTACT: ${{ github.event_name == 'workflow_dispatch' && inputs.contact == true }}
+          UI_TEST_CONTACT: ${{ (github.event_name == 'workflow_dispatch' && inputs.contact == true) || (github.event_name == 'push' && github.ref == 'refs/heads/fix/post-release-verification' && contains(github.event.head_commit.message, '[contact-acceptance]')) }}
         run: node scripts/verify-release-ui.mjs
       - name: Upload verification evidence
         if: always()

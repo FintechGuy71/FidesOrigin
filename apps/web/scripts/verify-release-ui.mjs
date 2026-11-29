@@ -179,7 +179,7 @@ async function verifyContact(browser) {
   await page.goto(`${base}/contact`, { waitUntil: 'networkidle', timeout: 60000 });
   await page.getByLabel('Full Name').fill('FidesOrigin Automated Release Acceptance');
   await page.getByLabel('Work Email').fill('release-acceptance@fidesorigin.com');
-  await page.getByLabel('Company').fill('FidesOrigin');
+  await page.locator('#company').fill('FidesOrigin');
   await page.getByLabel('Use Case').selectOption('other');
   await page.getByLabel('Message', { exact: true }).fill(marker);
   const responsePromise = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/contact' && response.request().method() === 'POST', { timeout: 90000 });
