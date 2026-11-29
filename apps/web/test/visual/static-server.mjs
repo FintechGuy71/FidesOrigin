@@ -2,6 +2,7 @@
    零依赖（node 内置 http），避免 CI 再装 serve/python。 */
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -103,8 +104,18 @@ createServer(async (req, res) => {
   }
   try {
     const data = await readFile(file);
-    res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
-    res.end(data);
+    const extension = extname(file);
+    const headers = { "content-type": MIME[extension] || "application/octet-stream" };
+    const compressible = [".html", ".css", ".js", ".svg", ".json", ".xml", ".txt"].includes(extension);
+    const gzip = process.env.VISUAL_AUDIT_MODE === "true" && compressible && String(req.headers["accept-encoding"] || "").includes("gzip");
+    if (gzip) {
+      headers["content-encoding"] = "gzip";
+      headers.vary = "accept-encoding";
+    }
+    const body = gzip ? gzipSync(data, { level: 9 }) : data;
+    headers["content-length"] = body.length;
+    res.writeHead(200, headers);
+    res.end(body);
   } catch {
     res.writeHead(404).end("not found");
   }
