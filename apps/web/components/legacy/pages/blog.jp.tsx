@@ -160,7 +160,7 @@ export default function ContentBlogJP() {
                 <span className="date">2026年6月</span>
               </div>
               <h2>なぜオンチェーンか：API ベースコンプライアンスの終焉</h2>
-              <p>API ベースのコンプライアンスはアーキテクチャ的な誤りだ。未来はオンチェーンリスクエンフォースメント：決定論的、ゼロレイテンシー、迂回不可能。</p>
+              <p>API ベースの周辺スクリーニングにはアーキテクチャ上の限界があります。オンチェーン実行は、決定論的で独立に検証可能なチェックを実行層に追加します。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

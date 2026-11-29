@@ -57,7 +57,7 @@ export default function ContentUseCasesSmartWalletEN() {
         <div className="reveal">
           <p className="micro">Use Case</p>
           <h1 className="display">Smart Wallet <span>Compliance</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>Embed on-chain risk screening directly into smart wallets and account abstraction wallets. Every userOp is evaluated before execution — no bypass possible.</p>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>Embed on-chain risk screening into a smart wallet's validation path. Integrated userOps are evaluated before execution, with coverage determined by the wallet's actual entry points.</p>
         </div>
       </div>
     </section>
@@ -75,8 +75,8 @@ export default function ContentUseCasesSmartWalletEN() {
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Risk checks at the entrypoint level, before userOp execution</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Automatic screening of all destination addresses and call data</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Policy enforcement per wallet owner, not per dApp</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Bypass impossible even via direct bundler submission</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Real-time risk profile updates via oracle networks</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Policy checks in integrated validation paths, including direct bundler submission</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Scheduled risk profile updates with explicit freshness controls</li>
             </ul>
           </div>
           <div className="reveal">

@@ -57,7 +57,7 @@ export default function ContentUseCasesSmartWalletCN() {
         <div className="reveal">
           <p className="micro">应用场景</p>
           <h1 className="display">智能钱包<span>合规</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>将链上风险筛查直接嵌入智能钱包与账户抽象钱包。每个 userOp 在执行前都会经过评估，无法绕过。</p>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>把链上风险筛查嵌入智能钱包的验证路径。已集成的 userOp 会在执行前接受评估，实际覆盖范围取决于钱包入口。</p>
         </div>
       </div>
     </section>
@@ -75,8 +75,8 @@ export default function ContentUseCasesSmartWalletCN() {
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 在 entrypoint 层面进行风险检查，先于 userOp 执行</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 自动筛查所有目标地址与调用数据</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 策略执行按钱包所有者维度，而非按 dApp 维度</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 即使直接向 bundler 提交也无法绕过</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 通过预言机网络实时更新风险画像</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 在已集成的验证路径中执行策略检查，包括直接向 bundler 提交</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 按计划更新风险画像，并明确时效控制</li>
             </ul>
           </div>
           <div className="reveal">

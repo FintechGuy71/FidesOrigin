@@ -1,88 +1,79 @@
-// v3.1.0 Sepolia 链上只读核验（不产生交易）
-// 用法: pnpm exec node scripts/verify-onchain-readonly.js
+// Current Sepolia read-only acceptance. Addresses come from the shared registry;
+// the Merkle root is checked for non-zero live state rather than pinned to history.
 require('dotenv').config();
 const { ethers } = require('ethers');
 const fs = require('fs');
 const path = require('path');
 
-const RECORD = require('../deployments/sepolia-latest.json');
-const EXPECTED_MERKLE_ROOT = '0x1a292437361d236f51dfa198609a2ec309d8173ed253c1e47ed22c193cab4404';
+const REGISTRY = require('../../../packages/config/deployments.json').networks.sepolia;
+const CURRENT = REGISTRY.current;
 const ERC1967_IMPL_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
-
-function artifact(name) {
-  const p = path.join(__dirname, '..', 'artifacts', 'contracts', `${name}.sol`, `${name}.json`);
-  return JSON.parse(fs.readFileSync(p)).abi;
-}
-function facetArtifact(name) {
-  const p = path.join(__dirname, '..', 'artifacts', 'contracts', 'facets', `${name}.sol`, `${name}.json`);
-  return JSON.parse(fs.readFileSync(p)).abi;
-}
-
 const results = [];
-const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); };
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+};
+const artifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'artifacts', 'contracts', `${name}.sol`, `${name}.json`), 'utf8')).abi;
+const facetArtifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'artifacts', 'contracts', 'facets', `${name}.sol`, `${name}.json`), 'utf8')).abi;
 
 (async () => {
-  const req = new ethers.FetchRequest(process.env.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com');
-  req.setHeader('User-Agent', 'Mozilla/5.0');
-  const provider = new ethers.JsonRpcProvider(req);
+  const request = new ethers.FetchRequest(process.env.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com');
+  request.setHeader('User-Agent', 'FidesOrigin-Readonly-Acceptance');
+  const provider = new ethers.JsonRpcProvider(request);
+  const network = await provider.getNetwork();
+  check('chainId=11155111', network.chainId === 11155111n, String(network.chainId));
 
-  const net = await provider.getNetwork();
-  check('chainId=11155111', Number(net.chainId) === 11155111, String(net.chainId));
-
-  const C = RECORD.contracts;
-  const all = [
-    ['FidesCompliance', C.FidesCompliance.address], ['DiamondComplianceEngine', C.DiamondComplianceEngine.address],
-    ['RiskRegistry', C.RiskRegistry.address], ['PolicyEngine', C.PolicyEngine.address],
-    ['QuarantineVault', C.QuarantineVault.address], ['MerkleRiskRegistry', C.MerkleRiskRegistry.address],
-    ['TestUSD', C.TestUSD.address], ['CompliantStableCoin', C.CompliantStableCoin.address],
-  ];
-
-  // 1. 字节码存在性
-  for (const [name, addr] of all) {
-    const code = await provider.getCode(addr);
-    check(`code:${name}`, code.length > 2, `${(code.length - 2) / 2} bytes`);
+  for (const [name, address] of Object.entries(CURRENT)) {
+    const code = await provider.getCode(address);
+    check(`code:${name}`, code.length > 2, `${address} · ${(code.length - 2) / 2} bytes`);
   }
 
-  // 2. UUPS 代理 impl 槽 (ERC1967)
-  for (const name of ['FidesCompliance', 'RiskRegistry', 'PolicyEngine']) {
-    const raw = await provider.getStorage(C[name].address, ERC1967_IMPL_SLOT);
-    const impl = ethers.getAddress('0x' + raw.slice(26));
-    check(`impl:${name}`, impl.toLowerCase() === C[name].implementation.toLowerCase(), impl);
+  for (const [name, record] of Object.entries(REGISTRY.proxies)) {
+    const raw = await provider.getStorage(record.proxy, ERC1967_IMPL_SLOT);
+    const implementation = ethers.getAddress(ethers.dataSlice(raw, 12));
+    check(`impl:${name}`, implementation.toLowerCase() === record.implementation.toLowerCase(), implementation);
   }
 
-  // 3. Merkle 名单状态
-  const merkle = new ethers.Contract(C.MerkleRiskRegistry.address, artifact('MerkleRiskRegistry'), provider);
+  const merkle = new ethers.Contract(CURRENT.MerkleRiskRegistry, artifact('MerkleRiskRegistry'), provider);
   const root = await merkle.merkleRoot();
-  check('merkleRoot=OFAC', root.toLowerCase() === EXPECTED_MERKLE_ROOT.toLowerCase(), root);
-  const lastUpd = await merkle.lastOracleRootUpdate();
-  check('lastOracleRootUpdate>0', lastUpd > 0n, new Date(Number(lastUpd) * 1000).toISOString());
+  const updatedAt = await merkle.lastOracleRootUpdate();
+  check('merkleRoot is current non-zero state', root !== ethers.ZeroHash, root);
+  check('lastOracleRootUpdate>0', updatedAt > 0n, new Date(Number(updatedAt) * 1000).toISOString());
 
-  // 4. 角色矩阵
-  const ORACLE_ROLE = ethers.keccak256(ethers.toUtf8Bytes('ORACLE_ROLE'));
-  const CE_ROLE = ethers.keccak256(ethers.toUtf8Bytes('COMPLIANCE_ENGINE_ROLE'));
-  const OPERATOR_ROLE = ethers.keccak256(ethers.toUtf8Bytes('OPERATOR_ROLE'));
-  const deployer = RECORD.deployer;
-  const diamond = C.DiamondComplianceEngine.address;
+  const accessAbi = ['function hasRole(bytes32,address) view returns(bool)'];
+  const admin = ethers.ZeroHash;
+  const oracle = ethers.keccak256(ethers.toUtf8Bytes('ORACLE_ROLE'));
+  const complianceEngine = ethers.keccak256(ethers.toUtf8Bytes('COMPLIANCE_ENGINE_ROLE'));
+  const legacyTestnetAdmin = require('../deployments/sepolia-latest.json').deployer;
+  for (const name of ['RiskRegistry', 'PolicyEngine', 'ComplianceEngine']) {
+    const contract = new ethers.Contract(CURRENT[name], accessAbi, provider);
+    check(`${name}.DEFAULT_ADMIN_ROLE→documented testnet admin`, await contract.hasRole(admin, legacyTestnetAdmin), legacyTestnetAdmin);
+  }
+  const risk = new ethers.Contract(CURRENT.RiskRegistry, accessAbi, provider);
+  check('RiskRegistry.ORACLE_ROLE→Diamond', await risk.hasRole(oracle, CURRENT.ComplianceEngine), CURRENT.ComplianceEngine);
+  const policy = new ethers.Contract(CURRENT.PolicyEngine, accessAbi, provider);
+  check('PolicyEngine.COMPLIANCE_ENGINE_ROLE→Diamond', await policy.hasRole(complianceEngine, CURRENT.ComplianceEngine), CURRENT.ComplianceEngine);
 
-  const rr = new ethers.Contract(C.RiskRegistry.address, artifact('RiskRegistry'), provider);
-  check('RiskRegistry.ORACLE_ROLE→Diamond', await rr.hasRole(ORACLE_ROLE, diamond));
-  check('RiskRegistry.ORACLE_ROLE→deployer', await rr.hasRole(ORACLE_ROLE, deployer));
-  const pe = new ethers.Contract(C.PolicyEngine.address, artifact('PolicyEngine'), provider);
-  check('PolicyEngine.CE_ROLE→Diamond', await pe.hasRole(CE_ROLE, diamond));
-  const adminAbi = facetArtifact('AdminFacet');
-  const dm = new ethers.Contract(diamond, adminAbi, provider);
-  check('Diamond.OPERATOR_ROLE→deployer', await dm.hasRole(OPERATOR_ROLE, deployer));
-
-  // 5. Diamond loupe: facet 数与选择器数
-  const loupe = new ethers.Contract(diamond, facetArtifact('DiamondLoupeFacet'), provider);
+  const loupe = new ethers.Contract(CURRENT.ComplianceEngine, facetArtifact('DiamondLoupeFacet'), provider);
   const facets = await loupe.facets();
-  const selectorCount = facets.reduce((n, f) => n + f.functionSelectors.length, 0);
-  check('diamond facets=6', facets.length === 6, String(facets.length));
-  check('diamond selectors=79', selectorCount === 79, String(selectorCount));
+  const actualFacets = facets.map(facet => facet.facetAddress.toLowerCase()).sort();
+  const expectedFacets = Object.values(REGISTRY.diamond.facets).map(address => address.toLowerCase()).sort();
+  const selectors = facets.flatMap(facet => [...facet.functionSelectors]);
+  check('Diamond facets match current registry', JSON.stringify(actualFacets) === JSON.stringify(expectedFacets), `${actualFacets.length} facets`);
+  check('Diamond selectors are unique and non-empty', selectors.length > 0 && new Set(selectors).size === selectors.length, `${selectors.length} selectors`);
 
-  // 6. 汇总
-  let pass = 0;
-  for (const r of results) { if (r.ok) pass++; console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  (' + r.detail + ')' : ''}`); }
-  console.log(`\n${pass}/${results.length} checks passed`);
-  process.exit(pass === results.length ? 0 : 1);
-})().catch(e => { console.error('SCRIPT ERROR:', e.message); process.exit(2); });
+  const report = {
+    network: 'sepolia', chainId: 11155111, generatedAt: new Date().toISOString(),
+    registryVersion: REGISTRY.version || require('../../../packages/config/deployments.json').version,
+    merkleRoot: root, results,
+    summary: { passed: results.filter(item => item.ok).length, failed: results.filter(item => !item.ok).length },
+  };
+  const target = path.join(__dirname, '..', 'deployments', 'sepolia-readonly-latest.json');
+  fs.writeFileSync(target, JSON.stringify(report, null, 2));
+  console.log(`REPORT  ${target}`);
+  console.log(`SUMMARY  ${JSON.stringify(report.summary)}`);
+  if (report.summary.failed) process.exit(1);
+})().catch(error => {
+  console.error('SCRIPT ERROR:', error.message);
+  process.exit(2);
+});

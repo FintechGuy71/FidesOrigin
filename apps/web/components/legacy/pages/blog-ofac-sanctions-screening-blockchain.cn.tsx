@@ -56,7 +56,7 @@ export default function ContentBlogOfacSanctionsScreeningBlockchainCN() {
 
           <ol>
             <li><strong>确定性：</strong>每笔交易都在完全相同的规则下接受筛查</li>
-            <li><strong>无法绕过：</strong>即使是直接调用合约也会触发合规检查</li>
+            <li><strong>执行层约束：</strong>在已集成的合约入口中，直接调用也会触发合规检查</li>
             <li><strong>可审计性：</strong>筛查决定被永久记录在链上</li>
             <li><strong>可用性：</strong>不依赖任何可能失效的外部 API</li>
           </ol>

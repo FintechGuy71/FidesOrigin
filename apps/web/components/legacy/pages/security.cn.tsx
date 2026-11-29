@@ -113,7 +113,7 @@ export default function ContentSecurityCN() {
         <div className="reveal">
           <p className="micro">安全</p>
           <h1 className="display">三重审计，<span>久经考验</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>三轮独立安全审计，发现并解决 300+ 项问题，基础设施已具备生产就绪能力。</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>三轮有记录的工程审计，已处理 300+ 项发现。请核验证据与范围；任何审计都不能消除全部风险。</p>
         </div>
         <div className="audit-stats reveal">
           <div className="audit-stat">

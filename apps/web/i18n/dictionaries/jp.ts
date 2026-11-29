@@ -43,6 +43,7 @@ const jp: Dict = {
     terms: "利用規約",
     rights: "© 2026 FidesOrigin. 全著作権所有。",
     builtFor: "オンチェーン金融の世界のために構築",
+    articleDisclaimer: "本記事は技術的な解説です。規制上の義務は法域と実装によって異なり、法的助言やコンプライアンスの保証ではありません。",
   },
   demo: {
     micro: "デモ",
@@ -118,7 +119,8 @@ const jp: Dict = {
     lowRisk: "低リスク",
     sanctioned: "制裁済み",
     notInDatabase: "データベースにありません",
-    backendUnavailable: "バックエンド API は利用できません。キャッシュデータを表示中。",
+    unavailable: "現在確認できません",
+    backendUnavailable: "リスク照会サービスを利用できません。検証済みのリスク結果はありません。",
     backendSource: "FidesOrigin バックエンド",
     subgraphSource: "FidesOrigin Subgraph (The Graph)",
     localSource: "ローカルデータベース",
@@ -128,6 +130,7 @@ const jp: Dict = {
   docs: {
     copy: "コピー",
     copied: "コピー済み",
+    copyFailed: "コピーできませんでした",
     sidebarToggle: "ドキュメントサイドバーの切替",
   },
   home: {

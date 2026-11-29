@@ -169,7 +169,7 @@ export default function ContentUseCasesRwaTokenizationTW() {
           </div>
           <div className="reg-card reveal">
             <h3>鏈上 KYC 整合</h3>
-            <p>將 KYC 服務供應商與鏈上註冊表連接。使用者完成 KYC 後，其錢包位址會在鏈上獲得證明。智能合約會在每筆轉帳前驗證這項證明——無須 API 呼叫、沒有延遲、沒有繞過路徑。</p>
+            <p>將 KYC 服務供應商與鏈上註冊表連接。使用者完成 KYC 後，其錢包位址可在鏈上獲得證明。已整合的合約入口會在轉帳前驗證證明，無需額外鏈下 API 請求；資料時效與入口涵蓋範圍仍須納入驗收。</p>
           </div>
         </div>
       </div>

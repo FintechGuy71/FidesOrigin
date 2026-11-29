@@ -101,7 +101,7 @@ export default function ContentDocsTW() {
       <div className="docs-concept-grid">
         <div className="docs-concept">
           <h3>鏈上風險執行</h3>
-          <p>風險檢查在交易內部執行，而非通過外部 API 調用。確定性、零延遲、不可繞過。</p>
+          <p>風險檢查在整合的合約呼叫中執行，而非僅停留在外部介面。結果具有確定性，並可獨立驗證。</p>
         </div>
         <div className="docs-concept">
           <h3>交易前 Guard</h3>

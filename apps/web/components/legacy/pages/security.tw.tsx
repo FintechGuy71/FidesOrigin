@@ -113,7 +113,7 @@ export default function ContentSecurityTW() {
         <div className="reveal">
           <p className="micro">安全</p>
           <h1 className="display">三重審計，<span>久經考驗</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>三輪獨立安全審計，識別並解決超過 300 項發現項，具備可投入生產環境的基礎設施。</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>三輪有記錄的工程審計，已處理超過 300 項發現。請核驗證據與範圍；任何審計都無法消除全部風險。</p>
         </div>
         <div className="audit-stats reveal">
           <div className="audit-stat">

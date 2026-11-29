@@ -188,7 +188,7 @@ export default function ContentPricingCN() {
           <p className="micro">对比</p>
           <h2 className="h2 section-title">功能对比</h2>
         </div>
-        <div className="compare-table-wrap reveal">
+        <div className="compare-table-wrap reveal" tabIndex={0} role="region" aria-label="方案对比">
           <table className="compare-table">
             <thead>
               <tr>

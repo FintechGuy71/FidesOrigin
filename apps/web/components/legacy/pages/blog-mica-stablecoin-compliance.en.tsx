@@ -63,7 +63,7 @@ export default function ContentBlogMicaStablecoinComplianceEN() {
             <li><strong>Determinism:</strong> MiCA requires consistent application of rules. Off-chain systems can return different results for the same query.</li>
           </ol>
 
-          <blockquote>"The only way to prove compliance is to make it impossible to bypass." — This is the core principle of on-chain enforcement.</blockquote>
+          <blockquote>Integrated on-chain enforcement makes policy checks part of the covered execution path. Evidence still depends on integration coverage, current data, and legal review.</blockquote>
 
           <h2>Technical Implementation</h2>
 

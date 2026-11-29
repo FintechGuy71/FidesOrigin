@@ -74,7 +74,7 @@ export default function ContentChangelogCN() {
             <h2>v3.1.0 — 安全审计修复版本</h2>
             <div className="date">2026 年 8 月</div>
             <ul>
-              <li>完整修复独立安全审计发现的全部 53 项问题（High 6 / Medium 15 / Low 26 / Info 6）</li>
+              <li>完整修复已记录安全审计中的全部 53 项问题（High 6 / Medium 15 / Low 26 / Info 6）</li>
               <li>合约、网关 API 与数据链路共 9 项 Breaking Changes——详见 CHANGELOG.md</li>
               <li>Sepolia 全新部署 v3.1.0 合约集；发布 DEPLOYED.md 作为权威合约注册表</li>
               <li>合约测试 449/449 全绿（新增 15 项回归测试）</li>

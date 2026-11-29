@@ -56,7 +56,7 @@ export default function ContentBlogOfacSanctionsScreeningBlockchainTW() {
 
           <ol>
             <li><strong>確定性：</strong>每筆交易都在相同的規則下被篩查</li>
-            <li><strong>無法繞過：</strong>即便是直接呼叫合約也會觸發合規檢查</li>
+            <li><strong>執行層約束：</strong>在已整合的合約入口中，直接呼叫也會觸發合規檢查</li>
             <li><strong>可稽核性：</strong>篩查決定被永久記錄在鏈上</li>
             <li><strong>可用性：</strong>不依賴可能失效的外部 API</li>
           </ol>

@@ -160,7 +160,7 @@ export default function ContentBlogCN() {
                 <span className="date">2026 年 6 月</span>
               </div>
               <h2>为何链上：API 合规模式的终结</h2>
-              <p>基于 API 的合规是一种架构层面的错误。未来属于链上风险执行：确定性、零延迟、无法绕过的原生执行。</p>
+              <p>基于 API 的外围筛查存在架构边界。链上风险执行在执行层提供确定性、可独立验证的检查。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

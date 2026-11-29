@@ -2,11 +2,22 @@ name: Production UI Verification
 
 on:
   workflow_dispatch:
+    inputs:
+      contact:
+        description: Submit one controlled production contact request
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 1 * * *'
   push:
-    branches: [chore/production-ui-verification]
+    branches: [main, chore/production-ui-verification]
 
 permissions:
   contents: read
+
+concurrency:
+  group: production-ui-verification
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -26,7 +37,7 @@ jobs:
         env:
           UI_BASE_URL: https://fidesorigin.com
           UI_TEST_LIVE_QUERY: 'true'
-          UI_TEST_CONTACT: 'false'
+          UI_TEST_CONTACT: ${{ github.event_name == 'workflow_dispatch' && inputs.contact == true }}
         run: node scripts/verify-release-ui.mjs
       - name: Upload verification evidence
         if: always()

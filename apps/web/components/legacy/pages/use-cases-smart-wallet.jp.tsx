@@ -57,7 +57,7 @@ export default function ContentUseCasesSmartWalletJP() {
         <div className="reveal">
           <p className="micro">ユースケース</p>
           <h1 className="display">スマートウォレットの <span>コンプライアンス</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>オンチェーンのリスクスクリーニングをスマートウォレットやアカウントアブストラクションウォレットに直接組み込みます。すべての userOp は実行前に評価され、バイパスは一切不可能です。</p>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>オンチェーンのリスクスクリーニングをスマートウォレットの検証経路に組み込みます。統合された userOp は実行前に評価され、実際の適用範囲はウォレットの入口によって決まります。</p>
         </div>
       </div>
     </section>
@@ -75,8 +75,8 @@ export default function ContentUseCasesSmartWalletJP() {
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> userOp の実行前に、entrypoint レベルでリスクチェックを実施</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> すべての宛先アドレスとコールデータの自動スクリーニング</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> dApp 単位ではなく、ウォレット所有者ごとのポリシー執行</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> bundler への直接送信によるバイパスも不可能</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> オラクルネットワーク経由でのリアルタイムなリスクプロファイル更新</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> bundler への直接送信を含む、統合された検証経路でのポリシーチェック</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 明示的な鮮度管理に基づく、計画的なリスクプロファイル更新</li>
             </ul>
           </div>
           <div className="reveal">

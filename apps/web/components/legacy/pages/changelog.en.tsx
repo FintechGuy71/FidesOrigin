@@ -74,7 +74,7 @@ export default function ContentChangelogEN() {
             <h2>v3.1.0 — Security Audit Release</h2>
             <div className="date">August 2026</div>
             <ul>
-              <li>Resolved all 53 findings from the independent security audit (6 High / 15 Medium / 26 Low / 6 Info)</li>
+              <li>Resolved all 53 findings from the documented security audit (6 High / 15 Medium / 26 Low / 6 Info)</li>
               <li>9 breaking changes across contracts, gateway API, and data pipeline — see CHANGELOG.md</li>
               <li>Fresh v3.1.0 contract set deployed on Sepolia; DEPLOYED.md published as the authoritative registry</li>
               <li>449/449 contract tests passing (15 new regression tests added)</li>

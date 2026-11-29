@@ -52,10 +52,13 @@ export default function LegacyShell({ lang, pagePath, availableLocales, wallet, 
         availableLocales={availableLocales}
         wallet={wallet}
       />
-      <main id="main-content">{children}</main>
+      <main id="main-content" tabIndex={-1}>
+        {children}
+        {pagePath.startsWith("/blog/") && <p className="container article-disclaimer" style={{ color: "var(--text-muted)", fontSize: "0.875rem", lineHeight: 1.6, paddingBottom: "32px" }}>{dict.footer.articleDisclaimer}</p>}
+      </main>
       <LegacyFooter lang={lang} dict={dict} />
       <LegacyFx scrollTopLabel={dict.nav.scrollTop} />
-      {docsFx && <DocsFx copyLabel={dict.docs.copy} copiedLabel={dict.docs.copied} sidebarLabel={dict.docs.sidebarToggle} />}
+      {docsFx && <DocsFx copyLabel={dict.docs.copy} copiedLabel={dict.docs.copied} copyFailedLabel={dict.docs.copyFailed} sidebarLabel={dict.docs.sidebarToggle} />}
     </>
   );
 }

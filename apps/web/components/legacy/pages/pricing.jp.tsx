@@ -188,7 +188,7 @@ export default function ContentPricingJP() {
           <p className="micro">比較</p>
           <h2 className="h2 section-title">機能比較</h2>
         </div>
-        <div className="compare-table-wrap reveal">
+        <div className="compare-table-wrap reveal" tabIndex={0} role="region" aria-label="料金プラン比較">
           <table className="compare-table">
             <thead>
               <tr>

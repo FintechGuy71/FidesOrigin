@@ -26,7 +26,7 @@ export default function HomeChrome({
       {/* Skip to main content link for accessibility */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-[var(--z-skip)] focus:rounded-md focus:bg-[var(--fio-gold)] focus:px-4 focus:py-2 focus:text-[var(--fio-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--fio-gold)]"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-20 focus:left-4 focus:z-[var(--z-skip)] focus:rounded-md focus:bg-[var(--fio-gold)] focus:px-4 focus:py-2 focus:text-[var(--fio-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--fio-gold)]"
       >
         {dict.nav.skip}
       </a>
@@ -35,7 +35,7 @@ export default function HomeChrome({
           不影响 sticky 与 fixed。 */}
       <div className="fio-overflow-guard flex min-h-screen flex-col">
         <Header lang={lang} d={dict.home.chrome} />
-        <main id="main-content" className="relative flex grow flex-col">
+        <main id="main-content" className="relative flex grow flex-col" tabIndex={-1}>
           {children}
         </main>
         <Footer lang={lang} d={dict.home.chrome} />

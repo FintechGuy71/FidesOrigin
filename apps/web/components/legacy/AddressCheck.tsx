@@ -117,6 +117,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
   /* [AUDIT FIX 2026-09-17 R1-016] toast 定时器句柄：原实现不保存句柄，
      连续两次 toast 时第一个定时器会提前清掉第二条；卸载后仍触发 setState。 */
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryInFlight = useRef(false);
 
   const showToast = (message: string, type: "error" | "info" = "error") => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -225,7 +226,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
     /* [AUDIT FIX 2026-09-17 R1-017] 重入守卫：按钮有 disabled={loading}，但
        输入框 Enter（onKeyDown）不检查 loading → 可并发发起查询，慢的旧响应
        后到会覆盖新结果。 */
-    if (loading) return;
+    if (queryInFlight.current) return;
     const value = input.trim().toLowerCase();
 
     if (!value || !value.match(/^0x[a-f0-9]{40}$/)) {
@@ -242,6 +243,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
       return;
     }
 
+    queryInFlight.current = true;
     setLoading(true);
     setResult({
       badgeClass: "risk-grey",
@@ -310,9 +312,10 @@ export default function AddressCheck({ dict }: { dict: D }) {
         entity: subgraphData.isSanctioned ? dict.sanctioned : "-",
       });
     } else {
+      // No verified response is an unknown state, never a green/low-risk result.
       setResult({
-        badgeClass: "risk-safe",
-        badgeText: `✅ ${dict.notInDatabase}`,
+        badgeClass: "risk-grey",
+        badgeText: dict.unavailable,
         address: value,
         score: "-",
         tier: dict.unknown,
@@ -322,6 +325,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
       });
     }
 
+    queryInFlight.current = false;
     setLoading(false);
   };
 

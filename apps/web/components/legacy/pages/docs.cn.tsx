@@ -104,7 +104,7 @@ export default function ContentDocsCN() {
       <div className="docs-concept-grid">
         <div className="docs-concept">
           <h3>链上风险执行</h3>
-          <p>风险检查在交易内部执行，而非通过外部 API 调用。确定性、零延迟、不可绕过。</p>
+          <p>风险检查在集成的合约调用中执行，而非仅停留在外部界面。结果具有确定性，并可独立验证。</p>
         </div>
         <div className="docs-concept">
           <h3>交易前 Guard</h3>
