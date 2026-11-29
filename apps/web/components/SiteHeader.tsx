@@ -5,6 +5,7 @@ import Link from "next/link";
 import Script from "next/script";
 import BrandMark from "@/components/BrandMark";
 import { getDictionary } from "@/i18n/dictionaries";
+import { useHydrationReady } from "@/lib/useHydrationReady";
 import { langNames, langPrefix, langShort, locales, localize, type Locale } from "@/i18n/locales";
 
 type Props = {
@@ -26,7 +27,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
   const [mobileOpen, setMobileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [ready, setReady] = useState(false);
+  const ready = useHydrationReady();
   const langRef = useRef<HTMLDivElement>(null);
   const langButtonRef = useRef<HTMLButtonElement>(null);
   const mobileRef = useRef<HTMLDivElement>(null);
@@ -44,7 +45,6 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
   const isActive = (path?: string) => Boolean(path && pagePath && (pagePath === path || pagePath.startsWith(`${path}/`)));
 
   useEffect(() => {
-    setReady(true);
     let ticking = false;
     const update = () => {
       if (ticking) return;

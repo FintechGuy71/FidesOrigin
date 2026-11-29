@@ -11,7 +11,7 @@
     "safari >= 16"
   ],
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --hostname 0.0.0.0",
     "prebuild": "node scripts/fetch-metrics.mjs",
     "build": "next build",
     "start": "next start",
@@ -21,6 +21,9 @@
     "verify:content": "node scripts/verify-content.mjs",
     "verify:routes": "node scripts/verify-all-routes.mjs",
     "perf:budget": "node scripts/perf-budget.mjs",
+    "perf:lighthouse": "node scripts/lighthouse-ci.mjs",
+    "rum:report": "node scripts/rum-report.mjs --strict",
+    "verify:health": "node scripts/verify-production-health.mjs",
     "verify:rum": "node scripts/verify-production-rum.mjs",
     "clean": "rm -rf .next dist",
     "test:visual": "playwright test"
@@ -35,6 +38,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
+    "@lhci/cli": "0.16.1",
     "@next/eslint-plugin-next": "15.5.29",
     "@playwright/test": "^1.56.0",
     "@tailwindcss/forms": "^0.5.10",

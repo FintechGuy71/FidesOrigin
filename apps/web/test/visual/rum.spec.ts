@@ -9,6 +9,34 @@ function metric(overrides: Partial<Metric> = {}): Metric {
   } as Metric;
 }
 
+test("production error listener sends a generic event without the resource URL", async ({ playwright, browserName }) => {
+  test.skip(browserName !== "chromium", "Chromium host-resolver integration is covered in the primary matrix");
+  const browser = await playwright.chromium.launch({ args: ["--host-resolver-rules=MAP fidesorigin.com 127.0.0.1"] });
+  try {
+    const page = await browser.newPage();
+    let payload: { name?: string; props?: { kind: string; path: string } } | undefined;
+    await page.route("https://plausible.io/api/event", async route => {
+      const body = route.request().postDataJSON();
+      if (body.name === "Client Error") payload = body;
+      await route.fulfill({ status: 202, body: "ok" });
+    });
+    await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_addresses_total: 5348, risk_addresses_high: 132, generated_at: "2026-11-28T10:00:00+00:00" }) }));
+    await page.goto("http://fidesorigin.com:8310/", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#hero-address")).toBeEnabled();
+    await page.evaluate(() => {
+      const script = document.createElement("script");
+      script.src = "/_next/static/chunks/private-test-not-found.js?wallet=0xprivate";
+      document.head.appendChild(script);
+    });
+    await expect.poll(() => payload).toBeTruthy();
+    expect(payload?.props).toEqual({ kind: "resource", path: "/" });
+    expect(JSON.stringify(payload)).not.toContain("0xprivate");
+    expect(JSON.stringify(payload)).not.toContain("private-test-not-found");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("RUM payload strips query, hash, instance IDs and performance entries", () => {
   const payload = buildRumPayload(metric(), new URL("https://fidesorigin.com/docs?address=private#section"));
   expect(payload).toEqual({

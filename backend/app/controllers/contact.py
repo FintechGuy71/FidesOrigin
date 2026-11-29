@@ -2,16 +2,18 @@
 FidesOrigin 联系表单 Controller
 官网 Contact 收单端点：校验 -> 蜜罐过滤 -> 落库 -> Webhook/邮件通知
 """
-from typing import Optional
+from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.core.di import get_container, get_db
 from app.core.logging import get_logger
+from app.core.security import get_current_admin_user
 from app.models import ContactInquiry
 from app.validators import validate_email
 
@@ -26,8 +28,8 @@ class ContactRequest(BaseModel):
     """联系表单请求模型（website 为蜜罐字段，正常用户不会填写）"""
     name: str = Field(..., min_length=1, max_length=100, description="姓名")
     email: str = Field(..., max_length=255, description="邮箱")
-    company: Optional[str] = Field(default=None, max_length=100, description="公司（可选）")
-    use_case: Optional[str] = Field(default=None, max_length=50, description="使用场景（可选）")
+    company: str | None = Field(default=None, max_length=100, description="公司（可选）")
+    use_case: str | None = Field(default=None, max_length=50, description="使用场景（可选）")
     message: str = Field(..., min_length=1, max_length=5000, description="留言内容")
     # [Contact Fix] 蜜罐字段：前端隐藏，机器人填充后直接静默丢弃
     website: str = Field(default="", description="蜜罐字段（请勿填写）")
@@ -221,4 +223,27 @@ async def submit_contact(
     # 4. 可选邮件通知（未配置 RESEND_API_KEY 时自动跳过）
     await _send_notify_email(inquiry)
 
-    return {"success": True, "message": _SUCCESS_MESSAGE}
+    return {"success": True, "message": _SUCCESS_MESSAGE, "receiptId": str(inquiry.id), "receiptScope": "stored"}
+
+
+@router.get(
+    "/{inquiry_id}/receipt",
+    summary="管理员核验联系记录回执",
+    description="仅返回存储回执，不返回姓名、邮箱、留言或 IP；邮件和 Webhook 投递需另行验证。",
+)
+async def get_contact_receipt(
+    inquiry_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    _: str = Depends(get_current_admin_user),
+):
+    result = await db.execute(select(ContactInquiry).where(ContactInquiry.id == inquiry_id))
+    inquiry = result.scalar_one_or_none()
+    if inquiry is None:
+        raise HTTPException(status_code=404, detail="Contact receipt not found")
+    return {
+        "stored": True,
+        "receiptId": str(inquiry.id),
+        "status": inquiry.status,
+        "createdAt": inquiry.created_at.isoformat() if inquiry.created_at else None,
+        "notificationDelivery": "not_observed",
+    }
