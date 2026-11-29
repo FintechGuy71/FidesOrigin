@@ -18,7 +18,9 @@ const result = {
   requestFailures: [],
   screenshots: [],
   performance: {},
+  metrics: {},
 };
+let liveMetricsSeen = false;
 
 const deployments = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../packages/config/deployments.json'), 'utf8'));
 const CONTRACTS = Object.fromEntries(
@@ -49,6 +51,16 @@ async function assertNoOverflow(page, name) {
   return dimensions;
 }
 
+async function readMetrics(page) {
+  const metric = page.locator('[data-metrics-status="live"], [data-metrics-status="cached"]').first();
+  await metric.waitFor({ state: 'visible', timeout: 60000 });
+  const status = await metric.getAttribute('data-metrics-status');
+  const updatedAt = await metric.locator('time').getAttribute('datetime');
+  assert.ok(updatedAt && Number.isFinite(Date.parse(updatedAt)), `${page.url()} has no valid metrics timestamp`);
+  if (status === 'live') liveMetricsSeen = true;
+  result.metrics[page.url()] = { status, updatedAt };
+}
+
 async function screenshot(page, filename, fullPage = false) {
   if (fullPage) {
     // 真实触发 LegacyFx 的滚动显现，避免全页截图把尚未进入视口误判为空白。
@@ -71,12 +83,12 @@ async function openHome(browser, name, locale, viewport, expected, image) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
   observe(page, name);
-  await page.goto(`${base}${locale}`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.evaluate(() => document.fonts.ready);
   for (const text of expected) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
-  await page.locator('[data-metrics-status="live"]').waitFor({ state: 'visible', timeout: 60000 });
+  await readMetrics(page);
   for (const text of ['<50ms', '6 Networks', '6 条网络', '6 ネットワーク', 'RiskRegistryV2', '0xdA4D86D812b4AdF3e0023a6D4b1FF20139abD3b3']) {
     assert.strictEqual(await page.getByText(text, { exact: false }).count(), 0, `${name} contains retired claim ${text}`);
   }
@@ -94,7 +106,7 @@ async function openHome(browser, name, locale, viewport, expected, image) {
       domContentLoadedMs: Math.round(performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd || 0),
     };
   });
-  result.checks[name] = { visibleText: expected, liveMetrics: true, dimensions, placeholderLinks: 0 };
+  result.checks[name] = { visibleText: expected, metrics: result.metrics[page.url()], dimensions, placeholderLinks: 0 };
   await context.close();
 }
 
@@ -102,12 +114,12 @@ async function openVerification(browser, name, locale, viewport, expected, image
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
   observe(page, name);
-  await page.goto(`${base}${locale}`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.evaluate(() => document.fonts.ready);
   for (const text of expected) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
-  await page.locator('[data-metrics-status="live"]').waitFor({ state: 'visible', timeout: 60000 });
+  await readMetrics(page);
   for (const address of Object.values(CONTRACTS)) {
     const href = `https://sepolia.etherscan.io/address/${address}`;
     assert.strictEqual(await page.locator(`a[href="${href}"]`).count(), 1, `${name} missing current contract ${address}`);
@@ -117,7 +129,7 @@ async function openVerification(browser, name, locale, viewport, expected, image
   const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
   assert.ok(canonical?.endsWith(locale), `${name} has incorrect canonical ${canonical}`);
   await screenshot(page, image, name === 'verification-en');
-  result.checks[name] = { visibleText: expected, liveMetrics: true, currentContracts: 4, canonical, dimensions };
+  result.checks[name] = { visibleText: expected, metrics: result.metrics[page.url()], currentContracts: 4, canonical, dimensions };
   await context.close();
 }
 
@@ -125,7 +137,7 @@ async function openContact(browser) {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   observe(page, 'mobile-contact');
-  await page.goto(`${base}/contact`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.goto(`${base}/contact`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.getByText("Let's build", { exact: false }).waitFor({ state: 'visible' });
   await page.locator('#message[required]').waitFor({ state: 'visible' });
   const dimensions = await assertNoOverflow(page, 'mobile-contact');
@@ -138,7 +150,8 @@ async function verifyLiveQuery(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
   observe(page, 'live-query');
-  await page.goto(`${base}/verification`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.goto(`${base}/verification`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await readMetrics(page);
   const input = page.locator('input[placeholder*="0x"]').first();
   await input.fill('0x101ce0cedd142f199c9ef61739ae59b6611a0fc0');
   const responsePromise = page.waitForResponse(response => response.url().includes('/api/v1/public/risk-check'), { timeout: 60000 });
@@ -166,7 +179,7 @@ async function verifyContact(browser) {
   await page.goto(`${base}/contact`, { waitUntil: 'networkidle', timeout: 60000 });
   await page.getByLabel('Full Name').fill('FidesOrigin Automated Release Acceptance');
   await page.getByLabel('Work Email').fill('release-acceptance@fidesorigin.com');
-  await page.getByLabel('Company').fill('FidesOrigin');
+  await page.locator('#company').fill('FidesOrigin');
   await page.getByLabel('Use Case').selectOption('other');
   await page.getByLabel('Message', { exact: true }).fill(marker);
   const responsePromise = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/contact' && response.request().method() === 'POST', { timeout: 90000 });
@@ -197,6 +210,7 @@ try {
   await openVerification(browser, 'mobile-verification-cn', '/cn/verification', { width: 375, height: 812 }, ['公开验证中心', '当前 Sepolia 合约部署', '下载验证证据包'], 'mobile-verification-cn.jpg');
   await openContact(browser);
 
+  assert.ok(liveMetricsSeen, 'No page obtained live metrics; contact write was not attempted');
   if (process.env.UI_TEST_LIVE_QUERY === 'true') await verifyLiveQuery(browser);
   if (process.env.UI_TEST_CONTACT === 'true') await verifyContact(browser);
 } catch (error) {
@@ -205,7 +219,8 @@ try {
   await browser.close();
 }
 
-result.pass = !result.failure && result.consoleErrors.length === 0 && result.pageErrors.length === 0 && result.httpErrors.length === 0 && result.requestFailures.length === 0;
+result.liveMetricsSeen = liveMetricsSeen;
+result.pass = !result.failure && liveMetricsSeen && result.consoleErrors.length === 0 && result.pageErrors.length === 0 && result.httpErrors.length === 0 && result.requestFailures.length === 0;
 fs.writeFileSync(path.join(evidence, 'ui-verification.json'), JSON.stringify(result, null, 2));
 console.log(JSON.stringify(result, null, 2));
 if (!result.pass) process.exit(1);

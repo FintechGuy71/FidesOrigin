@@ -25,6 +25,7 @@ for (const path of PAGES) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await mockData(page);
       await page.goto(path, { waitUntil: "networkidle" });
+      if (path.includes("docs")) await page.locator('html[data-docs-ready="true"]').waitFor();
       const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       const violations = result.violations.map(violation => ({
         id: violation.id,
