@@ -48,3 +48,14 @@ test("contract console navigation and modal close paths remain operational", asy
   await page.locator('#tagModal [data-action="closeModal"]').click();
   await expect(page.locator("#tagModal")).not.toHaveClass(/active/);
 });
+
+
+test("standalone admin uses canonical-independent asset URLs and aligned CSP", async ({ request }) => {
+  const response = await request.get("/admin/");
+  expect(response.ok()).toBeTruthy();
+  const html = await response.text();
+  expect(html).toContain('href="/admin/admin-theme.css"');
+  expect(html).toContain('src="/admin/admin-config.js"');
+  expect(html).toContain('src="/admin/admin.js"');
+  expect(html).toContain("script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com");
+});

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://fidesorigin-api.vercel.app https://api.studio.thegraph.com https://rpc.sepolia.org https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://ethereum-rpc.publicnode.com; object-src 'none'; base-uri 'self'; form-action 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://fidesorigin-api.vercel.app https://api.studio.thegraph.com https://rpc.sepolia.org https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://ethereum-rpc.publicnode.com; object-src 'none'; base-uri 'self'; form-action 'self';">
   <!-- X-Frame-Options 与 frame-ancestors 由 HTTP 响应头提供，见 vercel.json。 -->
   <meta http-equiv="X-Content-Type-Options" content="nosniff">
   <meta name="referrer" content="strict-origin-when-cross-origin">
@@ -733,7 +733,7 @@
         .table-loading { text-align: center; color: var(--text-secondary); padding: 24px; }
         .table-loading .spinner { margin-bottom: 8px; width: 24px; height: 24px; }
     </style>
-    <link rel="stylesheet" href="admin-theme.css">
+    <link rel="stylesheet" href="/admin/admin-theme.css">
     <link rel="icon" href="/brand/logo-icon-56.png" type="image/svg+xml">
   <!-- [AUDIT FIX R2-009] 移除 plausible 统计脚本：
        ① 运营后台为 noindex 内部页，无需公开站点分析；
@@ -1902,7 +1902,7 @@
         </div>
     </div>
 
-    <script src="admin-config.js"></script>
-    <script src="admin.js"></script>
+    <script src="/admin/admin-config.js"></script>
+    <script src="/admin/admin.js"></script>
 </body>
 </html>
