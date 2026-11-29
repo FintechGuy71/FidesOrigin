@@ -148,6 +148,37 @@ async function openContact(browser) {
   await context.close();
 }
 
+async function verifyProductionContent(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await observe(page, 'production-content');
+  await page.goto(`${base}/docs/api`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  const api = await page.locator('body').innerText();
+  assert.ok(api.includes('https://fidesorigin.com/api/v1'), 'Production API reference has a stale base URL');
+  assert.ok(api.includes('Public WebSocket streaming is not enabled'), 'Production API reference still advertises unavailable public streaming');
+  assert.ok(!api.includes('api.fidesorigin.com'), 'Production API reference retains the retired hostname');
+  await page.goto(`${base}/docs/sdk`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  const sdk = await page.locator('body').innerText();
+  assert.ok(sdk.includes('https://fidesorigin.com') && !sdk.includes('api.fidesorigin.com'), 'Production SDK examples have a stale hostname');
+  await page.goto(`${base}/privacy`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  assert.ok((await page.locator('body').innerText()).includes('Web Vitals and reliability'), 'Production privacy notice is stale');
+  await page.goto(`${base}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForFunction(() => !document.querySelector('#hero-address')?.disabled, null, { timeout: 30000 });
+  const telemetryChunk = await page.evaluate(async () => {
+    const scripts = performance.getEntriesByType('resource').filter(entry => new URL(entry.name).pathname.endsWith('.js')).map(entry => entry.name);
+    for (const script of scripts) {
+      const response = await fetch(script);
+      if (!response.ok) continue;
+      const body = await response.text();
+      if (body.includes('Client Error') && body.includes('unhandledrejection')) return new URL(script).pathname;
+    }
+    return null;
+  });
+  assert.ok(telemetryChunk, 'No production chunk contains the new privacy-minimized error telemetry');
+  result.checks.productionContent = { currentApiBase: true, retiredHostname: false, currentPrivacyNotice: true, telemetryChunk };
+  await context.close();
+}
+
 async function verifyLiveQuery(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
@@ -222,6 +253,7 @@ try {
   await openVerification(browser, 'verification-jp', '/jp/verification', { width: 1280, height: 900 }, ['公開検証センター', '現在の Sepolia デプロイ', '検証証拠をダウンロード'], 'verification-jp.jpg');
   await openVerification(browser, 'mobile-verification-cn', '/cn/verification', { width: 375, height: 812 }, ['公开验证中心', '当前 Sepolia 合约部署', '下载验证证据包'], 'mobile-verification-cn.jpg');
   await openContact(browser);
+  await verifyProductionContent(browser);
 
   assert.ok(liveMetricsSeen, 'No page obtained live metrics; contact write was not attempted');
   if (process.env.UI_TEST_LIVE_QUERY === 'true') await verifyLiveQuery(browser);
