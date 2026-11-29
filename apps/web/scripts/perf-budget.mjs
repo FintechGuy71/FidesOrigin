@@ -17,7 +17,8 @@ const BUDGETS = {
   html: 25 * 1024,            // 首页 HTML
   css: 30 * 1024,             // 全部 CSS
   js: 240 * 1024,             // 首屏 JS chunk 合计（React19 + Next 基线 ~180KB）
-  imageAboveFold: 60 * 1024,  // 首屏图片（logo 等）
+  imageAboveFold: 60 * 1024,  // 首屏图片（logo 等），不包含字体
+  fonts: 100 * 1024,          // 首屏字体独立预算；Lighthouse 同时限制总传输量 400KB
 };
 
 const gz = (buf) => gzipSync(buf, { level: 9 }).length;
@@ -31,7 +32,7 @@ for (const m of htmlBuf.toString("utf8").matchAll(/(?:src|href)="(\/?_next\/[^"]
   refs.add(m[1]);
 }
 
-let cssSize = 0, jsSize = 0, imgSize = 0;
+let cssSize = 0, jsSize = 0, imgSize = 0, fontSize = 0;
 const missing = [];
 for (const ref of refs) {
   // HTML 中的动态路由 chunk 会 URL 编码方括号，磁盘文件名则是字面量。
@@ -41,6 +42,7 @@ for (const ref of refs) {
   const size = gz(readFileSync(fp));
   if (ref.endsWith(".css")) cssSize += size;
   else if (ref.endsWith(".js")) jsSize += size;
+  else if (/\.(?:woff2?|ttf|otf)$/.test(ref)) fontSize += size;
   else imgSize += size;
 }
 
@@ -49,6 +51,7 @@ const rows = [
   ["CSS (all)", cssSize, BUDGETS.css],
   ["JS (first load)", jsSize, BUDGETS.js],
   ["Images (above fold)", imgSize, BUDGETS.imageAboveFold],
+  ["Fonts", fontSize, BUDGETS.fonts],
 ];
 
 let fail = 0;
