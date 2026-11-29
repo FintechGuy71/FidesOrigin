@@ -32,7 +32,7 @@ export default function ContentDocsApiTW() {
 
       <h2>基礎 URL</h2>
       <div className="docs-base-url">
-        <code>https://api.fidesorigin.com/api/v1</code>
+        <code>https://fidesorigin.com/api/v1</code>
       </div>
 
       <h2>認證</h2>
@@ -288,17 +288,10 @@ export default function ContentDocsApiTW() {
 
       <div className="docs-endpoint">
         <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
+          <span className="docs-method">STATUS</span>
           <code className="docs-endpoint-path">/monitor/stream</code>
         </div>
-        <p>用於即時風險更新與告警的 WebSocket 端點。透過 <code>wss://api.fidesorigin.com/api/v1/monitor/stream</code> 連線。</p>
-        <h4>事件</h4>
-        <ul>
-          <li><code>risk.update</code> — 地址風險評分更新。</li>
-          <li><code>alert.new</code> — 新的合規告警。</li>
-          <li><code>rule.match</code> — 規則匹配事件。</li>
-          <li><code>connection.established</code> — 連線確認。</li>
-        </ul>
+        <p>目前 Serverless 公網部署未開放 WebSocket 串流連線。請使用上述需鑑權的 REST 端點。只有在完成端到端驗證後，才會公布串流連線地址。</p>
       </div>
 
       <h2>Guard 整合（鏈上）</h2>

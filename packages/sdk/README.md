@@ -46,7 +46,7 @@ console.log(risk.risk.level); // 'low' | 'medium' | 'high' | 'critical'
 import { FidesOriginClient } from '@fidesorigin/sdk';
 
 const client = new FidesOriginClient({
-  baseUrl: 'https://api.fidesorigin.com',
+  baseUrl: 'https://fidesorigin.com',
   apiKey: 'YOUR_API_KEY',
   // 直连 FastAPI 的规则读写及批量查询需要；禁止放入浏览器代码。
   hmacSecret: process.env.FIDES_HMAC_SECRET,
@@ -70,7 +70,7 @@ const batch = await client.checkBatchAddresses({
 <script src="https://unpkg.com/@fidesorigin/sdk/dist/umd/fidesorigin.min.js"></script>
 <script>
   const client = new FidesOrigin.FidesOriginClient({
-    baseUrl: 'https://api.fidesorigin.com',
+    baseUrl: 'https://fidesorigin.com',
     apiKey: 'YOUR_API_KEY'
   });
   
@@ -86,7 +86,7 @@ const batch = await client.checkBatchAddresses({
 const { FidesOriginClient } = require('@fidesorigin/sdk');
 
 const client = new FidesOriginClient({
-  baseUrl: 'https://api.fidesorigin.com',
+  baseUrl: 'https://fidesorigin.com',
   apiKey: process.env.FIDES_API_KEY
 });
 
@@ -104,7 +104,7 @@ main();
 import { FidesOriginClient, isRisky } from '@fidesorigin/sdk';
 
 const client = new FidesOriginClient({
-  baseUrl: 'https://api.fidesorigin.com',
+  baseUrl: 'https://fidesorigin.com',
   apiKey: process.env.FIDES_API_KEY
 });
 
@@ -121,7 +121,7 @@ import { FidesOriginClient } from '@fidesorigin/sdk';
 import { useRiskCheck } from '@fidesorigin/sdk/react';
 
 const client = new FidesOriginClient({
-  baseUrl: 'https://api.fidesorigin.com',
+  baseUrl: 'https://fidesorigin.com',
   apiKey: 'YOUR_API_KEY'
 });
 

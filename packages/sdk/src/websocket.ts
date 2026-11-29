@@ -54,10 +54,12 @@ export type WebSocketDisconnectCallback = () => void;
  * Provides connection management, automatic reconnection, heartbeat,
  * and typed event handling for real-time risk alerts.
  *
+ * The public serverless website does not expose WebSocket streaming.
+ * Supply a verified self-hosted backend URL instead of a retired public hostname.
  * @example
  * ```ts
  * const ws = new FidesOriginWebSocket({
- *   url: 'wss://api.fidesorigin.com/v1/ws',
+ *   url: 'wss://your-verified-backend/api/v1/monitor/stream',
  *   apiKey: 'your-api-key'
  * });
  *

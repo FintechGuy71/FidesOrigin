@@ -36,7 +36,7 @@ export default function ContentDocsApiEN() {
 
       <h2>Base URL</h2>
       <div className="docs-base-url">
-        <code>https://api.fidesorigin.com/api/v1</code>
+        <code>https://fidesorigin.com/api/v1</code>
       </div>
 
       <h2>Authentication</h2>
@@ -298,17 +298,10 @@ export default function ContentDocsApiEN() {
 
       <div className="docs-endpoint">
         <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
+          <span className="docs-method">STATUS</span>
           <code className="docs-endpoint-path">/monitor/stream</code>
         </div>
-        <p>WebSocket endpoint for real-time risk updates and alerts. Connect via <code>wss://api.fidesorigin.com/api/v1/monitor/stream</code>.</p>
-        <h4>Events</h4>
-        <ul>
-          <li><code>risk.update</code> — Risk score update for an address.</li>
-          <li><code>alert.new</code> — New compliance alert.</li>
-          <li><code>rule.match</code> — Rule match event.</li>
-          <li><code>connection.established</code> — Connection confirmation.</li>
-        </ul>
+        <p>Public WebSocket streaming is not enabled on the current serverless deployment. Use the authenticated REST endpoints above. A streaming URL will be published only after it is verified end to end.</p>
       </div>
 
       <h2>Guard Integration (On-Chain)</h2>

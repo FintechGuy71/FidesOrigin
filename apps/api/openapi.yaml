@@ -8,10 +8,8 @@ info:
   contact:
     name: FidesOrigin Team
 servers:
-  - url: https://api.fidesorigin.com
-    description: Production
-  - url: https://api-staging.fidesorigin.com
-    description: Staging
+  - url: https://fidesorigin.com/api
+    description: Production same-origin gateway
 
 security:
   - BearerAuth: []

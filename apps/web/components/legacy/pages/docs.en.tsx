@@ -74,7 +74,7 @@ export default function ContentDocsEN() {
           <span>cURL</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre><code>curl https://api.fidesorigin.com/api/v1/address/0x.../risk \
+        <pre><code>curl https://fidesorigin.com/api/v1/address/0x.../risk \
 {"\n  "}-H "X-API-Key: YOUR_API_KEY"</code></pre>
       </div>
 

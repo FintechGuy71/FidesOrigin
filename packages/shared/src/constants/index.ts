@@ -316,7 +316,7 @@ export function detectChainFromAddress(address: string): string | null {
 
 /** Default API configuration */
 export const DEFAULT_API_CONFIG = {
-  baseUrl: 'https://api.fidesorigin.com',
+  baseUrl: 'https://fidesorigin.com/api',
   timeout: 30000,
   maxRetries: 3,
   baseDelayMs: 1000,

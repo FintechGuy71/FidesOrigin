@@ -81,7 +81,7 @@ export default function ContentDocsSdkTW() {
         <pre><code>import &#123; FidesOriginClient &#125; from '@fintechguy71/fidesorigin-sdk';
 {"\n"}
 {"\n"}const fides = new FidesOriginClient(&#123;
-{"\n  "}baseUrl: 'https://api.fidesorigin.com',
+{"\n  "}baseUrl: 'https://fidesorigin.com',
 {"\n  "}apiKey: 'YOUR_API_KEY',
 {"\n  "}timeout: 30000
 {"\n"}&#125;);</code></pre>
@@ -122,12 +122,14 @@ export default function ContentDocsSdkTW() {
       </div>
 
       <h3>WebSocket 串流</h3>
+      <p className="docs-note"><strong>僅限自託管：</strong>公網 REST 閘道不提供 WebSocket 串流連線。必須配置單獨驗證過的後端地址；預設公網 <code>baseUrl</code> 不會建立串流連線。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
         <pre><code>const ws = fides.createWebSocket(&#123;
+{"\n  "}url: 'wss://your-verified-backend/api/v1/monitor/stream',
 {"\n  "}autoReconnect: true,
 {"\n  "}reconnectInterval: 3000
 {"\n"}&#125;);
@@ -369,7 +371,7 @@ export default function ContentDocsSdkTW() {
 {"\n"}
 {"\n"}function RiskBadge(&#123; address &#125;: &#123; address: string &#125;) &#123;
 {"\n  "}const &#123; data, loading, error, refetch &#125; = useRiskCheck(&#123;
-{"\n    "}options: &#123; baseUrl: 'https://api.fidesorigin.com', apiKey: 'pk_...' &#125;,
+{"\n    "}options: &#123; baseUrl: 'https://fidesorigin.com', apiKey: 'pk_...' &#125;,
 {"\n    "}pollInterval: 30000,
 {"\n    "}enabled: true
 {"\n  "}&#125;);

@@ -45,6 +45,15 @@ createServer(async (req, res) => {
     }));
     return;
   }
+  if (pathname === '/api/v1/audit-subgraph' && process.env.VISUAL_AUDIT_MODE === 'true') {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ data: {
+      riskProfiles: Array.from({ length: 145 }, (_, index) => ({ id: `0x${index.toString(16).padStart(40, '0')}` })),
+      protocolStats: { totalComplianceChecks: 12, totalBlocked: 1, totalFlagged: 2, totalHeld: 0, totalSanctioned: 3 },
+    } }));
+    return;
+  }
   if (pathname.startsWith('/api/v1/') && process.env.VISUAL_API_ORIGIN) {
     const contactPost = pathname === '/api/v1/contact' && req.method === 'POST' &&
       process.env.VISUAL_ALLOW_CONTACT_POST === 'true';

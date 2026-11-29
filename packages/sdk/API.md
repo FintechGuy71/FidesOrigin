@@ -38,7 +38,7 @@ new FidesOriginClient(config: FidesOriginConfig)
 
 ```typescript
 const client = new FidesOriginClient({
-  baseUrl: 'https://api.fidesorigin.com',
+  baseUrl: 'https://fidesorigin.com',
   apiKey: 'your-api-key',
   timeout: 60000,
   debug: true

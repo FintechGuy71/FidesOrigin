@@ -10,5 +10,5 @@ const requestedRuns = args.find(argument => /^--collect\.numberOfRuns=\d+$/.test
 if (requestedRuns) config.collect.numberOfRuns = Number(requestedRuns.split("=")[1]);
 config.collect.chromePath = process.env.CHROME_PATH || config.collect.chromePath;
 await require(join(root, "src/collect/collect.js")).runCommand(config.collect);
-await require(join(root, "src/assert/assert.js")).runCommand(config.assert);
 if (config.upload) await require(join(root, "src/upload/upload.js")).runCommand(config.upload);
+await require(join(root, "src/assert/assert.js")).runCommand(config.assert);
