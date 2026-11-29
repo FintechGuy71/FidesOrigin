@@ -71,14 +71,14 @@ const PAGE_CSS = `
 `;
 
 const SWATCHES = [
-  { name: "Sage Paper", hex: "#dddec9", token: "--fio-ink" },
-  { name: "Paper White", hex: "#ffffff", token: "--fio-surface" },
-  { name: "Sun Action", hex: "#ffe600", token: "--fio-gold" },
-  { name: "Sky Data", hex: "#aae2ff", token: "--fio-steel" },
-  { name: "Soft Cream", hex: "#fcedb1", token: "--p-cream" },
-  { name: "Ink Black", hex: "#000000", token: "--p-black" },
-  { name: "Data Green", hex: "#00bb7f", token: "--fio-success" },
-  { name: "Risk Red", hex: "#fb2c36", token: "--fio-danger" },
+  { name: "Cool Paper", hex: "#f0f6f9", token: "--fio-ink" },
+  { name: "Paper White", hex: "#fcfcf9", token: "--fio-surface" },
+  { name: "Cyan Action", hex: "#24d2fc", token: "--fio-gold" },
+  { name: "Sky Data", hex: "#d8f0f8", token: "--fio-steel" },
+  { name: "Lavender Data", hex: "#e6eafd", token: "--p-cream" },
+  { name: "Night Ink", hex: "#0a1319", token: "--p-black" },
+  { name: "Data Green", hex: "#006743", token: "--fio-success" },
+  { name: "Risk Red", hex: "#ba1d27", token: "--fio-danger" },
 ];
 
 export default function ContentBrandEN() {
@@ -93,8 +93,8 @@ export default function ContentBrandEN() {
             FidesOrigin <span>brand assets</span>
           </h1>
           <p className="lead" style={{ maxWidth: "640px", marginTop: "20px" }}>
-            The Editorial Verification identity system — sage paper, sky data fields, sun-yellow actions, and visible ink-grid discipline.
-            Use these current assets when featuring FidesOrigin in press, partnerships, or integrations.
+            The institutional product identity — deep ink surfaces, cool reading fields, cyan actions, and precise data interfaces.
+            Original designer logo files are fixed and must never be redrawn or recolored.
           </p>
         </div>
       </section>
@@ -164,11 +164,10 @@ export default function ContentBrandEN() {
 
             {/* Motif */}
             <div className="brand-panel">
-              <h2>Motif — Editorial Verification</h2>
+              <h2>Motif — Verification Network</h2>
               <div className="motif-demo" />
               <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginTop: "16px", lineHeight: 1.7 }}>
-                Visible ink rules, functional color fields, and the verification network — every graphic element carries evidence.
-                No decoration without meaning.
+                Precise rules, functional color fields, and the verification network — every graphic element carries evidence. No decoration without meaning.
               </p>
               <div className="brand-download">
                 <a href="/brand/og-image.png" download>OG Card PNG</a>

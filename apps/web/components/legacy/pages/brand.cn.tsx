@@ -71,14 +71,14 @@ const PAGE_CSS = `
 `;
 
 const SWATCHES = [
-  { name: "Sage Paper", hex: "#dddec9", token: "--fio-ink" },
-  { name: "Paper White", hex: "#ffffff", token: "--fio-surface" },
-  { name: "Sun Action", hex: "#ffe600", token: "--fio-gold" },
-  { name: "Sky Data", hex: "#aae2ff", token: "--fio-steel" },
-  { name: "Soft Cream", hex: "#fcedb1", token: "--p-cream" },
-  { name: "Ink Black", hex: "#000000", token: "--p-black" },
-  { name: "Data Green", hex: "#00bb7f", token: "--fio-success" },
-  { name: "Risk Red", hex: "#fb2c36", token: "--fio-danger" },
+  { name: "Cool Paper", hex: "#f0f6f9", token: "--fio-ink" },
+  { name: "Paper White", hex: "#fcfcf9", token: "--fio-surface" },
+  { name: "Cyan Action", hex: "#24d2fc", token: "--fio-gold" },
+  { name: "Sky Data", hex: "#d8f0f8", token: "--fio-steel" },
+  { name: "Lavender Data", hex: "#e6eafd", token: "--p-cream" },
+  { name: "Night Ink", hex: "#0a1319", token: "--p-black" },
+  { name: "Data Green", hex: "#006743", token: "--fio-success" },
+  { name: "Risk Red", hex: "#ba1d27", token: "--fio-danger" },
 ];
 
 export default function ContentBrandCN() {
@@ -93,8 +93,8 @@ export default function ContentBrandCN() {
             FidesOrigin <span>品牌资产</span>
           </h1>
           <p className="lead" style={{ maxWidth: "640px", marginTop: "20px" }}>
-            Editorial Verification（编辑式验证）视觉体系——鼠尾草纸面、天蓝数据区、明黄行动点与清晰的墨迹网格。
-            在媒体报道、合作或集成中引用 FidesOrigin 时，请使用这些当前资产。
+            机构级产品视觉体系——深墨界面、冷色阅读表面、青色行动点与精确的数据界面。
+            原始设计师 Logo 文件已固定，不得重绘或改色。
           </p>
         </div>
       </section>
@@ -164,10 +164,10 @@ export default function ContentBrandCN() {
 
             {/* Motif */}
             <div className="brand-panel">
-              <h2>母题 — 编辑式验证</h2>
+              <h2>母题 — 验证网络</h2>
               <div className="motif-demo" />
               <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginTop: "16px", lineHeight: 1.7 }}>
-                可见墨迹规则、功能色区与验证网络——每个图形元素都承载证据，无意义不装饰。
+                精确规则、功能色区与验证网络——每个图形元素都承载证据，无意义不装饰。
               </p>
               <div className="brand-download">
                 <a href="/brand/og-image.png" download>OG 卡 PNG</a>
