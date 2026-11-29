@@ -110,6 +110,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
     grey: "--",
   });
   const [input, setInput] = useState("");
+  const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "error" | "info" } | null>(null);
@@ -131,8 +132,9 @@ export default function AddressCheck({ dict }: { dict: D }) {
     };
   }, []);
 
-  // Load stats on mount
+  // Enable controlled inputs only after hydration, then load auxiliary stats.
   useEffect(() => {
+    setReady(true);
     loadStatsFromSubgraph();
   }, []);
 
@@ -360,7 +362,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
           <div className="ac-sources">DATA SOURCES · OFAC · CHAINALYSIS · ELLIPTIC · FATF</div>
 
-          <div className="ac-search">
+          <div className="ac-search" aria-busy={!ready}>
             <input
               type="text"
               value={input}
@@ -376,8 +378,9 @@ export default function AddressCheck({ dict }: { dict: D }) {
               autoComplete="off"
               spellCheck={false}
               autoCorrect="off"
+              disabled={!ready}
             />
-            <button type="button" onClick={checkAddress} disabled={loading}>
+            <button type="button" onClick={checkAddress} disabled={!ready || loading}>
               <span>
                 {loading && <span className="spinner" aria-hidden="true"></span>}{" "}
                 {loading ? dict.checking : dict.checkBtn}
