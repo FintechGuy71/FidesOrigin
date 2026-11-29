@@ -74,7 +74,7 @@ export default function ContentDocsCN() {
           <span>cURL</span>
           <button className="docs-code-copy" aria-label="复制代码">复制</button>
         </div>
-        <pre><code>curl https://api.fidesorigin.com/api/v1/addresses/0x... \
+        <pre><code>curl https://fidesorigin.com/api/v1/addresses/0x... \
 {"\n  "}-H "Authorization: Bearer YOUR_API_KEY"</code></pre>
       </div>
 

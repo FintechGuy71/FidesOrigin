@@ -32,7 +32,7 @@ export default function ContentDocsApiJP() {
 
       <h2>ベース URL</h2>
       <div className="docs-base-url">
-        <code>https://api.fidesorigin.com/api/v1</code>
+        <code>https://fidesorigin.com/api/v1</code>
       </div>
 
       <h2>認証</h2>
@@ -287,17 +287,10 @@ export default function ContentDocsApiJP() {
 
       <div className="docs-endpoint">
         <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
+          <span className="docs-method">STATUS</span>
           <code className="docs-endpoint-path">/monitor/stream</code>
         </div>
-        <p>リアルタイムのリスク更新とアラートのための WebSocket エンドポイント。<code>wss://api.fidesorigin.com/api/v1/monitor/stream</code> に接続します。</p>
-        <h4>イベント</h4>
-        <ul>
-          <li><code>risk.update</code> — アドレスのリスクスコア更新。</li>
-          <li><code>alert.new</code> — 新規コンプライアンスアラート。</li>
-          <li><code>rule.match</code> — ルールマッチイベント。</li>
-          <li><code>connection.established</code> — 接続確認。</li>
-        </ul>
+        <p>現在の Serverless 公開環境では WebSocket ストリーミングを提供していません。上記の認証済み REST エンドポイントを使用してください。ストリーミング URL は、エンドツーエンドで検証後にのみ公開します。</p>
       </div>
 
       <h2>Guard 連携（オンチェーン）</h2>

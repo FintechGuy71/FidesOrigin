@@ -71,7 +71,7 @@ export default function ContentDocsJP() {
           <span>cURL</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>curl https://api.fidesorigin.com/api/v1/addresses/0x... \
+        <pre><code>curl https://fidesorigin.com/api/v1/addresses/0x... \
 {"\n  "}-H "Authorization: Bearer YOUR_API_KEY"</code></pre>
       </div>
 

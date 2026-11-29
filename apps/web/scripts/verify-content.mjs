@@ -18,6 +18,7 @@ const forbidden = [
   ['unsubstantiated independent-audit label', /independent security audit|独立安全审计|獨立安全審計|独立セキュリティ監査/i],
   ['retired latency or network claim', /<50ms|6 Networks|6 条网络|6 ネットワーク/],
   ['historical RiskRegistry address', /0xdA4D86D812b4AdF3e0023a6D4b1FF20139abD3b3/i],
+  ['retired public API hostname', /api\.fidesorigin\.com/i],
   ['illustrative customer performance claim', /\$2B\+|\$50M|50K\+|&lt;10ms/i],
 ];
 const failures = [];

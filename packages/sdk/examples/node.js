@@ -16,7 +16,7 @@ const { FidesOriginClient, fides, isRisky, isSafe, getRiskLabel, getRiskColor } 
 
 // Configuration
 const CONFIG = {
-  baseUrl: process.env.FIDES_ORIGIN_URL || 'https://api.fidesorigin.com',
+  baseUrl: process.env.FIDES_ORIGIN_URL || 'https://fidesorigin.com',
   apiKey: process.env.FIDES_ORIGIN_API_KEY || 'your-api-key-here'
 };
 

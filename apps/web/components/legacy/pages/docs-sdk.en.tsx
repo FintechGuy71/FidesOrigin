@@ -85,7 +85,7 @@ export default function ContentDocsSdkEN() {
         <pre><code>import &#123; FidesOriginClient &#125; from '@fintechguy71/fidesorigin-sdk';
 {"\n"}
 {"\n"}const fides = new FidesOriginClient(&#123;
-{"\n  "}baseUrl: 'https://api.fidesorigin.com',
+{"\n  "}baseUrl: 'https://fidesorigin.com',
 {"\n  "}apiKey: 'YOUR_API_KEY',
 {"\n  "}timeout: 30000
 {"\n"}&#125;);</code></pre>
@@ -126,12 +126,14 @@ export default function ContentDocsSdkEN() {
       </div>
 
       <h3>WebSocket Streaming</h3>
+      <p className="docs-note"><strong>Self-hosted only:</strong> The public REST gateway does not expose WebSocket streaming. Configure a separately verified backend URL; the default public <code>baseUrl</code> will not create a streaming connection.</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
         <pre><code>const ws = fides.createWebSocket(&#123;
+{"\n  "}url: 'wss://your-verified-backend/api/v1/monitor/stream',
 {"\n  "}autoReconnect: true,
 {"\n  "}reconnectInterval: 3000
 {"\n"}&#125;);
@@ -413,7 +415,7 @@ export default function ContentDocsSdkEN() {
 {"\n"}
 {"\n"}function RiskBadge(&#123; address &#125;: &#123; address: string &#125;) &#123;
 {"\n  "}const &#123; data, loading, error, refetch &#125; = useRiskCheck(&#123;
-{"\n    "}options: &#123; baseUrl: 'https://api.fidesorigin.com', apiKey: 'pk_...' &#125;,
+{"\n    "}options: &#123; baseUrl: 'https://fidesorigin.com', apiKey: 'pk_...' &#125;,
 {"\n    "}pollInterval: 30000,
 {"\n    "}enabled: true
 {"\n  "}&#125;);

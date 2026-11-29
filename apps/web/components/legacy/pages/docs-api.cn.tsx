@@ -32,7 +32,7 @@ export default function ContentDocsApiCN() {
 
       <h2>基础 URL</h2>
       <div className="docs-base-url">
-        <code>https://api.fidesorigin.com/api/v1</code>
+        <code>https://fidesorigin.com/api/v1</code>
       </div>
 
       <h2>认证</h2>
@@ -287,17 +287,10 @@ export default function ContentDocsApiCN() {
 
       <div className="docs-endpoint">
         <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
+          <span className="docs-method">STATUS</span>
           <code className="docs-endpoint-path">/monitor/stream</code>
         </div>
-        <p>用于实时风险更新与告警的 WebSocket 端点。通过 <code>wss://api.fidesorigin.com/api/v1/monitor/stream</code> 连接。</p>
-        <h4>事件</h4>
-        <ul>
-          <li><code>risk.update</code> — 地址风险评分更新。</li>
-          <li><code>alert.new</code> — 新的合规告警。</li>
-          <li><code>rule.match</code> — 规则匹配事件。</li>
-          <li><code>connection.established</code> — 连接确认。</li>
-        </ul>
+        <p>当前 Serverless 公网部署未开放 WebSocket 流式连接。请使用上述需鉴权的 REST 端点。只有在完成端到端验证后，才会公布流式连接地址。</p>
       </div>
 
       <h2>Guard 集成（链上）</h2>

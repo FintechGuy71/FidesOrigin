@@ -431,7 +431,7 @@ export class FidesOriginClient {
     if (!this.baseUrl) {
       throw new FidesOriginError(
         "[FidesOriginClient] baseUrl is required. No default URL is provided to prevent accidental production calls. " +
-        'Example: { baseUrl: \"https://api.fidesorigin.com\" }',
+        'Example: { baseUrl: \"https://fidesorigin.com\" }',
         "CONFIG_ERROR"
       );
     }
