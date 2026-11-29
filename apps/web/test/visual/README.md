@@ -15,7 +15,7 @@ npx playwright test --config playwright.cross-browser.config.ts --grep-invert "v
 截图基线按操作系统分别保存为 `*-win32.png` 与 `*-linux.png`，不可互相复用。有意的视觉变更后，分别在实际 Windows 和 Linux 环境更新：
 
 ```bash
-npx playwright test --grep "^visual:" --update-snapshots
+npx playwright test --grep "^visual:" --update-snapshots=all
 ```
 
 Linux 基线由 CI 或真实 Linux 环境生成。2% 像素阈值只用于容忍少量亚像素差异，不应被用来忽略布局变化。

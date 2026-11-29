@@ -1,4 +1,5 @@
 /* Auto-generated from public/cn/about.html — do not edit by hand. */
+import Image from "next/image";
 const PAGE_CSS = `
 .about-hero { padding: 140px 0 60px; text-align: center; }
     .about-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
@@ -56,6 +57,7 @@ export default function ContentAboutCN() {
 
     <section className="about-hero">
       <div className="container">
+        <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">关于我们</p>
           <h1 className="display">构建<span>链上</span>信任</h1>

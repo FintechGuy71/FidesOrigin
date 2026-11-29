@@ -1,4 +1,5 @@
 /* Auto-generated from public/use-cases/smart-wallet.html — do not edit by hand. */
+import Image from "next/image";
 import Link from "next/link";
 
 const PAGE_CSS = `
@@ -54,6 +55,7 @@ export default function ContentUseCasesSmartWalletEN() {
 
     <section className="uc-hero">
       <div className="container">
+        <Image className="editorial-hero-art" src="/art/use-case-smart-wallet.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">Use Case</p>
           <h1 className="display">Smart Wallet <span>Compliance</span></h1>

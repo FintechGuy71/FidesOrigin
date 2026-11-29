@@ -28,7 +28,8 @@ const htmlSize = gz(htmlBuf);
 
 /* 收集 HTML 引用的本地资源 */
 const refs = new Set();
-for (const m of htmlBuf.toString("utf8").matchAll(/(?:src|href)="(\/?_next\/[^"]+|\/brand\/[^"]+|\/favicon[^"]*)"/g)) {
+/* Only the preloaded hero is above the fold; capability artwork is lazy-loaded. */
+for (const m of htmlBuf.toString("utf8").matchAll(/(?:src|href)="(\/?_next\/[^"]+|\/brand\/[^"]+|\/art\/hero-[^"]+|\/favicon[^"]*)"/g)) {
   refs.add(m[1]);
 }
 

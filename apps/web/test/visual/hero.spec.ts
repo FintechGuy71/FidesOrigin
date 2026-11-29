@@ -82,3 +82,21 @@ test("hero remains fully readable with reduced motion on mobile", async ({ page 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 });
+
+
+test("capability artwork is deferred until it approaches the viewport", async ({ page }) => {
+  await mockMetrics(page);
+  const artworkRequests: string[] = [];
+  page.on("request", request => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith("/art/") && !pathname.startsWith("/art/hero-")) artworkRequests.push(pathname);
+  });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await expect(page.locator(".capability-art")).toHaveCount(0);
+  expect(artworkRequests).toEqual([]);
+  await page.locator("#features").scrollIntoViewIfNeeded();
+  const artwork = page.locator(".capability-art").first();
+  await expect(artwork).toBeVisible();
+  await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  expect(artworkRequests).toContain("/art/risk-intelligence.webp");
+});

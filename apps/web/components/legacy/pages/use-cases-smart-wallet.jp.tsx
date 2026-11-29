@@ -1,4 +1,5 @@
 /* Auto-generated from public/jp/use-cases/smart-wallet.html — do not edit by hand. */
+import Image from "next/image";
 import Link from "next/link";
 
 const PAGE_CSS = `
@@ -54,6 +55,7 @@ export default function ContentUseCasesSmartWalletJP() {
 
     <section className="uc-hero">
       <div className="container">
+        <Image className="editorial-hero-art" src="/art/use-case-smart-wallet.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">ユースケース</p>
           <h1 className="display">スマートウォレットの <span>コンプライアンス</span></h1>

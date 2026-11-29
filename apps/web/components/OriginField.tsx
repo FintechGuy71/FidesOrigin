@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef } from "react";
 
 type Point3 = { x: number; y: number; z: number };
@@ -211,6 +212,14 @@ export default function OriginField({ label, detail }: { label: string; detail: 
 
   return (
     <div ref={frameRef} className="origin-field">
+      <Image
+        src="/art/hero-network-1200.webp"
+        alt=""
+        fill
+        priority
+        sizes="(min-width: 960px) 46vw, 100vw"
+        className="origin-field-art"
+      />
       <canvas ref={canvasRef} aria-hidden="true" className="origin-field-canvas" />
       <div className="origin-field-top">
         <span>{label}</span>

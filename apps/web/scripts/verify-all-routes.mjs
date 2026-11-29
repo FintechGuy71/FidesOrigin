@@ -94,6 +94,22 @@ try {
           const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
           check.a11y = result.violations.map(violation => ({ id: violation.id, impact: violation.impact, nodes: violation.nodes.map(node => ({ target: node.target, summary: node.failureSummary })) }));
         }
+        if (fullPage) {
+          // Exercise deferred artwork before capturing the complete page; the
+          // production initial viewport still avoids those image requests.
+          await page.evaluate(async () => {
+            const step = Math.max(320, window.innerHeight * 0.75);
+            for (let y = 0; y < document.body.scrollHeight; y += step) {
+              window.scrollTo(0, y);
+              await new Promise(resolve => setTimeout(resolve, 60));
+            }
+            await Promise.all(Array.from(document.images).map(image => image.complete
+              ? Promise.resolve()
+              : new Promise(resolve => { image.addEventListener("load", resolve, { once: true }); image.addEventListener("error", resolve, { once: true }); })));
+            window.scrollTo(0, 0);
+          });
+          await page.waitForTimeout(100);
+        }
         const screenshotPath = path.join(evidence, `${name}.jpg`);
         await page.screenshot({ path: screenshotPath, type: "jpeg", quality: 65, fullPage });
         check.screenshot = screenshotPath;

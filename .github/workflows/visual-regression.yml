@@ -53,7 +53,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cd apps/web && pnpm exec playwright test --update-snapshots
+          cd apps/web && pnpm exec playwright test --update-snapshots=all
           cd ../..
           git config user.name "visual-regression-bot"
           git config user.email "bot@fidesorigin.com"
@@ -79,7 +79,7 @@ jobs:
               exit 0
             fi
             echo "bootstrap=true" >> "$GITHUB_OUTPUT"
-            cd apps/web && pnpm exec playwright test --update-snapshots
+            cd apps/web && pnpm exec playwright test --update-snapshots=all
             cd ../..
             git config user.name "visual-regression-bot"
             git config user.email "bot@fidesorigin.com"
