@@ -26,11 +26,9 @@ export default function LegacyShell({ lang, pagePath, availableLocales, wallet, 
   const dict = getDictionary(lang);
   return (
     <>
-      {/* 经典站字体不走 CDN <link>：统一由 next/font 自托管
-          （app/_lib/fonts.ts 注入 --font-sans-nf / --font-mono-nf），
+      {/* 经典站字体不走 CDN <link>：Inter 由 next/font 自托管并注入
+          --font-sans-nf；等宽数据与代码使用系统 ui-monospace，无额外下载。
           css/legacy.css 的 font-family 全部消费 var(--font-sans) / var(--font-mono)。
-          ⚠ Inter 已移除：全仓库零处引用，53 个经典站页面每页白白下载 5 个字重。
-          ⚠ JetBrains Mono 也已移除：与自托管版重复下载，字重/度量还可能不一致。
           [AUDIT FIX R2-061] 各页面级 CSS 由页面内联
           <style precedence="legacy-page">@layer legacy{…} 提供。其层叠优先级由
           css/style.css 顶部的 @layer 顺序声明统一固定，与 <style> 标签最终落在

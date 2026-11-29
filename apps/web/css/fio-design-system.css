@@ -61,7 +61,7 @@
 
     --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
     --font-serif: var(--font-sans);
-    --font-mono: var(--font-mono-nf, "SFMono-Regular"), "SF Mono", Menlo, "PingFang SC", "Microsoft YaHei", monospace;
+    --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace;
     --radius-sm: 6px;
     --radius-md: 8px;
     --radius-lg: 14px;
@@ -93,9 +93,9 @@
     --z-modal: 500;
   }
 
-  html[lang="zh-CN"], html[lang="zh-Hans"] { --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif; --font-serif: var(--font-sans); --font-mono: var(--font-mono-nf, "SFMono-Regular"), "SF Mono", Menlo, "PingFang SC", "Microsoft YaHei", monospace; }
-  html[lang="zh-TW"], html[lang="zh-HK"] { --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; --font-serif: var(--font-sans); --font-mono: var(--font-mono-nf, "SFMono-Regular"), "SF Mono", Menlo, "PingFang TC", "Microsoft JhengHei", monospace; }
-  html[lang="ja"] { --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; --font-serif: var(--font-sans); --font-mono: var(--font-mono-nf, "SFMono-Regular"), "SF Mono", Menlo, "Hiragino Kaku Gothic ProN", "Noto Sans JP", monospace; }
+  html[lang="zh-CN"], html[lang="zh-Hans"] { --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif; --font-serif: var(--font-sans); --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace; }
+  html[lang="zh-TW"], html[lang="zh-HK"] { --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; --font-serif: var(--font-sans); --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang TC", "Microsoft JhengHei", monospace; }
+  html[lang="ja"] { --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; --font-serif: var(--font-sans); --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "Hiragino Kaku Gothic ProN", "Noto Sans JP", monospace; }
   html[lang="ja"] body { line-height: 1.75; letter-spacing: 0; }
   html { scroll-behavior: smooth; scroll-padding-top: 5rem; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; color-scheme: light; }
   body { min-width: 0; font-family: var(--font-sans); font-size: 16px; background: var(--p-sage); color: var(--fio-text); line-height: 1.6; }
