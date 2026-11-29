@@ -190,11 +190,22 @@ async function verifyContact(browser) {
   assert.strictEqual(response.status(), 200);
   const payload = await response.json();
   assert.strictEqual(payload.success, true);
+  const stored = { status: 'not_checked', receiptId: payload.receiptId || null };
+  if (process.env.UI_ADMIN_TOKEN && payload.receiptId) {
+    const receiptResponse = await page.request.get(`${base}/api/v1/contact/${payload.receiptId}/receipt`, { headers: { Authorization: `Bearer ${process.env.UI_ADMIN_TOKEN}` } });
+    assert.strictEqual(receiptResponse.status(), 200);
+    const receipt = await receiptResponse.json();
+    assert.strictEqual(receipt.stored, true);
+    assert.strictEqual(receipt.receiptId, payload.receiptId);
+    stored.status = receipt.stored ? 'verified' : 'failed';
+    stored.createdAt = receipt.createdAt;
+    stored.notificationDelivery = receipt.notificationDelivery;
+  }
   await page.getByRole('status').filter({ hasText: 'Message sent!' }).waitFor({ state: 'visible' });
   await page.waitForTimeout(500);
   assert.strictEqual(postCount, 1, 'contact form retried a write request');
   await screenshot(page, 'contact-submit.jpg');
-  result.checks.contactSubmit = { http: response.status(), success: payload.success, postCount, marker };
+  result.checks.contactSubmit = { http: response.status(), success: payload.success, postCount, marker, stored };
   await context.close();
 }
 

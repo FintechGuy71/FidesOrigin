@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
+import { useHydrationReady } from "@/lib/useHydrationReady";
 import type { Dict } from "@/i18n/dictionaries/en";
 // [AUDIT FIX 2026-09-17 R1-019] 端点配置收口到共享模块（原三处口径不一）
 import { PUBLIC_RISK_CHECK_URL } from "@/lib/risk-check";
@@ -110,7 +111,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
     grey: "--",
   });
   const [input, setInput] = useState("");
-  const [ready, setReady] = useState(false);
+  const ready = useHydrationReady();
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "error" | "info" } | null>(null);
@@ -132,9 +133,8 @@ export default function AddressCheck({ dict }: { dict: D }) {
     };
   }, []);
 
-  // Enable controlled inputs only after hydration, then load auxiliary stats.
+  // Auxiliary stats are independent of the shared hydration-ready control gate.
   useEffect(() => {
-    setReady(true);
     loadStatsFromSubgraph();
   }, []);
 

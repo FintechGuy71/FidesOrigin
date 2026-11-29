@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useHydrationReady } from "@/lib/useHydrationReady";
 import Link from "next/link";
 import type { Dict } from "@/i18n/dictionaries/en";
 import { localize, type Locale } from "@/i18n/locales";
@@ -19,12 +20,13 @@ function isAddress(value: string) {
 }
 
 export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["screen"]; lang: Locale }) {
+  const ready = useHydrationReady();
   const [value, setValue] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (state.kind === "checking") return;
+    if (!ready || state.kind === "checking") return;
     if (!isAddress(value)) {
       setState({ kind: "invalid" });
       return;
@@ -56,11 +58,12 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
         <span>{d.label}</span>
         <span aria-hidden="true">⌁</span>
       </div>
-      <form onSubmit={submit} noValidate className="origin-screen-form">
+      <form onSubmit={submit} noValidate className="origin-screen-form" aria-busy={!ready}>
         <label htmlFor="hero-address" className="sr-only">{d.label}</label>
         <input
           id="hero-address"
           type="text"
+          disabled={!ready}
           value={value}
           onChange={(event) => { setValue(event.target.value); if (state.kind === "invalid") setState({ kind: "idle" }); }}
           placeholder={d.placeholder}
@@ -71,7 +74,7 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
           aria-describedby="hero-screen-result"
           className="fio-input"
         />
-        <button type="submit" disabled={state.kind === "checking"} className="fio-btn fio-btn-primary">
+        <button type="submit" disabled={!ready || state.kind === "checking"} className="fio-btn fio-btn-primary">
           {state.kind === "checking" ? d.checking : d.button}
         </button>
       </form>

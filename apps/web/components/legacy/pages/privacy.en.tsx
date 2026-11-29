@@ -34,7 +34,7 @@ export default function ContentPrivacyEN() {
         <h2>2. Information We Collect</h2>
         <p><strong>On-chain data:</strong> All risk assessments and compliance checks happen on-chain. Transaction data is public by nature of blockchain technology and is not collected by us.</p>
         <p><strong>Website analytics:</strong> We use minimal analytics to understand website usage. This may include IP address (anonymized), browser type, and pages visited.</p>
-        <p><strong>Web Vitals:</strong> We collect performance metric names, values, ratings, page paths, and navigation types through Plausible. We do not send wallet addresses, form contents, query strings, persistent user identifiers, or performance entry details.</p>
+        <p><strong>Web Vitals and reliability:</strong> We collect performance metric names, values, ratings, page paths, and navigation types through Plausible. Generic client-error events contain only an error category and normalized page path. We do not send wallet addresses, form contents, query strings, error messages or stacks, failed resource URLs, persistent user identifiers, or performance entry details.</p>
         <p><strong>Wallet connections:</strong> When you connect a wallet, we only read your public address. We never request transaction signing or access to private keys.</p>
       </section>
 

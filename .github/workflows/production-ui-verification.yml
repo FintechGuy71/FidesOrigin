@@ -32,12 +32,20 @@ jobs:
           cache: pnpm
       - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
       - run: pnpm --filter @fidesorigin/web exec playwright install --with-deps chromium
+      - name: Verify current production and public-region health
+        working-directory: apps/web
+        env:
+          GLOBALPING: 'true'
+          GLOBALPING_API_KEY: ${{ secrets.GLOBALPING_API_KEY }}
+          MONITOR_ALERT_WEBHOOK: ${{ secrets.MONITOR_ALERT_WEBHOOK }}
+        run: node scripts/verify-production-health.mjs
       - name: Verify production UI and live public query
         working-directory: apps/web
         env:
           UI_BASE_URL: https://fidesorigin.com
           UI_TEST_LIVE_QUERY: 'true'
           UI_TEST_CONTACT: ${{ github.event_name == 'workflow_dispatch' && inputs.contact == true }}
+          UI_ADMIN_TOKEN: ${{ secrets.PRODUCTION_UI_ADMIN_TOKEN }}
         run: node scripts/verify-release-ui.mjs
       - name: Upload verification evidence
         if: always()

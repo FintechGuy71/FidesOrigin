@@ -1,0 +1,22 @@
+{
+  "schema": "fidesorigin-governance-migration-v1",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "confirmedByHardwareOwners": false,
+  "externalAudit": {
+    "reportUrl": "",
+    "criticalOpen": null,
+    "highOpen": null
+  },
+  "safe": "0x0000000000000000000000000000000000000000",
+  "owners": [],
+  "threshold": 0,
+  "steps": [
+    { "stage": "snapshot", "type": "safe-multisig-proposal", "execute": false },
+    { "stage": "safe-ownership-readback", "type": "safe-multisig-proposal", "execute": false },
+    { "stage": "grant-safe", "type": "safe-multisig-proposal", "execute": false },
+    { "stage": "verify-safe", "type": "safe-multisig-proposal", "execute": false },
+    { "stage": "revoke-legacy", "type": "safe-multisig-proposal", "execute": false },
+    { "stage": "final-readback", "type": "safe-multisig-proposal", "execute": false }
+  ]
+}

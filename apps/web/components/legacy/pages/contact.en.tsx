@@ -4,12 +4,14 @@
    原 "Auto-generated from public/contact.html" 注释已过时：源文件 public/contact.html
    并不存在（生成器也找不到），本文件现为手维护的真实收单实现。 */
 import { useRef, useState } from "react";
+import { useHydrationReady } from "@/lib/useHydrationReady";
 
 type SubmitStatus = "idle" | "submitting" | "success" | "error";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api/v1";
 
 export default function ContentContactEN() {
+  const ready = useHydrationReady();
   const [status, setStatus] = useState<SubmitStatus>("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const submitting = useRef(false);
@@ -85,8 +87,10 @@ export default function ContentContactEN() {
           {/* 真实收单：POST 网关 /contact；mailto 仅作失败时的降级链接。 */}
           <form
             id="contactForm"
+            aria-busy={!ready || status === "submitting"}
             onSubmit={handleSubmit}
           >
+            <fieldset disabled={!ready} style={{ display: "contents" }}>
             {/* 蜜罐字段：正常用户不可见不填写，机器人填了后端直接拒绝 */}
             <input
               type="text"
@@ -144,6 +148,7 @@ export default function ContentContactEN() {
               </p>
             )}
             <p style={{ "textAlign": "center", "marginTop": "16px", "fontSize": "0.8rem", "color": "var(--text-muted)" }}>Prefer email? Reach us at <a href="mailto:contact@fidesorigin.com" style={{ "color": "var(--accent)", "textDecoration": "underline", "textUnderlineOffset": "3px" }}>contact@fidesorigin.com</a></p>
+            </fieldset>
           </form>
         </div>
       </div>

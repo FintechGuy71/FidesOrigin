@@ -37,6 +37,14 @@ createServer(async (req, res) => {
   // 只有显式设置 VISUAL_ALLOW_CONTACT_POST=true 才放行精确的预约 POST，
   // 不转发客户端凭证，不开放其他写操作。
   const pathname = new URL(req.url || '/', 'http://visual.local').pathname;
+  if (pathname === '/api/v1/public/stats' && process.env.VISUAL_AUDIT_MODE === 'true') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({
+      risk_addresses_total: 5348, risk_addresses_high: 132, monitored_transactions: 0,
+      blocked_today: 0, generated_at: '2026-11-28T10:00:00+00:00',
+    }));
+    return;
+  }
   if (pathname.startsWith('/api/v1/') && process.env.VISUAL_API_ORIGIN) {
     const contactPost = pathname === '/api/v1/contact' && req.method === 'POST' &&
       process.env.VISUAL_ALLOW_CONTACT_POST === 'true';

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useHydrationReady } from "@/lib/useHydrationReady";
 import type { Dict } from "@/i18n/dictionaries/en";
 // [AUDIT FIX 2026-09-17 R1-019] 端点配置收口到共享模块（原三处口径不一）
 import { PUBLIC_RISK_CHECK_URL } from "@/lib/risk-check";
@@ -139,6 +140,7 @@ type RiskState =
   | { kind: "error" };
 
 export default function DemoExperience({ dict }: { dict: D }) {
+  const ready = useHydrationReady();
   const [activeTab, setActiveTab] = useState("screen");
   const [screenAddress, setScreenAddress] = useState(SAMPLE_ADDRESS);
   const [riskAddress, setRiskAddress] = useState(SAMPLE_ADDRESS);
@@ -240,7 +242,8 @@ export default function DemoExperience({ dict }: { dict: D }) {
         </div>
       </section>
 
-      {/* Demo Grid */}
+      {/* Demo controls stay disabled until React owns their state and handlers. */}
+      <fieldset disabled={!ready} aria-busy={!ready} style={{ display: "contents" }}>
       <section className="section" style={{ paddingTop: "0" }}>
         <div className="container">
           <div className="demo-tabs reveal" role="tablist" aria-label={dict.howTitle} onKeyDown={onTabKeyDown}>
@@ -400,6 +403,7 @@ export default function DemoExperience({ dict }: { dict: D }) {
           </div>
         </div>
       </section>
+      </fieldset>
 
       {/* How It Works */}
       <section className="section bg-secondary">

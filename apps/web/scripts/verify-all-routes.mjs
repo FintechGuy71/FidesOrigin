@@ -8,6 +8,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const out = path.join(root, "out");
 const base = process.env.UI_BASE_URL || "http://127.0.0.1:8310";
+const selfHosted = !process.env.UI_BASE_URL;
+if (selfHosted) {
+  process.env.VISUAL_AUDIT_MODE = "true";
+  await import("../test/visual/static-server.mjs");
+}
 const fullPage = process.env.UI_FULL_PAGE === "true";
 const checkA11y = process.env.UI_A11Y === "true";
 const evidence = path.resolve(process.env.UI_EVIDENCE_DIR || path.join(root, "test-results/all-routes"));
@@ -114,4 +119,5 @@ try {
 
 fs.writeFileSync(path.join(evidence, "report.json"), JSON.stringify(report, null, 2));
 console.log(`\n${report.checks.length} route/view checks; ${report.failures.length} failures. Report: ${path.join(evidence, "report.json")}`);
+if (selfHosted) process.exit(report.failures.length ? 1 : 0);
 if (report.failures.length) process.exit(1);
