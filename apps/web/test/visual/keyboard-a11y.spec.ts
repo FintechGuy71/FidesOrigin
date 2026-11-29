@@ -20,6 +20,7 @@ test("skip link receives focus and moves focus to the main landmark", async ({ p
 test("language menu supports Enter, arrow keys, Home, End and Escape", async ({ page }) => {
   await page.goto("/", { waitUntil: "networkidle" });
   const button = page.locator("button[aria-haspopup='menu']");
+  await expect(button).toBeEnabled();
   await button.focus();
   await page.keyboard.press("Enter");
   const items = page.locator("#lang-menu a[role='menuitem']");

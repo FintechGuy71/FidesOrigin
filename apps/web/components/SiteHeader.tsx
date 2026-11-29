@@ -26,6 +26,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
   const [mobileOpen, setMobileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [ready, setReady] = useState(false);
   const langRef = useRef<HTMLDivElement>(null);
   const langButtonRef = useRef<HTMLButtonElement>(null);
   const mobileRef = useRef<HTMLDivElement>(null);
@@ -43,6 +44,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
   const isActive = (path?: string) => Boolean(path && pagePath && (pagePath === path || pagePath.startsWith(`${path}/`)));
 
   useEffect(() => {
+    setReady(true);
     let ticking = false;
     const update = () => {
       if (ticking) return;
@@ -121,6 +123,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
             <button
               ref={langButtonRef}
               type="button"
+              disabled={!ready}
               aria-label={`${dict.nav.language}: ${langShort[lang]}`}
               aria-expanded={langOpen}
               aria-haspopup="menu"
@@ -143,7 +146,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
           </div>}
           <Link href="/admin/dashboard" prefetch={false} className="site-dashboard">{chrome.dashboard}</Link>
         </div>
-        <button ref={mobileButtonRef} type="button" className="site-mobile-toggle" aria-label={dict.nav.toggleMenu} aria-expanded={mobileOpen} aria-controls="mobile-menu" onClick={() => setMobileOpen((open) => !open)}>
+        <button ref={mobileButtonRef} type="button" disabled={!ready} className="site-mobile-toggle" aria-label={dict.nav.toggleMenu} aria-expanded={mobileOpen} aria-controls="mobile-menu" onClick={() => setMobileOpen((open) => !open)}>
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7h18M3 17h18" stroke="currentColor" strokeWidth="1.5" /></svg>
         </button>
       </div>
