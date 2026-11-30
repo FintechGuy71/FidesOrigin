@@ -4,9 +4,9 @@
 // 防护组合与 public/risk-check 一致：CORS 白名单（withMiddleware）
 //   + 全局 60/min/IP 限流 + 本端点 20/min/IP 更严限流 + 强制 GET-only。
 // 只读代理到后端 /api/v1/public/stats（聚合计数，无任何地址级明细）。
-const { proxyToBackend } = require('../../_lib/proxy');
-const { checkRateLimit } = require('../../_middleware/rateLimit');
-const { withMiddleware, sendError, SCOPE } = require('../../_lib/utils');
+const { proxyToBackend } = require('../../api/_lib/proxy');
+const { checkRateLimit } = require('../../api/_middleware/rateLimit');
+const { withMiddleware, sendError, SCOPE } = require('../../api/_lib/utils');
 
 // 端点级配额：20 req/min/IP（独立计数桶）
 const PUBLIC_LIMIT = { max: 20, window: 60, prefix: 'ratelimit:public-stats' };

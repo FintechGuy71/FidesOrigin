@@ -3,17 +3,8 @@ const crypto = require('crypto');
 
 const { checkRateLimit } = require('./_middleware/rateLimit');
 
-// 配置
-// [L-17 FIX] 模块级 throw 改为惰性校验：原实现缺 ETHERSCAN_API_KEY 时模块加载即
-// 崩溃（整个 serverless 函数 500 且错误信息暴露内部要求）。
-const ETHERSCAN_API_KEY = process.env.ETHERSCAN_API_KEY;
+// 配置：当前数据源无需 Etherscan key，不保留无消费方的环境变量或空校验。
 const CACHE_TTL = 3600;
-
-/* [AUDIT FIX 2026-09-18 R3] ETHERSCAN_API_KEY 全文件无任何调用消费，
-   原强制校验造成「配置齐全却 503」。保留惰性函数但不再强制（无消费方）。 */
-function _ensureEtherscanKey() {
-  // no-op: 当前数据源（MetaMask phishing config + 预设名单）无需 Etherscan key
-}
 
 class ApiConfigError extends Error {}
 ApiConfigError.prototype.name = 'ApiConfigError';
@@ -98,11 +89,6 @@ function checkApiKey(req, res) {
 // 已迁移到 apps/api/middleware/rateLimit.js
 // 配置：REDIS_URL 环境变量；默认 60 req/min per IP，sliding window 算法
 
-
-// ==================== 输入验证 ====================
-function isValidEthereumAddress(address) {
-  return /^0x[a-fA-F0-9]{40}$/.test(address);
-}
 
 // ==================== Vercel KV 缓存（如果可用）====================
 let kvCache = null;
@@ -260,13 +246,6 @@ module.exports = async function handler(req, res) {
         global._riskSyncLastRefresh = nowMs;
       }
     }
-  }
-
-  // [L-17 FIX] 上游依赖惰性校验（原实现模块加载即 throw）
-  try {
-    _ensureEtherscanKey();
-  } catch (err) {
-    return res.status(503).json({ error: 'Service temporarily unavailable' });
   }
 
   // 5. 检查缓存（[L-17 FIX] 过期判定为读取时惰性判定，无定时器）
