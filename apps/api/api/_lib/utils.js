@@ -19,7 +19,6 @@
 const crypto = require('crypto');
 
 // ==================== Environment & Config ====================
-const ETHERSCAN_API_KEY = process.env.ETHERSCAN_API_KEY;
 const RISK_SYNC_API_KEY = process.env.RISK_SYNC_API_KEY;       // 只读作用域
 const RULES_ADMIN_API_KEY = process.env.RULES_ADMIN_API_KEY;   // 读写作用域（规则管理）
 
@@ -27,9 +26,7 @@ const RULES_ADMIN_API_KEY = process.env.RULES_ADMIN_API_KEY;   // 读写作用�
 // （会打印显著警告）。不再依赖 NODE_ENV 隐式判定。
 const AUTH_REQUIRED = process.env.AUTH_REQUIRED !== 'false';
 
-// [M-12 FIX] 代理头信任开关：默认不信任（仅取 TCP 对端地址）。
-// 部署在已知会剥离/覆写客户端代理头的平台（Vercel 等）时可设 TRUST_PROXY=true。
-const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
+// 代理头信任开关由 _middleware/rateLimit.js 统一管理，避免重复配置。
 
 const CACHE_TTL = 3600; // seconds
 /* [AUDIT FIX 2026-09-17 R1-027] 原 KNOWN_CHAIN_IDS 白名单定义后全仓零消费，

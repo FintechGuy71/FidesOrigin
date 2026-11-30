@@ -82,7 +82,7 @@ async function proxyToBackend(backendPath, options = {}) {
       headers['X-Request-Signature'] = _signRequest(method, backendPath, timestamp, bodyStr);
     }
 
-    const { sign, forwardAuth, timeoutMs = 10000, retries = 0, retryDelayMs = 500, ...fetchOptions } = options;
+    const { sign, forwardAuth, timeoutMs = 10000, retries: _retries, retryDelayMs: _retryDelayMs, ...fetchOptions } = options;
     const response = await fetch(url, {
       ...fetchOptions,
       method,
