@@ -80,3 +80,10 @@ test("API failures are explicit and do not expose the token", async () => {
     error => error.message === "GitHub alert API returned 403" && !error.message.includes(context.token),
   );
 });
+
+test("production alert reads job.status outside the step condition", async () => {
+  const { readFileSync } = await import("node:fs");
+  const workflow = readFileSync(new URL("../../../.github/workflows/production-ui-verification.yml", import.meta.url), "utf8");
+  assert.match(workflow, /ALERT_STATUS:\s*\$\{\{\s*job\.status\s*\}\}/);
+  assert.doesNotMatch(workflow, /ALERT_STATUS:.*failure\(\)/);
+});
