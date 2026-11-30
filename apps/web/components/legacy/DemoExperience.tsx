@@ -289,6 +289,8 @@ export default function DemoExperience({ dict }: { dict: D }) {
               </button>
               {screen.kind !== "idle" && (
                 <div
+                  role="status"
+                  aria-live="polite"
                   className={`demo-result show${
                     screen.kind === "done" ? (screen.safe ? " safe" : " danger") : ""
                   }`}
@@ -354,6 +356,8 @@ export default function DemoExperience({ dict }: { dict: D }) {
               </button>
               {risk.kind !== "idle" && (
                 <div
+                  role="status"
+                  aria-live="polite"
                   className={`demo-result show${
                     risk.kind === "done"
                       ? risk.score < 30

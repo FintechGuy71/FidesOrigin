@@ -13,12 +13,26 @@ export default function DocsFx({ copyLabel, copiedLabel, copyFailedLabel, sideba
       const visible = (toggle.textContent || "Documentation Menu").replace(/\s+/g, " ").trim();
       toggle.setAttribute("aria-label", `${sidebarLabel}: ${visible}`);
     }
+    if (toggle && sidebar) toggle.setAttribute("aria-controls", "docsSidebar");
+    const setSidebarActive = (active: boolean) => {
+      sidebar?.classList.toggle("active", active);
+      toggle?.setAttribute("aria-expanded", active ? "true" : "false");
+    };
     const onToggle = () => {
       if (!sidebar || !toggle) return;
-      const active = sidebar.classList.toggle("active");
-      toggle.setAttribute("aria-expanded", active ? "true" : "false");
+      setSidebarActive(!sidebar.classList.contains("active"));
+    };
+    const onSidebarClick = (event: Event) => {
+      if ((event.target as Element | null)?.closest?.("a[href]")) setSidebarActive(false);
+    };
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !sidebar?.classList.contains("active")) return;
+      setSidebarActive(false);
+      toggle?.focus();
     };
     toggle?.addEventListener("click", onToggle);
+    sidebar?.addEventListener("click", onSidebarClick);
+    document.addEventListener("keydown", onKeydown);
 
     const timers = new Map<Element, ReturnType<typeof setTimeout>>();
     document.querySelectorAll<HTMLButtonElement>(".docs-code-copy").forEach((btn) => {
@@ -54,6 +68,8 @@ export default function DocsFx({ copyLabel, copiedLabel, copyFailedLabel, sideba
 
     return () => {
       toggle?.removeEventListener("click", onToggle);
+      sidebar?.removeEventListener("click", onSidebarClick);
+      document.removeEventListener("keydown", onKeydown);
       document.removeEventListener("click", onCopy);
       timers.forEach((timer) => clearTimeout(timer));
       delete document.documentElement.dataset.docsReady;

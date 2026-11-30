@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: production-ui-verification
@@ -54,3 +55,10 @@ jobs:
           name: production-ui-verification
           path: apps/web/test-results/release/
           retention-days: 7
+      - name: Reconcile repository-native production alert
+        if: (success() || failure()) && github.ref == 'refs/heads/main'
+        working-directory: apps/web
+        env:
+          ALERT_STATUS: ${{ failure() && 'failure' || 'success' }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/workflow-alert.mjs
