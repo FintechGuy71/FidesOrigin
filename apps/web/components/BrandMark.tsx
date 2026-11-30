@@ -12,7 +12,7 @@ export default function BrandMark() {
       alt=""
       aria-hidden="true"
       draggable={false}
-      loading="lazy"
+      loading="eager"
       decoding="async"
       data-original-designer-logo="true"
     />

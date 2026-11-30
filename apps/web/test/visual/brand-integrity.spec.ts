@@ -9,6 +9,7 @@ test("shared chrome always renders the original designer logo asset", async ({ p
   for (const logo of await logos.all()) {
     await logo.scrollIntoViewIfNeeded();
     await expect(logo).toHaveAttribute("src", "/brand/logo-icon-56.png");
+    await expect(logo).toHaveAttribute("loading", "eager");
     await expect(logo).toHaveJSProperty("complete", true);
     expect(await logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   }
