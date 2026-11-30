@@ -46,6 +46,29 @@ test("documentation copy falls back after permission denial and reports total fa
   await expect(copy).toHaveAttribute("aria-label", "Copy failed");
 });
 
+test("mobile code copy scrolls clear of the scroll-to-top control", async ({ page }) => {
+  await observeCopyPayload(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/docs/sdk", { waitUntil: "networkidle" });
+  const copy = page.locator(".docs-code-copy").nth(2);
+  await copy.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    const absoluteCenter = window.scrollY + rect.top + rect.height / 2;
+    window.scrollTo(0, absoluteCenter - 818);
+  });
+  await expect(page.locator(".scroll-top.visible")).toBeVisible();
+  await copy.scrollIntoViewIfNeeded();
+  const hitAllowed = await copy.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === element;
+  });
+  expect(hitAllowed).toBe(true);
+  const code = await copy.locator("xpath=ancestor::div[contains(@class,'docs-code-block')]").locator("pre").textContent();
+  await copy.click();
+  await expect(copy).toHaveText("Copied");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __copyPayload?: string }).__copyPayload)).toBe(code);
+});
+
 test("demo tabs are keyboard operable and both queries render API results", async ({ page }) => {
   await page.route("**/v1/public/risk-check*", route => route.fulfill({
     status: 200,

@@ -1,5 +1,4 @@
 /* Auto-generated from public/blog/hong-kong-stablecoin-license.html — do not edit by hand. */
-import Link from "next/link";
 import BlogNav from "../BlogNav";
 
 const PAGE_CSS = `
@@ -15,8 +14,6 @@ const PAGE_CSS = `
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
-    .blog-nav { display: flex; justify-content: space-between; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--border); }
-    .blog-nav a { color: var(--accent); font-size: 0.875rem; }
 `;
 
 export default function ContentBlogHongKongStablecoinLicenseEN() {
@@ -82,14 +79,10 @@ export default function ContentBlogHongKongStablecoinLicenseEN() {
           <p>FidesOrigin provides the infrastructure to meet these requirements deterministically, transparently, and without compromising on the decentralization that makes blockchain technology valuable.</p>
         </div>
 
-        <div className="blog-nav reveal">
-          <Link href="/blog" prefetch={false}>← All Articles</Link>
-          <Link href="/blog/mica-stablecoin-compliance" prefetch={false}>Next: MiCA Guide →</Link>
-        </div>
       </div>
     </article>
   
-      <BlogNav back="Back to Blog" prevLabel="Previous" nextLabel="Next" prev={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } next={ { href: "/blog/mica-stablecoin-compliance", title: "" } } />
+      <BlogNav locale="en" back="Back to Blog" prevLabel="Previous" nextLabel="Next" prev={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } next={ { href: "/blog/mica-stablecoin-compliance", title: "" } } />
     </>
   );
 }

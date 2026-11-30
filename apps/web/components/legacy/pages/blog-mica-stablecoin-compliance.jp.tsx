@@ -1,5 +1,4 @@
 /* Auto-generated from public/jp/blog/mica-stablecoin-compliance.html — do not edit by hand. */
-import Link from "next/link";
 import BlogNav from "../BlogNav";
 
 const PAGE_CSS = `
@@ -16,8 +15,6 @@ const PAGE_CSS = `
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
     .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
-    .blog-nav { display: flex; justify-content: space-between; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--border); }
-    .blog-nav a { color: var(--accent); font-size: 0.875rem; }
 `;
 
 export default function ContentBlogMicaStablecoinComplianceJP() {
@@ -100,14 +97,10 @@ export default function ContentBlogMicaStablecoinComplianceJP() {
           <p>FidesOrigin は、MiCA コンプライアンスを決定論的・監査可能・拡張可能にするインフラレイヤーを提供します。ブロックチェーンの価値の源泉である分散性を犠牲にすることはありません。</p>
         </div>
 
-        <div className="blog-nav reveal">
-          <Link href="/jp/blog" prefetch={false}>← 記事一覧</Link>
-          <Link href="/jp/blog/why-on-chain-compliance" prefetch={false}>次: なぜオンチェーンか →</Link>
-        </div>
       </div>
     </article>
   
-      <BlogNav back="ブログに戻る" prevLabel="前の記事" nextLabel="次の記事" prev={ { href: "/blog/hong-kong-stablecoin-license", title: "" } } next={ { href: "/blog/why-on-chain-compliance", title: "なぜオンチェーンか：API ベースコンプライアンスの終焉" } } />
+      <BlogNav locale="jp" back="ブログに戻る" prevLabel="前の記事" nextLabel="次の記事" prev={ { href: "/blog/hong-kong-stablecoin-license", title: "" } } next={ { href: "/blog/why-on-chain-compliance", title: "なぜオンチェーンか：API ベースコンプライアンスの終焉" } } />
     </>
   );
 }

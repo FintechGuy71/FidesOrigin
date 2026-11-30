@@ -1,5 +1,4 @@
 /* Auto-generated from public/blog/mica-stablecoin-compliance.html — do not edit by hand. */
-import Link from "next/link";
 import BlogNav from "../BlogNav";
 
 const PAGE_CSS = `
@@ -16,8 +15,6 @@ const PAGE_CSS = `
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
     .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
-    .blog-nav { display: flex; justify-content: space-between; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--border); }
-    .blog-nav a { color: var(--accent); font-size: 0.875rem; }
 `;
 
 export default function ContentBlogMicaStablecoinComplianceEN() {
@@ -100,14 +97,10 @@ export default function ContentBlogMicaStablecoinComplianceEN() {
           <p>FidesOrigin provides the infrastructure layer that makes MiCA compliance deterministic, auditable, and scalable — without sacrificing the decentralization that makes blockchain valuable in the first place.</p>
         </div>
 
-        <div className="blog-nav reveal">
-          <Link href="/blog" prefetch={false}>← All Articles</Link>
-          <Link href="/blog/why-on-chain-compliance" prefetch={false}>Next: Why On-Chain →</Link>
-        </div>
       </div>
     </article>
   
-      <BlogNav back="Back to Blog" prevLabel="Previous" nextLabel="Next" prev={ { href: "/blog/hong-kong-stablecoin-license", title: "" } } next={ { href: "/blog/why-on-chain-compliance", title: "Why On-Chain:The End of API-Based Compliance" } } />
+      <BlogNav locale="en" back="Back to Blog" prevLabel="Previous" nextLabel="Next" prev={ { href: "/blog/hong-kong-stablecoin-license", title: "" } } next={ { href: "/blog/why-on-chain-compliance", title: "Why On-Chain:The End of API-Based Compliance" } } />
     </>
   );
 }

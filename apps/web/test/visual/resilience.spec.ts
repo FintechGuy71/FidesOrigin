@@ -110,3 +110,25 @@ test("an expired cached metrics snapshot remains explicitly cached and dated", a
   await expect(timestamp).toBeVisible();
   await expect(page.getByText("Live verified", { exact: true })).toHaveCount(0);
 });
+
+test("verified metrics are reused across client-side navigation", async ({ page }) => {
+  let statsRequests = 0;
+  let graphRequests = 0;
+  await page.route("**/api/v1/public/stats*", route => {
+    statsRequests += 1;
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_addresses_total: 5348, generated_at: "2026-11-30T07:00:00+00:00" }) });
+  });
+  await page.route("https://api.studio.thegraph.com/**", route => {
+    graphRequests += 1;
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }] } }) });
+  });
+  await page.goto("/", { waitUntil: "networkidle" });
+  await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
+  await page.getByRole("link", { name: "Pricing", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/pricing$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
+  expect(statsRequests).toBe(1);
+  expect(graphRequests).toBe(1);
+});

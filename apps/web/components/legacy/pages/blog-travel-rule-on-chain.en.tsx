@@ -1,5 +1,4 @@
 /* Hand-written new article — registry-driven, same shape as codemod output. */
-import Link from "next/link";
 import BlogNav from "../BlogNav";
 
 const PAGE_CSS = `
@@ -16,8 +15,6 @@ const PAGE_CSS = `
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
     .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
-    .blog-nav { display: flex; justify-content: space-between; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--border); }
-    .blog-nav a { color: var(--accent); font-size: 0.875rem; }
 `;
 
 export default function ContentBlogTravelRuleOnChainEN() {
@@ -79,13 +76,9 @@ export default function ContentBlogTravelRuleOnChainEN() {
             <p>For issuers facing Hong Kong's Stablecoin Ordinance, MiCA/TFR, or MAS guidelines, the conclusion is the same: the Travel Rule is solvable at the API layer only for the custodial slice of your flows. Everything that touches open networks needs enforcement where the transfer actually happens — on-chain.</p>
           </div>
 
-          <div className="blog-nav reveal">
-            <Link href="/blog" prefetch={false}>← Back to Blog</Link>
-            <Link href="/blog/mica-stablecoin-compliance" prefetch={false}>Next: MiCA Compliance for Stablecoins →</Link>
-          </div>
         </div>
       </article>
-      <BlogNav back="Back to Blog" prevLabel="Previous" nextLabel="Next"  next={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } />
+      <BlogNav locale="en" back="Back to Blog" prevLabel="Previous" nextLabel="Next"  next={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } />
     </>
   );
 }
