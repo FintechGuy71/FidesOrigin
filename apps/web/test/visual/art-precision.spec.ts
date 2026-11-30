@@ -57,7 +57,9 @@ for (const viewport of viewports) {
         expect(await images.count(), `${route} must retain its artwork`).toBeGreaterThan(0);
         for (const image of await images.all()) {
           await expect(image).toBeVisible();
-          await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0)).toBe(true);
+          await image.scrollIntoViewIfNeeded();
+          await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0), { timeout: 15_000 }, `${route} image must finish loading`).toBe(true);
+          await image.evaluate((element: HTMLImageElement) => element.decode());
           const measurement = await image.evaluate((element: HTMLImageElement, dpr) => {
             const rect = element.getBoundingClientRect();
             const wrapper = element.parentElement!.getBoundingClientRect();
