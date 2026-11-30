@@ -56,6 +56,7 @@ test("mobile code copy scrolls clear of the scroll-to-top control", async ({ pag
     const absoluteCenter = window.scrollY + rect.top + rect.height / 2;
     window.scrollTo(0, absoluteCenter - 818);
   });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
   await expect(page.locator(".scroll-top.visible")).toBeVisible();
   await copy.scrollIntoViewIfNeeded();
   const hitAllowed = await copy.evaluate(element => {
