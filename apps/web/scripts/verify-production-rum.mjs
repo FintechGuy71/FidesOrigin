@@ -14,6 +14,7 @@ const report = { generatedAt: new Date().toISOString(), base, write, events: [],
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on('pageerror', error => report.errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') report.errors.push(message.text()); });
   const eventPromise = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).hostname === 'plausible.io', { timeout: 90000 });
   await page.route('https://plausible.io/api/event', async route => {
     if (write) return route.continue();
@@ -45,6 +46,7 @@ try {
 } finally {
   await browser.close();
 }
+report.pass = report.pass === true && report.errors.length === 0;
 fs.writeFileSync(path.join(evidence, 'rum-verification.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report, null, 2));
 if (!report.pass) process.exit(1);

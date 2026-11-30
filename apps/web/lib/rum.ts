@@ -1,4 +1,5 @@
 import type { Metric } from "web-vitals";
+import { postTelemetry } from "@/lib/telemetry-transport";
 
 const METRICS = new Set(["CLS", "FCP", "INP", "LCP", "TTFB"]);
 const RATINGS = new Set(["good", "needs-improvement", "poor"]);
@@ -32,24 +33,5 @@ export function sendRumMetric(metric: Metric): boolean {
   if (!payload) return false;
   const body = JSON.stringify(payload);
   const endpoint = process.env.NEXT_PUBLIC_RUM_ENDPOINT || "https://plausible.io/api/event";
-  if (typeof navigator.sendBeacon === "function") {
-    try {
-      if (navigator.sendBeacon(endpoint, new Blob([body], { type: "application/json" }))) return true;
-    } catch {
-      // Fall through to fetch when a beacon cannot be queued.
-    }
-  }
-  if (typeof fetch === "function") {
-    void fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-      credentials: "omit",
-      keepalive: true,
-    }).catch(() => {
-      // Analytics must never break the page or trigger an automatic retry.
-    });
-    return true;
-  }
-  return false;
+  return postTelemetry(endpoint, body);
 }

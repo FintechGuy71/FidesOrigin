@@ -1,3 +1,5 @@
+import { postTelemetry } from "@/lib/telemetry-transport";
+
 const KINDS = new Set(["runtime", "unhandledrejection", "resource"]);
 
 export function buildErrorPayload(kind: string, pageUrl: URL) {
@@ -18,11 +20,7 @@ export function sendClientError(kind: string) {
   if (!payload) return false;
   const body = JSON.stringify(payload);
   const endpoint = process.env.NEXT_PUBLIC_RUM_ENDPOINT || "https://plausible.io/api/event";
-  if (typeof navigator.sendBeacon === "function") {
-    try { if (navigator.sendBeacon(endpoint, new Blob([body], { type: "application/json" }))) return true; } catch { /* fetch fallback */ }
-  }
-  void fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "omit", keepalive: true }).catch(() => {});
-  return true;
+  return postTelemetry(endpoint, body);
 }
 
 function isProductionHost(hostname: string) {
