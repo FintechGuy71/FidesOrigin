@@ -1,0 +1,38 @@
+name: Temporary Linux Visual Baseline Refresh
+on:
+  push:
+    branches: [feat/refine-editorial-art-release]
+permissions:
+  contents: write
+concurrency:
+  group: temporary-visual-refresh-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [pin]
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 [pin]
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
+      - run: pnpm --filter @fidesorigin/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @fidesorigin/web run build
+      - working-directory: apps/web
+        run: pnpm exec playwright test test/visual/visual.spec.ts --update-snapshots=all
+      - name: Commit Linux baselines only when changed
+        run: |
+          git config user.name "visual-regression-bot"
+          git config user.email "bot@fidesorigin.com"
+          git add apps/web/test/visual/visual.spec.ts-snapshots/
+          if git diff --cached --quiet; then
+            echo "Linux baselines already current"
+            exit 0
+          fi
+          git commit -m "test: refresh Linux baselines for refined artwork [skip ci]"
+          git push origin "HEAD:${{ github.ref_name }}"

@@ -1,5 +1,6 @@
 /* Auto-generated from public/blog/index.html — do not edit by hand. */
 import Link from "next/link";
+import Image from "@/components/ArtImage";
 
 const PAGE_CSS = `
 /* Blog page-specific styles */
@@ -140,7 +141,7 @@ export default function ContentBlogEN() {
       <div className="container">
         <div className="reveal">
           <Link href="/blog/travel-rule-on-chain" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/art/travel-rule-on-chain.webp" alt="" loading="lazy" />
+            <Image className="blog-thumb" src="/art/travel-rule-on-chain.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">Regulation</span>
@@ -155,7 +156,7 @@ export default function ContentBlogEN() {
 
         <div className="reveal" style={{ "marginTop": "16px" }}>
           <Link href="/blog/ofac-sanctions-screening-blockchain" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/art/ofac-sanctions-screening-blockchain.webp" alt="" loading="lazy" />
+            <Image className="blog-thumb" src="/art/ofac-sanctions-screening-blockchain.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">Sanctions</span>
@@ -170,7 +171,7 @@ export default function ContentBlogEN() {
 
         <div className="reveal" style={{ "marginTop": "16px" }}>
           <Link href="/blog/hong-kong-stablecoin-license" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/art/hong-kong-stablecoin-license.webp" alt="" loading="lazy" />
+            <Image className="blog-thumb" src="/art/hong-kong-stablecoin-license.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">Regulation</span>
@@ -185,7 +186,7 @@ export default function ContentBlogEN() {
 
         <div className="reveal" style={{ "marginTop": "16px" }}>
           <Link href="/blog/mica-stablecoin-compliance" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/art/mica-stablecoin-compliance.webp" alt="" loading="lazy" />
+            <Image className="blog-thumb" src="/art/mica-stablecoin-compliance.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">Regulation</span>
@@ -200,7 +201,7 @@ export default function ContentBlogEN() {
 
         <div className="reveal" style={{ "marginTop": "16px" }}>
           <Link href="/blog/why-on-chain-compliance" className="blog-card" prefetch={false}>
-            <img className="blog-thumb" src="/art/why-on-chain-compliance.webp" alt="" loading="lazy" />
+            <Image className="blog-thumb" src="/art/why-on-chain-compliance.webp" alt="" loading="lazy" />
             <div>
               <div style={{ "marginBottom": "8px" }}>
                 <span className="tag">Category Definition</span>

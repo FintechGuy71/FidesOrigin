@@ -1,5 +1,5 @@
 /* Auto-generated from public/jp/security.html — do not edit by hand. */
-import Image from "next/image";
+import Image from "@/components/ArtImage";
 const PAGE_CSS = `
 .sec-hero { padding: 140px 0 60px; text-align: center; }
     .sec-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }

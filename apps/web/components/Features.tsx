@@ -39,7 +39,7 @@ export default function Features({ d }: { d: Dict["home"]["features"] }) {
               <div className={`capability-visual capability-tone-${index + 1}`}>
                 <DeferredArtwork
                   src={feature.image}
-                  sizes="(min-width: 960px) 42vw, 100vw"
+                  sizes="(min-width: 1360px) 630px, (min-width: 960px) 54vw, 100vw"
                   className="capability-art"
                 />
                 <span className="capability-art-caption">{feature.caption}</span>

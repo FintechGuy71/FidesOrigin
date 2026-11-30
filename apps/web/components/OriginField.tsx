@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import Image from "@/components/ArtImage";
 import { useEffect, useRef } from "react";
 
 type Point3 = { x: number; y: number; z: number };
@@ -212,12 +212,20 @@ export default function OriginField({ label, detail }: { label: string; detail: 
 
   return (
     <div ref={frameRef} className="origin-field">
+      <link
+        rel="preload"
+        as="image"
+        href="/art/v2/hero-network-1280.avif"
+        type="image/avif"
+        imageSrcSet="/art/v2/hero-network-960.avif 960w, /art/v2/hero-network-1280.avif 1280w, /art/v2/hero-network-1600.avif 1600w, /art/v2/hero-network-2048.avif 2048w"
+        imageSizes="(min-width: 1360px) 610px, (min-width: 960px) 54vw, 100vw"
+      />
       <Image
         src="/art/hero-network-1200.webp"
         alt=""
         fill
         priority
-        sizes="(min-width: 960px) 46vw, 100vw"
+        sizes="(min-width: 1360px) 610px, (min-width: 960px) 54vw, 100vw"
         className="origin-field-art"
       />
       <canvas ref={canvasRef} aria-hidden="true" className="origin-field-canvas" />
