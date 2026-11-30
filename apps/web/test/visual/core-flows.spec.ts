@@ -71,6 +71,7 @@ test("mobile code copy scrolls clear of the scroll-to-top control", async ({ pag
 });
 
 test("demo tabs are keyboard operable and both queries render API results", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.route("**/v1/public/risk-check*", route => route.fulfill({
     status: 200,
     contentType: "application/json",
@@ -90,6 +91,8 @@ test("demo tabs are keyboard operable and both queries render API results", asyn
   await page.getByRole("button", { name: "Check Risk", exact: true }).click();
   await expect(page.locator("#demo-panel-risk")).toContainText("100/100");
   await expect(page.locator("#demo-panel-risk")).toContainText("OFAC SDN");
+  await expect(page.locator("#demo-panel-risk")).toHaveCSS("opacity", "1");
+  await expect(page.locator("#demo-panel-risk .demo-result")).toHaveAttribute("role", "status");
 });
 
 test("address check rejects invalid input and renders a low-risk API response", async ({ page }) => {

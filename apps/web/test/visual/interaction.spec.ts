@@ -28,7 +28,17 @@ test("docs sidebar toggle on mobile", async ({ page }) => {
   const toggle = page.locator(".docs-sidebar-toggle");
   await expect(toggle).toBeVisible();
   await toggle.click();
-  await expect(page.locator(".docs-sidebar.active")).toBeVisible();
+  const sidebar = page.locator(".docs-sidebar.active");
+  await expect(sidebar).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".docs-sidebar.active")).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-controls", "docsSidebar");
+  await toggle.click();
+  await page.locator(".docs-sidebar a").first().click();
+  await expect(page.locator(".docs-sidebar.active")).toHaveCount(0);
 });
 
 test("language menu keyboard operable", async ({ page }) => {

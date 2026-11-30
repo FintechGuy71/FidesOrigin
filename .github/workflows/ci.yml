@@ -121,3 +121,4 @@ jobs:
       - run: cd apps/web && python _verify.py
       - run: cd apps/web && python _crosscheck.py
       - run: cd apps/web && node scripts/verify-brand-assets.mjs
+      - run: cd apps/web && node --test scripts/workflow-alert.test.mjs
