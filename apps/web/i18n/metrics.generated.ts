@@ -1,6 +1,6 @@
 /* ⚠ 本文件由 scripts/fetch-metrics.mjs 生成，请勿手改。
    数据源：公开统计 API（数据库情报）+ Sepolia Subgraph（链上当前档案）。
-   最近成功拉取：2026-11-29T17:21:56.168083+00:00 */
+   最近成功拉取：2026-11-30T07:23:40.900717+00:00 */
 export const siteMetrics = {
   /** 风险情报库记录数（address_risks 全量），非链上档案数 */
   riskAddresses: "5,348",
@@ -11,5 +11,5 @@ export const siteMetrics = {
   /** 今日高危拦截数（risk_events 今日 HIGH/CRITICAL） */
   alertsToday: "0",
   /** 最近完整拉取时间 */
-  generatedAt: "2026-11-29T17:21:56.168083+00:00",
+  generatedAt: "2026-11-30T07:23:40.900717+00:00",
 } as const;

@@ -1,5 +1,4 @@
 /* Auto-generated from public/tw/blog/travel-rule-on-chain.html — do not edit by hand. */
-import Link from "next/link";
 import BlogNav from "../BlogNav";
 
 const PAGE_CSS = `
@@ -16,8 +15,6 @@ const PAGE_CSS = `
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
     .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
-    .blog-nav { display: flex; justify-content: space-between; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--border); }
-    .blog-nav a { color: var(--accent); font-size: 0.875rem; }
 `;
 
 export default function ContentBlogTravelRuleOnChainTW() {
@@ -79,13 +76,9 @@ export default function ContentBlogTravelRuleOnChainTW() {
             <p>對於面臨中國香港《穩定幣條例》、MiCA/TFR 或 MAS 指引的發行方，結論是一樣的：旅行規則只有在你資金流中託管的那一部分，才能在 API 層解決。凡是觸及開放網路的部分，都需要在轉帳真正發生的地方——鏈上——進行強制執行。</p>
           </div>
 
-          <div className="blog-nav reveal">
-            <Link href="/tw/blog" prefetch={false}>← 返回部落格</Link>
-            <Link href="/tw/blog/mica-stablecoin-compliance" prefetch={false}>下一篇：穩定幣的 MiCA 合規 →</Link>
-          </div>
         </div>
       </article>
-      <BlogNav back="返回部落格" prevLabel="上一篇" nextLabel="下一篇"  next={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } />
+      <BlogNav locale="tw" back="返回部落格" prevLabel="上一篇" nextLabel="下一篇"  next={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } />
     </>
   );
 }

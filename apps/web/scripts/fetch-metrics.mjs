@@ -21,7 +21,8 @@ const STATS_ENDPOINTS = process.env.FIO_METRICS_URL
 const SUBGRAPH_ENDPOINT =
   process.env.FIO_SUBGRAPH_URL ??
   "https://api.studio.thegraph.com/query/1749664/fidesorigin-sepolia/version/latest";
-const TIMEOUT_MS = 20000;
+// 与公开只读网关的 25s 冷启动 + 单次重试窗口对齐，避免过早重复请求。
+const TIMEOUT_MS = 65000;
 const MAX_ONCHAIN_PROFILES = 100000;
 
 const fmt = (n) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n.toLocaleString("en-US") : null);

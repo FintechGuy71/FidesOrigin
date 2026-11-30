@@ -285,7 +285,7 @@ export default function ContentBlogWhyOnChainComplianceCN() {
       </div>
     </section>
   
-      <BlogNav back="返回博客" prevLabel="上一篇" nextLabel="下一篇" prev={ { href: "/blog/mica-stablecoin-compliance", title: "" } }  />
+      <BlogNav locale="cn" back="返回博客" prevLabel="上一篇" nextLabel="下一篇" prev={ { href: "/blog/mica-stablecoin-compliance", title: "" } }  />
     </>
   );
 }

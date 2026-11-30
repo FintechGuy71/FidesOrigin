@@ -101,3 +101,39 @@ for (const route of ["/", "/cn", "/docs", "/contact", "/address-check"]) {
     await expect(skip).toBeInViewport();
   });
 }
+
+test("independent editorial and contact links provide 44px touch targets", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockExternalData(page);
+  await page.goto("/blog/travel-rule-on-chain", { waitUntil: "networkidle" });
+  const links = await page.locator(".blog-nav-back, .blog-nav-card").all();
+  expect(links.length).toBeGreaterThan(0);
+  for (const link of links) {
+    await link.scrollIntoViewIfNeeded();
+    expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  await page.goto("/", { waitUntil: "networkidle" });
+  const email = page.locator(".home-contact-action > a");
+  await email.scrollIntoViewIfNeeded();
+  expect((await email.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+});
+
+test("blog navigation is singular and preserves each active locale", async ({ page }) => {
+  await mockExternalData(page);
+  for (const locale of ["", "cn", "tw", "jp"]) {
+    const prefix = locale ? `/${locale}` : "";
+    await page.goto(`${prefix}/blog/travel-rule-on-chain`, { waitUntil: "networkidle" });
+    await expect(page.locator(".blog-nav")).toHaveCount(1);
+    const hrefs = await page.locator(".blog-nav a").evaluateAll(links => links.map(link => link.getAttribute("href") || ""));
+    expect(hrefs.length).toBeGreaterThan(0);
+    for (const href of hrefs) expect(href === `${prefix}/blog` || href.startsWith(`${prefix}/blog/`)).toBe(true);
+    const nextLabel = page.locator(".blog-nav-card").last().locator("span").first();
+    await nextLabel.scrollIntoViewIfNeeded();
+    expect((await nextLabel.boundingBox())?.height).toBeLessThan(25);
+    const widths = await page.locator(".blog-nav").evaluate(nav => ({
+      available: nav.clientWidth,
+      row: nav.querySelector(".blog-nav-row")?.getBoundingClientRect().width || 0,
+    }));
+    expect(widths.row).toBeGreaterThanOrEqual(widths.available * 0.85);
+  }
+});

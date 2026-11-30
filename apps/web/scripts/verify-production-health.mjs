@@ -11,7 +11,8 @@ for (const route of ["/", "/docs", "/verification", "/api/v1/public/stats"]) {
   const url = new URL(route, base);
   const started = performance.now();
   try {
-    const response = await fetch(url, { headers: { Accept: "application/json, text/html" }, redirect: "error", signal: AbortSignal.timeout(20_000) });
+    // 网关只读代理允许 25s 冷启动 + 1s 间隔 + 25s 重试；监控必须覆盖同一窗口。
+    const response = await fetch(url, { headers: { Accept: "application/json, text/html" }, redirect: "error", signal: AbortSignal.timeout(65_000) });
     const body = await response.text();
     const payload = route.startsWith("/api/") ? JSON.parse(body) : null;
     const ok = response.ok && (!payload || (Number.isFinite(payload.risk_addresses_total) && Number.isFinite(Date.parse(payload.generated_at))));

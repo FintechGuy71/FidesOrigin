@@ -12,27 +12,36 @@ export default function BlogNav({
   nextLabel,
   prev,
   next,
+  locale = "en",
 }: {
   back: string;
   prevLabel: string;
   nextLabel: string;
   prev?: { href: string; title: string };
   next?: { href: string; title: string };
+  locale?: "en" | "cn" | "tw" | "jp";
 }) {
+  // 所有内部文章链接保持当前语言；已本地化或外部链接不重复添加前缀。
+  const localizeHref = (href: string) => {
+    if (locale === "en" || !href.startsWith("/") || /^\/(cn|tw|jp)(?:\/|$)/.test(href)) return href;
+    return `/${locale}${href}`;
+  };
+
   return (
     <div className="blog-nav">
-      <Link href="/blog" className="blog-nav-back" prefetch={false}>
+      <Link href={localizeHref("/blog")} className="blog-nav-back" prefetch={false}>
         ← {back}
       </Link>
       <div className="blog-nav-row">
         {prev ? (
-          <Link href={prev.href} className="blog-nav-card" prefetch={false}>
+          <Link href={localizeHref(prev.href)} className="blog-nav-card" prefetch={false}>
             <span
               style={{
                 fontFamily: "var(--font-mono)",
                 fontSize: "0.6875rem",
                 letterSpacing: "0.1em",
                 opacity: 1,
+                whiteSpace: "nowrap",
               }}
             >
               ← {prevLabel}
@@ -43,13 +52,14 @@ export default function BlogNav({
           <span />
         )}
         {next ? (
-          <Link href={next.href} className="blog-nav-card" prefetch={false}>
+          <Link href={localizeHref(next.href)} className="blog-nav-card" prefetch={false}>
             <span
               style={{
                 fontFamily: "var(--font-mono)",
                 fontSize: "0.6875rem",
                 letterSpacing: "0.1em",
                 opacity: 1,
+                whiteSpace: "nowrap",
               }}
             >
               {nextLabel} →

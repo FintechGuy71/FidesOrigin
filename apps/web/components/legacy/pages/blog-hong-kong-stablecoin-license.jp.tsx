@@ -1,5 +1,4 @@
 /* Auto-generated from public/jp/blog/hong-kong-stablecoin-license.html — do not edit by hand. */
-import Link from "next/link";
 import BlogNav from "../BlogNav";
 
 const PAGE_CSS = `
@@ -15,8 +14,6 @@ const PAGE_CSS = `
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
-    .blog-nav { display: flex; justify-content: space-between; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--border); }
-    .blog-nav a { color: var(--accent); font-size: 0.875rem; }
 `;
 
 export default function ContentBlogHongKongStablecoinLicenseJP() {
@@ -82,14 +79,10 @@ export default function ContentBlogHongKongStablecoinLicenseJP() {
           <p>FidesOrigin は、これらの要件を決定論的かつ透明性をもって満たし、ブロックチェーン技術の価値の源泉である分散性を損なわないためのインフラを提供します。</p>
         </div>
 
-        <div className="blog-nav reveal">
-          <Link href="/jp/blog" prefetch={false}>← 記事一覧</Link>
-          <Link href="/jp/blog/mica-stablecoin-compliance" prefetch={false}>次: MiCA ガイド →</Link>
-        </div>
       </div>
     </article>
   
-      <BlogNav back="ブログに戻る" prevLabel="前の記事" nextLabel="次の記事" prev={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } next={ { href: "/blog/mica-stablecoin-compliance", title: "" } } />
+      <BlogNav locale="jp" back="ブログに戻る" prevLabel="前の記事" nextLabel="次の記事" prev={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } next={ { href: "/blog/mica-stablecoin-compliance", title: "" } } />
     </>
   );
 }

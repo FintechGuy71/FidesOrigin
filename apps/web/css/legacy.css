@@ -1018,7 +1018,7 @@ html.js .reveal:not(.visible) {
 /* ─── Blog Article Navigation（R11-M7）───────────────────────────── */
 .blog-nav { max-width: 800px; margin: 0 auto; padding: 0 40px 80px; }
 .blog-nav-back {
-  display: inline-block; font-family: var(--font-mono); font-size: 0.8rem;
+  display: inline-flex; align-items: center; min-height: 44px; font-family: var(--font-mono); font-size: 0.8rem;
   color: var(--accent); margin-bottom: 24px;
 }
 .blog-nav-back:hover { color: var(--gold-bright); }
@@ -1027,7 +1027,7 @@ html.js .reveal:not(.visible) {
   border-top: 1px solid var(--border); padding-top: 24px;
 }
 .blog-nav-card {
-  display: flex; flex-direction: column; gap: 6px; max-width: 46%;
+  display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 6px; min-width: 0; max-width: 46%; min-height: 44px;
   color: var(--text-secondary); font-size: 0.875rem; transition: color 0.2s ease;
 }
 .blog-nav-card:hover { color: var(--accent); }
@@ -1345,6 +1345,11 @@ html.js .reveal:not(.visible) {
   background: var(--success-dim);
   color: var(--success);
   border-color: rgba(88,201,138,0.3);
+}
+@media (max-width: 600px) {
+  /* 浮动回到顶部按钮占 68px；预留 88px 让原生滚动和键盘聚焦避开遮挡。 */
+  html { scroll-padding-bottom: 88px; }
+  .docs-code-copy { scroll-margin-bottom: 88px; }
 }
 
 /* ─── Docs Endpoint Card ────────────────────────────────────────── */

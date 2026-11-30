@@ -1,5 +1,4 @@
 /* Auto-generated from public/tw/blog/ofac-sanctions-screening-blockchain.html — do not edit by hand. */
-import Link from "next/link";
 import BlogNav from "../BlogNav";
 
 const PAGE_CSS = `
@@ -15,8 +14,6 @@ const PAGE_CSS = `
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
-    .blog-nav { display: flex; justify-content: space-between; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--border); }
-    .blog-nav a { color: var(--accent); font-size: 0.875rem; }
 `;
 
 export default function ContentBlogOfacSanctionsScreeningBlockchainTW() {
@@ -88,14 +85,10 @@ export default function ContentBlogOfacSanctionsScreeningBlockchainTW() {
           <p>區塊鏈上的 OFAC 合規並非可有可無——對任何在美國境內營運或服務美國人士的協議，這都是法律要求。問題不在於是否合規，而在於如何在合規的同時不犧牲去中心化的優勢。鏈上強制執行就是答案。</p>
         </div>
 
-        <div className="blog-nav reveal">
-          <Link href="/tw/blog" prefetch={false}>← 全部文章</Link>
-          <Link href="/tw/blog/hong-kong-stablecoin-license" prefetch={false}>下一篇：中國香港牌照 →</Link>
-        </div>
       </div>
     </article>
 
-      <BlogNav back="返回部落格" prevLabel="上一篇" nextLabel="下一篇" prev={ { href: "/blog/travel-rule-on-chain", title: "" } } next={ { href: "/blog/hong-kong-stablecoin-license", title: "" } } />
+      <BlogNav locale="tw" back="返回部落格" prevLabel="上一篇" nextLabel="下一篇" prev={ { href: "/blog/travel-rule-on-chain", title: "" } } next={ { href: "/blog/hong-kong-stablecoin-license", title: "" } } />
     </>
   );
 }
