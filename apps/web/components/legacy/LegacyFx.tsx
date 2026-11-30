@@ -36,6 +36,8 @@ export default function LegacyFx({ scrollTopLabel }: { scrollTopLabel: string })
     document.body.appendChild(btn);
     const onScroll = () => btn.classList.toggle("visible", window.scrollY > 400);
     window.addEventListener("scroll", onScroll);
+    // Hydration or browser history restoration may happen without a new scroll event.
+    onScroll();
     const onClick = () => window.scrollTo({ top: 0, behavior: "smooth" });
     btn.addEventListener("click", onClick);
 
