@@ -1,5 +1,5 @@
 /* Auto-generated from public/jp/use-cases/smart-wallet.html — do not edit by hand. */
-import Image from "next/image";
+import Image from "@/components/ArtImage";
 import Link from "next/link";
 
 const PAGE_CSS = `

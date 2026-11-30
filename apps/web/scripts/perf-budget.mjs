@@ -26,11 +26,14 @@ const gz = (buf) => gzipSync(buf, { level: 9 }).length;
 const htmlBuf = readFileSync(path.join(OUT, "index.html"));
 const htmlSize = gz(htmlBuf);
 
-/* 收集 HTML 引用的本地资源 */
+/* Collect shared resources plus the explicitly preloaded hero. Lazy capability
+   artwork is intentionally excluded from the above-fold image budget. */
+const html = htmlBuf.toString("utf8");
 const refs = new Set();
-/* Only the preloaded hero is above the fold; capability artwork is lazy-loaded. */
-for (const m of htmlBuf.toString("utf8").matchAll(/(?:src|href)="(\/?_next\/[^"]+|\/brand\/[^"]+|\/art\/hero-[^"]+|\/favicon[^"]*)"/g)) {
-  refs.add(m[1]);
+for (const m of html.matchAll(/(?:src|href)="(\/?_next\/[^"]+|\/brand\/[^"]+|\/favicon[^"]*)"/g)) refs.add(m[1]);
+for (const m of html.matchAll(/<link[^>]+as="image"[^>]+href="([^"]+)"/g)) refs.add(m[1]);
+if (![...refs].some(ref => ref.startsWith("/art/v2/hero-"))) {
+  for (const m of html.matchAll(/<img[^>]+src="(\/art\/v2\/hero-[^"]+)"/g)) refs.add(m[1]);
 }
 
 let cssSize = 0, jsSize = 0, imgSize = 0, fontSize = 0;

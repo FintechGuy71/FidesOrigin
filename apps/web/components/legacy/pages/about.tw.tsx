@@ -1,5 +1,5 @@
 /* Auto-generated from public/tw/about.html — do not edit by hand. */
-import Image from "next/image";
+import Image from "@/components/ArtImage";
 const PAGE_CSS = `
 .about-hero { padding: 140px 0 60px; text-align: center; }
     .about-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }

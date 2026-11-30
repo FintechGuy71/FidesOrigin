@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import Image from "@/components/ArtImage";
 import { useEffect, useRef, useState } from "react";
 
 type DeferredArtworkProps = {

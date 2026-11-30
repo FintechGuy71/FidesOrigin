@@ -89,7 +89,7 @@ test("capability artwork is deferred until it approaches the viewport", async ({
   const artworkRequests: string[] = [];
   page.on("request", request => {
     const pathname = new URL(request.url()).pathname;
-    if (pathname.startsWith("/art/") && !pathname.startsWith("/art/hero-")) artworkRequests.push(pathname);
+    if (pathname.startsWith("/art/") && !pathname.includes("hero-network")) artworkRequests.push(pathname);
   });
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page.locator(".capability-art")).toHaveCount(0);
@@ -98,5 +98,5 @@ test("capability artwork is deferred until it approaches the viewport", async ({
   const artwork = page.locator(".capability-art").first();
   await expect(artwork).toBeVisible();
   await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  expect(artworkRequests).toContain("/art/risk-intelligence.webp");
+  expect(await artwork.evaluate((image: HTMLImageElement) => new URL(image.currentSrc).pathname)).toMatch(/^\/art\/v2\/risk-intelligence-960\.(avif|webp)$/);
 });
