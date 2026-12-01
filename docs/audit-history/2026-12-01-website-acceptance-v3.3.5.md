@@ -27,6 +27,14 @@
 
 这些改动不改变生产业务逻辑；它们使归档结果能够区分真实站点问题、第三方连接影响和测试方法错误。
 
+## 2.1 依赖安全补丁
+
+CI 补查发现 `cross-spawn` 的 Windows 批处理命令注入公告 [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)。已将全仓覆盖版本从 `7.0.6` 升至 `7.1.0`，锁文件中的实际解析均为 `7.1.0`。
+
+- 全仓 `pnpm audit --audit-level critical`：无 critical 项，命令通过。
+- 生产 `pnpm audit --prod --audit-level high`：无 high／critical 项，命令通过。
+- 其它低级别审计结果仍保留在 `dependency-audit.log`，不宣称项目不存在任何漏洞或未来公告。
+
 ## 3. 当前生产健康证据
 
 测量文件：`production-health.json`。
