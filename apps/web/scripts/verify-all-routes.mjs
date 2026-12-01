@@ -26,12 +26,13 @@ function walk(directory) {
 }
 
 const htmlFiles = walk(out).filter(file => file.endsWith(".html"));
+const requestedRoutes = new Set((process.env.ROUTE_FILTER || "").split(",").map(value => value.trim()).filter(Boolean).map(value => value.startsWith("/") ? value : `/${value}`));
 const routes = htmlFiles.map(file => {
   const relative = path.relative(out, file).replaceAll("\\", "/");
   if (relative === "index.html") return "/";
   if (relative.endsWith("/index.html")) return `/${relative.slice(0, -"index.html".length)}`;
   return `/${relative.slice(0, -".html".length)}`;
-}).sort();
+}).sort().filter(route => !requestedRoutes.size || requestedRoutes.has(route));
 
 const stats = { risk_addresses_total: 5348, risk_addresses_high: 132, monitored_transactions: 0, blocked_today: 0, generated_at: "2026-11-28T10:00:00+00:00" };
 const dashboardStats = {
@@ -46,7 +47,17 @@ async function mockNetwork(page) {
   await page.route("**/api/v1/dashboard/stats", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ stats: dashboardStats }) }));
   await page.route("**/api/v1/dashboard/events", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ events: [] }) }));
   await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }] } }) }));
-  await page.route("https://plausible.io/**", route => route.fulfill({ status: 200, contentType: "application/javascript", body: "" }));
+  // Isolate analytics before page code runs: no third-party preflight, beacon, or
+  // keepalive request can stall a real-host navigation or outlive a closed page.
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const value = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(value, window.location.href).hostname === "plausible.io") return Promise.resolve(new Response("ok", { status: 202 }));
+      return nativeFetch(input, init);
+    };
+    if (navigator.sendBeacon) navigator.sendBeacon = () => true;
+  });
 }
 
 function targetExists(href) {
@@ -66,20 +77,43 @@ const report = { generatedAt: new Date().toISOString(), base, routes: routes.len
 
 try {
   for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "mobile", width: 390, height: 844 }]) {
+    // Reuse real-host connections per viewport to avoid bursts of fresh TLS sessions.
+    // Local audit routes keep isolated contexts for deterministic state.
+    const sharedContext = selfHosted ? null : await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", deviceScaleFactor: 1 });
     for (const route of routes) {
       const name = `${viewport.name}-${route === "/" ? "home" : route.replaceAll("/", "_").replace(/^_/, "")}`;
-      const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", deviceScaleFactor: 1 });
+      const context = sharedContext ?? await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: "reduce", deviceScaleFactor: 1 });
       const page = await context.newPage();
       await mockNetwork(page);
       const errors = [];
       page.on("pageerror", error => errors.push(`page: ${error.message}`));
-      page.on("console", message => { if (message.type() === "error") errors.push(`console: ${message.text()}`); });
-      page.on("response", response => { if (response.status() >= 400) errors.push(`http ${response.status()}: ${response.url()}`); });
+      page.on("console", message => {
+        const expectedNotFoundMessage = route === "/404" && message.text() === "Failed to load resource: the server responded with a status of 404 ()" && message.location().url === `${base}${route}`;
+        if (message.type() === "error" && !expectedNotFoundMessage) errors.push(`console: ${message.text()}`);
+      });
+      page.on("response", response => {
+        const expectedNotFound = route === "/404" && response.status() === 404 && response.url() === `${base}${route}`;
+        if (response.status() >= 400 && !expectedNotFound) errors.push(`http ${response.status()}: ${response.url()}`);
+      });
       page.on("requestfailed", request => errors.push(`request: ${request.url()} ${request.failure()?.errorText || "failed"}`));
-      const check = { name, route, viewport: viewport.name, screenshot: "", errors: [], badLinks: [], a11y: [], overflow: 0, mainCount: 0, h1Visible: false };
+      const check = { name, route, viewport: viewport.name, screenshot: "", errors: [], badLinks: [], a11y: [], overflow: 0, mainCount: 0, h1Visible: false, navigationRetries: 0, navigationRetryReason: "" };
       try {
-        const response = await page.goto(`${base}${route}`, { waitUntil: "networkidle", timeout: 30_000 });
-        if (!response || response.status() !== 200) errors.push(`navigation: ${response?.status() ?? "no response"}`);
+        // Real hosts may keep telemetry or third-party connections open indefinitely.
+        // Assert actual page readiness instead of treating networkidle as a proxy for UI health.
+        let response;
+        try {
+          response = await page.goto(`${base}${route}`, { waitUntil: selfHosted ? "networkidle" : "domcontentloaded", timeout: selfHosted ? 30_000 : 60_000 });
+        } catch (error) {
+          // One bounded navigation retry is allowed for transient transport failures.
+          // Assertions, accessibility violations, and HTTP errors are never retried or hidden.
+          check.navigationRetries = 1;
+          check.navigationRetryReason = error.message.split("\n")[0];
+          await page.waitForTimeout(1000);
+          response = await page.goto(`${base}${route}`, { waitUntil: selfHosted ? "networkidle" : "domcontentloaded", timeout: selfHosted ? 30_000 : 60_000 });
+        }
+        const expectedStatus = !selfHosted && route === "/404" ? 404 : 200;
+        if (!response || response.status() !== expectedStatus) errors.push(`navigation: ${response?.status() ?? "no response"} (expected ${expectedStatus})`);
+        await page.locator("h1:visible").first().waitFor({ state: "visible", timeout: 15_000 });
         await page.evaluate(() => document.fonts.ready);
         check.mainCount = await page.locator('main, [role="main"]').count();
         check.h1Visible = (await page.locator("h1:visible").count()) > 0;
@@ -126,8 +160,16 @@ try {
       report.checks.push(check);
       if (check.failures?.length) report.failures.push({ name, failures: check.failures, errors, badLinks: check.badLinks, a11y: check.a11y });
       console.log(`${check.failures?.length ? "FAIL" : "PASS"} ${name}`);
-      await context.close();
+      if (check.failures?.length && process.env.AUDIT_VERBOSE === "true") {
+        console.log(JSON.stringify({ name, failures: check.failures, errors, badLinks: check.badLinks, a11y: check.a11y }, null, 2));
+      }
+      if (selfHosted) await context.close();
+      else {
+        await page.close();
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
     }
+    if (sharedContext) await sharedContext.close();
   }
 } finally {
   await browser.close();

@@ -18,7 +18,7 @@ try {
   const eventPromise = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).hostname === 'plausible.io', { timeout: 90000 });
   await page.route('https://plausible.io/api/event', async route => {
     if (write) return route.continue();
-    return route.fulfill({ status: 202, body: 'ok' });
+    return route.fulfill({ status: 202, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'ok' });
   });
   await page.goto(`${base}/?rum-acceptance=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   const request = await eventPromise;
