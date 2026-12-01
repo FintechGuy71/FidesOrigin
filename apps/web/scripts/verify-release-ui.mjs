@@ -30,7 +30,7 @@ const EVIDENCE_HREF = 'https://github.com/FintechGuy71/FidesOrigin/releases/late
 
 async function observe(page, name) {
   // Core production checks must not emit analytics or depend on a third-party telemetry network.
-  await page.route('https://plausible.io/api/event', route => route.fulfill({ status: 202, body: 'ok' }));
+  await page.route('https://plausible.io/api/event', route => route.fulfill({ status: 202, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'ok' }));
   page.on('console', message => {
     if (message.type() === 'error') result.consoleErrors.push({ page: name, text: message.text() });
   });

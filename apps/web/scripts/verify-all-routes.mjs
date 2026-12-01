@@ -46,7 +46,7 @@ async function mockNetwork(page) {
   await page.route("**/api/v1/dashboard/stats", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ stats: dashboardStats }) }));
   await page.route("**/api/v1/dashboard/events", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ events: [] }) }));
   await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }] } }) }));
-  await page.route("https://plausible.io/**", route => route.fulfill({ status: 200, contentType: "application/javascript", body: "" }));
+  await page.route("https://plausible.io/**", route => route.fulfill({ status: 202, contentType: "text/plain", headers: { "Access-Control-Allow-Origin": "*" }, body: "ok" }));
 }
 
 function targetExists(href) {
@@ -74,12 +74,16 @@ try {
       const errors = [];
       page.on("pageerror", error => errors.push(`page: ${error.message}`));
       page.on("console", message => { if (message.type() === "error") errors.push(`console: ${message.text()}`); });
-      page.on("response", response => { if (response.status() >= 400) errors.push(`http ${response.status()}: ${response.url()}`); });
+      page.on("response", response => {
+        const expectedNotFound = route === "/404" && response.status() === 404 && response.url() === `${base}${route}`;
+        if (response.status() >= 400 && !expectedNotFound) errors.push(`http ${response.status()}: ${response.url()}`);
+      });
       page.on("requestfailed", request => errors.push(`request: ${request.url()} ${request.failure()?.errorText || "failed"}`));
       const check = { name, route, viewport: viewport.name, screenshot: "", errors: [], badLinks: [], a11y: [], overflow: 0, mainCount: 0, h1Visible: false };
       try {
         const response = await page.goto(`${base}${route}`, { waitUntil: "networkidle", timeout: 30_000 });
-        if (!response || response.status() !== 200) errors.push(`navigation: ${response?.status() ?? "no response"}`);
+        const expectedStatus = !selfHosted && route === "/404" ? 404 : 200;
+        if (!response || response.status() !== expectedStatus) errors.push(`navigation: ${response?.status() ?? "no response"} (expected ${expectedStatus})`);
         await page.evaluate(() => document.fonts.ready);
         check.mainCount = await page.locator('main, [role="main"]').count();
         check.h1Visible = (await page.locator("h1:visible").count()) > 0;
