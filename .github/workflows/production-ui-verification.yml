@@ -52,6 +52,10 @@ jobs:
           UI_TEST_CONTACT: ${{ github.event_name == 'workflow_dispatch' && inputs.contact == true }}
           UI_ADMIN_TOKEN: ${{ secrets.PRODUCTION_UI_ADMIN_TOKEN }}
         run: node scripts/verify-release-ui.mjs
+      - name: Build the static route manifest for the full audit
+        if: github.event_name == 'workflow_dispatch' && inputs.full_routes
+        working-directory: apps/web
+        run: pnpm run build
       - name: Verify every production route and viewport (manual full audit)
         if: github.event_name == 'workflow_dispatch' && inputs.full_routes
         working-directory: apps/web
