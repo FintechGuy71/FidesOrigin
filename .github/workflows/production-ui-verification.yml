@@ -7,6 +7,10 @@ on:
         description: Submit one controlled production contact request
         type: boolean
         default: false
+      full_routes:
+        description: Run every route and viewport check against the production site
+        type: boolean
+        default: false
   schedule:
     - cron: '17 1 * * *'
   push:
@@ -48,6 +52,14 @@ jobs:
           UI_TEST_CONTACT: ${{ github.event_name == 'workflow_dispatch' && inputs.contact == true }}
           UI_ADMIN_TOKEN: ${{ secrets.PRODUCTION_UI_ADMIN_TOKEN }}
         run: node scripts/verify-release-ui.mjs
+      - name: Verify every production route and viewport (manual full audit)
+        if: github.event_name == 'workflow_dispatch' && inputs.full_routes
+        working-directory: apps/web
+        env:
+          UI_BASE_URL: https://fidesorigin.com
+          UI_A11Y: 'true'
+          UI_EVIDENCE_DIR: test-results/release/all-routes
+        run: node scripts/verify-all-routes.mjs
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 [pin]
