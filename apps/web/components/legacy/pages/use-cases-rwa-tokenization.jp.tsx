@@ -66,7 +66,7 @@ export default function ContentUseCasesRwaTokenizationJP() {
         <Image className="editorial-hero-art" src="/art/use-case-rwa.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">ユースケース</p>
-          <h1 className="display">RWA <span>トークン化コンプライアンス</span></h1>
+          <h1 className="display">RWA <span>トークン化<br />コンプライアンス</span></h1>
           <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>証券コンプライアンスを組み込んだ実物資産のトークン化。オンチェーンでの適格投資家検証、管轄区域ゲート、スマートコントラクトレベルでの自動 KYC 執行を実現します。</p>
         </div>
       </div>
@@ -96,7 +96,7 @@ export default function ContentUseCasesRwaTokenizationJP() {
                 <span>RWAToken.sol</span>
                 <span>Solidity 0.8.26</span>
               </div>
-              <pre><span className="comment">// Compliant RWA token with investor verification</span>
+              <pre tabIndex={0}><span className="comment">// Compliant RWA token with investor verification</span>
 {"\n"}<span className="kw">contract</span> <span className="type">RWAToken</span> <span className="kw">is</span> <span className="type">CompliantERC20</span> &#123;
 {"\n"}
 {"\n    "}<span className="kw">constructor</span>()

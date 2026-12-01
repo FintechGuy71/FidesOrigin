@@ -58,7 +58,7 @@ export default function ContentUseCasesSmartWalletJP() {
         <Image className="editorial-hero-art" src="/art/use-case-smart-wallet.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">ユースケース</p>
-          <h1 className="display">スマートウォレットの <span>コンプライアンス</span></h1>
+          <h1 className="display">スマートウォレット<br /><span>コンプライアンス</span></h1>
           <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>オンチェーンのリスクスクリーニングをスマートウォレットの検証経路に組み込みます。統合された userOp は実行前に評価され、実際の適用範囲はウォレットの入口によって決まります。</p>
         </div>
       </div>
@@ -87,7 +87,7 @@ export default function ContentUseCasesSmartWalletJP() {
                 <span>CompliantSmartWallet.sol</span>
                 <span>Solidity 0.8.26</span>
               </div>
-              <pre><span className="comment">// Smart wallet with embedded risk screening</span>
+              <pre tabIndex={0}><span className="comment">// Smart wallet with embedded risk screening</span>
 {"\n"}<span className="kw">contract</span> <span className="type">CompliantSmartWallet</span> <span className="kw">is</span> <span className="type">BaseAccount</span> &#123;
 {"\n"}
 {"\n    "}<span className="kw">function</span> <span className="func">_validateUserOp</span>(

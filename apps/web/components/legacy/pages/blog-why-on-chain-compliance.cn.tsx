@@ -219,7 +219,7 @@ export default function ContentBlogWhyOnChainComplianceCN() {
           <span>Solidity 0.8.26</span>
         </div>
         <div className="blog-code-body">
-<pre><span className="tk-comment">// 你的稳定币继承链上风险筛查</span>
+<pre tabIndex={0}><span className="tk-comment">// 你的稳定币继承链上风险筛查</span>
 {"\n"}<span className="tk-keyword">contract</span> <span className="tk-type">CompliantStableCoin</span> <span className="tk-keyword">is</span> <span className="tk-type">ERC20</span>, <span className="tk-type">IFidesCompliance</span> &#123;
 {"\n"}
 {"\n    "}<span className="tk-keyword">function</span> <span className="tk-func">_update</span>(

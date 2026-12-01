@@ -7,7 +7,7 @@ export default function ContentDocsCN() {
     <>
 <div className="docs-layout">
     
-    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false" aria-label="切换侧边栏">
+    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false">
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
       文档菜单
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6" /></svg>
@@ -74,7 +74,7 @@ export default function ContentDocsCN() {
           <span>cURL</span>
           <button className="docs-code-copy" aria-label="复制代码">复制</button>
         </div>
-        <pre><code>curl https://fidesorigin.com/api/v1/addresses/0x... \
+        <pre tabIndex={0}><code>curl https://fidesorigin.com/api/v1/addresses/0x... \
 {"\n  "}-H "Authorization: Bearer YOUR_API_KEY"</code></pre>
       </div>
 
@@ -84,7 +84,7 @@ export default function ContentDocsCN() {
           <span>Shell</span>
           <button className="docs-code-copy" aria-label="复制代码">复制</button>
         </div>
-        <pre><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
 
       <h3>3. Solidity 集成</h3>
@@ -93,7 +93,7 @@ export default function ContentDocsCN() {
           <span>Solidity 0.8.26</span>
           <button className="docs-code-copy" aria-label="复制代码">复制</button>
         </div>
-        <pre><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
+        <pre tabIndex={0}><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyToken is CompliantStableCoin &#123;
 {"\n    "}constructor() CompliantStableCoin("MyToken", "MTK") &#123;&#125;
@@ -130,7 +130,7 @@ export default function ContentDocsCN() {
 
       <h2>Sepolia 测试网合约</h2>
       <p>在 Sepolia 测试网（chainId: 11155111）上与协议交互。</p>
-      <div className="docs-table-wrap">
+      <div className="docs-table-wrap" tabIndex={0}>
         <table className="docs-table">
           <thead>
             <tr>

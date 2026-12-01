@@ -89,7 +89,7 @@ export default function ContentUseCasesStablecoinComplianceEN() {
                 <span>CompliantStableCoin.sol</span>
                 <span>Solidity 0.8.26</span>
               </div>
-              <pre><span className="comment">// Inherit CompliantStableCoin for automatic screening</span>
+              <pre tabIndex={0}><span className="comment">// Inherit CompliantStableCoin for automatic screening</span>
 {"\n"}<span className="kw">contract</span> <span className="type">MyStableCoin</span> <span className="kw">is</span> <span className="type">CompliantStableCoin</span> &#123;
 {"\n"}
 {"\n    "}<span className="kw">constructor</span>()

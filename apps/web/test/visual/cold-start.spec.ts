@@ -72,3 +72,25 @@ test("cold address checker prevents pre-hydration input and duplicate submits", 
   await expect(input).toBeEnabled({ timeout: 15_000 });
   await expect(page.locator(".ac-search button")).toBeEnabled();
 });
+
+test("static scroll regions and documentation menus remain accessible without JavaScript", async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: "http://127.0.0.1:8310", viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+  const page = await context.newPage();
+  try {
+    for (const route of ["/docs", "/cn/docs", "/tw/docs", "/jp/docs"]) {
+      await page.goto(route, { waitUntil: "domcontentloaded" });
+      const toggle = page.locator("#sidebarToggle");
+      const visibleName = (await toggle.textContent())!.replace(/\s+/g, " ").trim();
+      await expect(toggle).not.toHaveAttribute("aria-label", /.+/);
+      await expect(page.getByRole("button", { name: visibleName, exact: true })).toHaveCount(1);
+      await expect(page.locator(".docs-code-block > pre").first()).toHaveAttribute("tabindex", "0");
+      await expect(page.locator(".docs-table-wrap")).toHaveAttribute("tabindex", "0");
+    }
+    for (const route of ["/use-cases/stablecoin-compliance", "/blog/mica-stablecoin-compliance"]) {
+      await page.goto(route, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("pre").first()).toHaveAttribute("tabindex", "0");
+    }
+  } finally {
+    await context.close();
+  }
+});

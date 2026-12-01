@@ -87,7 +87,7 @@ export default function ContentUseCasesSmartWalletTW() {
                 <span>CompliantSmartWallet.sol</span>
                 <span>Solidity 0.8.26</span>
               </div>
-              <pre><span className="comment">// Smart wallet with embedded risk screening</span>
+              <pre tabIndex={0}><span className="comment">// Smart wallet with embedded risk screening</span>
 {"\n"}<span className="kw">contract</span> <span className="type">CompliantSmartWallet</span> <span className="kw">is</span> <span className="type">BaseAccount</span> &#123;
 {"\n"}
 {"\n    "}<span className="kw">function</span> <span className="func">_validateUserOp</span>(

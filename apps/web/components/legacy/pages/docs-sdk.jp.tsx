@@ -5,7 +5,7 @@ export default function ContentDocsSdkJP() {
   return (
     <>
 <div className="docs-layout">
-    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false" aria-label="サイドバーを切り替え">
+    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false">
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
       ドキュメントメニュー
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6" /></svg>
@@ -59,14 +59,14 @@ export default function ContentDocsSdkJP() {
           <span>npm</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>yarn</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>yarn add @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>yarn add @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
       <p className="docs-note"><strong>パッケージの提供元:</strong> SDK は <strong>GitHub Packages</strong> に公開されています。インストール前に <code>.npmrc</code> へ <code>@fintechguy71:registry=https://npm.pkg.github.com</code> を追加し、GitHub トークンで認証すれば、上記コマンドでインストールできます。公共 npmjs.org へのミラーは次のステップです。</p>
 
@@ -78,7 +78,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>import &#123; FidesOriginClient &#125; from '@fintechguy71/fidesorigin-sdk';
+        <pre tabIndex={0}><code>import &#123; FidesOriginClient &#125; from '@fintechguy71/fidesorigin-sdk';
 {"\n"}
 {"\n"}const fides = new FidesOriginClient(&#123;
 {"\n  "}baseUrl: 'https://fidesorigin.com',
@@ -94,7 +94,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>const result = await fides.checkRisk(&#123;
+        <pre tabIndex={0}><code>const result = await fides.checkRisk(&#123;
 {"\n  "}address: '0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee',
 {"\n  "}chainId: 1  // または 'ethereum'、'sepolia'、11155111
 {"\n"}&#125;);
@@ -110,7 +110,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>const batch = await fides.batchCheckRisk(&#123;
+        <pre tabIndex={0}><code>const batch = await fides.batchCheckRisk(&#123;
 {"\n  "}addresses: [
 {"\n    "}'0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee',
 {"\n    "}'0xdAC17F958D2ee523a2206206994597C13D831ec7'
@@ -128,7 +128,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>const ws = fides.createWebSocket(&#123;
+        <pre tabIndex={0}><code>const ws = fides.createWebSocket(&#123;
 {"\n  "}url: 'wss://your-verified-backend/api/v1/monitor/stream',
 {"\n  "}autoReconnect: true,
 {"\n  "}reconnectInterval: 3000
@@ -147,7 +147,7 @@ export default function ContentDocsSdkJP() {
       </div>
 
       <h2>コア API</h2>
-      <div className="docs-table-wrap">
+      <div className="docs-table-wrap" tabIndex={0}>
         <table className="docs-table">
           <thead>
             <tr><th>メソッド</th><th>戻り値</th><th>説明</th></tr>
@@ -176,7 +176,7 @@ export default function ContentDocsSdkJP() {
           <span>npm</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>npm install @fintechguy71/on-chain-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk</code></pre>
       </div>
 
       <h3>On-Chain SDK の初期化</h3>
@@ -185,7 +185,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>import &#123; FidesOriginSDK &#125; from '@fintechguy71/on-chain-sdk';
+        <pre tabIndex={0}><code>import &#123; FidesOriginSDK &#125; from '@fintechguy71/on-chain-sdk';
 {"\n"}
 {"\n"}import &#123; JsonRpcProvider &#125; from 'ethers';
 {"\n"}
@@ -209,7 +209,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript — Guard 評価</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>import &#123; FidesOriginSDK, Decision &#125; from '@fintechguy71/on-chain-sdk';
+        <pre tabIndex={0}><code>import &#123; FidesOriginSDK, Decision &#125; from '@fintechguy71/on-chain-sdk';
 {"\n"}
 {"\n"}// コンプライアンスエンジンで送金を検証
 {"\n"}const validation = await sdk.validateTransfer(
@@ -238,7 +238,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>const profile = await sdk.getRiskProfile('0x...');
+        <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile('0x...');
 {"\n"}console.log(profile.riskScore, profile.tier, profile.isSanctioned);
 {"\n"}
 {"\n"}const sanctioned = await sdk.isSanctioned('0x...');
@@ -252,7 +252,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>// 送金検証イベントを監視
+        <pre tabIndex={0}><code>// 送金検証イベントを監視
 {"\n"}const unsubscribe = sdk.onTransferValidated((asset, from, to, amount, decision, reason) =&gt; &#123;
 {"\n  "}console.log(`Transfer $&#123;decision === Decision.ALLOW ? 'allowed' : 'blocked'&#125;: $&#123;reason&#125;`);
 {"\n"}&#125;);
@@ -273,7 +273,7 @@ export default function ContentDocsSdkJP() {
           <span>Solidity 0.8.20</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>// SPDX-License-Identifier: MIT
+        <pre tabIndex={0}><code>// SPDX-License-Identifier: MIT
 {"\n"}pragma solidity ^0.8.20;
 {"\n"}
 {"\n"}import "@fidesorigin/contracts/CompliantStableCoin.sol";
@@ -301,7 +301,7 @@ export default function ContentDocsSdkJP() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>interface RiskCheckResult &#123;
+        <pre tabIndex={0}><code>interface RiskCheckResult &#123;
 {"\n  "}address: string;
 {"\n  "}chain: string;
 {"\n  "}risk_score: number;
@@ -367,7 +367,7 @@ export default function ContentDocsSdkJP() {
           <span>React</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre><code>import &#123; useRiskCheck &#125; from '@fintechguy71/fidesorigin-sdk/react';
+        <pre tabIndex={0}><code>import &#123; useRiskCheck &#125; from '@fintechguy71/fidesorigin-sdk/react';
 {"\n"}
 {"\n"}function RiskBadge(&#123; address &#125;: &#123; address: string &#125;) &#123;
 {"\n  "}const &#123; data, loading, error, refetch &#125; = useRiskCheck(&#123;

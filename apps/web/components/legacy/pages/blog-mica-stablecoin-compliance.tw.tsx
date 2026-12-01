@@ -66,7 +66,7 @@ export default function ContentBlogMicaStablecoinComplianceTW() {
 
           <p>FidesOrigin 的做法是將合規直接嵌入代幣合約：</p>
 
-          <pre><code>// Every transfer is screened on-chain
+          <pre tabIndex={0}><code>// Every transfer is screened on-chain
 {"\n"}function _update(address from, address to, uint256 amount) internal override &#123;
 {"\n    "}// Evaluate against risk registry
 {"\n    "}(bool allowed, uint256 risk) = compliance.evaluate(from, to, amount);
