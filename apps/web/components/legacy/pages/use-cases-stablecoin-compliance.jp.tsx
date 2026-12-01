@@ -59,7 +59,7 @@ export default function ContentUseCasesStablecoinComplianceJP() {
         <Image className="editorial-hero-art" src="/art/use-case-stablecoin.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">ユースケース</p>
-          <h1 className="display">ステーブルコインの <span>コンプライアンス</span></h1>
+          <h1 className="display">ステーブルコイン<br /><span>コンプライアンス</span></h1>
           <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>決定論的なオンチェーンリスクスクリーニングを備えた、コンプライアンス準拠のステーブルコインを構築。分散性を損なうことなく、MiCA や香港をはじめとする各国・地域の規制要件を満たします。</p>
         </div>
       </div>
@@ -89,7 +89,7 @@ export default function ContentUseCasesStablecoinComplianceJP() {
                 <span>CompliantStableCoin.sol</span>
                 <span>Solidity 0.8.26</span>
               </div>
-              <pre><span className="comment">// Inherit CompliantStableCoin for automatic screening</span>
+              <pre tabIndex={0}><span className="comment">// Inherit CompliantStableCoin for automatic screening</span>
 {"\n"}<span className="kw">contract</span> <span className="type">MyStableCoin</span> <span className="kw">is</span> <span className="type">CompliantStableCoin</span> &#123;
 {"\n"}
 {"\n    "}<span className="kw">constructor</span>()

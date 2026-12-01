@@ -96,7 +96,7 @@ export default function ContentUseCasesRwaTokenizationEN() {
                 <span>RWAToken.sol</span>
                 <span>Solidity 0.8.26</span>
               </div>
-              <pre><span className="comment">// Compliant RWA token with investor verification</span>
+              <pre tabIndex={0}><span className="comment">// Compliant RWA token with investor verification</span>
 {"\n"}<span className="kw">contract</span> <span className="type">RWAToken</span> <span className="kw">is</span> <span className="type">CompliantERC20</span> &#123;
 {"\n"}
 {"\n    "}<span className="kw">constructor</span>()

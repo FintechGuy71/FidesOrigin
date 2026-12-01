@@ -126,7 +126,7 @@ export default function ContentBlogJP() {
       <div className="container blog-hero-content">
         <div className="reveal">
           <p className="micro">ブログ</p>
-          <h1 className="display">プログラマブルな<br /><span>オンチェーンコンプライアンス</span>の洞察</h1>
+          <h1 className="display fio-jp-blog-title">プログラマブルな<br /><span>オンチェーン<br />コンプライアンス</span><br className="jp-title-mobile-break" />の洞察</h1>
           <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>リスクエンジン、DeFi 規制、決定論的コンプライアンスのアーキテクチャを深掘りします。</p>
         </div>
       </div>

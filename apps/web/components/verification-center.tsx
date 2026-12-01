@@ -50,7 +50,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
           <div className="reveal mx-auto max-w-4xl text-center">
             <p className="micro">{d.micro}</p>
             <h1 className="display" style={{ fontSize: "clamp(2.2rem, 5vw, 4rem)" }}>
-              {d.title}{" "}<span>{d.titleAccent}</span>
+              <span className="verification-title-main">{d.title}</span>{" "}<span>{d.titleAccent}</span>
             </h1>
             <p className="lead mx-auto mt-6 max-w-3xl">{d.lead}</p>
           </div>

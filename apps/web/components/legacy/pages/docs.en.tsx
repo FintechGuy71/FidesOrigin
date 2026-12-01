@@ -7,7 +7,7 @@ export default function ContentDocsEN() {
     <>
 <div className="docs-layout">
     
-    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false" aria-label="Toggle sidebar">
+    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false">
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
       Documentation Menu
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6" /></svg>
@@ -74,7 +74,7 @@ export default function ContentDocsEN() {
           <span>cURL</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre><code>curl https://fidesorigin.com/api/v1/address/0x.../risk \
+        <pre tabIndex={0}><code>curl https://fidesorigin.com/api/v1/address/0x.../risk \
 {"\n  "}-H "X-API-Key: YOUR_API_KEY"</code></pre>
       </div>
 
@@ -84,7 +84,7 @@ export default function ContentDocsEN() {
           <span>Shell</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
 
       <h3>3. Integrate in Solidity</h3>
@@ -93,7 +93,7 @@ export default function ContentDocsEN() {
           <span>Solidity 0.8.20</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
+        <pre tabIndex={0}><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyToken is CompliantStableCoin &#123;
 {"\n    "}constructor() CompliantStableCoin("MyToken", "MTK") &#123;&#125;
@@ -130,7 +130,7 @@ export default function ContentDocsEN() {
 
       <h2>Sepolia Testnet Contracts</h2>
       <p>Interact with the protocol on Sepolia testnet (chainId: 11155111).</p>
-      <div className="docs-table-wrap">
+      <div className="docs-table-wrap" tabIndex={0}>
         <table className="docs-table">
           <thead>
             <tr>

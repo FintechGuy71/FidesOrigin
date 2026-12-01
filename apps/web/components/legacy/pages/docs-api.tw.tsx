@@ -5,7 +5,7 @@ export default function ContentDocsApiTW() {
   return (
     <>
 <div className="docs-layout">
-    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false" aria-label="切換側邊欄">
+    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false">
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
       文件菜單
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6" /></svg>
@@ -42,7 +42,7 @@ export default function ContentDocsApiTW() {
           <span>Header</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre><code>Authorization: Bearer YOUR_API_KEY</code></pre>
+        <pre tabIndex={0}><code>Authorization: Bearer YOUR_API_KEY</code></pre>
       </div>
 
       <h2>接口</h2>
@@ -66,7 +66,7 @@ export default function ContentDocsApiTW() {
             <span>JSON</span>
             <button className="docs-code-copy" aria-label="複製代碼">複製</button>
           </div>
-          <pre><code>&#123;
+          <pre tabIndex={0}><code>&#123;
 {"\n  "}"rules": [
 {"\n    "}&#123;
 {"\n      "}"id": "rule_1",
@@ -104,7 +104,7 @@ export default function ContentDocsApiTW() {
             <span>JSON</span>
             <button className="docs-code-copy" aria-label="複製代碼">複製</button>
           </div>
-          <pre><code>&#123;
+          <pre tabIndex={0}><code>&#123;
 {"\n  "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
 {"\n  "}"chain": "ethereum",
 {"\n  "}"risk_score": 12,
@@ -143,7 +143,7 @@ export default function ContentDocsApiTW() {
             <span>JSON</span>
             <button className="docs-code-copy" aria-label="複製代碼">複製</button>
           </div>
-          <pre><code>&#123;
+          <pre tabIndex={0}><code>&#123;
 {"\n  "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
 {"\n  "}"chain": "ethereum",
 {"\n  "}"overallScore": 12,
@@ -168,7 +168,7 @@ export default function ContentDocsApiTW() {
             <span>JSON</span>
             <button className="docs-code-copy" aria-label="複製代碼">複製</button>
           </div>
-          <pre><code>&#123;
+          <pre tabIndex={0}><code>&#123;
 {"\n  "}"chainId": 1,
 {"\n  "}"addresses": [
 {"\n    "}"0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee",
@@ -183,7 +183,7 @@ export default function ContentDocsApiTW() {
             <span>JSON</span>
             <button className="docs-code-copy" aria-label="複製代碼">複製</button>
           </div>
-          <pre><code>&#123;
+          <pre tabIndex={0}><code>&#123;
 {"\n  "}"results": [
 {"\n    "}&#123;
 {"\n      "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
@@ -216,7 +216,7 @@ export default function ContentDocsApiTW() {
             <span>JSON</span>
             <button className="docs-code-copy" aria-label="複製代碼">複製</button>
           </div>
-          <pre><code>&#123;
+          <pre tabIndex={0}><code>&#123;
 {"\n  "}"name": "Flag High Risk Mixer",
 {"\n  "}"description": "Flag transactions involving known mixer addresses",
 {"\n  "}"conditions": [
@@ -234,7 +234,7 @@ export default function ContentDocsApiTW() {
             <span>JSON</span>
             <button className="docs-code-copy" aria-label="複製代碼">複製</button>
           </div>
-          <pre><code>&#123;
+          <pre tabIndex={0}><code>&#123;
 {"\n  "}"id": "rule_4",
 {"\n  "}"name": "Flag High Risk Mixer",
 {"\n  "}"description": "Flag transactions involving known mixer addresses",
@@ -276,7 +276,7 @@ export default function ContentDocsApiTW() {
             <span>JSON</span>
             <button className="docs-code-copy" aria-label="複製代碼">複製</button>
           </div>
-          <pre><code>&#123;
+          <pre tabIndex={0}><code>&#123;
 {"\n  "}"totalAddresses": 20483,
 {"\n  "}"highRiskCount": 142,
 {"\n  "}"mediumRiskCount": 891,
@@ -302,7 +302,7 @@ export default function ContentDocsApiTW() {
           <span>Solidity — Guard Interface</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre><code>interface IPreTransactionGuard &#123;
+        <pre tabIndex={0}><code>interface IPreTransactionGuard &#123;
 {"\n    "}struct TransactionIntent &#123;
 {"\n        "}address from;
 {"\n        "}address to;
@@ -328,7 +328,7 @@ export default function ContentDocsApiTW() {
       </div>
 
       <h2>錯誤碼</h2>
-      <div className="docs-table-wrap">
+      <div className="docs-table-wrap" tabIndex={0}>
         <table className="docs-table">
           <thead>
             <tr><th>代碼</th><th>狀態</th><th>描述</th></tr>

@@ -6,7 +6,7 @@ export default function ContentDocsTW() {
   return (
     <>
 <div className="docs-layout">
-    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false" aria-label="切換側邊欄">
+    <button className="docs-sidebar-toggle" id="sidebarToggle" aria-expanded="false">
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
       文件菜單
       <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6" /></svg>
@@ -71,7 +71,7 @@ export default function ContentDocsTW() {
           <span>cURL</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre><code>curl https://fidesorigin.com/api/v1/addresses/0x... \
+        <pre tabIndex={0}><code>curl https://fidesorigin.com/api/v1/addresses/0x... \
 {"\n  "}-H "Authorization: Bearer YOUR_API_KEY"</code></pre>
       </div>
 
@@ -81,7 +81,7 @@ export default function ContentDocsTW() {
           <span>Shell</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
 
       <h3>3. Solidity 集成</h3>
@@ -90,7 +90,7 @@ export default function ContentDocsTW() {
           <span>Solidity 0.8.26</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
+        <pre tabIndex={0}><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyToken is CompliantStableCoin &#123;
 {"\n    "}constructor() CompliantStableCoin("MyToken", "MTK") &#123;&#125;
@@ -127,7 +127,7 @@ export default function ContentDocsTW() {
 
       <h2>Sepolia 測試網合約</h2>
       <p>在 Sepolia 測試網（chainId: 11155111）上與協議互動。</p>
-      <div className="docs-table-wrap">
+      <div className="docs-table-wrap" tabIndex={0}>
         <table className="docs-table">
           <thead>
             <tr>
