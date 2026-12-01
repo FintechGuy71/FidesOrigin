@@ -26,7 +26,7 @@ export default function ArtImage({ src, alt = "", width, height, priority = fals
   const largest = widths[widths.length - 1];
   const intrinsicHeight = Math.round(largest * (isBlog ? 900 / 1536 : 1900 / 2048));
   const defaultSizes = isBlog
-    ? "(min-width: 601px) 280px, calc(100vw - 90px)"
+    ? "(min-width: 601px) 280px, calc(100vw - 40px)"
     : slug === "hero-network"
       ? "(min-width: 1360px) 610px, (min-width: 960px) 54vw, 100vw"
       : "(min-width: 1360px) 540px, (min-width: 1024px) 42vw, 100vw";

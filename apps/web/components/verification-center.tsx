@@ -45,7 +45,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
 
   return (
     <>
-      <section className="section" style={{ paddingTop: "140px", paddingBottom: "64px" }}>
+      <section className="section fio-page-hero verification-hero" style={{ paddingTop: "140px", paddingBottom: "64px" }}>
         <div className="container">
           <div className="reveal mx-auto max-w-4xl text-center">
             <p className="micro">{d.micro}</p>

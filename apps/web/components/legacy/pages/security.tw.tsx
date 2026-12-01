@@ -108,8 +108,8 @@ export default function ContentSecurityTW() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="sec-hero">
+
+    <section className="sec-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/security-review.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -127,8 +127,8 @@ export default function ContentSecurityTW() {
             <div className="label">已解決發現項</div>
           </div>
           <div className="audit-stat">
-            <div className="num">391</div>
-            <div className="label">測試通過數</div>
+            <div className="num">450</div>
+            <div className="label">合約測試通過</div>
           </div>
           <div className="audit-stat">
             <div className="num">0</div>
@@ -138,7 +138,7 @@ export default function ContentSecurityTW() {
       </div>
     </section>
 
-    
+
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -193,7 +193,7 @@ export default function ContentSecurityTW() {
       </div>
     </section>
 
-    
+
     <section className="section">
       <div className="container">
         <div className="reveal section-intro">
@@ -246,7 +246,7 @@ export default function ContentSecurityTW() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

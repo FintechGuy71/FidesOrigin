@@ -53,8 +53,8 @@ export default function ContentUseCasesStablecoinComplianceEN() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="uc-hero">
+
+    <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/use-case-stablecoin.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -65,7 +65,7 @@ export default function ContentUseCasesStablecoinComplianceEN() {
       </div>
     </section>
 
-    
+
     <section className="section" style={{ "paddingTop": "0" }}>
       <div className="container">
         <div className="uc-grid">
@@ -73,13 +73,13 @@ export default function ContentUseCasesStablecoinComplianceEN() {
             <h2 className="h2">The Challenge</h2>
             <p className="body-sm" style={{ "marginTop": "16px" }}>Stablecoin issuers face a critical dilemma: how to comply with OFAC sanctions, FATF travel rules, and emerging regulations like MiCA — without introducing centralization or off-chain dependencies that undermine the very purpose of blockchain.</p>
             <p className="body-sm" style={{ "marginTop": "16px" }}>Traditional solutions rely on API-based screening that introduces latency, single points of failure, and trust assumptions. Regulators are increasingly demanding proof that compliance is <strong>deterministic and auditable</strong>.</p>
-            
+
             <h2 className="h2" style={{ "marginTop": "48px" }}>The Solution</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> On-chain OFAC/UN sanctions screening for every transfer</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Deterministic policy enforcement at the smart contract level</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Quarantine vault for suspicious transactions</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Real-time risk profile updates via Chainlink Functions</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Scheduled risk-profile synchronization with verifiable update receipts</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Full audit trail for regulators</li>
             </ul>
           </div>
@@ -114,7 +114,7 @@ export default function ContentUseCasesStablecoinComplianceEN() {
       </div>
     </section>
 
-    
+
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -123,26 +123,26 @@ export default function ContentUseCasesStablecoinComplianceEN() {
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>MiCA Ready</h3>
-            <p>Meet EU Markets in Crypto-Assets regulation with on-chain reserve attestations and transaction screening.</p>
+            <h3>MiCA policy mapping</h3>
+            <p>Map reviewed MiCA obligations to reserve-attestation interfaces and transaction-screening controls.</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>Hong Kong License</h3>
-            <p>Comply with HKMA stablecoin issuer requirements including real-time sanctions screening and audit trails.</p>
+            <h3>Hong Kong requirements mapping</h3>
+            <p>Map reviewed HKMA issuer obligations to sanctions-screening and audit-trail controls.</p>
           </div>
           <div className="uc-feature reveal">
             <h3>OFAC Screening</h3>
-            <p>SDN list checks on every transfer. Updated autonomously via decentralized oracle networks.</p>
+            <p>SDN screening for covered transfers with scheduled source updates and explicit provenance.</p>
           </div>
           <div className="uc-feature reveal">
             <h3>FATF Travel Rule</h3>
-            <p>Built-in VASP verification and originator/beneficiary data handling for cross-border transfers.</p>
+            <p>Integration patterns for VASP verification and originator/beneficiary data handoffs.</p>
           </div>
         </div>
       </div>
     </section>
 
-    
+
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
@@ -155,7 +155,7 @@ export default function ContentUseCasesStablecoinComplianceEN() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

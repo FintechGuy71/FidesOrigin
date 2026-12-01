@@ -97,7 +97,7 @@ const PAGE_CSS = `
       .blog-card { flex-direction: column; align-items: flex-start; }
       .blog-hero { padding: 120px 0 40px; }
     }
-  
+
     .blog-thumb {
       width: 190px;
       aspect-ratio: 1200 / 630;
@@ -122,8 +122,8 @@ export default function ContentBlogEN() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="blog-hero">
+
+    <section className="blog-hero fio-page-hero">
       <div className="glow glow-1"></div>
       <div className="container blog-hero-content">
         <div className="reveal">
@@ -136,7 +136,7 @@ export default function ContentBlogEN() {
 
     <div className="hr-fade"></div>
 
-    
+
     <section className="section" style={{ "paddingTop": "60px" }}>
       <div className="container">
         <div className="reveal">
@@ -215,7 +215,7 @@ export default function ContentBlogEN() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

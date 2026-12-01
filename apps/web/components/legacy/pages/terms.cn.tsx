@@ -44,7 +44,7 @@ export default function ContentTermsCN() {
         <h2>4. 风险与免责声明</h2>
         <p><strong>区块链风险：</strong>区块链技术是实验性的。智能合约可能包含错误或漏洞。您使用我们的服务需自行承担风险。</p>
         <p><strong>非财务建议：</strong>本网站上的任何内容均不构成财务、法律或投资建议。风险评分仅供参考。</p>
-        <p><strong>第三方数据：</strong>风险数据来自第三方（OFAC、Chainalysis 等）。我们不保证这些数据的准确性或完整性。</p>
+        <p><strong>第三方数据：</strong>风险数据来自第三方（OFAC、UKSL、OpenSanctions、Scam Sniffer 及其他明确标注的来源）。我们不保证这些数据的准确性或完整性。</p>
       </section>
 
       <section className="legal-section">

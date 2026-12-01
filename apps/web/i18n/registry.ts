@@ -115,10 +115,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: true,
       meta: {
-      en: { title: "Address Risk Check | FidesOrigin", description: "Check Ethereum address risk in real-time. FidesOrigin scans 20,000+ risk addresses across OFAC, Chainalysis, and more." },
-      cn: { title: "地址风险查询 | FidesOrigin", description: "实时查询以太坊地址风险。FidesOrigin扫描超过20,000个风险地址，涵盖OFAC、Chainalysis等来源。" },
-      tw: { title: "地址風險查詢 | FidesOrigin", description: "即時查詢以太坊地址風險。FidesOrigin掃描超過20,000個風險地址，涵蓋OFAC、Chainalysis等來源。" },
-      jp: { title: "アドレスリスクチェック | FidesOrigin", description: "イーサリアムアドレスのリスクをリアルタイムで確認。FidesOriginはOFAC、Chainalysisなど20,000件以上のリスクアドレスをスキャンします。" },
+      en: { title: "Address Risk Check | FidesOrigin", description: "Check an Ethereum address against 5,348 risk intelligence records from OFAC, UKSL, OpenSanctions, Scam Sniffer, and other identified sources." },
+      cn: { title: "地址风险查询 | FidesOrigin", description: "查询以太坊地址风险，核对 5,348 条风险情报记录，来源包括 OFAC、UKSL、OpenSanctions、Scam Sniffer 及其他明确标注的数据源。" },
+      tw: { title: "地址風險查詢 | FidesOrigin", description: "查詢以太坊地址風險，核對 5,348 條風險情報記錄，來源包括 OFAC、UKSL、OpenSanctions、Scam Sniffer 及其他明確標注的數據源。" },
+      jp: { title: "アドレスリスクチェック | FidesOrigin", description: "OFAC、UKSL、OpenSanctions、Scam Sniffer などの明示されたソースに基づく 5,348 件のリスクインテリジェンス記録で、イーサリアムアドレスを確認します。" },
       },
     },
     "brand": {

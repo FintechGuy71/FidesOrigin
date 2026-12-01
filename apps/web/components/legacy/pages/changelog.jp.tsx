@@ -55,7 +55,7 @@ export default function ContentChangelogJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    <section className="cl-hero">
+    <section className="cl-hero fio-page-hero">
       <div className="container">
         <div className="reveal">
           <p className="micro">変更履歴</p>
@@ -142,7 +142,7 @@ export default function ContentChangelogJP() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

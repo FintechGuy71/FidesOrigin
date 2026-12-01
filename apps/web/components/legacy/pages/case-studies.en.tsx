@@ -13,7 +13,7 @@ function ScenarioStats({ items }: { items: string[][] }) {
 export default function ContentCaseStudiesEN() {
   return (
     <>
-      <section className="section" style={{ paddingTop: "140px", textAlign: "center" }}>
+      <section className="section fio-page-hero case-studies-hero" style={{ paddingTop: "140px", textAlign: "center" }}>
         <div className="container">
           <div className="reveal">
             <p className="micro">Integration scenarios</p>

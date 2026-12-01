@@ -55,7 +55,7 @@ export default function ContentAboutTW() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    <section className="about-hero">
+    <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -83,12 +83,12 @@ export default function ContentAboutTW() {
             <div className="label">已解決發現項</div>
           </div>
           <div className="stat-item">
-            <div className="num">391</div>
-            <div className="label">測試通過數</div>
+            <div className="num">4</div>
+            <div className="label">產品語言</div>
           </div>
           <div className="stat-item">
             <div className="num">0</div>
-            <div className="label">嚴重問題數</div>
+            <div className="label">嚴重依賴問題</div>
           </div>
         </div>
       </div>
@@ -111,7 +111,7 @@ export default function ContentAboutTW() {
           </div>
           <div className="value-card reveal">
             <h3>以去中心化取代控制</h3>
-            <p>我們不持有你的金鑰，不凍結你的資金，也不審查你的交易。規則由協議執行，而非人為干預。</p>
+            <p>我們不託管用戶金鑰。策略透過明確的協議角色與可驗證的鏈上規則執行。</p>
           </div>
         </div>
       </div>
@@ -129,7 +129,7 @@ export default function ContentAboutTW() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

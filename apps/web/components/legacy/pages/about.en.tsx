@@ -55,7 +55,7 @@ export default function ContentAboutEN() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    <section className="about-hero">
+    <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -83,12 +83,12 @@ export default function ContentAboutEN() {
             <div className="label">Findings Resolved</div>
           </div>
           <div className="stat-item">
-            <div className="num">391</div>
-            <div className="label">Tests Passing</div>
+            <div className="num">4</div>
+            <div className="label">Product Languages</div>
           </div>
           <div className="stat-item">
             <div className="num">0</div>
-            <div className="label">Critical Issues</div>
+            <div className="label">Critical Dependency Findings</div>
           </div>
         </div>
       </div>
@@ -111,7 +111,7 @@ export default function ContentAboutEN() {
           </div>
           <div className="value-card reveal">
             <h3>Decentralization Over Control</h3>
-            <p>We don't hold your keys, freeze your funds, or censor your transactions. The protocol enforces rules; humans don't.</p>
+            <p>We do not take custody of user keys. Policies execute through explicit protocol roles and verifiable on-chain rules.</p>
           </div>
         </div>
       </div>
@@ -129,7 +129,7 @@ export default function ContentAboutEN() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

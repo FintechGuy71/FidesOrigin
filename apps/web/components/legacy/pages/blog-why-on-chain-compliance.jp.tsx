@@ -143,8 +143,8 @@ export default function ContentBlogWhyOnChainComplianceJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="blog-hero">
+
+    <section className="blog-hero fio-page-hero">
       <div className="glow glow-1"></div>
       <div className="container blog-hero-content">
         <div className="reveal">
@@ -157,7 +157,7 @@ export default function ContentBlogWhyOnChainComplianceJP() {
 
     <div className="hr-fade"></div>
 
-    
+
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>
       <p>誰も大声で言いたがらない事実がある。今日の暗号通貨コンプライアンスの主要スタックはすべて、根本的に破綻した前提の上に構築されている。トランザクションを実行すると、それは中央集権的な API にヒットし、その API はバージニア州のどこかにあるデータベースを確認し、それから——うまくいけば、いつか——送金をブロックすべきかどうかを伝える。</p>
 
@@ -270,7 +270,7 @@ export default function ContentBlogWhyOnChainComplianceJP() {
 
     <div className="hr-fade"></div>
 
-    
+
     <section className="blog-cta">
       <div className="container" style={{ "maxWidth": "600px" }}>
         <h2 className="h2" style={{ "marginBottom": "16px" }}>オンチェーンリスクエンフォースメントで構築</h2>
@@ -284,7 +284,7 @@ export default function ContentBlogWhyOnChainComplianceJP() {
         </div>
       </div>
     </section>
-  
+
       <BlogNav locale="jp" back="ブログに戻る" prevLabel="前の記事" nextLabel="次の記事" prev={ { href: "/blog/mica-stablecoin-compliance", title: "" } }  />
     </>
   );

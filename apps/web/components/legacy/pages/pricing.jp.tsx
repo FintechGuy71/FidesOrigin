@@ -111,8 +111,8 @@ export default function ContentPricingJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="pricing-hero">
+
+    <section className="pricing-hero fio-page-hero">
       <div className="container">
         <div className="reveal">
           <p className="micro">料金</p>
@@ -122,11 +122,11 @@ export default function ContentPricingJP() {
       </div>
     </section>
 
-    
+
     <section className="section" style={{ "paddingTop": "0" }}>
       <div className="container">
         <div className="pricing-grid">
-          
+
           <div className="pricing-card reveal">
             <div className="pricing-name">Starter</div>
             <div className="pricing-desc">開発者や小規模プロジェクト向け</div>
@@ -142,14 +142,14 @@ export default function ContentPricingJP() {
             <Link href="/jp/docs" className="btn btn-secondary pricing-cta" prefetch={false}>無料で開始</Link>
           </div>
 
-          
+
           <div className="pricing-card featured reveal">
             <div className="pricing-name">Growth</div>
             <div className="pricing-desc">成長中のプロトコルやステーブルコイン発行者向け</div>
             <div className="pricing-price">$499<span>/月</span></div>
             <ul className="pricing-features">
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> API コール 100,000 回/月</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> メインネット＋テストネット</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Sepolia テストネット</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 優先メールサポート</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> カスタムリスクポリシー</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 隔離ボールト</li>
@@ -158,16 +158,16 @@ export default function ContentPricingJP() {
             <Link href="/jp#contact" className="btn btn-primary pricing-cta" prefetch={false}>始める</Link>
           </div>
 
-          
+
           <div className="pricing-card reveal">
             <div className="pricing-name">Enterprise</div>
             <div className="pricing-desc">機関投資家や大規模導入向け</div>
             <div className="pricing-price">個別見積</div>
             <ul className="pricing-features">
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> API コール無制限</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> マルチチェーンデプロイ</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 24時間365日の専任サポート</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> SLA 保証（99.99%）</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> カスタムネットワーク評価</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 専任サポートオプション</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> カスタムサポート契約</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> カスタムコントラクト開発</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> オンプレミスオプション</li>
             </ul>
@@ -181,7 +181,7 @@ export default function ContentPricingJP() {
       </div>
     </section>
 
-    
+
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -200,13 +200,13 @@ export default function ContentPricingJP() {
             </thead>
             <tbody>
               <tr><td>月間 API コール数</td><td>1,000</td><td>100,000</td><td>無制限</td></tr>
-              <tr><td>ネットワーク</td><td>Sepolia</td><td>メインネット＋テストネット</td><td>マルチチェーン</td></tr>
+              <tr><td>ネットワーク</td><td>Sepolia</td><td>Sepolia</td><td>個別評価</td></tr>
               <tr><td>リスクスクリーニング</td><td className="check">✓</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>隔離ボールト</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>カスタムポリシー</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>Subgraph アクセス</td><td className="check">✓</td><td className="check">✓</td><td className="check">✓</td></tr>
-              <tr><td>サポート</td><td>コミュニティ</td><td>優先メール</td><td>24時間365日専任</td></tr>
-              <tr><td>SLA</td><td className="dash">—</td><td>99.9%</td><td>99.99%</td></tr>
+              <tr><td>サポート</td><td>コミュニティ</td><td>優先メール</td><td>専任サポートオプション</td></tr>
+              <tr><td>サポート契約</td><td className="dash">—</td><td className="dash">—</td><td>個別条件</td></tr>
               <tr><td>監査レポート</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>カスタム開発</td><td className="dash">—</td><td className="dash">—</td><td className="check">✓</td></tr>
             </tbody>
@@ -214,7 +214,7 @@ export default function ContentPricingJP() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

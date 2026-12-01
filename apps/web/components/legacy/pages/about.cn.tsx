@@ -55,7 +55,7 @@ export default function ContentAboutCN() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    <section className="about-hero">
+    <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -83,12 +83,12 @@ export default function ContentAboutCN() {
             <div className="label">发现问题已解决</div>
           </div>
           <div className="stat-item">
-            <div className="num">391</div>
-            <div className="label">测试通过</div>
+            <div className="num">4</div>
+            <div className="label">产品语言</div>
           </div>
           <div className="stat-item">
             <div className="num">0</div>
-            <div className="label">严重问题</div>
+            <div className="label">严重依赖问题</div>
           </div>
         </div>
       </div>
@@ -111,7 +111,7 @@ export default function ContentAboutCN() {
           </div>
           <div className="value-card reveal">
             <h3>去中心化优先于管控</h3>
-            <p>我们不持有你的私钥，不冻结你的资金，也不审查你的交易。规则由协议执行，而非由人执行。</p>
+            <p>我们不托管用户私钥。策略通过明确的协议角色与可验证的链上规则执行。</p>
           </div>
         </div>
       </div>
@@ -129,7 +129,7 @@ export default function ContentAboutCN() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

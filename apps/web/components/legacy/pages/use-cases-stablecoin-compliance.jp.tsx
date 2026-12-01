@@ -53,8 +53,8 @@ export default function ContentUseCasesStablecoinComplianceJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="uc-hero">
+
+    <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/use-case-stablecoin.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -65,7 +65,7 @@ export default function ContentUseCasesStablecoinComplianceJP() {
       </div>
     </section>
 
-    
+
     <section className="section" style={{ "paddingTop": "0" }}>
       <div className="container">
         <div className="uc-grid">
@@ -79,7 +79,7 @@ export default function ContentUseCasesStablecoinComplianceJP() {
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> すべての送金に対するオンチェーンでの OFAC／国連サンクション（制裁）スクリーニング</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> スマートコントラクトレベルでの決定論的なポリシー執行</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 不正疑いのある取引のための隔離ボールト</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Chainlink Functions によるリアルタイムのリスクプロファイル更新</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 検証可能な更新レシートを伴う計画的なリスクプロファイル同期</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 規制当局向けの完全な監査証跡</li>
             </ul>
           </div>
@@ -114,7 +114,7 @@ export default function ContentUseCasesStablecoinComplianceJP() {
       </div>
     </section>
 
-    
+
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -123,26 +123,26 @@ export default function ContentUseCasesStablecoinComplianceJP() {
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>MiCA 対応</h3>
-            <p>オンチェーンのリザーブアテストと取引スクリーニングにより、欧州の暗号資産市場規制（MiCA）に準拠します。</p>
+            <h3>MiCA ポリシーマッピング</h3>
+            <p>審査済みの MiCA 義務を、リザーブアテストのインターフェースと取引スクリーニング制御にマッピングします。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>香港ライセンス</h3>
-            <p>リアルタイムのサンクション（制裁）スクリーニングや監査証跡を含め、HKMA のステーブルコイン発行者要件に準拠します。</p>
+            <h3>香港要件マッピング</h3>
+            <p>審査済みの HKMA 発行者義務を、制裁スクリーニングと監査証跡の制御にマッピングします。</p>
           </div>
           <div className="uc-feature reveal">
             <h3>OFAC スクリーニング</h3>
-            <p>送金のたびに SDN リストをチェック。分散型オラクルネットワークを介して自律的に更新されます。</p>
+            <p>対象送金の SDN スクリーニングを行い、計画的なソース更新と明示的な来歴を保持します。</p>
           </div>
           <div className="uc-feature reveal">
             <h3>FATF トラベルルール</h3>
-            <p>国境を越える送金に対応する、VASP 検証および送付人／受取人データの取り扱いを内蔵しています。</p>
+            <p>VASP 検証と送付人／受取人データの受け渡しに関する統合パターンを提供します。</p>
           </div>
         </div>
       </div>
     </section>
 
-    
+
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
@@ -155,7 +155,7 @@ export default function ContentUseCasesStablecoinComplianceJP() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

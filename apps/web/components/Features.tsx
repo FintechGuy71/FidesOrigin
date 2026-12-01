@@ -13,9 +13,9 @@ type Feature = {
 
 export default function Features({ d }: { d: Dict["home"]["features"] }) {
   const features: Feature[] = [
-    { number: "01", title: d.f1Title, subtitle: d.f1Sub, description: d.f1Desc, tags: ["Chainalysis", "Elliptic", "OFAC"], image: "/art/risk-intelligence.webp", caption: d.radarCaption },
+    { number: "01", title: d.f1Title, subtitle: d.f1Sub, description: d.f1Desc, tags: ["OFAC", "UKSL", "OpenSanctions", "Scam Sniffer"], image: "/art/risk-intelligence.webp", caption: d.radarCaption },
     { number: "02", title: d.f2Title, subtitle: d.f2Sub, description: d.f2Desc, tags: ["KYC/AML", "Tx Limits", "Timelock"], image: "/art/policy-engine.webp", caption: d.policyCaption },
-    { number: "03", title: d.f3Title, subtitle: d.f3Sub, description: d.f3Desc, tags: ["SEC", "HKMA", "MiCA"], image: "/art/audit-ledger.webp", caption: d.shieldCaption },
+    { number: "03", title: d.f3Title, subtitle: d.f3Sub, description: d.f3Desc, tags: ["Receipts", "Merkle Proofs", "Final State"], image: "/art/audit-ledger.webp", caption: d.shieldCaption },
   ];
 
   return (
