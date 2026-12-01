@@ -53,8 +53,8 @@ export default function ContentUseCasesStablecoinComplianceTW() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="uc-hero">
+
+    <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/use-case-stablecoin.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -65,7 +65,7 @@ export default function ContentUseCasesStablecoinComplianceTW() {
       </div>
     </section>
 
-    
+
     <section className="section" style={{ "paddingTop": "0" }}>
       <div className="container">
         <div className="uc-grid">
@@ -79,7 +79,7 @@ export default function ContentUseCasesStablecoinComplianceTW() {
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 對每筆轉帳進行鏈上 OFAC/UN 制裁篩查</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 在智能合約層級進行具確定性的策略執行</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 為可疑交易提供隔離金庫</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 透過 Chainlink Functions 即時更新風險畫像</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 按計畫同步風險畫像，並保留可驗證的更新回執</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 供監管機構查核的完整審計留痕</li>
             </ul>
           </div>
@@ -114,7 +114,7 @@ export default function ContentUseCasesStablecoinComplianceTW() {
       </div>
     </section>
 
-    
+
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -123,26 +123,26 @@ export default function ContentUseCasesStablecoinComplianceTW() {
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>MiCA 就緒</h3>
-            <p>以鏈上儲備證明與交易篩查，符合歐盟《加密資產市場法規》（MiCA）。</p>
+            <h3>MiCA 政策映射</h3>
+            <p>將經審查的 MiCA 義務映射為儲備證明介面與交易篩查控制。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>香港牌照</h3>
-            <p>遵循 HKMA 穩定幣發行方規範，包括即時制裁篩查與審計留痕。</p>
+            <h3>香港要求映射</h3>
+            <p>將經審查的 HKMA 發行方義務映射為制裁篩查與審計留痕控制。</p>
           </div>
           <div className="uc-feature reveal">
             <h3>OFAC 篩查</h3>
-            <p>對每筆轉帳進行 SDN 名單檢查。透過去中心化預言機網路自動更新。</p>
+            <p>對涵蓋的轉帳執行 SDN 篩查，按計畫更新來源並保留明確出處。</p>
           </div>
           <div className="uc-feature reveal">
             <h3>FATF 旅遊規則</h3>
-            <p>內建 VASP 驗證與匯款人／收款人資料處理，支援跨境轉帳。</p>
+            <p>提供 VASP 驗證及匯款人／收款人資料交接的整合模式。</p>
           </div>
         </div>
       </div>
     </section>
 
-    
+
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
@@ -155,7 +155,7 @@ export default function ContentUseCasesStablecoinComplianceTW() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

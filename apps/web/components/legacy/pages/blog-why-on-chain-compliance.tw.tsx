@@ -143,8 +143,8 @@ export default function ContentBlogWhyOnChainComplianceTW() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="blog-hero">
+
+    <section className="blog-hero fio-page-hero">
       <div className="glow glow-1"></div>
       <div className="container blog-hero-content">
         <div className="reveal">
@@ -157,7 +157,7 @@ export default function ContentBlogWhyOnChainComplianceTW() {
 
     <div className="hr-fade"></div>
 
-    
+
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>
       <p>有一件事沒人願意說出口：今天所有主流的加密合規方案，都建立在一個根本錯誤的 premise 之上。你發起一筆交易，它打到某個中心化 API，那個 API 去維吉尼亞的某個資料庫查一下，然後——希望如此，最終——告訴你這筆轉帳該不該攔。</p>
 
@@ -270,7 +270,7 @@ export default function ContentBlogWhyOnChainComplianceTW() {
 
     <div className="hr-fade"></div>
 
-    
+
     <section className="blog-cta">
       <div className="container" style={{ "maxWidth": "600px" }}>
         <h2 className="h2" style={{ "marginBottom": "16px" }}>構建鏈上風險執行</h2>
@@ -284,7 +284,7 @@ export default function ContentBlogWhyOnChainComplianceTW() {
         </div>
       </div>
     </section>
-  
+
       <BlogNav locale="tw" back="返回部落格" prevLabel="上一篇" nextLabel="下一篇" prev={ { href: "/blog/mica-stablecoin-compliance", title: "" } }  />
     </>
   );

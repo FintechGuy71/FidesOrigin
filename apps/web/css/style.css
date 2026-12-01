@@ -31,10 +31,11 @@
       组件统一用 var(--fio-*) 任意值语法（如 text-[var(--fio-gold)]）。
    ═══════════════════════════════════════════════════════════════════ */
 
-@layer theme, base, components, legacy, utilities;
+@layer theme, base, components, legacy, utilities, refinement;
 
 @import 'tailwindcss';
 @import './fio-design-system.css';
+@import './fio-editorial-system.css';
 
 /* AOS 已移除（v4 重设计后零消费）。历史教训保留备查：任何 @import 的
    第三方 CSS 必须显式指定层，否则以 unlayered 形式压制全部工具类。 */

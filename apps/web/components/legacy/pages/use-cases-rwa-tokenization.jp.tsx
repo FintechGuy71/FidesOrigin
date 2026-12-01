@@ -60,8 +60,8 @@ export default function ContentUseCasesRwaTokenizationJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="uc-hero">
+
+    <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/use-case-rwa.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -72,7 +72,7 @@ export default function ContentUseCasesRwaTokenizationJP() {
       </div>
     </section>
 
-    
+
     <section className="section" style={{ "paddingTop": "0" }}>
       <div className="container">
         <div className="uc-grid">
@@ -134,7 +134,7 @@ export default function ContentUseCasesRwaTokenizationJP() {
       </div>
     </section>
 
-    
+
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -177,7 +177,7 @@ export default function ContentUseCasesRwaTokenizationJP() {
       </div>
     </section>
 
-    
+
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
@@ -190,7 +190,7 @@ export default function ContentUseCasesRwaTokenizationJP() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

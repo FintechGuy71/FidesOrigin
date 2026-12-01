@@ -111,8 +111,8 @@ export default function ContentPricingTW() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="pricing-hero">
+
+    <section className="pricing-hero fio-page-hero">
       <div className="container">
         <div className="reveal">
           <p className="micro">定價</p>
@@ -122,11 +122,11 @@ export default function ContentPricingTW() {
       </div>
     </section>
 
-    
+
     <section className="section" style={{ "paddingTop": "0" }}>
       <div className="container">
         <div className="pricing-grid">
-          
+
           <div className="pricing-card reveal">
             <div className="pricing-name">Starter</div>
             <div className="pricing-desc">適合開發者與小型專案</div>
@@ -142,14 +142,14 @@ export default function ContentPricingTW() {
             <Link href="/tw/docs" className="btn btn-secondary pricing-cta" prefetch={false}>免費開始</Link>
           </div>
 
-          
+
           <div className="pricing-card featured reveal">
             <div className="pricing-name">Growth</div>
             <div className="pricing-desc">適合成長中的協議與穩定幣發行方</div>
             <div className="pricing-price">$499<span>/月</span></div>
             <ul className="pricing-features">
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 每月 100,000 次 API 呼叫</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 主網＋測試網</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Sepolia 測試網</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 優先電子郵件支援</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 自訂風險策略</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 隔離金庫</li>
@@ -158,16 +158,16 @@ export default function ContentPricingTW() {
             <Link href="/tw#contact" className="btn btn-primary pricing-cta" prefetch={false}>開始使用</Link>
           </div>
 
-          
+
           <div className="pricing-card reveal">
             <div className="pricing-name">Enterprise</div>
             <div className="pricing-desc">適合機構與大規模部署</div>
             <div className="pricing-price">客製報價</div>
             <ul className="pricing-features">
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 不限次數 API 呼叫</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 多鏈部署</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 全天候專屬支援</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> SLA 保證（99.99%）</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 客製網路評估</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 專屬支援選項</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 客製支援協議</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 客製合約開發</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 自建部署選項</li>
             </ul>
@@ -181,7 +181,7 @@ export default function ContentPricingTW() {
       </div>
     </section>
 
-    
+
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -200,13 +200,13 @@ export default function ContentPricingTW() {
             </thead>
             <tbody>
               <tr><td>每月 API 呼叫次數</td><td>1,000</td><td>100,000</td><td>不限</td></tr>
-              <tr><td>網路</td><td>Sepolia</td><td>主網＋測試網</td><td>多鏈</td></tr>
+              <tr><td>網路</td><td>Sepolia</td><td>Sepolia</td><td>客製評估</td></tr>
               <tr><td>風險篩查</td><td className="check">✓</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>隔離金庫</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>自訂策略</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>Subgraph 存取</td><td className="check">✓</td><td className="check">✓</td><td className="check">✓</td></tr>
-              <tr><td>支援服務</td><td>社群</td><td>優先電子郵件</td><td>全天候專屬</td></tr>
-              <tr><td>SLA</td><td className="dash">—</td><td>99.9%</td><td>99.99%</td></tr>
+              <tr><td>支援服務</td><td>社群</td><td>優先電子郵件</td><td>專屬支援選項</td></tr>
+              <tr><td>支援協議</td><td className="dash">—</td><td className="dash">—</td><td>客製條款</td></tr>
               <tr><td>審計報告</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>客製開發</td><td className="dash">—</td><td className="dash">—</td><td className="check">✓</td></tr>
             </tbody>
@@ -214,7 +214,7 @@ export default function ContentPricingTW() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

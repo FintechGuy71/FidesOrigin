@@ -53,7 +53,7 @@ export default function ContentUseCasesSmartWalletJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    <section className="uc-hero">
+    <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/use-case-smart-wallet.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -153,7 +153,7 @@ export default function ContentUseCasesSmartWalletJP() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

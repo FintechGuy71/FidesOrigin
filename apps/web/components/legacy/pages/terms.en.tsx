@@ -44,7 +44,7 @@ export default function ContentTermsEN() {
         <h2>4. Risks and Disclaimers</h2>
         <p><strong>Blockchain risks:</strong> Blockchain technology is experimental. Smart contracts may contain bugs or vulnerabilities. You use our services at your own risk.</p>
         <p><strong>No financial advice:</strong> Nothing on this website constitutes financial, legal, or investment advice. Risk scores are for informational purposes only.</p>
-        <p><strong>Third-party data:</strong> Risk data is sourced from third parties (OFAC, Chainalysis, etc.). We do not guarantee the accuracy or completeness of this data.</p>
+        <p><strong>Third-party data:</strong> Risk data is sourced from third parties (OFAC, UKSL, OpenSanctions, Scam Sniffer, and other explicitly identified sources). We do not guarantee the accuracy or completeness of this data.</p>
       </section>
 
       <section className="legal-section">

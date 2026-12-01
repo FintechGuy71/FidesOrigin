@@ -86,7 +86,7 @@ export default function ContentBrandJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-      <section className="brand-hero">
+      <section className="brand-hero fio-page-hero">
         <div className="container">
           <p className="micro">ブランド</p>
           <h1 className="display" style={{ fontSize: "clamp(2rem, 4.5vw, 3.2rem)" }}>

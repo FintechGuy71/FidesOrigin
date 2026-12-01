@@ -44,7 +44,7 @@ export default function ContentTermsJP() {
         <h2>4. リスクと免責事項</h2>
         <p><strong>ブロックチェーン・リスク：</strong>ブロックチェーン技術は実験的です。スマートコントラクトにはバグや脆弱性が含まれる可能性があります。サービスは自己責任でご利用ください。</p>
         <p><strong>財務アドバイスではありません：</strong>本ウェブサイトの内容は、財務、法律、または投資アドバイスを構成するものではありません。リスクスコアは参考目的のみです。</p>
-        <p><strong>第三者データ：</strong>リスクデータは第三者（OFAC、Chainalysis など）から提供されています。このデータの正確性または完全性を保証するものではありません。</p>
+        <p><strong>第三者データ：</strong>リスクデータは第三者（OFAC、UKSL、OpenSanctions、Scam Sniffer、その他明示されたソース）から提供されます。このデータの正確性または完全性を保証するものではありません。</p>
       </section>
 
       <section className="legal-section">

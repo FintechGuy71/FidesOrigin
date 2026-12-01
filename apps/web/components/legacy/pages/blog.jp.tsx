@@ -120,8 +120,8 @@ export default function ContentBlogJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="blog-hero">
+
+    <section className="blog-hero fio-page-hero">
       <div className="glow glow-1"></div>
       <div className="container blog-hero-content">
         <div className="reveal">
@@ -134,7 +134,7 @@ export default function ContentBlogJP() {
 
     <div className="hr-fade"></div>
 
-    
+
     <section className="section" style={{ "paddingTop": "60px" }}>
       <div className="container">
         <div className="reveal">
@@ -210,7 +210,7 @@ export default function ContentBlogJP() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

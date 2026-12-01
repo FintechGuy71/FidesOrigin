@@ -44,7 +44,7 @@ export default function ContentTermsTW() {
         <h2>4. 風險與免責聲明</h2>
         <p><strong>區塊鏈風險：</strong>區塊鏈技術是實驗性的。智能合約可能包含錯誤或漏洞。您使用我們的服務需自行承擔風險。</p>
         <p><strong>非財務建議：</strong>本網站上的任何內容均不構成財務、法律或投資建議。風險評分僅供參考。</p>
-        <p><strong>第三方數據：</strong>風險數據來自第三方（OFAC、Chainalysis 等）。我們不保證這些數據的準確性或完整性。</p>
+        <p><strong>第三方數據：</strong>風險數據來自第三方（OFAC、UKSL、OpenSanctions、Scam Sniffer 及其他明確標注的來源）。我們不保證這些數據的準確性或完整性。</p>
       </section>
 
       <section className="legal-section">

@@ -55,7 +55,7 @@ export default function ContentAboutJP() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    <section className="about-hero">
+    <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -83,12 +83,12 @@ export default function ContentAboutJP() {
             <div className="label">指摘事項を解決済み</div>
           </div>
           <div className="stat-item">
-            <div className="num">391</div>
-            <div className="label">テスト合格</div>
+            <div className="num">4</div>
+            <div className="label">対応言語</div>
           </div>
           <div className="stat-item">
             <div className="num">0</div>
-            <div className="label">重大な問題</div>
+            <div className="label">重大な依存関係の問題</div>
           </div>
         </div>
       </div>
@@ -111,7 +111,7 @@ export default function ContentAboutJP() {
           </div>
           <div className="value-card reveal">
             <h3>管理より分散化</h3>
-            <p>私たちはお客様の秘密鍵を保持せず、資産を凍結せず、取引を検閲しません。ルールを執行するのはプロトコルであり、人間ではありません。</p>
+            <p>私たちはユーザーの秘密鍵を預かりません。ポリシーは、明示的なプロトコルロールと検証可能なオンチェーンルールによって実行されます。</p>
           </div>
         </div>
       </div>
@@ -129,7 +129,7 @@ export default function ContentAboutJP() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

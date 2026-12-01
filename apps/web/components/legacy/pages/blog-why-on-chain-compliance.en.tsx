@@ -143,8 +143,8 @@ export default function ContentBlogWhyOnChainComplianceEN() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="blog-hero">
+
+    <section className="blog-hero fio-page-hero">
       <div className="glow glow-1"></div>
       <div className="container blog-hero-content">
         <div className="reveal">
@@ -157,7 +157,7 @@ export default function ContentBlogWhyOnChainComplianceEN() {
 
     <div className="hr-fade"></div>
 
-    
+
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>
       <p>Here's the thing nobody wants to say out loud: every major compliance stack in crypto today is built on a fundamentally broken premise. You run a transaction, it hits a centralized API, that API checks a database somewhere in Virginia, and then — hopefully, eventually — it tells you whether to block the transfer.</p>
 
@@ -270,7 +270,7 @@ export default function ContentBlogWhyOnChainComplianceEN() {
 
     <div className="hr-fade"></div>
 
-    
+
     <section className="blog-cta">
       <div className="container" style={{ "maxWidth": "600px" }}>
         <h2 className="h2" style={{ "marginBottom": "16px" }}>Build with on-chain risk enforcement</h2>
@@ -284,7 +284,7 @@ export default function ContentBlogWhyOnChainComplianceEN() {
         </div>
       </div>
     </section>
-  
+
       <BlogNav locale="en" back="Back to Blog" prevLabel="Previous" nextLabel="Next" prev={ { href: "/blog/mica-stablecoin-compliance", title: "" } }  />
     </>
   );

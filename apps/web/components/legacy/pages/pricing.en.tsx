@@ -111,8 +111,8 @@ export default function ContentPricingEN() {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
 
-    
-    <section className="pricing-hero">
+
+    <section className="pricing-hero fio-page-hero">
       <div className="container">
         <div className="reveal">
           <p className="micro">Pricing</p>
@@ -122,11 +122,11 @@ export default function ContentPricingEN() {
       </div>
     </section>
 
-    
+
     <section className="section" style={{ "paddingTop": "0" }}>
       <div className="container">
         <div className="pricing-grid">
-          
+
           <div className="pricing-card reveal">
             <div className="pricing-name">Starter</div>
             <div className="pricing-desc">For developers and small projects</div>
@@ -142,14 +142,14 @@ export default function ContentPricingEN() {
             <Link href="/docs" className="btn btn-secondary pricing-cta" prefetch={false}>Start Free</Link>
           </div>
 
-          
+
           <div className="pricing-card featured reveal">
             <div className="pricing-name">Growth</div>
             <div className="pricing-desc">For growing protocols and stablecoin issuers</div>
             <div className="pricing-price">$499<span>/month</span></div>
             <ul className="pricing-features">
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 100,000 API calls/month</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Mainnet + testnet</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Sepolia testnet</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Priority email support</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Custom risk policies</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Quarantine vault</li>
@@ -158,16 +158,16 @@ export default function ContentPricingEN() {
             <Link href="/contact" className="btn btn-primary pricing-cta" prefetch={false}>Get Started</Link>
           </div>
 
-          
+
           <div className="pricing-card reveal">
             <div className="pricing-name">Enterprise</div>
             <div className="pricing-desc">For institutions and large-scale deployments</div>
             <div className="pricing-price">Custom</div>
             <ul className="pricing-features">
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Unlimited API calls</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Multi-chain deployment</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 24/7 dedicated support</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> SLA guarantee (99.99%)</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Custom network evaluation</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Dedicated support options</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Custom support agreement</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Custom contract development</li>
               <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> On-premise option</li>
             </ul>
@@ -181,7 +181,7 @@ export default function ContentPricingEN() {
       </div>
     </section>
 
-    
+
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -200,13 +200,13 @@ export default function ContentPricingEN() {
             </thead>
             <tbody>
               <tr><td>API Calls / Month</td><td>1,000</td><td>100,000</td><td>Unlimited</td></tr>
-              <tr><td>Networks</td><td>Sepolia</td><td>Mainnet + Testnet</td><td>Multi-chain</td></tr>
+              <tr><td>Networks</td><td>Sepolia</td><td>Sepolia</td><td>Custom evaluation</td></tr>
               <tr><td>Risk Screening</td><td className="check">✓</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>Quarantine Vault</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>Custom Policies</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>Subgraph Access</td><td className="check">✓</td><td className="check">✓</td><td className="check">✓</td></tr>
-              <tr><td>Support</td><td>Community</td><td>Priority Email</td><td>24/7 Dedicated</td></tr>
-              <tr><td>SLA</td><td className="dash">—</td><td>99.9%</td><td>99.99%</td></tr>
+              <tr><td>Support</td><td>Community</td><td>Priority Email</td><td>Dedicated options</td></tr>
+              <tr><td>Support agreement</td><td className="dash">—</td><td className="dash">—</td><td>Custom terms</td></tr>
               <tr><td>Audit Reports</td><td className="dash">—</td><td className="check">✓</td><td className="check">✓</td></tr>
               <tr><td>Custom Development</td><td className="dash">—</td><td className="dash">—</td><td className="check">✓</td></tr>
             </tbody>
@@ -214,7 +214,7 @@ export default function ContentPricingEN() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }

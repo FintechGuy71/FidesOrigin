@@ -335,10 +335,10 @@ export default function AddressCheck({ dict }: { dict: D }) {
   return (
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + AC_CSS + "}" }} />
-      <section className="ac-hero">
+      <section className="ac-hero fio-page-hero">
         <div className="container">
           <p className="micro">{dict.micro}</p>
-          <h1>{dict.title}</h1>
+          <h1 className="display">{dict.title}</h1>
           <p className="lead">{dict.lead}</p>
         </div>
       </section>
@@ -361,7 +361,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
           </div>
 
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
-          <div className="ac-sources">DATA SOURCES · OFAC · CHAINALYSIS · ELLIPTIC · FATF</div>
+          <div className="ac-sources">DATA SOURCES · OFAC · UKSL · OPENSANCTIONS · SCAM SNIFFER</div>
 
           <div className="ac-search" aria-busy={!ready}>
             <input

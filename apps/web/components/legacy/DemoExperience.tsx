@@ -226,7 +226,7 @@ export default function DemoExperience({ dict }: { dict: D }) {
     <>
       <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + DEMO_CSS + "}" }} />
       {/* Hero */}
-      <section className="demo-hero">
+      <section className="demo-hero fio-page-hero">
         <div className="container">
           <div className="reveal">
             <p className="micro">{dict.micro}</p>

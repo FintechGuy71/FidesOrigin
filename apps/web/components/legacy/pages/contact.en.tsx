@@ -71,7 +71,7 @@ export default function ContentContactEN() {
   return (
     <>
 
-    <section className="section" style={{ "paddingTop": "140px" }}>
+    <section className="section fio-page-hero contact-hero" style={{ "paddingTop": "140px" }}>
       <div className="container">
         <div className="reveal" style={{ "textAlign": "center", "maxWidth": "600px", "margin": "0 auto" }}>
           <p className="micro">Contact</p>
@@ -195,7 +195,7 @@ export default function ContentContactEN() {
         </div>
       </div>
     </section>
-  
+
     </>
   );
 }
