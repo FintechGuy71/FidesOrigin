@@ -1,6 +1,5 @@
 /* Auto-generated from public/cn/use-cases/smart-wallet.html — do not edit by hand. */
 import Image from "@/components/ArtImage";
-import Link from "next/link";
 
 const PAGE_CSS = `
 .uc-hero { padding: 140px 0 60px; }
@@ -58,8 +57,8 @@ export default function ContentUseCasesSmartWalletCN() {
         <Image className="editorial-hero-art" src="/art/use-case-smart-wallet.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">应用场景</p>
-          <h1 className="display">智能钱包<span>合规</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>把链上风险筛查嵌入智能钱包的验证路径。已集成的 userOp 会在执行前接受评估，实际覆盖范围取决于钱包入口。</p>
+          <h1 className="display">智能钱包<br /><span>执行控制</span></h1>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>将策略检查应用于示例钱包的直接执行与签名中继执行路径。覆盖范围由已实现的入口、已启用的钩子和本地策略决定，而非假定的 ERC-4337 集成。</p>
         </div>
       </div>
     </section>
@@ -69,45 +68,31 @@ export default function ContentUseCasesSmartWalletCN() {
         <div className="uc-grid">
           <div className="reveal">
             <h2 className="h2">挑战</h2>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>智能钱包（ERC-4337）与账户抽象正在重塑 Web3 的用户体验，但也带来新的合规挑战：当用户通过 bundler 和 entry point 交互、而非直接由 EOA 调用合约时，该如何筛查交易？</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>传统合规方案依赖 dApp 层集成，而智能钱包完全可以绕过这一层。用户可以构造一个与任意合约交互的 userOp，bundler 会直接执行它——除非钱包自身强制执行合规。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>智能钱包可以提供所有者直接调用、签名中继执行和批量操作。每个已实现的入口都需要明确的策略路径与失败行为。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>仓库中的示例钱包并非 ERC-4337 账户验证实现。EntryPoint 适配器、Session Key 和委托权限需要独立源码、安全审查与测试。</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>解决方案</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 在 entrypoint 层面进行风险检查，先于 userOp 执行</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 自动筛查所有目标地址与调用数据</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 策略执行按钱包所有者维度，而非按 dApp 维度</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 在已集成的验证路径中执行策略检查，包括直接向 bundler 提交</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 按计划更新风险画像，并明确时效控制</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 通过结构化 Operation 输入执行直接与签名中继操作</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 由所有者控制目标白名单、价值限额和每日代币限额</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 前置执行钩子失败会阻止适用操作；后置钩子失败不会回滚操作</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 示例钱包的合规引擎变更采用两天时间锁</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 明确的合规开关与针对部署的覆盖测试</li>
             </ul>
           </div>
           <div className="reveal">
             <div className="uc-code fio-ticks">
               <div className="uc-code-header">
-                <span>CompliantSmartWallet.sol</span>
-                <span>Solidity 0.8.26</span>
+                <span>CompliantSmartWalletBase.sol</span>
+                <span>Solidity ^0.8.20</span>
               </div>
-              <pre tabIndex={0}><span className="comment">// Smart wallet with embedded risk screening</span>
-{"\n"}<span className="kw">contract</span> <span className="type">CompliantSmartWallet</span> <span className="kw">is</span> <span className="type">BaseAccount</span> &#123;
-{"\n"}
-{"\n    "}<span className="kw">function</span> <span className="func">_validateUserOp</span>(
-{"\n        "}<span className="type">UserOperation</span> <span className="kw">calldata</span> userOp,
-{"\n        "}<span className="kw">bytes32</span> userOpHash
-{"\n    "}) <span className="kw">internal override</span> <span className="kw">returns</span> (<span className="kw">uint256</span>) &#123;
-{"\n        "}<span className="comment">// Screen destination address</span>
-{"\n        "}(<span className="kw">bool</span> allowed, <span className="kw">uint256</span> risk) =
-{"\n            "}fides.<span className="func">evaluateTransaction</span>(
-{"\n                "}<span className="kw">address</span>(<span className="kw">this</span>),
-{"\n                "}userOp.dest,
-{"\n                "}userOp.value
-{"\n            "});
-{"\n"}
-{"\n        "}<span className="kw">if</span> (!allowed)
-{"\n            "}<span className="kw">revert</span> <span className="func">ComplianceViolation</span>(risk);
-{"\n"}
-{"\n        "}<span className="kw">return</span> <span className="kw">super</span>.<span className="func">_validateUserOp</span>(userOp, userOpHash);
-{"\n    "}&#125;
-{"\n"}&#125;</pre>
+              <pre tabIndex={0}><span className="comment">// Source-aligned execution excerpt; not ERC-4337 validation</span>
+{"\n"}<span className="kw">function</span> <span className="func">execute</span>(
+{"\n    "}<span className="type">IWalletCompliance.Operation</span> <span className="kw">calldata</span> op
+{"\n"}) <span className="kw">external</span> <span className="func">onlyOwner</span> <span className="func">compliantOp</span>(op) <span className="func">notEmergency</span> <span className="func">nonReentrant</span>
+{"\n    "}<span className="kw">returns</span> (<span className="kw">bytes memory</span>) &#123;
+{"\n        "}<span className="kw">return</span> <span className="func">_executeOperation</span>(op);
+{"\n    "}&#125;</pre>
             </div>
           </div>
         </div>
@@ -117,25 +102,25 @@ export default function ContentUseCasesSmartWalletCN() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">核心能力</p>
-          <h2 className="h2 section-title">为账户抽象而生</h2>
+          <p className="micro">已实现示例</p>
+          <h2 className="h2 section-title">执行路径与集成边界</h2>
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>兼容 ERC-4337</h3>
-            <p>可集成任何 ERC-4337 entrypoint。风险检查在 userOp 验证阶段执行，先于 bundler 受理。</p>
+            <h3>直接与签名执行</h3>
+            <p>示例源码提供所有者执行与 EIP-191 签名中继执行。防重放设计包括链 ID、钱包地址、nonce、salt 和截止时间。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>与 Bundler 无关</h3>
-            <p>可与任何 bundler 服务配合。合规由钱包合约执行，而非依赖基础设施。</p>
+            <h3>结构化操作控制</h3>
+            <p>Operation 输入包含目标、原生币价值、代币、代币数量和 calldata。具体检查哪些字段及调用语义由已配置的引擎决定。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>按所有者配置策略</h3>
-            <p>每位钱包所有者可配置自己的风险策略：每日限额、白名单地址、司法管辖区规则。</p>
+            <h3>所有者策略边界</h3>
+            <p>示例支持目标白名单及交易或每日限额。合规启用开关与运营角色需要明确的治理。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>Session Key 支持</h3>
-            <p>为 session key 与所有者密钥应用不同的风险策略，对委托访问实现细粒度管控。</p>
+            <h3>ERC-4337 与委托边界</h3>
+            <p>此处不宣称实现 EntryPoint 验证或 Session Key。这些能力需要单独实现与独立测试。</p>
           </div>
         </div>
       </div>
@@ -144,11 +129,11 @@ export default function ContentUseCasesSmartWalletCN() {
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
-          <h2 className="h1">准备好构建合规的智能钱包了吗？</h2>
-          <p>获取我们的 SDK、测试网部署与 ERC-4337 集成指南。</p>
+          <h2 className="h1">评估智能钱包集成</h2>
+          <p>查看示例源码，并测试部署所需的执行路径、角色、开关与证据。</p>
           <div className="cta-buttons">
-            <Link href="/cn/docs" className="btn btn-primary" prefetch={false}>阅读文档</Link>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">联系销售</a>
+            <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantSmartWalletBase.sol" target="_blank" rel="noreferrer" className="btn btn-primary">查看合约源码</a>
+            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">联系技术团队</a>
           </div>
         </div>
       </div>

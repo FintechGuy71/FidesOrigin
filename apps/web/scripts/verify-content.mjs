@@ -40,6 +40,37 @@ for (const [locale, disclosure] of Object.entries(securityDisclosures)) {
   if (!security.includes(disclosure)) failures.push(`security ${locale}: missing third-party review-scope disclosure`);
   if (/battle-tested|Forta bots monitor all|without proxy risks|No single point of compromise|48-hour timelock on all sensitive operations/i.test(security)) failures.push(`security ${locale}: unsupported security absolute remains`);
 }
+const rwaDisclosures = {
+  en: ['Technical controls do not establish compliance by themselves.', 'Illustrative interface'],
+  cn: ['技术控制本身不构成合规。', '示意接口'],
+  tw: ['技術控制本身不構成合規。', '示意介面'],
+  jp: ['技術的制御だけでコンプライアンスが成立するわけではありません。', '例示インターフェース'],
+};
+for (const [locale, [boundary, interfaceLabel]] of Object.entries(rwaDisclosures)) {
+  const rwa = fs.readFileSync(path.join(root, `components/legacy/pages/use-cases-rwa-tokenization.${locale}.tsx`), 'utf8');
+  if (!rwa.includes(boundary) || !rwa.includes(interfaceLabel)) failures.push(`RWA ${locale}: missing legal-review boundary or illustrative-interface label`);
+  if (/no bypass paths|150\+ jurisdictions|no API calls, no delays|Meet EU Markets in Crypto-Assets requirements|Full audit trail for securities regulators/i.test(rwa)) failures.push(`RWA ${locale}: unsupported coverage or automatic-compliance claim remains`);
+}
+const stablecoinBoundaries = {
+  en: 'Token hooks alone do not implement the Travel Rule.',
+  cn: '代币钩子本身并不实现旅行规则。',
+  tw: '代幣鉤子本身並不實現旅行規則。',
+  jp: 'トークンフックだけでトラベルルールは実装されません。',
+};
+const walletBoundaries = {
+  en: 'No EntryPoint validation or session-key implementation is claimed here.',
+  cn: '此处不宣称实现 EntryPoint 验证或 Session Key。',
+  tw: '此處不宣稱實作 EntryPoint 驗證或 Session Key。',
+  jp: 'EntryPoint 検証やセッションキーの実装はここでは主張しません。',
+};
+for (const locale of ['en', 'cn', 'tw', 'jp']) {
+  const stable = fs.readFileSync(path.join(root, `components/legacy/pages/use-cases-stablecoin-compliance.${locale}.tsx`), 'utf8');
+  if (!stable.includes(stablecoinBoundaries[locale]) || !stable.includes('Source-aligned constructor excerpt') || !stable.includes('examples/CompliantStableCoin.sol')) failures.push(`stablecoin ${locale}: missing source alignment or operational boundary`);
+  if (/Meet MiCA, Hong Kong|OFAC\/UN sanctions screening for every transfer|Full audit trail for regulators|Every transfer is automatically screened|_requireKYC|_setMaxTransferAmount/i.test(stable)) failures.push(`stablecoin ${locale}: unsupported regulatory, coverage, or interface claim remains`);
+  const wallet = fs.readFileSync(path.join(root, `components/legacy/pages/use-cases-smart-wallet.${locale}.tsx`), 'utf8');
+  if (!wallet.includes(walletBoundaries[locale]) || !wallet.includes('IWalletCompliance.Operation') || !wallet.includes('compliantOp') || !wallet.includes('examples/CompliantSmartWalletBase.sol')) failures.push(`smart wallet ${locale}: missing source-aligned execution excerpt or integration boundary`);
+  if (/any ERC-4337 entrypoint|any bundler|Automatic screening of all destination addresses and call data|Risk checks at the entrypoint level|Session Key Support|before bundler acceptance|_validateUserOp|userOp\.dest/i.test(wallet)) failures.push(`smart wallet ${locale}: unsupported ERC-4337, bundler, or session-key claim remains`);
+}
 const shell = fs.readFileSync(path.join(root, 'components/legacy/LegacyShell.tsx'), 'utf8');
 if (!shell.includes('pagePath.startsWith("/blog/")') || !shell.includes('dict.footer.articleDisclaimer')) failures.push('blog articles: missing shared legal-scope disclaimer');
 for (const locale of ['en', 'cn', 'tw', 'jp']) {
