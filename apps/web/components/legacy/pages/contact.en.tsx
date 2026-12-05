@@ -3,6 +3,7 @@
 /* 联系表单——真实收单版（本轮重写）。
    原 "Auto-generated from public/contact.html" 注释已过时：源文件 public/contact.html
    并不存在（生成器也找不到），本文件现为手维护的真实收单实现。 */
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { useHydrationReady } from "@/lib/useHydrationReady";
 
@@ -76,13 +77,13 @@ export default function ContentContactEN() {
         <div className="reveal" style={{ "textAlign": "center", "maxWidth": "600px", "margin": "0 auto" }}>
           <p className="micro">Contact</p>
           <h1 className="display" style={{ "fontSize": "clamp(2rem, 4.5vw, 3.2rem)" }}>Let's build <span>together</span></h1>
-          <p className="lead" style={{ "marginTop": "20px" }}>Tell us about your compliance needs and we'll get back within 24 hours.</p>
+          <p className="lead" style={{ "marginTop": "20px" }}>Tell us which asset, integration path, and deployment environment you are evaluating.</p>
         </div>
       </div>
     </section>
 
     <section className="section" style={{ "paddingTop": "0" }}>
-      <div className="container">
+      <div className="container contact-layout">
         <div className="contact-form reveal">
           {/* 真实收单：POST 网关 /contact；mailto 仅作失败时的降级链接。 */}
           <form
@@ -137,7 +138,7 @@ export default function ContentContactEN() {
             </button>
             {status === "success" && (
               <p role="status" style={{ "textAlign": "center", "marginTop": "16px", "fontSize": "0.9rem", "color": "var(--fio-success)" }}>
-                Message sent! We&apos;ll get back to you within 24 hours.
+                Message sent! Your inquiry has been received by the contact service.
               </p>
             )}
             {status === "error" && (
@@ -151,14 +152,24 @@ export default function ContentContactEN() {
             </fieldset>
           </form>
         </div>
+        <aside className="contact-context reveal" aria-labelledby="contact-context-title">
+          <p className="micro">Scope the evaluation</p>
+          <h2 id="contact-context-title">A useful first message includes</h2>
+          <ol>
+            <li><span>01</span><div><h3>Asset and integration path</h3><p>Identify the token, wallet, or protocol; list the mint, transfer, userOp, admin, or upgrade calls you need to cover.</p></div></li>
+            <li><span>02</span><div><h3>Policy and data inputs</h3><p>Describe the policy inputs, source lists, update expectations, and what should happen when data is unavailable.</p></div></li>
+            <li><span>03</span><div><h3>Evidence and constraints</h3><p>Share the receipts, audit trail, test coverage, and deployment constraints your evaluation must address.</p></div></li>
+          </ol>
+          <p className="contact-context-note">We can review technical fit and integration boundaries. Legal, licensing, and production-service commitments require separate review and agreement.</p>
+        </aside>
       </div>
     </section>
 
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">Other Ways to Connect</p>
-          <h2 className="h2 section-title">Join the community</h2>
+          <p className="micro">Technical context</p>
+          <h2 className="h2 section-title">Start with the source and deployment details</h2>
         </div>
         <div className="features-grid" style={{ "marginTop": "48px" }}>
           <div className="feature-card reveal">
@@ -171,18 +182,11 @@ export default function ContentContactEN() {
           </div>
           <div className="feature-card reveal">
             <div className="feature-icon">
-              <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>
+              <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 4h12a4 4 0 014 4v12H8a4 4 0 01-4-4V4z" /><path d="M8 8h8M8 12h6" /></svg>
             </div>
-            <h3>Discord</h3>
-            <p>Join our developer community for support and discussions.</p>
-            {/* 原为 <a href="#">：点击跳到页首并污染 history。
-               社群频道尚未开通，改为不可聚焦的占位文本。 */}
-            <span
-              aria-disabled="true"
-              style={{ "color": "var(--text-muted)", "fontSize": "0.875rem" }}
-            >
-              Coming Soon
-            </span>
+            <h3>Documentation</h3>
+            <p>Review the API, SDK, and current Sepolia deployment references before the conversation.</p>
+            <Link href="/docs" prefetch={false} style={{ "color": "var(--accent)", "textDecoration": "underline", "textUnderlineOffset": "3px", "fontSize": "0.875rem" }}>Open documentation →</Link>
           </div>
           <div className="feature-card reveal">
             <div className="feature-icon">

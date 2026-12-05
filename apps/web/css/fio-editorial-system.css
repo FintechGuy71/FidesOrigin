@@ -118,7 +118,25 @@
 
   .verification-hero .lead { margin-inline: 0 !important; }
   .case-studies-hero .container > .reveal > p:last-child { max-width: 65ch; margin-inline: 0 !important; }
+  .scenario-figure { margin: 2rem 0 0; }
+  .scenario-figure .art-picture { width: 100%; }
+  .scenario-art { display: block; width: 100%; height: auto; aspect-ratio: 1536 / 900; border: 1px solid var(--editorial-art-line); border-radius: var(--radius-md); background: var(--editorial-art-bg); object-fit: contain; }
+  .scenario-figure figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; margin-top: .75rem; color: var(--p-muted); font-family: var(--font-mono); font-size: .65rem; line-height: 1.6; }
+  .scenario-figure figcaption a { display: inline-flex; min-height: 2.75rem; align-items: center; color: var(--p-cyan-dark); white-space: nowrap; }
+  .contact-layout { display: grid; gap: 3rem; align-items: start; }
+  .contact-layout .contact-form { width: 100%; max-width: none; }
+  .contact-context { padding-top: 1.5rem; border-top: 1px solid var(--editorial-rule); }
+  .contact-context h2 { max-width: 18ch; margin: 1rem 0 2rem; font-size: clamp(1.75rem, 3vw, 2.5rem); line-height: 1.15; letter-spacing: -.035em; }
+  .contact-context ol { margin: 0; padding: 0; list-style: none; }
+  .contact-context li { display: grid; grid-template-columns: 2rem minmax(0,1fr); gap: 1rem; padding: 1.25rem 0; border-top: 1px solid var(--editorial-rule); }
+  .contact-context li > span { color: var(--p-cyan-dark); font-family: var(--font-mono); font-size: .7rem; }
+  .contact-context h3 { margin: 0 0 .5rem; font-size: 1rem; }
+  .contact-context li p, .contact-context-note { margin: 0; color: var(--p-muted); font-size: .9rem; line-height: 1.7; }
+  .contact-context-note { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--editorial-rule); }
   .contact-form { max-width: 48rem; margin-inline: 0; }
+  @media (min-width: 64rem) {
+    .contact-layout { grid-template-columns: minmax(0,1.35fr) minmax(18rem,.65fr); gap: clamp(3rem,6vw,6rem); }
+  }
   .cta-section { border-radius: var(--radius-md); }
 
   @media (min-width: 64rem) {
