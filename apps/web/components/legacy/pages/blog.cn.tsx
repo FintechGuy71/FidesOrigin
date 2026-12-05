@@ -126,7 +126,7 @@ export default function ContentBlogCN() {
       <div className="container blog-hero-content">
         <div className="reveal">
           <p className="micro">博客</p>
-          <h1 className="display">可编程链上合规的<br /><span>深度洞察</span></h1>
+          <h1 className="display">可编程<br /><span>链上合规洞察</span></h1>
           <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>风险引擎、DeFi 监管与确定性合规架构的深度解析。</p>
         </div>
       </div>

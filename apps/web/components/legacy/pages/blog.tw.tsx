@@ -126,7 +126,7 @@ export default function ContentBlogTW() {
       <div className="container blog-hero-content">
         <div className="reveal">
           <p className="micro">部落格</p>
-          <h1 className="display">可編程鏈上合規的<br /><span>深度洞察</span></h1>
+          <h1 className="display">可編程<br /><span>鏈上合規洞察</span></h1>
           <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>風險引擎、DeFi 監管與確定性合規架構的深度解析。</p>
         </div>
       </div>
