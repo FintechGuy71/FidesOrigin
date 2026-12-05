@@ -1,5 +1,5 @@
-const { withAdminAuth, sendError } = require('../../_lib/utils');
-const { proxyToBackend } = require('../../_lib/proxy');
+const { withAdminAuth, sendError } = require('../../../_lib/utils');
+const { proxyToBackend } = require('../../../_lib/proxy');
 
 // Admin-only storage receipt. This never claims email/webhook delivery.
 async function handler(req, res) {
