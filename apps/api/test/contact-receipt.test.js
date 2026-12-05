@@ -33,3 +33,15 @@ test('contact receipt route loads and rejects unauthenticated reads', async () =
   assert.equal(res.statusCode, 401);
   assert.equal(res.body.error.code, 'UNAUTHORIZED');
 });
+
+test('legacy SDK address route is rewritten before the general API dispatcher', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8'));
+  const expected = [
+    { source: '/v1/address/:address/risk', destination: '/api/v1/risk/address/:address' },
+    { source: '/api/v1/address/:address/risk', destination: '/api/v1/risk/address/:address' },
+    { source: '/v1/:path*', destination: '/api/v1/:path*' },
+  ];
+  assert.deepEqual(config.rewrites, expected);
+});
