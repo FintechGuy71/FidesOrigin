@@ -13,7 +13,8 @@ const PAGE_CSS = `
     .blog-content ul, .blog-content ol { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; padding-left: 24px; }
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
-    .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
+    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
+    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogHongKongStablecoinLicenseCN() {
@@ -24,59 +25,65 @@ export default function ContentBlogHongKongStablecoinLicenseCN() {
     <article className="blog-article">
       <div className="container">
         <div className="reveal">
-          <p className="micro">博客 ·  · 约 3 分钟阅读</p>
-          <h1>中国香港稳定币牌照：合规要求</h1>
+          <p className="micro">博客 · 监管</p>
+          <h1>中国香港稳定币牌照</h1>
           <div className="blog-meta">
             <span>2026 年 7 月</span>
             <span className="tag">监管</span>
-            <span>10 分钟阅读</span>
+            <span>6 分钟阅读</span>
           </div>
         </div>
 
         <div className="blog-content reveal">
-          <p>中国香港已成为亚洲首屈一指的受监管数字资产中心。香港金融管理局（HKMA）于 2024 年推出稳定币发行人发牌制度，设定了远超典型 VASP 要求的高合规门槛。</p>
+          <p>中国香港《稳定币条例》（第 656 章）于 2025 年 8 月 1 日生效，为受规管稳定币活动建立发牌制度。香港金融管理局（HKMA）于 2026 年 4 月 10 日发出首批稳定币发行方牌照。当前持牌状态应以 HKMA 登记册为准，不能从产品公告或技术集成推断。</p>
 
-          <h2>HKMA 发牌框架</h2>
+          <h2>先确定监管适用范围</h2>
 
-          <p>根据新制度，任何在中国香港发行法币挂钩稳定币（FRS）的实体，或主动向香港居民推销此类稳定币的实体，都必须向 HKMA 申请牌照。要求十分严格：</p>
+          <p>该制度覆盖特定受规管活动，包括在中国香港发行法币参考稳定币，以及在境外发行港元参考稳定币。分销、营销及其他活动需要依据条例和 HKMA 现行资料单独分析。软件提供方不会仅因发行方使用其合约而成为持牌主体。</p>
+
+          <p>发牌与持续监管框架远不止代币转账：</p>
 
           <ul>
-            <li><strong>本地实体：</strong>必须在中国香港注册成立公司并设有实体办公室</li>
-            <li><strong>资本要求：</strong>最低实缴资本 2500 万港元</li>
-            <li><strong>储备资产：</strong>高质量流动资产须存放于持牌银行的独立账户</li>
-            <li><strong>赎回：</strong>一个工作日内按面值赎回</li>
-            <li><strong>披露：</strong>定期出具证明与审计报告</li>
+            <li><strong>授权与治理：</strong>申请人或持牌方仍需对法定准则、财务资源、所有权、管理层和风险控制负责。</li>
+            <li><strong>储备与赎回：</strong>指明稳定币必须由储备资产足额支持，并进行适当分隔与风险管理。持有人拥有按面值赎回的权利；除非获得金融管理专员另行同意，有效赎回请求通常应在一个工作日内处理。</li>
+            <li><strong>运营与鉴证：</strong>披露、审计、报告、反洗钱／反恐融资控制、事件处理和记录保存仍是运营责任。</li>
           </ul>
 
-          <h2>链上合规要求</h2>
+          <h2>区分运营证据与代币控制</h2>
 
-          <p>中国香港制度的独特之处在于其对<strong>实时监测与报告</strong>的重视。持牌发行人必须证明具备以下能力：</p>
+          <p>公开账本可以提供部分证据，但无法证明所有发牌要求：</p>
 
           <ol>
-            <li><strong>交易筛查：</strong>所有转账在执行前必须对照制裁名单进行筛查</li>
-            <li><strong>钱包监测：</strong>对所有持有该稳定币的钱包进行持续监测</li>
-            <li><strong>可疑活动报告：</strong>自动标记并向联合财富情报组报告</li>
-            <li><strong>旅行规则合规：</strong>超过 8000 港元的转账须进行 VASP 之间的信息交换</li>
+            <li><strong>储备证据：</strong>将链上供应量与托管方、银行、估值和独立鉴证记录核对。代币余额本身不能证明储备资产的存在、所有权、质量或分隔状态。</li>
+            <li><strong>赎回证据：</strong>保留请求队列、审批、费用、结算记录、例外和所需同意。转账事件不能证明赎回流程履行了服务义务。</li>
+            <li><strong>反洗钱证据：</strong>记录身份验证、监测、调查、升级和报告流程。不能把这些义务简化为“持续监控每个钱包”或“自动提交每份可疑活动报告”。</li>
           </ol>
 
-          <blockquote>"HKMA 期望合规内嵌于协议本身，而不是事后补救式地外挂上去。"</blockquote>
+          <h2>FidesOrigin 的适用位置</h2>
 
-          <h2>技术实现</h2>
-
-          <p>FidesOrigin 的链上合规引擎直接满足这些要求：</p>
+          <p>FidesOrigin 可以在经过审查的集成中提供技术控制与证据输入。CompliantStableCoin 源码在 <code>_update</code> 中定义覆盖的转账检查，并提供独立的铸造与销毁钩子、角色管理、本地限额与接收方 KYC 设置，以及相互独立的引擎和本地策略开关。</p>
 
           <ul>
-            <li><strong>确定性筛查：</strong>每笔转账都对照链上风险画像进行评估。不依赖 API，意味着没有停机风险。</li>
-            <li><strong>审计留痕：</strong>所有筛查决定均记录在链上，为监管机构提供不可篡改的证据。</li>
-            <li><strong>实时更新：</strong>风险画像通过 Chainlink Functions 更新，确保最新的制裁数据始终可用。</li>
-            <li><strong>隔离机制：</strong>可疑转账被托管而非直接阻止，允许审查而不影响合法用户。</li>
+            <li><strong>覆盖的执行路径：</strong>测试实际代币入口、开关状态、角色和失败行为，而不是宣称普遍覆盖。</li>
+            <li><strong>风险数据治理：</strong>记录已配置的注册表、来源出处、更新责任人、时效和数据不可用行为。源码并不证明存在始终最新的 Chainlink Functions 集成。</li>
+            <li><strong>证据输出：</strong>将事件与交易回执作为受保护合规记录的输入。转账后钩子不会阻断转账，独立的隔离组件也不是处理每笔可疑转账的统一方式。</li>
           </ul>
 
-          <h2>前路展望</h2>
+          <blockquote>部署可以提供技术控制与证据输入，但它本身不会取得 HKMA 牌照、建立储备支持或证明法律合规。</blockquote>
 
-          <p>随着中国香港确立其全球加密枢纽的地位，发牌制度预计将变得更加全面。从第一天起就将合规融入协议的先行者将获得显著优势。</p>
+          <h2>实用审查顺序</h2>
 
-          <p>FidesOrigin 提供基础设施，以确定性、透明的方式满足这些要求，同时不牺牲让区块链技术有价值的去中心化特性。</p>
+          <p>先由法律顾问审查适用范围并建立义务矩阵，将每项义务映射到责任人、技术或运营控制，以及供独立审查的留存证据。随后验证部署配置、角色分配、开关状态、对账流程、事件处理和 HKMA 当前登记册。</p>
+
+          <h2>官方资料</h2>
+          <ul>
+            <li><a href="https://www.hkma.gov.hk/eng/news-and-media/press-releases/2025/07/20250729-4/" target="_blank" rel="noreferrer" className="source-link">HKMA：稳定币发行方监管制度的实施</a></li>
+            <li><a href="https://www.hkma.gov.hk/media/eng/doc/key-functions/ifc/stablecoin-issuers/Guideline_on_supervision_of_licensed_stablecoin_issuers_eng.pdf" target="_blank" rel="noreferrer" className="source-link">HKMA：持牌稳定币发行方监管指引</a></li>
+            <li><a href="https://www.hkma.gov.hk/media/eng/doc/key-functions/ifc/stablecoin-issuers/Explanatory_Notes_on_Licensing_of_Stablecoin_Issuers_eng.pdf" target="_blank" rel="noreferrer" className="source-link">HKMA：稳定币发行方发牌说明</a></li>
+            <li><a href="https://www.hkma.gov.hk/eng/news-and-media/press-releases/2026/04/20260410-4/" target="_blank" rel="noreferrer" className="source-link">HKMA：2026 年 4 月 10 日发出首批稳定币发行方牌照</a></li>
+            <li><a href="https://www.hkma.gov.hk/eng/key-functions/international-financial-centre/stablecoin-issuers/" target="_blank" rel="noreferrer" className="source-link">HKMA：监管制度与持牌稳定币发行方登记册</a></li>
+          </ul>
+
         </div>
 
       </div>

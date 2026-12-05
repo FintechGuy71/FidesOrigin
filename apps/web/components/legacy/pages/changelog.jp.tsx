@@ -112,7 +112,7 @@ export default function ContentChangelogJP() {
             <h2>v2.1.0 — Guard アーキテクチャ</h2>
             <div className="date">2026年7月</div>
             <ul>
-              <li>FidesCompliance V2.1 に PreTransactionGuard を統合し、ガス不要の取引前チェックを実現</li>
+              <li>FidesCompliance V2.1 に PreTransactionGuard を統合し、読み取り専用の取引前リスク評価を提供</li>
               <li>GNN 駆動のアドレスプロファイリング</li>
               <li>UUPS プロキシによるプラガブルなコンプライアンスモジュール</li>
             </ul>

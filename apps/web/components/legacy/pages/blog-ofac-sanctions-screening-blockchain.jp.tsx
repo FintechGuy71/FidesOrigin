@@ -13,7 +13,8 @@ const PAGE_CSS = `
     .blog-content ul, .blog-content ol { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; padding-left: 24px; }
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
-    .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
+    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
+    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogOfacSanctionsScreeningBlockchainJP() {
@@ -24,65 +25,64 @@ export default function ContentBlogOfacSanctionsScreeningBlockchainJP() {
     <article className="blog-article">
       <div className="container">
         <div className="reveal">
-          <p className="micro">ブログ ·  · 約 3 分で読了</p>
-          <h1>ブロックチェーン上の OFAC サンクション（制裁）スクリーニング：ベストプラクティス</h1>
+          <p className="micro">ブログ · 制裁</p>
+          <h1>OFAC<br />スクリーニング<br />制御</h1>
           <div className="blog-meta">
             <span>2026年7月</span>
             <span className="tag">コンプライアンス</span>
-            <span>7分で読めます</span>
+            <span>6分で読めます</span>
           </div>
         </div>
 
         <div className="blog-content reveal">
-          <p>米国外資産管理局（OFAC）は、特別指定国民（SDN）リストを管理しています。これは米国人による取引が禁じられた個人・団体・アドレスのリストです。ブロックチェーンプロトコルにとって、これは従来の金融機関には存在しない独自の課題を生み出します。</p>
+          <p>OFAC 制裁義務は、米国人およびその他の米国管轄下にある主体に適用されます。その他の主体も、個別の制裁プログラムによる制限や制裁リスクに直面する場合があり、独自の法的分析が必要です。デジタル通貨取引によってこれらの義務が消えることはありません。したがって、世界中のすべてのプロトコルに同一の義務があると主張するのではなく、管轄権、制裁プログラム、主体、取引の分析から統合を開始する必要があります。</p>
 
-          <h2>オンチェーン・サンクションスクリーニングの課題</h2>
+          <h2>制裁リストはリスクの全体ではない</h2>
 
-          <p>トランザクションが仲介機関を経由する従来の金融とは異なり、ブロックチェーンのトランザクションはピアツーピアです。決済前にトランザクションを差し止める銀行は存在しません。そのため、コンプライアンスはプロトコルレベルに組み込む必要があります。</p>
+          <p>OFAC の仮想通貨ガイダンスは、SDN リスト、その他の OFAC 制裁リスト、顧客デューデリジェンス、取引スクリーニング、リスクベースの再スクリーニングを説明しています。次の境界が重要です。</p>
 
           <ul>
-            <li><strong>取引前スクリーニング：</strong>すべての送金は実行前に評価しなければならない</li>
-            <li><strong>ノンカストディアル環境：</strong>資金を保有したりアクセスを制御したりする中央権限が存在しない</li>
-            <li><strong>匿名性：</strong>アドレスは現実のアイデンティティと 1 対 1 で対応しない</li>
-            <li><strong>非可逆性：</strong>一度トランザクションが承認されると取り消せない</li>
+            <li><strong>リストは動的：</strong>識別子、氏名、公表されたデジタル通貨アドレスは更新されます。ソース版または取得時刻を記録し、更新と過去の遡及確認の手順を定義します。</li>
+            <li><strong>ブロック対象は記載主体だけではない：</strong>OFAC の 50% ルールでは、1人以上のブロック対象者が直接・間接、単独・合計で50%以上を所有する事業体は、個別に記載されていなくてもブロック対象となります。</li>
+            <li><strong>ウォレット照合は完全な本人判断ではない：</strong>潜在的な一致、所有権、顧客情報、取引背景を調査します。公表アドレス集合に一致しないことは、主体や取引が認可されていることの証明にはなりません。</li>
           </ul>
 
-          <h2>ベストプラクティス #1：オンチェーンエンフォースメント</h2>
-
-          <p>最も堅牢なアプローチは、サンクションスクリーニングをスマートコントラクトに直接組み込むことです。これにより以下が保証されます。</p>
+          <h2>多層的なスクリーニングワークフローを設計する</h2>
 
           <ol>
-            <li><strong>決定論性：</strong>すべてのトランザクションが同一のルールでスクリーニングされる</li>
-            <li><strong>迂回不可：</strong>コントラクトの直接呼び出しでもコンプライアンスチェックがトリガーされる</li>
-            <li><strong>監査可能性：</strong>スクリーニングの判定はオンチェーンに恒久的に記録される</li>
-            <li><strong>可用性：</strong>障害を起こしうる外部 API に依存しない</li>
+            <li><strong>範囲と責任：</strong>適切な法律顧問と、適用制裁プログラム、禁止・許可行為、責任主体、エスカレーション経路を特定します。</li>
+            <li><strong>ソースと照合のガバナンス：</strong>リストソース、取得・更新責任者、あいまい・識別子照合、誤検知調査、リスクベースの再スクリーニングを記録します。</li>
+            <li><strong>判断と対応：</strong>取引を許可、拒否、ブロック、エスカレーション、報告する条件を定義します。財産のブロック、取引拒否、技術的な資金隔離は、相互に代替できる法的結果ではありません。</li>
+            <li><strong>証拠とレビュー：</strong>データスナップショット、判断理由、レビュー担当者の操作、関連する顧客・所有権証拠、事実関係に応じたライセンス・除外・報告記録を保持します。</li>
           </ol>
 
-          <h2>ベストプラクティス #2：二値ブロックではなくリスクティア</h2>
+          <h2>オンチェーン制御の役割と限界</h2>
 
-          <p>高度なアプローチでは、単純な許可/ブロックではなくリスクティアを使用します。</p>
+          <p>トークンまたはルーターは、対象となるコントラクト呼び出しで設定済みのアドレスポリシー判断を実行できます。ただし、統合の境界を明示する必要があります。</p>
 
           <ul>
-            <li><strong>UNKNOWN：</strong>履歴のない新規アドレス — 追加の検証を要求</li>
-            <li><strong>LOW：</strong>フラグなし — 標準的な制限の範囲内で許可</li>
-            <li><strong>MEDIUM：</strong>いくつかのリスク指標 — 強化されたモニタリング</li>
-            <li><strong>HIGH：</strong>重大なリスク — 手動レビューのために隔離</li>
-            <li><strong>CRITICAL：</strong>サンクション（制裁）対象に一致 — ブロックして警告を発報</li>
+            <li><strong>適用範囲：</strong>実際の入口、直接呼び出し、代替ルーター、バッチパス、スイッチ状態、依存先不可用をテストし、すべての取引パスをカバーすると主張しないでください。</li>
+            <li><strong>判断の来歴：</strong>イベントまたはレシートを、レジストリ版、ポリシー版、ソース時刻、保護されたオフチェーン案件記録に関連付けます。</li>
+            <li><strong>運用制御：</strong>所有権調査、顧客デューデリジェンス、ブロックチェーン分析、案件レビュー、報告、ライセンス手続きを適切な運用システムに保持します。</li>
           </ul>
 
-          <h2>ベストプラクティス #3：データの鮮度を保つ</h2>
+          <h2>ソースに沿った FidesOrigin の境界</h2>
 
-          <p>OFAC は SDN リストを定期的に更新しています。オンチェーンのレジストリは自律的に更新される必要があります。FidesOrigin は Chainlink Functions を使用して最新のサンクションデータを取得し、手動介入なしでオンチェーンの RiskRegistry を更新します。</p>
+          <p>FidesOrigin のレジストリ・ポリシーインターフェースは、設定済みのアドレスリスクと制裁フラグを表現できます。CompliantStableCoin のソースは、ローカルポリシーとエンジンのスイッチに応じて、対象となる移転、ミント、バーンのパスで制御を呼び出します。これらのコンポーネントは、OFAC リストの来歴を自律的に証明したり、50% ルールの所有権を判断したり、常に最新の Chainlink Functions 統合を確立したりするものではありません。</p>
 
-          <h2>ベストプラクティス #4：ブロックよりも隔離</h2>
+          <blockquote>FidesOrigin は設定済みアドレスポリシー判断の実行と証拠入力の保持を支援できますが、OFAC 管轄権の成立、すべてのブロック対象者の特定、制裁コンプライアンスを保証するものではありません。</blockquote>
 
-          <p>トランザクションを完全にブロックする（これはユーザー体験上の問題や誤検知を生みうる）代わりに、隔離メカニズムを検討してください。</p>
+          <h2>実務的なレビュー手順</h2>
 
-          <blockquote>「隔離ヴォールトは、疑わしい資金を即座に拒否するのではなく、レビューのために保有します。これにより、コンプライアンスを維持しながら誤検知を削減します。」</blockquote>
+          <p>法律顧問による適用性マトリクスから開始し、データソースと更新責任者を棚卸しし、真の一致と誤検知をテストします。対象実行パスと無効状態を検証し、エスカレーション、報告、記録保持の手順を文書化します。リスト、所有権、製品、制裁プログラムが変化した場合は統合を再評価してください。</p>
 
-          <h2>結論</h2>
+          <h2>一次資料</h2>
+          <ul>
+            <li><a href="https://ofac.treasury.gov/media/913571/download" target="_blank" rel="noreferrer" className="source-link">OFAC：仮想通貨業界向け制裁コンプライアンスガイダンス</a></li>
+            <li><a href="https://ofac.treasury.gov/faqs/topic/1626" target="_blank" rel="noreferrer" className="source-link">OFAC：仮想通貨に関する質問（FAQ 560 を含む）</a></li>
+            <li><a href="https://ofac.treasury.gov/faqs/all-faqs" target="_blank" rel="noreferrer" className="source-link">OFAC：FAQ と 50% ルールガイダンス</a></li>
+          </ul>
 
-          <p>ブロックチェーンにおける OFAC コンプライアンスは選択肢ではありません。米国人にサービスを提供する、または米国内で事業を行うすべてのプロトコルにとって法的要件です。問題は、コンプライアンスを満たすかどうかではなく、分散性の利点を損なわずにどう実現するかです。その答えがオンチェーンエンフォースメントです。</p>
         </div>
 
       </div>

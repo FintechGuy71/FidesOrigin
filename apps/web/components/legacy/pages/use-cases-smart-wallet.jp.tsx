@@ -1,6 +1,5 @@
 /* Auto-generated from public/jp/use-cases/smart-wallet.html — do not edit by hand. */
 import Image from "@/components/ArtImage";
-import Link from "next/link";
 
 const PAGE_CSS = `
 .uc-hero { padding: 140px 0 60px; }
@@ -58,8 +57,8 @@ export default function ContentUseCasesSmartWalletJP() {
         <Image className="editorial-hero-art" src="/art/use-case-smart-wallet.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">ユースケース</p>
-          <h1 className="display">スマートウォレット<br /><span>コンプライアンス</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>オンチェーンのリスクスクリーニングをスマートウォレットの検証経路に組み込みます。統合された userOp は実行前に評価され、実際の適用範囲はウォレットの入口によって決まります。</p>
+          <h1 className="display">スマートウォレット<br /><span>実行制御</span></h1>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>例示ウォレットの直接実行パスと署名リレー実行パスにポリシーチェックを適用します。適用範囲は、想定した ERC-4337 統合ではなく、実装済みの入口、有効なフック、ローカルポリシーで決まります。</p>
         </div>
       </div>
     </section>
@@ -69,45 +68,31 @@ export default function ContentUseCasesSmartWalletJP() {
         <div className="uc-grid">
           <div className="reveal">
             <h2 className="h2">課題</h2>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>スマートウォレット（ERC-4337）とアカウントアブストラクションは、Web3 のユーザー体験を革新しています。しかし、新しいコンプライアンス上の課題も生じます。ユーザーが EOA からコントラクトへの直接呼び出しではなく、bundler や entry point を介してやり取りする場合、どのように取引をスクリーニングすればよいのでしょうか。</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>従来のコンプライアンスソリューションは dApp レベルの統合に依存しており、スマートウォレットはこれを完全に回避できます。ユーザーは任意のコントラクトとやり取りする userOp を構築でき、ウォレット自体がコンプライアンスを執行しない限り、bundler はそれを実行してしまいます。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>スマートウォレットは、所有者の直接呼び出し、署名リレー実行、バッチ操作を提供できます。実装された各入口に、明示的なポリシーパスと障害時の動作が必要です。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>リポジトリの例示ウォレットは ERC-4337 アカウント検証の実装ではありません。EntryPoint アダプター、セッションキー、委任権限には、別個のソース、セキュリティレビュー、テストが必要です。</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>ソリューション</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> userOp の実行前に、entrypoint レベルでリスクチェックを実施</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> すべての宛先アドレスとコールデータの自動スクリーニング</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> dApp 単位ではなく、ウォレット所有者ごとのポリシー執行</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> bundler への直接送信を含む、統合された検証経路でのポリシーチェック</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 明示的な鮮度管理に基づく、計画的なリスクプロファイル更新</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 構造化された Operation 入力による直接・署名リレー実行</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 所有者が管理するターゲット許可リスト、価値上限、1日のトークン上限</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 実行前フックの失敗は対象操作を阻止、実行後フックの失敗は操作を巻き戻さない</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 例示ウォレットのコンプライアンスエンジン変更に2日間のタイムロック</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 明示的なコンプライアンススイッチとデプロイごとの適用範囲テスト</li>
             </ul>
           </div>
           <div className="reveal">
             <div className="uc-code fio-ticks">
               <div className="uc-code-header">
-                <span>CompliantSmartWallet.sol</span>
-                <span>Solidity 0.8.26</span>
+                <span>CompliantSmartWalletBase.sol</span>
+                <span>Solidity ^0.8.20</span>
               </div>
-              <pre tabIndex={0}><span className="comment">// Smart wallet with embedded risk screening</span>
-{"\n"}<span className="kw">contract</span> <span className="type">CompliantSmartWallet</span> <span className="kw">is</span> <span className="type">BaseAccount</span> &#123;
-{"\n"}
-{"\n    "}<span className="kw">function</span> <span className="func">_validateUserOp</span>(
-{"\n        "}<span className="type">UserOperation</span> <span className="kw">calldata</span> userOp,
-{"\n        "}<span className="kw">bytes32</span> userOpHash
-{"\n    "}) <span className="kw">internal override</span> <span className="kw">returns</span> (<span className="kw">uint256</span>) &#123;
-{"\n        "}<span className="comment">// Screen destination address</span>
-{"\n        "}(<span className="kw">bool</span> allowed, <span className="kw">uint256</span> risk) =
-{"\n            "}fides.<span className="func">evaluateTransaction</span>(
-{"\n                "}<span className="kw">address</span>(<span className="kw">this</span>),
-{"\n                "}userOp.dest,
-{"\n                "}userOp.value
-{"\n            "});
-{"\n"}
-{"\n        "}<span className="kw">if</span> (!allowed)
-{"\n            "}<span className="kw">revert</span> <span className="func">ComplianceViolation</span>(risk);
-{"\n"}
-{"\n        "}<span className="kw">return</span> <span className="kw">super</span>.<span className="func">_validateUserOp</span>(userOp, userOpHash);
-{"\n    "}&#125;
-{"\n"}&#125;</pre>
+              <pre tabIndex={0}><span className="comment">// Source-aligned execution excerpt; not ERC-4337 validation</span>
+{"\n"}<span className="kw">function</span> <span className="func">execute</span>(
+{"\n    "}<span className="type">IWalletCompliance.Operation</span> <span className="kw">calldata</span> op
+{"\n"}) <span className="kw">external</span> <span className="func">onlyOwner</span> <span className="func">compliantOp</span>(op) <span className="func">notEmergency</span> <span className="func">nonReentrant</span>
+{"\n    "}<span className="kw">returns</span> (<span className="kw">bytes memory</span>) &#123;
+{"\n        "}<span className="kw">return</span> <span className="func">_executeOperation</span>(op);
+{"\n    "}&#125;</pre>
             </div>
           </div>
         </div>
@@ -117,25 +102,25 @@ export default function ContentUseCasesSmartWalletJP() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">機能</p>
-          <h2 className="h2 section-title">アカウントアブストラクションのための設計</h2>
+          <p className="micro">実装済みの例</p>
+          <h2 className="h2 section-title">実行パスと統合の境界</h2>
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>ERC-4337 互換</h3>
-            <p>あらゆる ERC-4337 entrypoint と連携。リスクチェックは bundler が受理する前の userOp 検証中に実行されます。</p>
+            <h3>直接実行と署名実行</h3>
+            <p>例示ソースは所有者実行と EIP-191 署名リレー実行を提供します。リプレイ防止にはチェーン ID、ウォレットアドレス、nonce、salt、期限を含みます。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>Bundler に依存しない</h3>
-            <p>あらゆる bundler サービスで動作します。コンプライアンスはインフラではなく、ウォレットコントラクトが執行します。</p>
+            <h3>構造化された操作制御</h3>
+            <p>Operation 入力にはターゲット、value、トークン、トークン数量、calldata が含まれます。検査するフィールドと呼び出しセマンティクスは設定済みエンジンが決定します。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>所有者ごとのポリシー</h3>
-            <p>各ウォレット所有者は、1日あたりの限度額、ホワイトリストアドレス、管轄区域ルールなど、独自のリスクポリシーを設定できます。</p>
+            <h3>所有者ポリシーの境界</h3>
+            <p>例ではターゲット許可リスト、取引・1日の上限をサポートします。コンプライアンス有効化スイッチと運用ロールには明示的なガバナンスが必要です。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>セッションキー対応</h3>
-            <p>セッションキーとオーナーキーで異なるリスクポリシーを適用。委任アクセスをきめ細かく制御できます。</p>
+            <h3>ERC-4337 と委任の境界</h3>
+            <p>EntryPoint 検証やセッションキーの実装はここでは主張しません。これらには別個の実装と独立したテストが必要です。</p>
           </div>
         </div>
       </div>
@@ -144,11 +129,11 @@ export default function ContentUseCasesSmartWalletJP() {
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
-          <h2 className="h1">コンプライアンス対応のスマートウォレットを構築しませんか？</h2>
-          <p>SDK、テストネットデプロイ、ERC-4337 統合ガイドをご利用いただけます。</p>
+          <h2 className="h1">スマートウォレット統合を評価</h2>
+          <p>例示ソースを確認し、デプロイに必要な実行パス、ロール、スイッチ、証拠をテストしてください。</p>
           <div className="cta-buttons">
-            <Link href="/jp/docs" className="btn btn-primary" prefetch={false}>ドキュメントを読む</Link>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">営業に問い合わせ</a>
+            <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantSmartWalletBase.sol" target="_blank" rel="noreferrer" className="btn btn-primary">コントラクトソースを確認</a>
+            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">技術チームに相談</a>
           </div>
         </div>
       </div>

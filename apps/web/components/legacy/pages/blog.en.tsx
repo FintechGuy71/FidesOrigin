@@ -147,8 +147,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Regulation</span>
                 <span className="date">August 2026</span>
               </div>
-              <h2>The Travel Rule On-Chain: What FATF Requires from Stablecoin Transfers</h2>
-              <p>FATF Travel Rule requirements for stablecoin transfers in 2026, and why on-chain enforcement beats API-centric screening.</p>
+              <h2>Travel Rule Architecture</h2>
+              <p>Map jurisdiction-specific Travel Rule duties to secure VASP information exchange, on-chain transfer controls, and reviewable evidence.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -162,8 +162,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Sanctions</span>
                 <span className="date">July 2026</span>
               </div>
-              <h2>OFAC Sanctions Screening on Blockchain: Best Practices</h2>
-              <p>Best practices for OFAC sanctions screening on blockchain — implementing SDN list checks at the smart contract level for stablecoins and DeFi.</p>
+              <h2>OFAC Screening Controls</h2>
+              <p>Combine OFAC list screening, ownership due diligence, source governance, and bounded on-chain execution controls.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -177,8 +177,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Regulation</span>
                 <span className="date">July 2026</span>
               </div>
-              <h2>Hong Kong Stablecoin License: Compliance Requirements</h2>
-              <p>Guide to Hong Kong's stablecoin issuer licensing regime. HKMA requirements, reserve management, and on-chain compliance for VASPs.</p>
+              <h2>Hong Kong Stablecoin Licensing</h2>
+              <p>Map Hong Kong's Stablecoins Ordinance, reserve and redemption duties, and operational evidence to bounded on-chain controls.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -192,8 +192,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Regulation</span>
                 <span className="date">July 2026</span>
               </div>
-              <h2>MiCA Compliance for Stablecoins: A Technical Guide</h2>
-              <p>Technical guide to EU MiCA compliance for stablecoin issuers. On-chain reserve attestations, transaction screening, and regulatory reporting.</p>
+              <h2>MiCA Stablecoin Controls</h2>
+              <p>Distinguish ART and EMT duties, reserve and redemption evidence, and the actual scope of on-chain token controls.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -207,8 +207,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Category Definition</span>
                 <span className="date">June 2026</span>
               </div>
-              <h2>Why On-Chain: The End of API-Based Compliance</h2>
-              <p>Why screening transactions through off-chain APIs is structurally broken — and what "on-chain risk enforcement" means for digital asset infrastructure.</p>
+              <h2>On-Chain Control Boundaries</h2>
+              <p>A source-aligned architecture for execution guarantees, off-chain evidence, measured reliability, and explicit failure boundaries.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

@@ -112,7 +112,7 @@ export default function ContentChangelogEN() {
             <h2>v2.1.0 — Guard Architecture</h2>
             <div className="date">July 2026</div>
             <ul>
-              <li>FidesCompliance V2.1 with PreTransactionGuard for zero-gas pre-flight checks</li>
+              <li>FidesCompliance V2.1 with PreTransactionGuard for read-only pre-transaction risk assessment</li>
               <li>GNN-powered address profiling</li>
               <li>Pluggable compliance modules via UUPS proxy</li>
             </ul>

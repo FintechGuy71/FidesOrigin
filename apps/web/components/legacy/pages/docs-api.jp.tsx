@@ -27,7 +27,7 @@ export default function ContentDocsApiJP() {
 
 
     <div className="docs-content">
-      <h1>API リファレンス <span className="docs-version">V2.1</span></h1>
+      <h1>API リファレンス <span className="docs-version">REST API v1</span></h1>
       <p className="docs-lead">オンチェーン・コンプライアンスとリスク評価の REST API。</p>
 
       <h2>ベース URL</h2>
@@ -36,13 +36,20 @@ export default function ContentDocsApiJP() {
       </div>
 
       <h2>認証</h2>
-      <p>すべての API リクエストには Authorization ヘッダーで Bearer token が必要です。</p>
+      <p>認証が必要なエンドポイントでは、<code>Authorization</code> Bearer トークンまたは <code>X-API-Key</code> ヘッダーで API キーを送信できます。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Header</span>
+          <span>Header（Bearer）</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
         <pre tabIndex={0}><code>Authorization: Bearer YOUR_API_KEY</code></pre>
+      </div>
+      <div className="docs-code-block">
+        <div className="docs-code-header">
+          <span>Header（X-API-Key）</span>
+          <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
+        </div>
+        <pre tabIndex={0}><code>X-API-Key: YOUR_API_KEY</code></pre>
       </div>
 
       <h2>エンドポイント</h2>
@@ -294,23 +301,14 @@ export default function ContentDocsApiJP() {
       </div>
 
       <h2>Guard 連携（オンチェーン）</h2>
-      <p>V2.1 では <strong>PreTransactionGuard</strong>（ゼロガスのトランザクション事前インターセプト層）を導入しました。Guard 操作は REST API ではなく、スマートコントラクト呼び出しによってオンチェーンで直接実行されます。Guard 連携には<Link href="/jp/docs/sdk#guard" prefetch={false}>オンチェーン SDK</Link> をご利用ください。</p>
+      <p><strong>PreTransactionGuard</strong> は REST エンドポイントではなく、コントラクト呼び出しによる読み取り専用のアドレスおよびトランザクションインテント評価を提供します。対応するクエリには<Link href="/jp/docs/sdk#guard" prefetch={false}>オンチェーン SDK</Link> を使用します。読み取り専用の結果は送金を実行せず、未統合パスを保護するものでもありません。トランザクション内部で呼び出す場合、実行コストと認可は呼び出しコンテキストに依存します。</p>
 
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity — Guard Interface</span>
+          <span>Solidity — Guard インターフェース抜粋</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
         <pre tabIndex={0}><code>interface IPreTransactionGuard &#123;
-{"\n    "}struct TransactionIntent &#123;
-{"\n        "}address from;
-{"\n        "}address to;
-{"\n        "}uint256 value;
-{"\n        "}address token;
-{"\n        "}bytes data;
-{"\n        "}uint256 chainId;
-{"\n    "}&#125;
-{"\n"}
 {"\n    "}enum Action &#123; ALLOW, WARN, BLOCK &#125;
 {"\n"}
 {"\n    "}struct RiskAssessment &#123;
@@ -321,10 +319,22 @@ export default function ContentDocsApiJP() {
 {"\n        "}uint256 assessmentTime;
 {"\n    "}&#125;
 {"\n"}
+{"\n    "}struct TransactionIntent &#123;
+{"\n        "}address from;
+{"\n        "}address to;
+{"\n        "}uint256 value;
+{"\n        "}address token;
+{"\n        "}bytes data;
+{"\n        "}uint256 chainId;
+{"\n    "}&#125;
+{"\n"}
 {"\n    "}function assessAddress(address addr) external view returns (RiskAssessment memory);
 {"\n    "}function assessTransaction(TransactionIntent calldata intent) external view returns (RiskAssessment memory);
+{"\n    "}function assessBatch(address[] calldata addrs) external view returns (RiskAssessment[] memory);
+{"\n    "}function currentMerkleRoot() external view returns (bytes32);
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note"><code>apps/contracts/contracts/interfaces/IPreTransactionGuard.sol</code> からのインターフェース抜粋です。Guard の評価と下流の実行制御は、個別に設計する統合上の判断です。</p>
 
       <h2>エラーコード</h2>
       <div className="docs-table-wrap" tabIndex={0}>

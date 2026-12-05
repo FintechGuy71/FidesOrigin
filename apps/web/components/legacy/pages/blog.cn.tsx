@@ -126,7 +126,7 @@ export default function ContentBlogCN() {
       <div className="container blog-hero-content">
         <div className="reveal">
           <p className="micro">博客</p>
-          <h1 className="display">可编程链上合规的<br /><span>深度洞察</span></h1>
+          <h1 className="display">可编程<br /><span>链上合规洞察</span></h1>
           <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>风险引擎、DeFi 监管与确定性合规架构的深度解析。</p>
         </div>
       </div>
@@ -145,8 +145,8 @@ export default function ContentBlogCN() {
                 <span className="tag">监管</span>
                 <span className="date">2026 年 8 月</span>
               </div>
-              <h2>链上旅行规则：FATF 对稳定币转账的要求</h2>
-              <p>2026 年稳定币转账的 FATF 旅行规则要求，以及结算前合规中链上执行为何优于 API 中心化筛查。</p>
+              <h2>旅行规则架构</h2>
+              <p>将因司法辖区而异的旅行规则义务映射到安全的 VASP 信息交换、链上转账控制与可审查证据。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -160,8 +160,8 @@ export default function ContentBlogCN() {
                 <span className="tag">概念定义</span>
                 <span className="date">2026 年 6 月</span>
               </div>
-              <h2>为何链上：API 合规模式的终结</h2>
-              <p>基于 API 的外围筛查存在架构边界。链上风险执行在执行层提供确定性、可独立验证的检查。</p>
+              <h2>链上控制边界</h2>
+              <p>与源码一致的架构：执行保证、链下证据、可测量可靠性与明确的失败边界。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -174,8 +174,8 @@ export default function ContentBlogCN() {
                 <span className="tag">合规</span>
                 <span className="date">2026 年 7 月</span>
               </div>
-              <h2>区块链上的 OFAC 制裁筛查：最佳实践</h2>
-              <p>如何为稳定币与 DeFi 协议在智能合约层实现 SDN 名单核查的最佳实践。</p>
+              <h2>OFAC 制裁筛查</h2>
+              <p>结合 OFAC 名单筛查、所有权尽职调查、来源治理与有边界的链上执行控制。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -188,8 +188,8 @@ export default function ContentBlogCN() {
                 <span className="tag">监管</span>
                 <span className="date">2026 年 7 月</span>
               </div>
-              <h2>中国香港稳定币牌照：合规要求</h2>
-              <p>中国香港稳定币发行方牌照制度指南：HKMA 要求、储备资产管理，以及面向 VASP 的链上合规。</p>
+              <h2>中国香港稳定币牌照</h2>
+              <p>将中国香港《稳定币条例》、储备与赎回义务及运营证据映射到有明确边界的链上控制。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -202,8 +202,8 @@ export default function ContentBlogCN() {
                 <span className="tag">监管</span>
                 <span className="date">2026 年 7 月</span>
               </div>
-              <h2>稳定币的 MiCA 合规：技术指南</h2>
-              <p>面向稳定币发行方的欧盟 MiCA 合规技术指南：链上储备证明、交易筛查与监管报告要求。</p>
+              <h2>MiCA 稳定币监管</h2>
+              <p>区分 ART 与 EMT 义务、储备与赎回证据，以及链上代币控制的实际范围。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

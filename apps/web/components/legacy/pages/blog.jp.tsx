@@ -145,8 +145,8 @@ export default function ContentBlogJP() {
                 <span className="tag">規制</span>
                 <span className="date">2026年8月</span>
               </div>
-              <h2>オンチェーンのトラベルルール：FATF がステーブルコイン送金に求めるもの</h2>
-              <p>2026 年のステーブルコイン送金における FATF トラベルルール要件と、決済前コンプライアンスにおいてオンチェーン実行が API セントリックなスクリーニングに勝る理由。</p>
+              <h2>トラベルルールの設計</h2>
+              <p>管轄区域ごとのトラベルルール義務を、安全な VASP 情報交換、オンチェーン移転制御、レビュー可能な証拠にマッピングします。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -160,8 +160,8 @@ export default function ContentBlogJP() {
                 <span className="tag">カテゴリー定義</span>
                 <span className="date">2026年6月</span>
               </div>
-              <h2>なぜオンチェーンか：API ベースコンプライアンスの終焉</h2>
-              <p>API ベースの周辺スクリーニングにはアーキテクチャ上の限界があります。オンチェーン実行は、決定論的で独立に検証可能なチェックを実行層に追加します。</p>
+              <h2>オンチェーン制御の境界</h2>
+              <p>実行保証、オフチェーン証拠、測定可能な信頼性、明示的な障害境界をソースに沿って整理します。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -174,8 +174,8 @@ export default function ContentBlogJP() {
                 <span className="tag">コンプライアンス</span>
                 <span className="date">2026年7月</span>
               </div>
-              <h2>ブロックチェーン上の OFAC サンクションスクリーニング：ベストプラクティス</h2>
-              <p>ステーブルコインと DeFi プロトコル向けに、スマートコントラクトレベルで SDN リストチェックを実装するベストプラクティス。</p>
+              <h2>OFAC スクリーニング制御</h2>
+              <p>OFAC リストの照合、所有権デューデリジェンス、ソースガバナンス、境界を明示したオンチェーン実行制御を組み合わせます。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -188,8 +188,8 @@ export default function ContentBlogJP() {
                 <span className="tag">規制</span>
                 <span className="date">2026年7月</span>
               </div>
-              <h2>中国香港ステーブルコインライセンス：コンプライアンス要件</h2>
-              <p>中国香港のステーブルコイン発行者ライセンス制度ガイド：HKMA の要件、準備資産管理、VASP 向けオンチェーンコンプライアンス。</p>
+              <h2>香港のステーブルコイン規制</h2>
+              <p>香港のステーブルコイン条例、リザーブ・償還義務、運用証拠を、境界を明示したオンチェーン制御にマッピングします。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
@@ -202,8 +202,8 @@ export default function ContentBlogJP() {
                 <span className="tag">規制</span>
                 <span className="date">2026年7月</span>
               </div>
-              <h2>ステーブルコインの MiCA コンプライアンス：技術ガイド</h2>
-              <p>ステーブルコイン発行者向け EU MiCA コンプライアンスの技術ガイド：オンチェーン準備資産証明、トランザクションスクリーニング、規制報告要件。</p>
+              <h2>MiCA ステーブルコイン規制</h2>
+              <p>ART と EMT の義務、リザーブ・償還証拠、オンチェーントークン制御の実際の範囲を区別します。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

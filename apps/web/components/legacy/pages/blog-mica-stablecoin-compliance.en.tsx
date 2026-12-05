@@ -14,7 +14,8 @@ const PAGE_CSS = `
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
-    .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
+    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
+    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogMicaStablecoinComplianceEN() {
@@ -25,76 +26,77 @@ export default function ContentBlogMicaStablecoinComplianceEN() {
     <article className="blog-article">
       <div className="container">
         <div className="reveal">
-          <p className="micro">Blog · Regulation · 3 min read</p>
-          <h1>MiCA Compliance for Stablecoins: A Technical Guide</h1>
+          <p className="micro">Blog · Regulation</p>
+          <h1>MiCA Stablecoin Controls</h1>
           <div className="blog-meta">
             <span>July 2026</span>
             <span className="tag">Regulation</span>
-            <span>8 min read</span>
+            <span>6 min read</span>
           </div>
         </div>
 
         <div className="blog-content reveal">
-          <p>The EU's Markets in Crypto-Assets (MiCA) regulation came into full force in 2024, establishing the world's first comprehensive framework for crypto assets. For stablecoin issuers, MiCA introduces specific requirements that fundamentally change how compliance must be architected.</p>
+          <p>Regulation (EU) 2023/1114—the Markets in Crypto-Assets Regulation, or MiCA—establishes distinct regimes for asset-referenced tokens (ARTs) and e-money tokens (EMTs). Classification comes before architecture. An ART is not an EMT and seeks stable value by referencing another value or right, or a combination of them; an EMT references a single official currency. The analysis should also check exclusions and other applicable financial-services law.</p>
 
-          <h2>The MiCA Requirements for Stablecoins</h2>
+          <h2>ART and EMT duties are not identical</h2>
 
-          <p>MiCA categorizes stablecoins into two types: <strong>Asset-Referenced Tokens (ARTs)</strong> and <strong>E-Money Tokens (EMTs)</strong>. Both face stringent requirements around:</p>
+          <p>It is misleading to publish one checklist that applies the same authorization, reserve, and redemption rule to every stablecoin:</p>
 
           <ul>
-            <li><strong>Reserve Management:</strong> 1:1 backing with liquid assets, daily valuation, and segregation</li>
-            <li><strong>Redemption Rights:</strong> Guaranteed at par value, within 5 business days</li>
-            <li><strong>Transaction Screening:</strong> Anti-money laundering checks on all transfers</li>
-            <li><strong>White Paper:</strong> Comprehensive disclosure of risks, rights, and technology</li>
-            <li><strong>Authorization:</strong> CASP license required for issuance</li>
+            <li><strong>ARTs:</strong> in-scope issuers require the appropriate authorization and must address governance, disclosures, own funds, and a reserve of assets maintained at all times. Article 39 provides a permanent redemption right; redemption is by funds equivalent to the market value of the referenced assets or by delivery of those assets, under the issuer's detailed policy. It is not a universal promise of par redemption.</li>
+            <li><strong>EMTs:</strong> issuers must be authorized credit institutions or electronic money institutions. Applicable rules include issuance at par on receipt of funds and redemption at any time and at par value, together with white-paper, safeguarding, investment, and other obligations.</li>
+            <li><strong>Ongoing supervision:</strong> governance, reporting, recovery and redemption planning, and significance assessments can add further requirements. ESMA, the EBA, and national competent authorities have different roles.</li>
           </ul>
 
-          <h2>Why On-Chain Compliance Matters for MiCA</h2>
+          <h2>Do not turn MiCA into a prescribed technology stack</h2>
 
-          <p>Traditional compliance architectures rely on off-chain APIs to screen transactions. This creates several problems that MiCA exacerbates:</p>
+          <p>The legal obligations need an evidence-backed implementation, but the provisions summarized here do not create a generic mandate for one vendor, oracle, or transfer-screening pattern:</p>
 
           <ol>
-            <li><strong>Latency:</strong> API calls introduce 100-500ms delay per transaction. At scale, this breaks DeFi composability.</li>
-            <li><strong>Availability:</strong> If the API is down, transactions fail or bypass checks — neither is acceptable under MiCA.</li>
-            <li><strong>Auditability:</strong> Regulators require proof that every transaction was screened. Off-chain logs can be tampered with.</li>
-            <li><strong>Determinism:</strong> MiCA requires consistent application of rules. Off-chain systems can return different results for the same query.</li>
+            <li><strong>No universal on-chain screening rule:</strong> do not claim that MiCA requires every token transfer to undergo deterministic on-chain screening. AML/CFT, restrictive-measure controls, and information-transfer obligations need their own legal and operational analysis.</li>
+            <li><strong>No prescribed proof-of-reserve product:</strong> do not describe Chainlink Proof of Reserve or daily on-chain attestations as a blanket MiCA requirement. Reserve composition, valuation, custody, reporting, and assurance require evidence appropriate to the token classification and applicable rules.</li>
+            <li><strong>No generic issuer CASP licence:</strong> do not reduce ART or EMT issuance to a single CASP-licence statement. The issuer's status, activity, token classification, and competent authority determine the authorization path.</li>
           </ol>
 
-          <blockquote>Integrated on-chain enforcement makes policy checks part of the covered execution path. Evidence still depends on integration coverage, current data, and legal review.</blockquote>
+          <h2>An evidence architecture, not a compliance label</h2>
 
-          <h2>Technical Implementation</h2>
-
-          <p>FidesOrigin's approach embeds compliance directly into the token contract:</p>
-
-          <pre tabIndex={0}><code>// Every transfer is screened on-chain
-{"\n"}function _update(address from, address to, uint256 amount) internal override &#123;
-{"\n    "}// Evaluate against risk registry
-{"\n    "}(bool allowed, uint256 risk) = compliance.evaluate(from, to, amount);
-{"\n"}
-{"\n    "}if (!allowed) &#123;
-{"\n        "}// Quarantine instead of revert for review
-{"\n        "}quarantine.hold(from, to, amount, risk);
-{"\n        "}return;
-{"\n    "}&#125;
-{"\n"}
-{"\n    "}super._update(from, to, amount);
-{"\n"}&#125;</code></pre>
-
-          <h2>Reserve Attestations</h2>
-
-          <p>MiCA requires daily proof of reserves. On-chain attestations via Chainlink Proof of Reserve provide:</p>
+          <p>A useful implementation maps each reviewed obligation to an accountable owner, a control, and evidence available for independent review:</p>
 
           <ul>
-            <li>Real-time verification of backing assets</li>
-            <li>Transparent, auditable reserve ratios</li>
-            <li>Automatic minting pauses if reserves fall below threshold</li>
+            <li><strong>Classification and authorization records:</strong> retain the legal analysis, entity permissions, white-paper versions, and supervisory correspondence outside the token contract.</li>
+            <li><strong>Reserve and redemption evidence:</strong> reconcile token supply with custody, bank, valuation, accounting, and assurance records. Keep redemption policies, requests, settlement records, exceptions, and recovery or redemption plans.</li>
+            <li><strong>Token-control evidence:</strong> identify the actual covered entry points, roles, policy versions, switch states, risk-data provenance, and test results. Events and receipts supplement protected operational records; they do not replace them.</li>
           </ul>
 
-          <h2>Getting MiCA-Ready</h2>
+          <h2>Source-aligned FidesOrigin scope</h2>
 
-          <p>For stablecoin issuers targeting the EU market, the compliance architecture must be designed into the protocol from day one. Retrofitting compliance onto existing tokens is exponentially harder and riskier.</p>
+          <p>The CompliantStableCoin source implements covered transfer checks in <code>_update</code>, separate mint and burn hooks, role-controlled administration, local limits and destination-KYC settings, and independent engine and local-policy switches. The post-transfer hook is non-blocking. These behaviors can support a reviewed integration, but they do not constitute reserve accounting, redemption operations, or a MiCA authorization package.</p>
 
-          <p>FidesOrigin provides the infrastructure layer that makes MiCA compliance deterministic, auditable, and scalable — without sacrificing the decentralization that makes blockchain valuable in the first place.</p>
+          <pre tabIndex={0}><code>// Source-aligned constructor excerpt
+{"\n"}constructor(
+{"\n    "}string memory name,
+{"\n    "}string memory symbol,
+{"\n    "}address _complianceEngine
+{"\n"}) ERC20(name, symbol) &#123;
+{"\n    "}if (_complianceEngine == address(0)) revert InvalidAddress();
+{"\n    "}complianceEngine = IAssetCompliance(_complianceEngine);
+{"\n    "}// Role grants and default policy continue in source.
+{"\n"}&#125;</code></pre>
+
+          <blockquote>FidesOrigin can help enforce reviewed token policies and produce evidence inputs. It does not classify the asset, obtain authorization, prove reserve assets, or certify MiCA compliance.</blockquote>
+
+          <h2>A practical review sequence</h2>
+
+          <p>Start with a counsel-reviewed ART/EMT classification and obligations matrix. Confirm issuer and service-provider roles, map reserve and redemption processes, then configure and test only the technical controls that are actually implemented. Reconcile on-chain and off-chain evidence independently and monitor current EBA and ESMA materials and registers.</p>
+
+          <h2>Official sources</h2>
+          <ul>
+            <li><a href="https://eur-lex.europa.eu/eli/reg/2023/1114/oj/eng" target="_blank" rel="noreferrer" className="source-link">EUR-Lex: Regulation (EU) 2023/1114 (MiCA)</a></li>
+            <li><a href="https://eur-lex.europa.eu/EN/legal-content/summary/european-crypto-assets-regulation-mica.html" target="_blank" rel="noreferrer" className="source-link">EUR-Lex: European crypto-assets regulation summary</a></li>
+            <li><a href="https://www.eba.europa.eu/regulation-and-policy/asset-referenced-and-e-money-tokens-mica" target="_blank" rel="noreferrer" className="source-link">EBA: Asset-referenced and e-money tokens under MiCA</a></li>
+            <li><a href="https://www.esma.europa.eu/esmas-activities/digital-finance-and-innovation/markets-crypto-assets-regulation-mica" target="_blank" rel="noreferrer" className="source-link">ESMA: MiCA implementing measures and registers</a></li>
+          </ul>
+
         </div>
 
       </div>

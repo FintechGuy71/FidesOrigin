@@ -1,6 +1,5 @@
 /* Auto-generated from public/tw/use-cases/stablecoin-compliance.html — do not edit by hand. */
 import Image from "@/components/ArtImage";
-import Link from "next/link";
 
 const PAGE_CSS = `
 .uc-hero { padding: 140px 0 60px; }
@@ -59,8 +58,8 @@ export default function ContentUseCasesStablecoinComplianceTW() {
         <Image className="editorial-hero-art" src="/art/use-case-stablecoin.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">應用場景</p>
-          <h1 className="display">穩定幣 <span>合規</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>以具確定性的鏈上風險篩查打造合規穩定幣。在不犧牲去中心化的前提下，滿足 MiCA、香港及全球監管要求。</p>
+          <h1 className="display">穩定幣<br /><span>執行控制</span></h1>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>為覆蓋的鑄造、銷毀與轉帳路徑配置代幣級限額、KYC 狀態與風險引擎鉤子。將經審查的義務映射到已啟用的控制、資料來源與留存證據。</p>
         </div>
       </div>
     </section>
@@ -71,42 +70,36 @@ export default function ContentUseCasesStablecoinComplianceTW() {
         <div className="uc-grid">
           <div className="reveal">
             <h2 className="h2">挑戰</h2>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>穩定幣發行方面臨關鍵的兩難：如何在遵循 OFAC 制裁、FATF 旅遊規則，以及如 MiCA 等新興法規的同時，不引入中心化或鏈下依賴——那恰恰會動搖區塊鏈存在的意義。</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>傳統方案依賴以 API 為基礎的篩查，會帶來延遲、單點故障與信任假設。監管機構正日益要求證明合規是<strong>具確定性且可審計</strong>的。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>穩定幣控制橫跨代幣合約、身分提供方、風險資料來源與營運流程。團隊必須確定適用義務，以及每項義務由哪個元件提供證據。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>鏈上鉤子可在覆蓋的呼叫中執行已配置策略。制裁名單覆蓋、儲備管理、旅行規則資料交換與發行方授權仍需獨立整合與法律審查。</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>解決方案</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 對每筆轉帳進行鏈上 OFAC/UN 制裁篩查</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 在智能合約層級進行具確定性的策略執行</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 為可疑交易提供隔離金庫</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 按計畫同步風險畫像，並保留可驗證的更新回執</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 供監管機構查核的完整審計留痕</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 覆蓋的轉帳、鑄造與銷毀路徑呼叫已配置的控制</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 引擎與本地策略獨立開關，並明確停用狀態</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 在適用路徑執行交易限額、日限額與接收方 KYC 檢查</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 風險註冊表整合，明確資料來源與更新責任人</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 用於獨立審查的事件與交易回執</li>
             </ul>
           </div>
           <div className="reveal">
             <div className="uc-code fio-ticks">
               <div className="uc-code-header">
                 <span>CompliantStableCoin.sol</span>
-                <span>Solidity 0.8.26</span>
+                <span>Solidity ^0.8.20</span>
               </div>
-              <pre tabIndex={0}><span className="comment">// Inherit CompliantStableCoin for automatic screening</span>
+              <pre tabIndex={0}><span className="comment">// Source-aligned constructor excerpt</span>
 {"\n"}<span className="kw">contract</span> <span className="type">MyStableCoin</span> <span className="kw">is</span> <span className="type">CompliantStableCoin</span> &#123;
 {"\n"}
-{"\n    "}<span className="kw">constructor</span>()
+{"\n    "}<span className="kw">constructor</span>(<span className="kw">address</span> engine)
 {"\n        "}<span className="type">CompliantStableCoin</span>(
-{"\n            "}<span className="str">"MyStable"</span>,      <span className="comment">// name</span>
-{"\n            "}<span className="str">"MST"</span>,           <span className="comment">// symbol</span>
-{"\n            "}<span className="num">6</span>,               <span className="comment">// decimals</span>
-{"\n            "}<span className="num">100_000_000</span> * <span className="num">1e6</span> <span className="comment">// max supply</span>
-{"\n        "})
-{"\n    "}&#123;
-{"\n        "}<span className="comment">// Configure policies</span>
-{"\n        "}_setMaxTransferAmount(<span className="num">100_000</span> * <span className="num">1e6</span>);
-{"\n        "}_requireKYC(<span className="kw">true</span>);
-{"\n    "}&#125;
+{"\n            "}<span className="str">"MyStable"</span>,
+{"\n            "}<span className="str">"MST"</span>,
+{"\n            "}engine
+{"\n        "}) &#123;&#125;
 {"\n"}
-{"\n    "}<span className="comment">// Every transfer is automatically screened</span>
-{"\n    "}<span className="comment">// against on-chain risk profiles</span>
+{"\n    "}<span className="comment">// Base: 6 decimals; role-controlled mint and burn</span>
+{"\n    "}<span className="comment">// Engine and local-policy switches are independent</span>
 {"\n"}&#125;</pre>
             </div>
           </div>
@@ -118,25 +111,25 @@ export default function ContentUseCasesStablecoinComplianceTW() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">功能特色</p>
-          <h2 className="h2 section-title">專為受監管的穩定幣打造</h2>
+          <p className="micro">整合範圍</p>
+          <h2 className="h2 section-title">代幣控制與營運邊界</h2>
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>MiCA 政策映射</h3>
-            <p>將經審查的 MiCA 義務映射為儲備證明介面與交易篩查控制。</p>
+            <h3>MiCA 義務映射</h3>
+            <p>將儲備證據要求與代幣策略及篩查鉤子分別記錄，並完成針對具體司法轄區的法律與營運審查。</p>
           </div>
           <div className="uc-feature reveal">
             <h3>香港要求映射</h3>
-            <p>將經審查的 HKMA 發行方義務映射為制裁篩查與審計留痕控制。</p>
+            <p>將經審查的發行方義務映射為技術控制與營運證據。許可與發行方流程仍在代幣合約之外。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>OFAC 篩查</h3>
-            <p>對涵蓋的轉帳執行 SDN 篩查，按計畫更新來源並保留明確出處。</p>
+            <h3>制裁資料整合</h3>
+            <p>為覆蓋的呼叫配置基於註冊表的地址篩查，明確資料來源、更新責任人及資料不可用或過期時的處理方式。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>FATF 旅遊規則</h3>
-            <p>提供 VASP 驗證及匯款人／收款人資料交接的整合模式。</p>
+            <h3>旅行規則整合邊界</h3>
+            <p>匯款人與收款人資料交換及 VASP 盡職調查需要獨立流程。代幣鉤子本身並不實現旅行規則。</p>
           </div>
         </div>
       </div>
@@ -146,11 +139,11 @@ export default function ContentUseCasesStablecoinComplianceTW() {
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
-          <h2 className="h1">準備好打造合規的穩定幣了嗎？</h2>
-          <p>取得我們的 SDK、測試網部署，以及合規技術文件。</p>
+          <h2 className="h1">評估穩定幣整合</h2>
+          <p>核對代幣原始碼、已啟用的策略開關、資料來源，以及發行模式所需的鏈下證據。</p>
           <div className="cta-buttons">
-            <Link href="/tw/docs" className="btn btn-primary" prefetch={false}>閱讀文件</Link>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">聯繫銷售</a>
+            <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantStableCoin.sol" target="_blank" rel="noreferrer" className="btn btn-primary">檢視合約原始碼</a>
+            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">聯繫技術團隊</a>
           </div>
         </div>
       </div>

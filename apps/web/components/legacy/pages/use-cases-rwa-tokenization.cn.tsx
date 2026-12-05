@@ -66,8 +66,8 @@ export default function ContentUseCasesRwaTokenizationCN() {
         <Image className="editorial-hero-art" src="/art/use-case-rwa.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">应用场景</p>
-          <h1 className="display">RWA <span>代币化合规</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>为真实世界资产代币化内置证券合规：链上合格投资者验证、司法管辖区准入控制，以及智能合约层面的自动化 KYC 执行。</p>
+          <h1 className="display">RWA<br /><span>代币化控制</span></h1>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>设计具有明确资格、司法辖区与转账控制的资产代币化集成。将法律义务映射到实际的证明提供方、策略注册表和覆盖的合约调用。</p>
         </div>
       </div>
     </section>
@@ -78,25 +78,25 @@ export default function ContentUseCasesRwaTokenizationCN() {
         <div className="uc-grid">
           <div className="reveal">
             <h2 className="h2">挑战</h2>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>真实世界资产代币化平台面临一个根本性的监管挑战：证券法适用于代币化资产，但传统合规基础设施无法在智能合约层面执行规则。</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>监管方要求证明：只有合格投资者才能持有证券型代币，转账须遵守司法管辖区限制，且任何代币转移之前都必须完成 KYC。链下数据库与 API 检查无法提供确定性执行。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>代币化团队必须确定每项资产和转账适用哪些法律与投资者规则。技术设计需要明确规则负责人、资格证据来源和更新流程。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>链上注册表可以让已批准的规则可检查，但它本身不能证明投资者资格、居住地或法律合规。提供方、撤销、数据保护和部署治理仍是集成的一部分。</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>解决方案</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 通过认证注册表在链上验证合格投资者身份</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 由智能合约强制执行基于司法管辖区的转账限制</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 每笔转账前进行链上 KYC 状态检查</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 白名单/黑名单管理，配合多签治理</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 面向证券监管方的完整审计留痕</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 按资产区分的策略标识与版本化司法辖区规则</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 在覆盖的代币调用中检查资格证据</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 明确证明签发、过期、撤销和失败行为</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 基于角色的策略管理与经审查的升级路径</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> 用于独立审查的交易回执与策略引用</li>
             </ul>
           </div>
           <div className="reveal">
             <div className="uc-code fio-ticks">
               <div className="uc-code-header">
                 <span>RWAToken.sol</span>
-                <span>Solidity 0.8.26</span>
+                <span>示意接口</span>
               </div>
-              <pre tabIndex={0}><span className="comment">// Compliant RWA token with investor verification</span>
+              <pre tabIndex={0}><span className="comment">// Illustrative policy checks for covered token transfers</span>
 {"\n"}<span className="kw">contract</span> <span className="type">RWAToken</span> <span className="kw">is</span> <span className="type">CompliantERC20</span> &#123;
 {"\n"}
 {"\n    "}<span className="kw">constructor</span>()
@@ -138,40 +138,40 @@ export default function ContentUseCasesRwaTokenizationCN() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">监管覆盖</p>
-          <h2 className="h2 section-title">为证券监管而生</h2>
+          <p className="micro">策略映射</p>
+          <h2 className="h2 section-title">将义务映射为技术控制</h2>
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>Regulation D / Reg S</h3>
-            <p>在合约层面自动执行合格投资者身份要求与离岸转账限制。</p>
+            <h3>投资者资格规则</h3>
+            <p>使用证明接口表示经过审查的资格决定。法律标准与提供方流程仍在合约之外。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>MiCA 资产参考型代币</h3>
-            <p>满足欧盟《加密资产市场法规》（MiCA）对代币化证券与电子货币代币的要求。</p>
+            <h3>按司法辖区设置策略</h3>
+            <p>为每项资产和司法辖区分配经过审查的转账限制，并测试规则更新对处理中和未来转账的影响。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>新加坡 MAS 框架</h3>
-            <p>通过链上 KYC 与投资者分类，符合新加坡数字代币发行（DTO）指引。</p>
+            <h3>披露与报告接口</h3>
+            <p>明确需要哪些事件、回执和链下报告。仅有公开证明未必满足报告义务。</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>瑞士 DLT 法案</h3>
-            <p>通过合规的代币转账与登记册集成，支持瑞士 DLT 法案下的账本式证券。</p>
+            <h3>法律审查边界</h3>
+            <p>Reg D、Reg S、MiCA、MAS、瑞士 DLT 等框架需要按司法辖区分析。技术控制本身不构成合规。</p>
           </div>
         </div>
 
         <div style={{ "marginTop": "48px" }}>
           <div className="reg-card reveal">
-            <h3>合格投资者验证</h3>
-            <p>对接链上认证服务提供方，在不暴露个人数据的前提下验证合格投资者身份。FidesOrigin 在允许代币转账前实时核验加密认证；若情况发生变化，身份可即时撤销。</p>
+            <h3>资格证明生命周期</h3>
+            <p>集成具有明确签发、验证、过期和撤销语义的证明提供方。在覆盖的调用中验证证明，并记录集成使用的提供方和注册表版本。</p>
           </div>
           <div className="reg-card reveal">
-            <h3>司法管辖区准入控制</h3>
-            <p>基于代币持有人的居住地，按司法管辖区配置转账规则：拦截流向受限司法管辖区的转账、按地区设置持仓限额，并覆盖 150+ 个司法管辖区，持续符合当地证券法规。</p>
+            <h3>司法辖区与元数据边界</h3>
+            <p>除非明确要求，不要将居住地与身份数据放入公开载荷。评估元数据泄露，并定义规则变化对现有持有者和待处理转账的影响。</p>
           </div>
           <div className="reg-card reveal">
-            <h3>链上 KYC 集成</h3>
-            <p>将 KYC 服务提供方接入链上注册表。用户一旦完成 KYC，其钱包地址即在链上获得认证。智能合约在每笔转账前核验该认证——无需 API 调用、无延迟、无绕过路径。</p>
+            <h3>KYC 提供方集成</h3>
+            <p>提供方可以在注册表写入或引用资格证据，但仍需检查钱包归属与证明有效性。直接合约调用、替代入口和数据不可用情况需要单独测试。</p>
           </div>
         </div>
       </div>
@@ -181,8 +181,8 @@ export default function ContentUseCasesRwaTokenizationCN() {
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
-          <h2 className="h1">准备好将真实世界资产代币化了吗？</h2>
-          <p>通过链上投资者验证与司法管辖区强制执行，构建合规的证券型代币。</p>
+          <h2 className="h1">评估 RWA 集成</h2>
+          <p>查看测试网合约、证明接口，以及你的资产和司法辖区所需的策略证据。</p>
           <div className="cta-buttons">
             <Link href="/cn/docs" className="btn btn-primary" prefetch={false}>阅读文档</Link>
             <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">联系销售</a>
