@@ -176,7 +176,8 @@
   }
   [lang="ja"] .fio-jp-blog-title, [lang="ja"] .uc-hero .display { word-break: keep-all; overflow-wrap: normal; }
   .verification-title-main { color: inherit !important; }
-  [lang="ja"] .verification-title-main { white-space: nowrap; }
+  [lang="ja"] .verification-title-main, [lang="ja"] .security-title-main { white-space: nowrap; }
+  [lang="ja"] .security-title-main { color: inherit !important; }
   .jp-title-mobile-break { display: none; }
 
   @media (max-width: 63.99rem) {

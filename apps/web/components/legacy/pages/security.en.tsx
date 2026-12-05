@@ -114,25 +114,25 @@ export default function ContentSecurityEN() {
         <Image className="editorial-hero-art" src="/art/security-review.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">Security</p>
-          <h1 className="display">Triple-audited, <span>battle-tested</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>Three documented engineering audit rounds with 300+ findings addressed. Review the evidence and scope; no audit eliminates all risk.</p>
+          <h1 className="display">Security review. <span>Public evidence.</span></h1>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>Three documented engineering review rounds with findings tracked by scope. Review the reports and current test evidence; no review eliminates all risk.</p>
         </div>
         <div className="audit-stats reveal">
           <div className="audit-stat">
             <div className="num">3</div>
-            <div className="label">Audit Rounds</div>
+            <div className="label">Review Rounds</div>
           </div>
           <div className="audit-stat">
             <div className="num">300+</div>
-            <div className="label">Findings Resolved</div>
+            <div className="label">Findings Addressed</div>
           </div>
           <div className="audit-stat">
             <div className="num">450</div>
-            <div className="label">Contract Tests Passing</div>
+            <div className="label">Contract Tests</div>
           </div>
           <div className="audit-stat">
             <div className="num">0</div>
-            <div className="label">Critical Issues Open</div>
+            <div className="label">Critical Findings Open</div>
           </div>
         </div>
       </div>
@@ -142,16 +142,16 @@ export default function ContentSecurityEN() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">Audit History</p>
-          <h2 className="h2 section-title">Comprehensive security review</h2>
+          <p className="micro">Engineering review history</p>
+          <h2 className="h2 section-title">Scoped engineering reviews</h2>
         </div>
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>Round 1 — General Security Audit</h3>
+            <h3>Round 1 — Engineering review</h3>
             <span className="audit-badge badge-success">Completed</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>Comprehensive review of smart contract security, access controls, and economic vulnerabilities. 158 findings identified.</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>Smart-contract review covering access control, storage, and economic failure paths; 158 findings were logged in this review scope.</p>
           <ul className="audit-list">
             <li><span className="severity sev-critical">Critical</span> Diamond Storage collision in BaseFacet — resolved by migrating to Diamond Storage pattern</li>
             <li><span className="severity sev-high">High</span> claimFunds overflow panic — fixed overflow in timestamp calculation</li>
@@ -163,10 +163,10 @@ export default function ContentSecurityEN() {
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>Round 2 — General Security Audit</h3>
+            <h3>Round 2 — Engineering review</h3>
             <span className="audit-badge badge-success">Completed</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>Second pass focusing on frontend, backend, and infrastructure security. 117+ findings identified and resolved.</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>Frontend, backend, and infrastructure review; 117+ findings were logged as resolved in this scope.</p>
           <ul className="audit-list">
             <li><span className="severity sev-high">High</span> CacheService.get() crash — removed invalid .decode() calls</li>
             <li><span className="severity sev-high">High</span> JWT token type validation — added type verification</li>
@@ -178,10 +178,10 @@ export default function ContentSecurityEN() {
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>Round 3 — Best Practice Audit</h3>
+            <h3>Round 3 — Best-practice review</h3>
             <span className="audit-badge badge-success">Completed</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>CertiK / OpenZeppelin / Stripe / CNCF / NIST best practices. 28+ findings resolved.</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>Checks mapped to published CertiK, OpenZeppelin, Stripe, CNCF, and NIST guidance. These organizations did not perform this review; 28+ findings were resolved in this scope.</p>
           <ul className="audit-list">
             <li><span className="severity sev-medium">Medium</span> K8s Role permissions — restricted to specific Secret get</li>
             <li><span className="severity sev-medium">Medium</span> Container image pinning — added BASE_IMAGE build-arg</li>
@@ -205,43 +205,43 @@ export default function ContentSecurityEN() {
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
             </div>
-            <h3>Multi-Sig Governance</h3>
-            <p>All contract upgrades require Gnosis Safe multi-signature approval with timelock delays.</p>
+            <h3>Role-based governance</h3>
+            <p>Contract administration uses explicit roles and timelock-controlled operations where implemented. Review the deployed role holders and operation-specific delays before integrating.</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
             </div>
-            <h3>Timelock Protection</h3>
-            <p>48-hour timelock on all sensitive operations. Transparent, reviewable, and cancellable.</p>
+            <h3>Operation-specific timelocks</h3>
+            <p>Sensitive operations define their own delays and emergency paths. Verify current values in the deployed contracts rather than assuming one universal delay.</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
             </div>
-            <h3>Real-Time Monitoring</h3>
-            <p>Forta bots monitor all contract interactions. Instant alerts on anomalies or attack patterns.</p>
+            <h3>Public verification and monitoring</h3>
+            <p>Use the verification center, public statistics, and release evidence to inspect current state. Monitoring coverage and alert timing depend on the configured deployment.</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
             </div>
-            <h3>Transparent Verification</h3>
-            <p>All contracts verified on Etherscan. Source code open on GitHub. Nothing hidden.</p>
+            <h3>Inspectable source</h3>
+            <p>Open-source contracts and deployment references are available for review. Confirm compiler settings and verification status on the relevant block explorer.</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" /></svg>
             </div>
-            <h3>Diamond Architecture</h3>
-            <p>Upgradeable diamond pattern allows feature additions without proxy risks.</p>
+            <h3>Upgrade boundary</h3>
+            <p>Diamond and proxy-based components have explicit upgrade paths and storage considerations. Upgradability introduces risk and requires tested governance.</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
             </div>
-            <h3>Access Control</h3>
-            <p>Role-based permissions (OpenZeppelin AccessControl). No single point of compromise.</p>
+            <h3>Least-privilege access</h3>
+            <p>OpenZeppelin AccessControl separates permissions, but administrative keys remain security-critical. Use least privilege and review role assignments.</p>
           </div>
         </div>
       </div>
