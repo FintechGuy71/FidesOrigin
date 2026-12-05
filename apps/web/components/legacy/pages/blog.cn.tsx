@@ -145,8 +145,8 @@ export default function ContentBlogCN() {
                 <span className="tag">监管</span>
                 <span className="date">2026 年 8 月</span>
               </div>
-              <h2>链上旅行规则：FATF 对稳定币转账的要求</h2>
-              <p>2026 年稳定币转账的 FATF 旅行规则要求，以及结算前合规中链上执行为何优于 API 中心化筛查。</p>
+              <h2>旅行规则架构</h2>
+              <p>将因司法辖区而异的旅行规则义务映射到安全的 VASP 信息交换、链上转账控制与可审查证据。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
