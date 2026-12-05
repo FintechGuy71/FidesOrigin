@@ -177,8 +177,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Regulation</span>
                 <span className="date">July 2026</span>
               </div>
-              <h2>Hong Kong Stablecoin License: Compliance Requirements</h2>
-              <p>Guide to Hong Kong's stablecoin issuer licensing regime. HKMA requirements, reserve management, and on-chain compliance for VASPs.</p>
+              <h2>Hong Kong Stablecoin Licensing</h2>
+              <p>Map Hong Kong's Stablecoins Ordinance, reserve and redemption duties, and operational evidence to bounded on-chain controls.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

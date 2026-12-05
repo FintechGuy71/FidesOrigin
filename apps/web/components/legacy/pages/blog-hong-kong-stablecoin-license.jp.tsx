@@ -13,7 +13,8 @@ const PAGE_CSS = `
     .blog-content ul, .blog-content ol { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; padding-left: 24px; }
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
-    .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
+    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
+    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogHongKongStablecoinLicenseJP() {
@@ -24,59 +25,65 @@ export default function ContentBlogHongKongStablecoinLicenseJP() {
     <article className="blog-article">
       <div className="container">
         <div className="reveal">
-          <p className="micro">ブログ ·  · 約 3 分で読了</p>
-          <h1>中国香港ステーブルコインライセンス：コンプライアンス要件</h1>
+          <p className="micro">ブログ · 規制</p>
+          <h1>香港の<br />ステーブルコイン<br />規制</h1>
           <div className="blog-meta">
             <span>2026年7月</span>
             <span className="tag">規制</span>
-            <span>10分で読めます</span>
+            <span>6分で読めます</span>
           </div>
         </div>
 
         <div className="blog-content reveal">
-          <p>中国香港は、規制対象デジタル資産におけるアジア屈指のハブとして台頭しました。中国香港金融管理局（HKMA）は 2024 年にステーブルコイン発行者のライセンス制度を導入し、一般的な VASP 要件を超える高いコンプライアンス基準を設けています。</p>
+          <p>香港のステーブルコイン条例（第656章）は2025年8月1日に施行され、規制対象となるステーブルコイン活動のライセンス制度を確立しました。香港金融管理局（HKMA）は2026年4月10日に最初の発行者ライセンスを付与しました。現在のライセンス状況は、製品発表や技術統合から推測せず、HKMA の登録簿で確認する必要があります。</p>
 
-          <h2>HKMA ライセンスフレームワーク</h2>
+          <h2>規制の適用範囲から確認する</h2>
 
-          <p>新制度のもと、中国香港において法定通貨参照ステーブルコイン（FRS）を発行する事業者、またはこうしたステーブルコインを中国香港の居住者に積極的にマーケティングする事業者は、HKMA からライセンスを取得する必要があります。要件は厳格です。</p>
+          <p>この制度は、香港での法定通貨参照ステーブルコインの発行や、香港ドル参照ステーブルコインの国外発行を含む、特定の規制対象活動をカバーします。流通、マーケティング、その他の活動は、条例と最新の HKMA 資料に基づき個別に分析します。ソフトウェアプロバイダーは、発行者がそのコントラクトを使用するだけでライセンス主体になるわけではありません。</p>
+
+          <p>ライセンスと継続的監督の枠組みは、トークン移転だけに限定されません。</p>
 
           <ul>
-            <li><strong>現地拠点：</strong>中国香港での法人設立と物理的なオフィスの設置が必須</li>
-            <li><strong>資本要件：</strong>最低払込資本金 2,500 万 HKD</li>
-            <li><strong>準備資産：</strong>ライセンス保有銀行の分別口座で保有する高品質流動資産</li>
-            <li><strong>償還：</strong>1 営業日以内での額面価額による償還</li>
-            <li><strong>開示：</strong>定期的な証明（アテステーション）と監査報告書</li>
+            <li><strong>認可とガバナンス：</strong>申請者またはライセンス保有者が、法定基準、財務資源、所有権、経営陣、リスク管理に責任を負います。</li>
+            <li><strong>リザーブと償還：</strong>指定ステーブルコインはリザーブ資産による完全な裏付けと、適切な分別・リスク管理が必要です。保有者は額面での償還権を持ち、Monetary Authority の別段の同意がない限り、有効な償還請求は通常1営業日以内に処理されます。</li>
+            <li><strong>運用と保証：</strong>開示、監査、報告、AML/CFT 管理、インシデント対応、記録保持は引き続き運用上の責任です。</li>
           </ul>
 
-          <h2>オンチェーンコンプライアンス要件</h2>
+          <h2>運用証拠とトークン制御を分ける</h2>
 
-          <p>中国香港の制度を特徴づけているのは、<strong>リアルタイムのモニタリングと報告</strong>を重視している点です。ライセンス保有発行者は以下を実証しなければなりません。</p>
+          <p>公開台帳は一部の証拠を提供できますが、すべてのライセンス要件を証明できるわけではありません。</p>
 
           <ol>
-            <li><strong>トランザクションスクリーニング：</strong>すべての送金は実行前にサンクション（制裁）リストに対してスクリーニングすること</li>
-            <li><strong>ウォレットモニタリング：</strong>ステーブルコインを保有するすべてのウォレットの継続的なモニタリング</li>
-            <li><strong>疑わしい取引の報告：</strong>自動検知と合同金融情報機構への報告</li>
-            <li><strong>トラベルルール対応：</strong>8,000 HKD を超える送金における VASP 間の情報交換</li>
+            <li><strong>リザーブ証拠：</strong>オンチェーン供給量をカストディアン、銀行、評価、独立保証の記録と照合します。トークン残高だけでは、リザーブ資産の存在、所有権、品質、分別状態を証明できません。</li>
+            <li><strong>償還証拠：</strong>請求キュー、承認、手数料、決済記録、例外、必要な同意を保持します。移転イベントは、償還プロセスがサービス義務を果たしたことを示しません。</li>
+            <li><strong>AML/CFT 証拠：</strong>本人確認、モニタリング、調査、エスカレーション、報告の手順を記録します。「すべてのウォレットを継続監視する」「すべての疑わしい取引報告を自動化する」という表現に義務を還元しないでください。</li>
           </ol>
 
-          <blockquote>「HKMA は、コンプライアンスが後付けではなくプロトコル自体に組み込まれることを期待しています。」</blockquote>
+          <h2>FidesOrigin が担う領域</h2>
 
-          <h2>技術実装</h2>
-
-          <p>FidesOrigin のオンチェーンコンプライアンスエンジンは、これらの要件に直接対応します。</p>
+          <p>FidesOrigin は、レビュー済みの統合内で技術的制御と証拠入力を提供できます。CompliantStableCoin のソースは、<code>_update</code> の対象移転チェック、独立したミント・バーンフック、ロール管理、ローカル上限・受取人 KYC 設定、独立したエンジンとローカルポリシーのスイッチを定義しています。</p>
 
           <ul>
-            <li><strong>決定論的スクリーニング：</strong>すべての送金がオンチェーンのリスクプロファイルに対して評価されます。API 依存がないため、ダウンタイムもありません。</li>
-            <li><strong>監査証跡：</strong>すべてのスクリーニング判定がオンチェーンに記録され、規制当局への変更不能な証拠を提供します。</li>
-            <li><strong>リアルタイム更新：</strong>リスクプロファイルは Chainlink Functions 経由で更新され、最新のサンクションデータを常に利用できます。</li>
-            <li><strong>隔離メカニズム：</strong>疑わしい送金はブロックするのではなくエスクローに隔離され、正当なユーザーを妨げることなくレビューが可能です。</li>
+            <li><strong>対象実行パス：</strong>普遍的なカバレッジを主張せず、実際のトークン入口、スイッチ状態、ロール、障害時の動作をテストします。</li>
+            <li><strong>リスクデータガバナンス：</strong>設定済みレジストリ、来歴、更新責任者、鮮度、データ不可用時の動作を記録します。ソースは常に最新の Chainlink Functions 統合を示すものではありません。</li>
+            <li><strong>証拠出力：</strong>イベントと取引レシートを保護されたコンプライアンス記録への入力として使用します。移転後フックは非ブロッキングであり、別個の隔離コンポーネントはすべての疑わしい移転に対する一律の処理ではありません。</li>
           </ul>
 
-          <h2>今後の展望</h2>
+          <blockquote>デプロイは技術的制御と証拠入力を提供できますが、それだけで HKMA ライセンスの取得、リザーブ裏付けの成立、法的コンプライアンスの認証を行うものではありません。</blockquote>
 
-          <p>中国香港がグローバルな暗号資産ハブとしての地位を確立するなか、ライセンス制度はさらに包括的なものになると予想されます。初日からプロトコルにコンプライアンスを組み込む先行者は、大きな優位性を得るでしょう。</p>
+          <h2>実務的なレビュー手順</h2>
 
-          <p>FidesOrigin は、これらの要件を決定論的かつ透明性をもって満たし、ブロックチェーン技術の価値の源泉である分散性を損なわないためのインフラを提供します。</p>
+          <p>法律顧問による適用範囲のレビューと義務マトリクスから開始します。各義務を責任者、技術的・運用的制御、独立レビュー用の保持証拠にマッピングします。その後、デプロイ設定、ロール割当、スイッチ状態、照合手順、インシデント対応、HKMA の最新登録簿を確認します。</p>
+
+          <h2>一次資料</h2>
+          <ul>
+            <li><a href="https://www.hkma.gov.hk/eng/news-and-media/press-releases/2025/07/20250729-4/" target="_blank" rel="noreferrer" className="source-link">HKMA：ステーブルコイン発行者規制制度の実施</a></li>
+            <li><a href="https://www.hkma.gov.hk/media/eng/doc/key-functions/ifc/stablecoin-issuers/Guideline_on_supervision_of_licensed_stablecoin_issuers_eng.pdf" target="_blank" rel="noreferrer" className="source-link">HKMA：ライセンス保有ステーブルコイン発行者の監督ガイドライン</a></li>
+            <li><a href="https://www.hkma.gov.hk/media/eng/doc/key-functions/ifc/stablecoin-issuers/Explanatory_Notes_on_Licensing_of_Stablecoin_Issuers_eng.pdf" target="_blank" rel="noreferrer" className="source-link">HKMA：ステーブルコイン発行者ライセンスの説明書</a></li>
+            <li><a href="https://www.hkma.gov.hk/eng/news-and-media/press-releases/2026/04/20260410-4/" target="_blank" rel="noreferrer" className="source-link">HKMA：2026年4月10日の最初のステーブルコイン発行者ライセンス付与</a></li>
+            <li><a href="https://www.hkma.gov.hk/eng/key-functions/international-financial-centre/stablecoin-issuers/" target="_blank" rel="noreferrer" className="source-link">HKMA：規制制度とライセンス保有発行者の登録簿</a></li>
+          </ul>
+
         </div>
 
       </div>

@@ -145,10 +145,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Hong Kong Stablecoin License: Compliance Requirements — FidesOrigin Blog", description: "Guide to Hong Kong's stablecoin issuer licensing regime. HKMA requirements, reserve management, and on-chain compliance for VASPs." },
-      cn: { title: "中国香港稳定币牌照：合规要求 — FidesOrigin 博客", description: "中国香港稳定币发行方牌照制度指南。HKMA 要求、储备资产管理，以及面向 VASP 的链上合规。" },
-      tw: { title: "中國香港穩定幣牌照：合規要求 — FidesOrigin 部落格", description: "中國香港穩定幣發行方牌照制度指南。HKMA 要求、儲備資產管理，以及面向 VASP 的鏈上合規。" },
-      jp: { title: "中国香港ステーブルコインライセンス：コンプライアンス要件 — FidesOrigin ブログ", description: "中国香港のステーブルコイン発行者ライセンス制度ガイド。HKMA の要件、準備資産管理、VASP 向けオンチェーンコンプライアンス。" },
+      en: { title: "Hong Kong Stablecoin Issuer Licensing: Requirements and Control Boundaries — FidesOrigin Blog", description: "Map Hong Kong's Stablecoins Ordinance, reserve and redemption duties, and operational evidence to bounded on-chain controls." },
+      cn: { title: "中国香港稳定币发行方牌照：要求与控制边界 — FidesOrigin 博客", description: "梳理中国香港《稳定币条例》、储备与赎回义务、运营证据及链上控制的适用边界。" },
+      tw: { title: "中國香港穩定幣發行方牌照：要求與控制邊界 — FidesOrigin 部落格", description: "梳理中國香港《穩定幣條例》、儲備與贖回義務、營運證據及鏈上控制的適用邊界。" },
+      jp: { title: "香港のステーブルコイン発行者ライセンス：要件と制御の境界 — FidesOrigin ブログ", description: "香港のステーブルコイン条例、リザーブ・償還義務、運用証拠、オンチェーン制御の適用境界を整理します。" },
       },
     },
     "blog/mica-stablecoin-compliance": {

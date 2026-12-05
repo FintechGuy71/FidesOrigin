@@ -188,8 +188,8 @@ export default function ContentBlogJP() {
                 <span className="tag">規制</span>
                 <span className="date">2026年7月</span>
               </div>
-              <h2>中国香港ステーブルコインライセンス：コンプライアンス要件</h2>
-              <p>中国香港のステーブルコイン発行者ライセンス制度ガイド：HKMA の要件、準備資産管理、VASP 向けオンチェーンコンプライアンス。</p>
+              <h2>香港のステーブルコイン規制</h2>
+              <p>香港のステーブルコイン条例、リザーブ・償還義務、運用証拠を、境界を明示したオンチェーン制御にマッピングします。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
