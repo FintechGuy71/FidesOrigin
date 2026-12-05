@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-const routes = ["/", "/use-cases/stablecoin-compliance", "/use-cases/rwa-tokenization", "/use-cases/smart-wallet", "/blog", "/about", "/security"];
+const routes = ["/", "/use-cases/stablecoin-compliance", "/use-cases/rwa-tokenization", "/use-cases/smart-wallet", "/blog", "/case-studies", "/about", "/security"];
 const editorial = new Set(["hero-network", "risk-intelligence", "policy-engine", "audit-ledger", "use-case-stablecoin", "use-case-rwa", "use-case-smart-wallet", "about-trust", "security-review"]);
 const viewports = [
   { name: "desktop", width: 1440, height: 1000, dpr: 2 },

@@ -208,9 +208,41 @@ const specs = [
     d.arrow(45, 50, 54, 50, d.c.cyanDark);
     d.chip(31, 84, "SHIFT THE VERIFICATION BOUNDARY");
   }},
+  { slug: "scenario-stablecoin-controls", title: "Trace policy coverage across the asset lifecycle", kicker: "Illustrative stablecoin integration", blog: true, draw: d => {
+    ["RESERVE DATA", "ISSUANCE", "TRANSFERS", "EVIDENCE"].forEach((value, i) => {
+      const x = 5 + i * 24;
+      d.panel(x, 28, 19, 20, `0${i + 1}  ${value}`, ["Attestation interface", "Mint and burn policy", "Covered call screening", "Receipt and final state"][i], i === 3 ? d.c.green : d.c.cyan);
+      if (i < 3) d.arrow(x + 19, 38, x + 23, 38);
+    });
+    d.panel(5, 61, 90, 20, "DEPLOYMENT BOUNDARY", "Map each covered call to a versioned policy and an inspectable receipt");
+    d.chip(9, 70, "SOURCE REVIEW"); d.chip(32, 70, "POLICY VERSION"); d.chip(55, 70, "CALL COVERAGE"); d.chip(77, 70, "FINAL STATE", d.c.green);
+  }},
+  { slug: "scenario-rwa-controls", title: "Keep asset eligibility and transfer policy explicit", kicker: "Illustrative RWA integration", blog: true, draw: d => {
+    d.panel(5, 27, 25, 39, "ASSET POLICY", "Token and jurisdiction scope");
+    d.rows(8, 42, 18, ["Policy identifier", "Investor rule", "Transfer restriction"]);
+    d.panel(37.5, 27, 25, 39, "ELIGIBILITY", "Proof lifecycle");
+    d.rows(40.5, 42, 18, ["Issue", "Verify", "Revoke"]);
+    d.panel(70, 27, 25, 39, "TRANSFER PATH", "Covered asset calls", d.c.green);
+    d.rows(73, 42, 18, ["Mint", "Transfer", "Receipt"]);
+    d.arrow(30, 46.5, 36.5, 46.5); d.arrow(62.5, 46.5, 69, 46.5);
+    d.panel(5, 75, 90, 11, "DATA BOUNDARY", "Keep identity records outside public proof payloads · review metadata leakage and revocation");
+  }},
+  { slug: "scenario-wallet-controls", title: "Define where userOperation validation begins and ends", kicker: "Illustrative smart-wallet integration", blog: true, draw: d => {
+    d.panel(5, 27, 25, 31, "USEROP INPUT", "Call · amount · destination");
+    d.rows(8, 42, 18, ["Sender", "Call data", "Value"]);
+    d.panel(37.5, 27, 25, 31, "VALIDATION PATH", "Covered entry-point logic");
+    d.rows(40.5, 42, 18, ["Session limits", "Contract allowlist", "Risk input"]);
+    d.panel(70, 27, 25, 31, "EXECUTION PATH", "Allow or reject", d.c.green);
+    d.rows(73, 42, 18, ["Execute", "Reject", "Receipt"]);
+    d.arrow(30, 42.5, 36.5, 42.5); d.arrow(62.5, 42.5, 69, 42.5);
+    d.panel(5, 70, 90, 20, "COVERAGE CHECK", "Enumerate direct calls, admin paths, upgrades, and failure behavior before deployment");
+    d.chip(10, 82, "ENTRY POINT"); d.chip(38, 82, "ALTERNATE PATHS"); d.chip(69, 82, "MEASURE OVERHEAD", d.c.green);
+  }},
 ];
 
+const requested = new Set(process.argv.slice(2));
 for (const spec of specs) {
+  if (requested.size && !requested.has(spec.slug)) continue;
   const blog = Boolean(spec.blog);
   const svg = diagram(spec);
   await fs.writeFile(path.join(sourceDir, `${spec.slug}.svg`), svg);

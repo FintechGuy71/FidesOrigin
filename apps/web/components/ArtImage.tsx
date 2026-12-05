@@ -10,22 +10,25 @@ type ArtImageProps = {
   fill?: boolean;
 };
 
-const BLOG_IMAGES = new Set([
+const LANDSCAPE_IMAGES = new Set([
   "travel-rule-on-chain",
   "ofac-sanctions-screening-blockchain",
   "hong-kong-stablecoin-license",
   "mica-stablecoin-compliance",
   "why-on-chain-compliance",
+  "scenario-stablecoin-controls",
+  "scenario-rwa-controls",
+  "scenario-wallet-controls",
 ]);
 
 export default function ArtImage({ src, alt = "", width, height, priority = false, loading, className, sizes, fill = false }: ArtImageProps) {
   const fileName = src.split("/").pop() || src;
   const slug = fileName.replace(/\.webp$/, "").replace(/-1200$/, "");
-  const isBlog = BLOG_IMAGES.has(slug);
-  const widths = isBlog ? [480, 768, 1024, 1536] : [960, 1280, 1600, 2048];
+  const isLandscape = LANDSCAPE_IMAGES.has(slug);
+  const widths = isLandscape ? [480, 768, 1024, 1536] : [960, 1280, 1600, 2048];
   const largest = widths[widths.length - 1];
-  const intrinsicHeight = Math.round(largest * (isBlog ? 900 / 1536 : 1900 / 2048));
-  const defaultSizes = isBlog
+  const intrinsicHeight = Math.round(largest * (isLandscape ? 900 / 1536 : 1900 / 2048));
+  const defaultSizes = isLandscape
     ? "(min-width: 601px) 280px, calc(100vw - 40px)"
     : slug === "hero-network"
       ? "(min-width: 1360px) 610px, (min-width: 960px) 54vw, 100vw"
