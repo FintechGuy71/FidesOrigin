@@ -29,6 +29,17 @@ for (const file of files) {
 const caseStudies = fs.readFileSync(path.join(root, 'components/legacy/pages/case-studies.en.tsx'), 'utf8');
 if (!caseStudies.includes('not customer deployments, measured outcomes, or endorsements')) failures.push('case studies: missing composite-scenario disclosure');
 if (/testimonial/i.test(caseStudies)) failures.push('case studies: unsupported testimonials remain');
+const securityDisclosures = {
+  en: 'These organizations did not perform this review',
+  cn: '这些机构并未执行本次审查',
+  tw: '這些機構並未執行本次審查',
+  jp: 'これらの組織が本レビューを実施したわけではありません',
+};
+for (const [locale, disclosure] of Object.entries(securityDisclosures)) {
+  const security = fs.readFileSync(path.join(root, `components/legacy/pages/security.${locale}.tsx`), 'utf8');
+  if (!security.includes(disclosure)) failures.push(`security ${locale}: missing third-party review-scope disclosure`);
+  if (/battle-tested|Forta bots monitor all|without proxy risks|No single point of compromise|48-hour timelock on all sensitive operations/i.test(security)) failures.push(`security ${locale}: unsupported security absolute remains`);
+}
 const shell = fs.readFileSync(path.join(root, 'components/legacy/LegacyShell.tsx'), 'utf8');
 if (!shell.includes('pagePath.startsWith("/blog/")') || !shell.includes('dict.footer.articleDisclaimer')) failures.push('blog articles: missing shared legal-scope disclaimer');
 for (const locale of ['en', 'cn', 'tw', 'jp']) {

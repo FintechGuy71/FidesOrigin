@@ -114,17 +114,17 @@ export default function ContentSecurityCN() {
         <Image className="editorial-hero-art" src="/art/security-review.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">安全</p>
-          <h1 className="display">三重审计，<span>久经考验</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>三轮有记录的工程审计，已处理 300+ 项发现。请核验证据与范围；任何审计都不能消除全部风险。</p>
+          <h1 className="display">工程审查，<span>公开证据</span></h1>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>三轮有记录的工程审查，按范围跟踪发现项。请查阅报告与当前测试证据；任何审查都无法消除全部风险。</p>
         </div>
         <div className="audit-stats reveal">
           <div className="audit-stat">
             <div className="num">3</div>
-            <div className="label">审计轮次</div>
+            <div className="label">审查轮次</div>
           </div>
           <div className="audit-stat">
             <div className="num">300+</div>
-            <div className="label">发现问题已解决</div>
+            <div className="label">已处理发现项</div>
           </div>
           <div className="audit-stat">
             <div className="num">450</div>
@@ -132,7 +132,7 @@ export default function ContentSecurityCN() {
           </div>
           <div className="audit-stat">
             <div className="num">0</div>
-            <div className="label">未解决严重问题</div>
+            <div className="label">严重发现未解决</div>
           </div>
         </div>
       </div>
@@ -142,16 +142,16 @@ export default function ContentSecurityCN() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">审计历史</p>
-          <h2 className="h2 section-title">全面的安全审查</h2>
+          <p className="micro">工程审查记录</p>
+          <h2 className="h2 section-title">按范围的工程审查</h2>
         </div>
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>第 1 轮 — 通用安全审计</h3>
+            <h3>第 1 轮——工程审查</h3>
             <span className="audit-badge badge-success">已完成</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>全面审查智能合约安全、访问控制与经济模型漏洞，共发现 158 项问题。</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>智能合约审查覆盖访问控制、存储和经济性故障路径；本审查范围记录了 158 项发现。</p>
           <ul className="audit-list">
             <li><span className="severity sev-critical">严重</span> BaseFacet 中的 Diamond Storage 冲突 — 迁移至 Diamond Storage 模式后解决</li>
             <li><span className="severity sev-high">高危</span> claimFunds 溢出 panic — 修复时间戳计算中的溢出问题</li>
@@ -163,10 +163,10 @@ export default function ContentSecurityCN() {
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>第 2 轮 — 通用安全审计</h3>
+            <h3>第 2 轮——工程审查</h3>
             <span className="audit-badge badge-success">已完成</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>第二轮聚焦前端、后端与基础设施安全，发现并解决 117+ 项问题。</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>前端、后端与基础设施审查；本范围记录了 117+ 项已解决发现。</p>
           <ul className="audit-list">
             <li><span className="severity sev-high">高危</span> CacheService.get() 崩溃 — 移除无效的 .decode() 调用</li>
             <li><span className="severity sev-high">高危</span> JWT 令牌类型校验 — 新增类型验证</li>
@@ -178,10 +178,10 @@ export default function ContentSecurityCN() {
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>第 3 轮 — 最佳实践审计</h3>
+            <h3>第 3 轮——最佳实践审查</h3>
             <span className="audit-badge badge-success">已完成</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>对齐 CertiK / OpenZeppelin / Stripe / CNCF / NIST 最佳实践，解决 28+ 项问题。</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>将检查映射到 CertiK、OpenZeppelin、Stripe、CNCF 和 NIST 发布的指南；这些机构并未执行本次审查。本范围内已解决 28+ 项发现。</p>
           <ul className="audit-list">
             <li><span className="severity sev-medium">中危</span> K8s Role 权限 — 收紧为仅允许获取特定 Secret</li>
             <li><span className="severity sev-medium">中危</span> 容器镜像版本锁定 — 新增 BASE_IMAGE build-arg</li>
@@ -205,43 +205,43 @@ export default function ContentSecurityCN() {
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
             </div>
-            <h3>多签治理</h3>
-            <p>所有合约升级均需通过 Gnosis Safe 多签批准，并附带时间锁延迟。</p>
+            <h3>基于角色的治理</h3>
+            <p>合约管理采用明确的角色，并在已实现的路径中使用时间锁操作。集成前请核对已部署的角色持有者与各操作的延迟。</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
             </div>
-            <h3>时间锁保护</h3>
-            <p>所有敏感操作均设 48 小时时间锁，透明、可审查、可取消。</p>
+            <h3>按操作设置时间锁</h3>
+            <p>敏感操作定义各自的延迟与紧急路径。请以当前合约为准，不要假设所有操作使用同一个延迟。</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
             </div>
-            <h3>实时监控</h3>
-            <p>Forta 机器人监控所有合约交互，对异常或攻击模式即时告警。</p>
+            <h3>公开验证与监控</h3>
+            <p>可通过验证中心、公开统计和发布证据检查当前状态。监控覆盖范围与告警时机取决于实际部署配置。</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
             </div>
-            <h3>透明验证</h3>
-            <p>所有合约均已在 Etherscan 上验证，源代码在 GitHub 开放，毫无隐藏。</p>
+            <h3>可检查源码</h3>
+            <p>合约源码与部署引用公开可查。请在相应区块浏览器核对编译设置与验证状态。</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" /></svg>
             </div>
-            <h3>Diamond 架构</h3>
-            <p>可升级的 Diamond 模式，可在不引入代理风险的前提下新增功能。</p>
+            <h3>升级边界</h3>
+            <p>Diamond 与代理组件具有明确的升级路径和存储约束。可升级性本身会引入风险，需要经过测试的治理流程。</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
             </div>
-            <h3>访问控制</h3>
-            <p>基于角色的权限管理（OpenZeppelin AccessControl），消除单点失守风险。</p>
+            <h3>最小权限访问</h3>
+            <p>OpenZeppelin AccessControl 用于分离权限，但管理密钥仍是安全关键。应实施最小权限并审查角色分配。</p>
           </div>
         </div>
       </div>
