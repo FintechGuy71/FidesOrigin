@@ -1,5 +1,7 @@
 {
   "rewrites": [
+    { "source": "/v1/address/:address/risk", "destination": "/api/v1/risk/address/:address" },
+    { "source": "/api/v1/address/:address/risk", "destination": "/api/v1/risk/address/:address" },
     { "source": "/v1/:path*", "destination": "/api/v1/:path*" }
   ],
   "headers": [
