@@ -165,10 +165,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "OFAC Sanctions Screening on Blockchain: Best Practices — FidesOrigin Blog", description: "Best practices for OFAC sanctions screening on blockchain. How to implement SDN list checks at the smart contract level for stablecoins and DeFi protocols." },
-      cn: { title: "区块链上的 OFAC 制裁筛查：最佳实践 — FidesOrigin 博客", description: "区块链上 OFAC 制裁筛查的最佳实践。如何为稳定币与 DeFi 协议在智能合约层实现 SDN 名单核查。" },
-      tw: { title: "區塊鏈上的 OFAC 制裁篩查：最佳實踐 — FidesOrigin 部落格", description: "區塊鏈上 OFAC 制裁篩查的最佳實踐。如何為穩定幣與 DeFi 協議在智能合約層實現 SDN 名單核查。" },
-      jp: { title: "ブロックチェーン上の OFAC サンクションスクリーニング：ベストプラクティス — FidesOrigin ブログ", description: "ブロックチェーン上の OFAC サンクションスクリーニングのベストプラクティス。ステーブルコインと DeFi プロトコル向けに、スマートコントラクトレベルでの SDN リストチェック実装を解説。" },
+      en: { title: "OFAC Blockchain Screening: Lists, Ownership, Risk Data and Control Boundaries — FidesOrigin Blog", description: "Combine OFAC list screening, ownership due diligence, source governance, and bounded on-chain execution controls." },
+      cn: { title: "OFAC 区块链筛查：名单、所有权、风险数据与控制边界 — FidesOrigin 博客", description: "结合 OFAC 名单筛查、所有权尽职调查、来源治理与有边界的链上执行控制。" },
+      tw: { title: "OFAC 區塊鏈篩查：名單、所有權、風險資料與控制邊界 — FidesOrigin 部落格", description: "結合 OFAC 名單篩查、所有權盡職調查、來源治理與有邊界的鏈上執行控制。" },
+      jp: { title: "OFAC ブロックチェーンスクリーニング：リスト、所有権、リスクデータ、制御の境界 — FidesOrigin ブログ", description: "OFAC リスト照合、所有権デューデリジェンス、ソースガバナンス、オンチェーン実行制御の境界を整理します。" },
       },
     },
     "blog/travel-rule-on-chain": {

@@ -174,8 +174,8 @@ export default function ContentBlogJP() {
                 <span className="tag">コンプライアンス</span>
                 <span className="date">2026年7月</span>
               </div>
-              <h2>ブロックチェーン上の OFAC サンクションスクリーニング：ベストプラクティス</h2>
-              <p>ステーブルコインと DeFi プロトコル向けに、スマートコントラクトレベルで SDN リストチェックを実装するベストプラクティス。</p>
+              <h2>OFAC スクリーニング制御</h2>
+              <p>OFAC リストの照合、所有権デューデリジェンス、ソースガバナンス、境界を明示したオンチェーン実行制御を組み合わせます。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

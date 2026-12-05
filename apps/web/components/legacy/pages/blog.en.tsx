@@ -162,8 +162,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Sanctions</span>
                 <span className="date">July 2026</span>
               </div>
-              <h2>OFAC Sanctions Screening on Blockchain: Best Practices</h2>
-              <p>Best practices for OFAC sanctions screening on blockchain — implementing SDN list checks at the smart contract level for stablecoins and DeFi.</p>
+              <h2>OFAC Screening Controls</h2>
+              <p>Combine OFAC list screening, ownership due diligence, source governance, and bounded on-chain execution controls.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
