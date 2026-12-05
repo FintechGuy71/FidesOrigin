@@ -27,10 +27,11 @@ overrides:
   # Express 4 requires its compatible 0.x API; 0.1.12 contains the security fix.
   "express>path-to-regexp": "0.1.12"
   "parse-duration": "2.1.3"
-  # GHSA-ghv9-86vm-4v8m：Windows 批处理命令注入，7.1.0 起修复。
-  "cross-spawn": "7.1.0"
+  # Windows 命令注入修复：7.1.1 同时覆盖当前公告要求。
+  "cross-spawn": "7.1.1"
   "axios@0.21.4": "1.21.1"
-  "tar": "7.5.21"
+  # node-tar 当前多个高危公告的完整修复版本；Node >=22 与仓库运行时一致。
+  "tar": "8.0.2"
   "semver": "7.5.2"
   "undici@5": "6.29.1"
   "undici@6.26.0": "6.29.1"
@@ -40,7 +41,7 @@ overrides:
   "immutable": "4.3.9"
   "protobufjs": "7.6.1"
   "tmp": "0.2.7"
-  "ws": "8.21.0"
+  "ws": "8.23.0"
   "brace-expansion": "5.0.12"
   "js-yaml": "4.3.2"
   "postcss": "8.5.33"
