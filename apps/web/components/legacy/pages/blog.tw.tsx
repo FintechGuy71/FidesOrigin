@@ -202,8 +202,8 @@ export default function ContentBlogTW() {
                 <span className="tag">監管</span>
                 <span className="date">2026 年 7 月</span>
               </div>
-              <h2>穩定幣的 MiCA 合規：技術指南</h2>
-              <p>面向穩定幣發行方的歐盟 MiCA 合規技術指南：鏈上儲備證明、交易篩查與監管報告要求。</p>
+              <h2>MiCA 穩定幣監管</h2>
+              <p>區分 ART 與 EMT 義務、儲備與贖回證據，以及鏈上代幣控制的實際範圍。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

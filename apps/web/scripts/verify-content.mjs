@@ -42,6 +42,32 @@ for (const [locale, disclosure] of Object.entries(securityDisclosures)) {
 }
 const shell = fs.readFileSync(path.join(root, 'components/legacy/LegacyShell.tsx'), 'utf8');
 if (!shell.includes('pagePath.startsWith("/blog/")') || !shell.includes('dict.footer.articleDisclaimer')) failures.push('blog articles: missing shared legal-scope disclaimer');
+const micaBoundaries = {
+  en: 'It does not classify the asset, obtain authorization, prove reserve assets, or certify MiCA compliance.',
+  cn: '它不会为资产分类、取得授权、证明储备资产或认证 MiCA 合规。',
+  tw: '它不會為資產分類、取得授權、證明儲備資產或認證 MiCA 合規。',
+  jp: '資産分類、認可取得、リザーブ資産の証明、MiCA 適合の認証を行うものではありません。',
+};
+const micaHeadings = {
+  en: 'MiCA Stablecoin Controls', cn: 'MiCA 稳定币监管', tw: 'MiCA 穩定幣監管', jp: 'MiCA のステーブルコイン規制',
+};
+const micaSeoTitles = {
+  en: 'MiCA Stablecoins: ART/EMT Classification, Redemption and Control Boundaries',
+  cn: 'MiCA 稳定币：ART／EMT 分类、赎回与控制边界',
+  tw: 'MiCA 穩定幣：ART／EMT 分類、贖回與控制邊界',
+  jp: 'MiCA ステーブルコイン：ART／EMT 分類、償還、制御の境界',
+};
+const micaRegistry = fs.readFileSync(path.join(root, 'i18n/registry.ts'), 'utf8');
+for (const locale of ['en', 'cn', 'tw', 'jp']) {
+  const article = fs.readFileSync(path.join(root, `components/legacy/pages/blog-mica-stablecoin-compliance.${locale}.tsx`), 'utf8');
+  const articleText = article.replace(/<[^>]+>/g, '');
+  if (!article.includes(micaBoundaries[locale]) || !articleText.includes(micaHeadings[locale]) || !micaRegistry.includes(micaSeoTitles[locale])) failures.push(`MiCA ${locale}: missing refined title or compliance boundary`);
+  if (!article.includes('Source-aligned constructor excerpt') || !article.includes('address _complianceEngine')) failures.push(`MiCA ${locale}: missing source-aligned accessible code excerpt`);
+  if (!article.includes('2023/1114/oj/eng') || !article.includes('european-crypto-assets-regulation-mica.html') || !article.includes('asset-referenced-and-e-money-tokens-mica') || !article.includes('markets-crypto-assets-regulation-mica')) failures.push(`MiCA ${locale}: incomplete official sources`);
+  if ((article.match(/className="source-link"/g) || []).length !== 4) failures.push(`MiCA ${locale}: expected four accessible source links`);
+  if (/within 5 business days|100-500ms|100–500ms|MiCA requires daily proof of reserves|Every transfer is screened on-chain|CASP license required for issuance|compliance\.evaluate|quarantine\.hold|保证 5 个工作日|保證按面額贖回，五個營業日|100-500 毫秒|100–500 毫秒|100〜500 ミリ秒|MiCA 要求每日|MiCA は準備資産の毎日の証明/.test(article)) failures.push(`MiCA ${locale}: retired redemption, latency, reserve, or fake-interface claim remains`);
+  if (/className="micro">[^<]*·\s*·/.test(article)) failures.push(`MiCA ${locale}: empty or duplicated metadata label remains`);
+}
 for (const locale of ['en', 'cn', 'tw', 'jp']) {
   const dictionary = fs.readFileSync(path.join(root, `i18n/dictionaries/${locale}.ts`), 'utf8');
   if (!dictionary.includes('articleDisclaimer:') || !dictionary.includes('copyFailed:') || !dictionary.includes('unavailable:')) failures.push(`${locale}: incomplete resilience or disclosure labels`);

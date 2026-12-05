@@ -14,7 +14,8 @@ const PAGE_CSS = `
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
-    .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
+    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
+    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogMicaStablecoinComplianceJP() {
@@ -25,76 +26,77 @@ export default function ContentBlogMicaStablecoinComplianceJP() {
     <article className="blog-article">
       <div className="container">
         <div className="reveal">
-          <p className="micro">ブログ ·  · 約 3 分で読了</p>
-          <h1>ステーブルコインの MiCA コンプライアンス：技術ガイド</h1>
+          <p className="micro">ブログ · 規制</p>
+          <h1>MiCA の<br />ステーブルコイン<br />規制</h1>
           <div className="blog-meta">
             <span>2026年7月</span>
             <span className="tag">規制</span>
-            <span>8分で読めます</span>
+            <span>6分で読めます</span>
           </div>
         </div>
 
         <div className="blog-content reveal">
-          <p>EU の暗号資産市場規制（MiCA）は 2024 年に完全施行され、世界初の包括的な暗号資産フレームワークが確立されました。ステーブルコイン発行者にとって、MiCA はコンプライアンスのアーキテクチャを根本から変える具体的な要件を導入しています。</p>
+          <p>欧州規則（EU）2023/1114、いわゆる暗号資産市場規制（MiCA）は、資産参照トークン（ART）と電子マネートークン（EMT）に異なる制度を設けています。アーキテクチャより先に分類を行う必要があります。ART は EMT ではなく、他の価値・権利またはその組み合わせを参照して安定した価値を維持しようとするものです。EMT は単一の法定通貨を参照します。適用除外やその他の金融サービス法も確認してください。</p>
 
-          <h2>ステーブルコインに対する MiCA 要件</h2>
+          <h2>ART と EMT の義務は同一ではない</h2>
 
-          <p>MiCA はステーブルコインを <strong>資産参照トークン（ART）</strong>と <strong>電子マネートークン（EMT）</strong>の 2 種類に分類しています。どちらにも以下に関する厳格な要件が課されます。</p>
+          <p>すべてのステーブルコインに同じ認可、リザーブ、償還ルールを当てはめる1つのチェックリストは誤解を招きます。</p>
 
           <ul>
-            <li><strong>準備資産管理：</strong>流動資産による 1:1 の裏付け、毎日評価、分別管理</li>
-            <li><strong>償還請求権：</strong>5 営業日以内の額面価額での償還を保証</li>
-            <li><strong>トランザクションスクリーニング：</strong>すべての送金に対するマネーロンダリング防止（AML）チェック</li>
-            <li><strong>ホワイトペーパー：</strong>リスク、権利、技術に関する包括的な開示</li>
-            <li><strong>認可：</strong>発行には CASP ライセンスが必要</li>
+            <li><strong>ART：</strong>対象発行者は適切な認可を取得し、ガバナンス、開示、自己資本、常時維持するリザーブ資産などに対応します。第39条は恒久的な償還権を定め、発行者の詳細なポリシーに基づき、参照資産の市場価値に相当する資金または参照資産の交付で償還します。一律の額面償還ではありません。</li>
+            <li><strong>EMT：</strong>発行者は認可を受けた信用機関または電子マネー機関である必要があります。資金受領時の額面発行、保有者の請求に応じた随時・額面償還、ホワイトペーパー、資金保全、投資などの義務が適用されます。</li>
+            <li><strong>継続的監督：</strong>ガバナンス、報告、復旧・償還計画、重要性評価により追加要件が生じる場合があります。ESMA、EBA、各国主管当局の役割は異なります。</li>
           </ul>
 
-          <h2>MiCA にとってオンチェーンコンプライアンスが重要な理由</h2>
+          <h2>MiCA を指定技術スタックに置き換えない</h2>
 
-          <p>従来のコンプライアンスアーキテクチャは、トランザクションのスクリーニングをオフチェーン API に依存しています。これは、MiCA によって悪化するいくつかの問題を生み出します。</p>
+          <p>法的義務には証拠に裏付けられた実装が必要ですが、ここで概説する規定は、特定のベンダー、オラクル、移転スクリーニング方式を一律に指定するものではありません。</p>
 
           <ol>
-            <li><strong>レイテンシー：</strong>API コールはトランザクションごとに 100〜500 ミリ秒の遅延を発生させます。規模が大きくなると、DeFi のコンポーザビリティが破綻します。</li>
-            <li><strong>可用性：</strong>API がダウンすれば、トランザクションは失敗するかチェックを迂回します。MiCA のもとではどちらも許容されません。</li>
-            <li><strong>監査可能性：</strong>規制当局はすべてのトランザクションがスクリーニングされた証拠を求めます。オフチェーンログは改ざんされる可能性があります。</li>
-            <li><strong>決定論性：</strong>MiCA はルールの一貫した適用を要求します。オフチェーンシステムは同じクエリに対して異なる結果を返すことがあります。</li>
+            <li><strong>一律のオンチェーンスクリーニング規則ではない：</strong>MiCA がすべてのトークン移転に決定論的なオンチェーンスクリーニングを求めると説明しないでください。AML/CFT、制限措置管理、情報伝達義務には個別の法的・運用分析が必要です。</li>
+            <li><strong>指定されたリザーブ証明製品ではない：</strong>Chainlink Proof of Reserve や日次オンチェーンアテステーションを MiCA の一律要件として説明しないでください。リザーブ構成、評価、カストディ、報告、保証には、トークン分類と適用規則に適した証拠が必要です。</li>
+            <li><strong>一般的な発行者 CASP ライセンスではない：</strong>ART・EMT 発行を「CASP ライセンスが必要」という一文に還元しないでください。発行者の地位、活動、トークン分類、主管当局が認可経路を決定します。</li>
           </ol>
 
-          <blockquote>「コンプライアンスを証明する唯一の方法は、迂回を不可能にすることだ。」—— これがオンチェーンエンフォースメントの核心原則です。</blockquote>
+          <h2>適合ラベルではなく証拠アーキテクチャを設計する</h2>
 
-          <h2>技術実装</h2>
-
-          <p>FidesOrigin のアプローチは、コンプライアンスをトークンコントラクトに直接組み込みます。</p>
-
-          <pre tabIndex={0}><code>// Every transfer is screened on-chain
-{"\n"}function _update(address from, address to, uint256 amount) internal override &#123;
-{"\n    "}// Evaluate against risk registry
-{"\n    "}(bool allowed, uint256 risk) = compliance.evaluate(from, to, amount);
-{"\n"}
-{"\n    "}if (!allowed) &#123;
-{"\n        "}// Quarantine instead of revert for review
-{"\n        "}quarantine.hold(from, to, amount, risk);
-{"\n        "}return;
-{"\n    "}&#125;
-{"\n"}
-{"\n    "}super._update(from, to, amount);
-{"\n"}&#125;</code></pre>
-
-          <h2>準備資産証明（Reserve Attestations）</h2>
-
-          <p>MiCA は準備資産の毎日の証明を要求しています。Chainlink Proof of Reserve によるオンチェーン証明は以下を提供します。</p>
+          <p>有効な実装は、レビュー済みの各義務を責任者、制御、独立レビュー可能な証拠にマッピングします。</p>
 
           <ul>
-            <li>裏付け資産のリアルタイム検証</li>
-            <li>透明で監査可能な準備資産比率</li>
-            <li>準備資産が閾値を下回った場合の自動ミント停止</li>
+            <li><strong>分類・認可記録：</strong>法的分析、事業者の許可、ホワイトペーパーの版、監督当局とのやり取りをトークンコントラクト外に保持します。</li>
+            <li><strong>リザーブ・償還証拠：</strong>トークン供給量をカストディ、銀行、評価、会計、保証記録と照合し、償還ポリシー、請求、決済記録、例外、復旧・償還計画を保持します。</li>
+            <li><strong>トークン制御証拠：</strong>実際の対象入口、ロール、ポリシー版、スイッチ状態、リスクデータ来歴、テスト結果を明示します。イベントとレシートは保護された運用記録を補完しますが、置き換えるものではありません。</li>
           </ul>
 
-          <h2>MiCA 対応への準備</h2>
+          <h2>ソースに沿った FidesOrigin の範囲</h2>
 
-          <p>EU 市場をターゲットとするステーブルコイン発行者にとって、コンプライアンスアーキテクチャは初日からプロトコルに組み込むよう設計しなければなりません。既存トークンへのコンプライアンスの後付けは、難易度とリスクが指数関数的に増大します。</p>
+          <p>CompliantStableCoin のソースは、<code>_update</code> の対象移転チェック、独立したミント・バーンフック、ロール管理、ローカル上限・受取人 KYC 設定、独立したエンジンとローカルポリシーのスイッチを実装しています。移転後フックは非ブロッキングです。これらはレビュー済み統合を支援できますが、リザーブ会計、償還運用、MiCA 認可パッケージを構成するものではありません。</p>
 
-          <p>FidesOrigin は、MiCA コンプライアンスを決定論的・監査可能・拡張可能にするインフラレイヤーを提供します。ブロックチェーンの価値の源泉である分散性を犠牲にすることはありません。</p>
+          <pre tabIndex={0}><code>// Source-aligned constructor excerpt
+{"\n"}constructor(
+{"\n    "}string memory name,
+{"\n    "}string memory symbol,
+{"\n    "}address _complianceEngine
+{"\n"}) ERC20(name, symbol) &#123;
+{"\n    "}if (_complianceEngine == address(0)) revert InvalidAddress();
+{"\n    "}complianceEngine = IAssetCompliance(_complianceEngine);
+{"\n    "}// Role grants and default policy continue in source.
+{"\n"}&#125;</code></pre>
+
+          <blockquote>FidesOrigin はレビュー済みトークンポリシーの実行と証拠入力の生成を支援できますが、資産分類、認可取得、リザーブ資産の証明、MiCA 適合の認証を行うものではありません。</blockquote>
+
+          <h2>実務的なレビュー手順</h2>
+
+          <p>法律顧問による ART／EMT 分類と義務マトリクスから開始し、発行者・サービスプロバイダーの役割、リザーブ・償還プロセスを確認します。その後、実際に実装されている技術的制御だけを設定・テストし、オンチェーンとオフチェーンの証拠を独立に照合します。EBA・ESMA の最新資料と登録簿も継続的に確認してください。</p>
+
+          <h2>一次資料</h2>
+          <ul>
+            <li><a href="https://eur-lex.europa.eu/eli/reg/2023/1114/oj/eng" target="_blank" rel="noreferrer" className="source-link">EUR-Lex：欧州規則（EU）2023/1114（MiCA）</a></li>
+            <li><a href="https://eur-lex.europa.eu/EN/legal-content/summary/european-crypto-assets-regulation-mica.html" target="_blank" rel="noreferrer" className="source-link">EUR-Lex：欧州暗号資産規制の概要</a></li>
+            <li><a href="https://www.eba.europa.eu/regulation-and-policy/asset-referenced-and-e-money-tokens-mica" target="_blank" rel="noreferrer" className="source-link">EBA：MiCA の資産参照トークン・電子マネートークン</a></li>
+            <li><a href="https://www.esma.europa.eu/esmas-activities/digital-finance-and-innovation/markets-crypto-assets-regulation-mica" target="_blank" rel="noreferrer" className="source-link">ESMA：MiCA 実施措置と登録簿</a></li>
+          </ul>
+
         </div>
 
       </div>
