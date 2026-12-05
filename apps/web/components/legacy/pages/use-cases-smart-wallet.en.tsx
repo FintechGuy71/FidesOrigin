@@ -1,6 +1,5 @@
 /* Auto-generated from public/use-cases/smart-wallet.html — do not edit by hand. */
 import Image from "@/components/ArtImage";
-import Link from "next/link";
 
 const PAGE_CSS = `
 .uc-hero { padding: 140px 0 60px; }
@@ -58,8 +57,8 @@ export default function ContentUseCasesSmartWalletEN() {
         <Image className="editorial-hero-art" src="/art/use-case-smart-wallet.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">Use Case</p>
-          <h1 className="display">Smart Wallet <span>Compliance</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>Embed on-chain risk screening into a smart wallet's validation path. Integrated userOps are evaluated before execution, with coverage determined by the wallet's actual entry points.</p>
+          <h1 className="display">Smart Wallet <span>Execution Controls</span></h1>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>Apply policy checks to the example wallet's direct and signature-relayed execution paths. Coverage is determined by the implemented entry points, enabled hooks, and local policy—not by an assumed ERC-4337 integration.</p>
         </div>
       </div>
     </section>
@@ -69,45 +68,31 @@ export default function ContentUseCasesSmartWalletEN() {
         <div className="uc-grid">
           <div className="reveal">
             <h2 className="h2">The Challenge</h2>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>Smart wallets (ERC-4337) and account abstraction are revolutionizing user experience in Web3. But they introduce a new compliance challenge: how do you screen transactions when users interact through bundlers and entry points rather than direct EOA-to-contract calls?</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>Traditional compliance solutions rely on dApp-level integration, which smart wallets bypass entirely. A user can construct a userOp that interacts with any contract, and the bundler will execute it — unless the wallet itself enforces compliance.</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>A smart wallet can expose direct owner calls, signature-relayed execution, and batch operations. Each implemented entry point needs an explicit policy path and defined failure behavior.</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>The repository's example wallet is not an ERC-4337 account validation implementation. EntryPoint adapters, session keys, and delegated permissions require separate source, security review, and tests.</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>The Solution</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Risk checks at the entrypoint level, before userOp execution</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Automatic screening of all destination addresses and call data</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Policy enforcement per wallet owner, not per dApp</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Policy checks in integrated validation paths, including direct bundler submission</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Scheduled risk profile updates with explicit freshness controls</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Direct and signature-relayed execution through structured Operation inputs</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Owner-controlled target allowlists, value limits, and daily token limits</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Pre-execution hook failures block applicable operations; post-hook failures do not revert them</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> A two-day timelock for the example wallet's compliance-engine changes</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Explicit compliance switches and deployment-specific coverage testing</li>
             </ul>
           </div>
           <div className="reveal">
             <div className="uc-code fio-ticks">
               <div className="uc-code-header">
-                <span>CompliantSmartWallet.sol</span>
-                <span>Solidity 0.8.26</span>
+                <span>CompliantSmartWalletBase.sol</span>
+                <span>Solidity ^0.8.20</span>
               </div>
-              <pre tabIndex={0}><span className="comment">// Smart wallet with embedded risk screening</span>
-{"\n"}<span className="kw">contract</span> <span className="type">CompliantSmartWallet</span> <span className="kw">is</span> <span className="type">BaseAccount</span> &#123;
-{"\n"}
-{"\n    "}<span className="kw">function</span> <span className="func">_validateUserOp</span>(
-{"\n        "}<span className="type">UserOperation</span> <span className="kw">calldata</span> userOp,
-{"\n        "}<span className="kw">bytes32</span> userOpHash
-{"\n    "}) <span className="kw">internal override</span> <span className="kw">returns</span> (<span className="kw">uint256</span>) &#123;
-{"\n        "}<span className="comment">// Screen destination address</span>
-{"\n        "}(<span className="kw">bool</span> allowed, <span className="kw">uint256</span> risk) =
-{"\n            "}fides.<span className="func">evaluateTransaction</span>(
-{"\n                "}<span className="kw">address</span>(<span className="kw">this</span>),
-{"\n                "}userOp.dest,
-{"\n                "}userOp.value
-{"\n            "});
-{"\n"}
-{"\n        "}<span className="kw">if</span> (!allowed)
-{"\n            "}<span className="kw">revert</span> <span className="func">ComplianceViolation</span>(risk);
-{"\n"}
-{"\n        "}<span className="kw">return</span> <span className="kw">super</span>.<span className="func">_validateUserOp</span>(userOp, userOpHash);
-{"\n    "}&#125;
-{"\n"}&#125;</pre>
+              <pre tabIndex={0}><span className="comment">// Source-aligned execution excerpt; not ERC-4337 validation</span>
+{"\n"}<span className="kw">function</span> <span className="func">execute</span>(
+{"\n    "}<span className="type">IWalletCompliance.Operation</span> <span className="kw">calldata</span> op
+{"\n"}) <span className="kw">external</span> <span className="func">onlyOwner</span> <span className="func">compliantOp</span>(op) <span className="func">notEmergency</span> <span className="func">nonReentrant</span>
+{"\n    "}<span className="kw">returns</span> (<span className="kw">bytes memory</span>) &#123;
+{"\n        "}<span className="kw">return</span> <span className="func">_executeOperation</span>(op);
+{"\n    "}&#125;</pre>
             </div>
           </div>
         </div>
@@ -117,25 +102,25 @@ export default function ContentUseCasesSmartWalletEN() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">Capabilities</p>
-          <h2 className="h2 section-title">Built for account abstraction</h2>
+          <p className="micro">Implemented example</p>
+          <h2 className="h2 section-title">Execution paths and integration boundaries</h2>
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>ERC-4337 Compatible</h3>
-            <p>Integrates with any ERC-4337 entrypoint. Risk checks run during userOp validation, before bundler acceptance.</p>
+            <h3>Direct and signed execution</h3>
+            <p>The example source provides owner execution and EIP-191 signature-relayed execution. Replay protection includes chain ID, wallet address, nonce, salt, and deadline.</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>Bundler-Agnostic</h3>
-            <p>Works with any bundler service. Compliance is enforced by the wallet contract, not the infrastructure.</p>
+            <h3>Structured operation controls</h3>
+            <p>Operation inputs include target, value, token, token amount, and calldata. The configured engine determines which fields and call semantics are evaluated.</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>Policy Per Owner</h3>
-            <p>Each wallet owner can configure their own risk policies: daily limits, whitelisted addresses, jurisdiction rules.</p>
+            <h3>Owner policy boundaries</h3>
+            <p>The example supports target allowlists and transaction or daily limits. A compliance-enabled switch and operational roles must be governed explicitly.</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>Session Key Support</h3>
-            <p>Apply different risk policies to session keys vs. owner key. Granular control for delegated access.</p>
+            <h3>ERC-4337 and delegation boundary</h3>
+            <p>No EntryPoint validation or session-key implementation is claimed here. Those capabilities require a separate implementation and independent testing.</p>
           </div>
         </div>
       </div>
@@ -144,11 +129,11 @@ export default function ContentUseCasesSmartWalletEN() {
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
-          <h2 className="h1">Ready to build a compliant smart wallet?</h2>
-          <p>Get access to our SDK, testnet deployment, and ERC-4337 integration guide.</p>
+          <h2 className="h1">Evaluate a smart-wallet integration</h2>
+          <p>Review the example source and test the execution paths, roles, switches, and evidence required for your deployment.</p>
           <div className="cta-buttons">
-            <Link href="/docs" className="btn btn-primary" prefetch={false}>Read Documentation</Link>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">Contact Sales</a>
+            <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantSmartWalletBase.sol" target="_blank" rel="noreferrer" className="btn btn-primary">Review contract source</a>
+            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">Contact engineering</a>
           </div>
         </div>
       </div>

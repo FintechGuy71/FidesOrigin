@@ -66,8 +66,8 @@ export default function ContentUseCasesRwaTokenizationEN() {
         <Image className="editorial-hero-art" src="/art/use-case-rwa.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">Use Case</p>
-          <h1 className="display">RWA <span>Tokenization Compliance</span></h1>
-          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>Tokenize real world assets with built-in securities compliance. On-chain accredited investor verification, jurisdiction gating, and automated KYC enforcement at the smart contract level.</p>
+          <h1 className="display">RWA <span>Transfer Controls</span></h1>
+          <p className="lead" style={{ "maxWidth": "700px", "marginTop": "20px" }}>Design tokenized asset integrations with explicit eligibility, jurisdiction, and transfer controls. Map legal obligations to the actual attestation provider, policy registry, and covered contract calls.</p>
         </div>
       </div>
     </section>
@@ -78,25 +78,25 @@ export default function ContentUseCasesRwaTokenizationEN() {
         <div className="uc-grid">
           <div className="reveal">
             <h2 className="h2">The Challenge</h2>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>Real world asset tokenization platforms face a fundamental regulatory challenge: securities laws apply to tokenized assets, but traditional compliance infrastructure cannot enforce rules at the smart contract level.</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>Regulators require proof that only accredited investors can hold security tokens, that transfers respect jurisdictional restrictions, and that KYC is completed before any token movement. Off-chain databases and API checks cannot provide deterministic enforcement.</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>Tokenization teams must determine which legal and investor rules apply to each asset and transfer. The technical design needs an explicit owner for those rules, a source of eligibility evidence, and a defined update process.</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>An on-chain registry can make approved rules inspectable, but it does not establish investor accreditation, residency, or legal compliance by itself. Providers, revocation, data protection, and deployment governance remain part of the integration.</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>The Solution</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Accredited investor verification on-chain via attestation registry</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Jurisdiction-based transfer restrictions enforced by smart contract</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> On-chain KYC status checks before every transfer</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Whitelist / blacklist management with multi-sig governance</li>
-              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Full audit trail for securities regulators</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Per-asset policy identifiers and versioned jurisdiction rules</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Eligibility evidence checked during covered token calls</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Explicit proof issuance, expiration, revocation, and failure behavior</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Role-based policy administration with reviewed upgrade paths</li>
+              <li><svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg> Transaction receipts and policy references for independent review</li>
             </ul>
           </div>
           <div className="reveal">
             <div className="uc-code fio-ticks">
               <div className="uc-code-header">
                 <span>RWAToken.sol</span>
-                <span>Solidity 0.8.26</span>
+                <span>Illustrative interface</span>
               </div>
-              <pre tabIndex={0}><span className="comment">// Compliant RWA token with investor verification</span>
+              <pre tabIndex={0}><span className="comment">// Illustrative policy checks for covered token transfers</span>
 {"\n"}<span className="kw">contract</span> <span className="type">RWAToken</span> <span className="kw">is</span> <span className="type">CompliantERC20</span> &#123;
 {"\n"}
 {"\n    "}<span className="kw">constructor</span>()
@@ -138,40 +138,40 @@ export default function ContentUseCasesRwaTokenizationEN() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">Regulatory Coverage</p>
-          <h2 className="h2 section-title">Built for securities regulations</h2>
+          <p className="micro">Policy mapping</p>
+          <h2 className="h2 section-title">Map obligations to technical controls</h2>
         </div>
         <div className="uc-features">
           <div className="uc-feature reveal">
-            <h3>Regulation D / Reg S</h3>
-            <p>Enforce accredited investor status and offshore transfer restrictions automatically at the contract level.</p>
+            <h3>Investor eligibility rules</h3>
+            <p>Use attestation interfaces to represent reviewed eligibility decisions. The legal criteria and provider process remain outside the contract.</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>MiCA Asset-Referenced Tokens</h3>
-            <p>Meet EU Markets in Crypto-Assets requirements for tokenized securities and e-money tokens.</p>
+            <h3>Jurisdiction-specific policies</h3>
+            <p>Assign reviewed transfer restrictions to each asset and jurisdiction. Test how updates affect pending and future transfers.</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>Singapore MAS Framework</h3>
-            <p>Comply with Singapore's Digital Token Offerings guidelines with on-chain KYC and investor classification.</p>
+            <h3>Disclosure and reporting interfaces</h3>
+            <p>Define which events, receipts, and off-chain reports are required. Public proofs alone may not satisfy reporting obligations.</p>
           </div>
           <div className="uc-feature reveal">
-            <h3>Swiss DLT Act</h3>
-            <p>Support ledger-based securities with compliant token transfers and registry integration.</p>
+            <h3>Legal review boundary</h3>
+            <p>Reg D, Reg S, MiCA, MAS, Swiss DLT, and other frameworks require jurisdiction-specific analysis. Technical controls do not establish compliance by themselves.</p>
           </div>
         </div>
 
         <div style={{ "marginTop": "48px" }}>
           <div className="reg-card reveal">
-            <h3>Accredited Investor Verification</h3>
-            <p>Integrate with on-chain attestation providers to verify accredited investor status without exposing personal data. FidesOrigin checks cryptographic attestations in real-time before allowing token transfers. Status can be revoked instantly if circumstances change.</p>
+            <h3>Eligibility proof lifecycle</h3>
+            <p>Integrate an attestation provider with explicit issuance, verification, expiration, and revocation semantics. Verify proofs during covered calls and record the provider and registry version used by the integration.</p>
           </div>
           <div className="reg-card reveal">
-            <h3>Jurisdiction Gating</h3>
-            <p>Configure per-jurisdiction transfer rules based on token holder residency. Block transfers to restricted jurisdictions, apply holding limits by region, and maintain compliance with local securities laws across 150+ jurisdictions.</p>
+            <h3>Jurisdiction and metadata boundaries</h3>
+            <p>Keep residency and identity data off public payloads unless explicitly required. Assess metadata leakage and define how rule changes affect existing holders and pending transfers.</p>
           </div>
           <div className="reg-card reveal">
-            <h3>On-Chain KYC Integration</h3>
-            <p>Connect KYC providers to the on-chain registry. Once a user completes KYC, their wallet address is attested on-chain. The smart contract verifies this attestation before every transfer — no API calls, no delays, no bypass paths.</p>
+            <h3>KYC provider integration</h3>
+            <p>A provider can write or reference eligibility evidence in a registry, but wallet attribution and proof validity must be checked. Direct contract calls, alternate entry points, and unavailable data require separate tests.</p>
           </div>
         </div>
       </div>
@@ -181,8 +181,8 @@ export default function ContentUseCasesRwaTokenizationEN() {
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
-          <h2 className="h1">Ready to tokenize real world assets?</h2>
-          <p>Build compliant securities tokens with on-chain investor verification and jurisdictional enforcement.</p>
+          <h2 className="h1">Evaluate an RWA integration</h2>
+          <p>Review the testnet contracts, attestation interfaces, and policy evidence required for your asset and jurisdiction.</p>
           <div className="cta-buttons">
             <Link href="/docs" className="btn btn-primary" prefetch={false}>Read Documentation</Link>
             <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">Contact Sales</a>
