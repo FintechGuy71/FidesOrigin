@@ -13,7 +13,8 @@ const PAGE_CSS = `
     .blog-content ul, .blog-content ol { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; padding-left: 24px; }
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
-    .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
+    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
+    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogOfacSanctionsScreeningBlockchainTW() {
@@ -24,65 +25,64 @@ export default function ContentBlogOfacSanctionsScreeningBlockchainTW() {
     <article className="blog-article">
       <div className="container">
         <div className="reveal">
-          <p className="micro">部落格 ·  · 約 3 分鐘閱讀</p>
-          <h1>區塊鏈上的 OFAC 制裁篩查：最佳實務</h1>
+          <p className="micro">部落格 · 制裁</p>
+          <h1>OFAC 制裁篩查</h1>
           <div className="blog-meta">
             <span>2026 年 7 月</span>
             <span className="tag">合規</span>
-            <span>7 分鐘閱讀</span>
+            <span>6 分鐘閱讀</span>
           </div>
         </div>
 
         <div className="blog-content reveal">
-          <p>美國海外資產控制辦公室（OFAC）維護著特別指定國民名單（SDN list）——一份彙整了個人、實體與位址的名單，美國人士被禁止與其進行交易。對區塊鏈協議而言，這產生了傳統金融機構所不會面臨的獨特挑戰。</p>
+          <p>OFAC 制裁義務適用於美國人士及其他受美國管轄的主體。其他主體可能面臨特定制裁項目的限制或制裁風險，需要獨立法律分析。數位貨幣交易不會消除這些義務。因此，區塊鏈整合應先分析管轄權、制裁項目、主體和交易，而不是宣稱全球每個協議都承擔完全相同的義務。</p>
 
-          <h2>鏈上制裁篩查的挑戰</h2>
+          <h2>制裁名單不是完整的風險範圍</h2>
 
-          <p>與傳統金融交易須流經中介機構不同，區塊鏈交易是點對點的。沒有一家銀行能在結算前擋下交易。這意味著合規必須內嵌於協議層：</p>
+          <p>OFAC 的虛擬貨幣指引介紹了 SDN 名單、其他 OFAC 制裁名單、客戶盡職調查、交易篩查和基於風險的重新篩查。需要特別注意以下邊界：</p>
 
           <ul>
-            <li><strong>交易前篩查：</strong>每筆轉帳在執行前都必須經過評估</li>
-            <li><strong>非託管環境：</strong>沒有中央機構持有資金或控管存取</li>
-            <li><strong>假名性：</strong>位址與現實世界身分並非一一對應</li>
-            <li><strong>不可逆性：</strong>交易一旦上鏈，就無法撤銷</li>
+            <li><strong>名單會動態變化：</strong>識別碼、姓名和已公布的數位貨幣地址可能更新。應記錄來源版本或取得時間，並定義更新與歷史回查流程。</li>
+            <li><strong>被封鎖主體不限於已列名條目：</strong>根據 OFAC 的 50% 規則，一個實體如被一個或多個被封鎖人士直接或間接、單獨或合計持有 50% 或以上，即使未被單獨列名，也會被視為被封鎖實體。</li>
+            <li><strong>錢包匹配不是完整的身分判斷：</strong>需要調查潛在匹配、所有權、客戶資訊和交易背景。未命中已公布地址集合，並不能證明相關主體或交易已獲授權。</li>
           </ul>
 
-          <h2>最佳實務 #1：鏈上強制執行</h2>
-
-          <p>最穩健的做法是將制裁篩查直接嵌入智慧合約。這可確保：</p>
+          <h2>設計分層篩查流程</h2>
 
           <ol>
-            <li><strong>確定性：</strong>每筆交易都在相同的規則下被篩查</li>
-            <li><strong>執行層約束：</strong>在已整合的合約入口中，直接呼叫也會觸發合規檢查</li>
-            <li><strong>可稽核性：</strong>篩查決定被永久記錄在鏈上</li>
-            <li><strong>可用性：</strong>不依賴可能失效的外部 API</li>
+            <li><strong>範圍與責任：</strong>與專業法律顧問確定適用的制裁項目、禁止或獲授權行為、責任主體和升級路徑。</li>
+            <li><strong>來源與匹配治理：</strong>記錄名單來源、取得和更新責任人、模糊或識別碼匹配、誤報調查和基於風險的重新篩查。</li>
+            <li><strong>決定與回應：</strong>定義何時允許、拒絕、封鎖、升級或申報交易。封鎖財產、拒絕交易和技術性隔離資金並不是可以互相替代的法律結果。</li>
+            <li><strong>證據與複核：</strong>保留資料快照、決定理由、複核人員操作、相關客戶與所有權證據，以及具體事實要求的許可、豁免或申報紀錄。</li>
           </ol>
 
-          <h2>最佳實務 #2：風險分級，而非二元阻擋</h2>
+          <h2>鏈上控制的作用與邊界</h2>
 
-          <p>進階做法採用風險分級，而非單純的允許／阻擋：</p>
+          <p>代幣或路由器可以在覆蓋的合約呼叫中執行已配置的地址策略決定，但必須明確整合邊界：</p>
 
           <ul>
-            <li><strong>UNKNOWN：</strong>沒有歷史記錄的新位址——需要額外驗證</li>
-            <li><strong>LOW：</strong>未偵測到風險標記——允許並套用標準限額</li>
-            <li><strong>MEDIUM：</strong>有些風險指標——加強監控</li>
-            <li><strong>HIGH：</strong>風險顯著——隔離以待人工審查</li>
-            <li><strong>CRITICAL：</strong>命中制裁名單——阻擋並發出警報</li>
+            <li><strong>覆蓋範圍：</strong>測試實際入口、直接呼叫、替代路由、批次路徑、開關狀態和依賴不可用情況，不要宣稱覆蓋所有可能的交易路徑。</li>
+            <li><strong>決定出處：</strong>將事件或回執關聯到註冊表版本、策略版本、來源時間戳記和受保護的鏈下案件紀錄。</li>
+            <li><strong>營運控制：</strong>在適當的營運系統中保留所有權調查、客戶盡職調查、區塊鏈分析、案件複核、申報和許可流程。</li>
           </ul>
 
-          <h2>最佳實務 #3：保持資料即時更新</h2>
+          <h2>與原始碼一致的 FidesOrigin 邊界</h2>
 
-          <p>OFAC 會定期更新 SDN 名單。鏈上註冊表必須自主更新。FidesOrigin 使用 Chainlink Functions 抓取最新的制裁資料並更新鏈上的 RiskRegistry，無需人工介入。</p>
+          <p>FidesOrigin 的註冊表與策略介面可以表示已配置的地址風險和制裁標記。CompliantStableCoin 原始碼根據本地策略與引擎開關，在覆蓋的轉帳、鑄造和銷毀路徑中呼叫控制。這些元件不會自主證明 OFAC 名單來源、判斷 50% 規則下的所有權，也不會建立始終最新的 Chainlink Functions 整合。</p>
 
-          <h2>最佳實務 #4：隔離優先於阻擋</h2>
+          <blockquote>FidesOrigin 可以執行已配置的地址策略決定並保留證據輸入，但它不會確立 OFAC 管轄權、識別每個被封鎖人士或保證制裁合規。</blockquote>
 
-          <p>與其直接阻擋交易（可能造成 UX 問題與誤判），不如考慮隔離機制：</p>
+          <h2>實用審查順序</h2>
 
-          <blockquote>「隔離金庫（quarantine vault）會把可疑資金保留起來以供審查，而不是直接拒絕。這能在維持合規的同時減少誤判。」</blockquote>
+          <p>先由法律顧問審查適用性矩陣，盤點資料來源和更新責任人，測試真實命中與誤報，驗證覆蓋的執行路徑和停用狀態，並記錄升級、申報和紀錄保存流程。當名單、所有權事實、產品或制裁項目變化時，應重新評估整合。</p>
 
-          <h2>結論</h2>
+          <h2>官方資料</h2>
+          <ul>
+            <li><a href="https://ofac.treasury.gov/media/913571/download" target="_blank" rel="noreferrer" className="source-link">OFAC：虛擬貨幣行業制裁合規指引</a></li>
+            <li><a href="https://ofac.treasury.gov/faqs/topic/1626" target="_blank" rel="noreferrer" className="source-link">OFAC：虛擬貨幣問題，包括 FAQ 560</a></li>
+            <li><a href="https://ofac.treasury.gov/faqs/all-faqs" target="_blank" rel="noreferrer" className="source-link">OFAC：常見問題與 50% 規則指引</a></li>
+          </ul>
 
-          <p>區塊鏈上的 OFAC 合規並非可有可無——對任何在美國境內營運或服務美國人士的協議，這都是法律要求。問題不在於是否合規，而在於如何在合規的同時不犧牲去中心化的優勢。鏈上強制執行就是答案。</p>
         </div>
 
       </div>

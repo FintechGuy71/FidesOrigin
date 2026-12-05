@@ -46,6 +46,31 @@ for (const locale of ['en', 'cn', 'tw', 'jp']) {
   const dictionary = fs.readFileSync(path.join(root, `i18n/dictionaries/${locale}.ts`), 'utf8');
   if (!dictionary.includes('articleDisclaimer:') || !dictionary.includes('copyFailed:') || !dictionary.includes('unavailable:')) failures.push(`${locale}: incomplete resilience or disclosure labels`);
 }
+const ofacBoundaries = {
+  en: 'It does not establish OFAC jurisdiction, identify every blocked person, or guarantee sanctions compliance.',
+  cn: '它不会确立 OFAC 管辖权、识别每个被封锁人士或保证制裁合规。',
+  tw: '它不會確立 OFAC 管轄權、識別每個被封鎖人士或保證制裁合規。',
+  jp: 'OFAC 管轄権の成立、すべてのブロック対象者の特定、制裁コンプライアンスを保証するものではありません。',
+};
+const ofacHeadings = {
+  en: 'OFAC Screening Controls', cn: 'OFAC 制裁筛查', tw: 'OFAC 制裁篩查', jp: 'OFACスクリーニング制御',
+};
+const ofacSeoTitles = {
+  en: 'OFAC Blockchain Screening: Lists, Ownership, Risk Data and Control Boundaries',
+  cn: 'OFAC 区块链筛查：名单、所有权、风险数据与控制边界',
+  tw: 'OFAC 區塊鏈篩查：名單、所有權、風險資料與控制邊界',
+  jp: 'OFAC ブロックチェーンスクリーニング：リスト、所有権、リスクデータ、制御の境界',
+};
+const ofacRegistry = fs.readFileSync(path.join(root, 'i18n/registry.ts'), 'utf8');
+for (const locale of ['en', 'cn', 'tw', 'jp']) {
+  const article = fs.readFileSync(path.join(root, `components/legacy/pages/blog-ofac-sanctions-screening-blockchain.${locale}.tsx`), 'utf8');
+  const articleText = article.replace(/<[^>]+>/g, '');
+  if (!article.includes(ofacBoundaries[locale]) || !articleText.includes(ofacHeadings[locale]) || !ofacRegistry.includes(ofacSeoTitles[locale])) failures.push(`OFAC ${locale}: missing refined title or compliance boundary`);
+  if (!article.includes('ofac.treasury.gov/media/913571/download') || !article.includes('ofac.treasury.gov/faqs/topic/1626') || !article.includes('ofac.treasury.gov/faqs/all-faqs')) failures.push(`OFAC ${locale}: incomplete official sources`);
+  if ((article.match(/className="source-link"/g) || []).length !== 3) failures.push(`OFAC ${locale}: expected three accessible source links`);
+  if (/Every transfer must be evaluated before execution|Even direct contract calls trigger compliance checks|FidesOrigin uses Chainlink Functions|On-chain enforcement is the answer|legal requirement for any protocol operating in or serving US persons|On-chain registries must be updated autonomously|每笔转账在执行前都必须经过评估|每筆轉帳在執行前都必須經過評估|すべての送金は実行前に評価しなければならない/.test(article)) failures.push(`OFAC ${locale}: retired universal-coverage or autonomous-update claim remains`);
+  if (/className="micro">[^<]*·\s*·/.test(article)) failures.push(`OFAC ${locale}: empty or duplicated metadata label remains`);
+}
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);

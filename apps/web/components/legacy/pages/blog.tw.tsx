@@ -174,8 +174,8 @@ export default function ContentBlogTW() {
                 <span className="tag">合規</span>
                 <span className="date">2026 年 7 月</span>
               </div>
-              <h2>區塊鏈上的 OFAC 制裁篩查：最佳實踐</h2>
-              <p>如何為穩定幣與 DeFi 協議在智能合約層實現 SDN 名單篩查的最佳實踐。</p>
+              <h2>OFAC 制裁篩查</h2>
+              <p>結合 OFAC 名單篩查、所有權盡職調查、來源治理與有邊界的鏈上執行控制。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>
