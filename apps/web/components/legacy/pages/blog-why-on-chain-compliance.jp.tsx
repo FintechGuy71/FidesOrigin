@@ -136,6 +136,9 @@ const PAGE_CSS = `
       .blog-hero { padding: 120px 0 30px; }
       .blog-code-body pre { white-space: pre-wrap; word-break: break-all; }
     }
+    .article ul, .article ol { color: var(--text-secondary); line-height: 1.8; margin: 0 0 24px; padding-left: 24px; }
+    .article li { margin-bottom: 10px; }
+    .article .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogWhyOnChainComplianceJP() {
@@ -148,9 +151,9 @@ export default function ContentBlogWhyOnChainComplianceJP() {
       <div className="glow glow-1"></div>
       <div className="container blog-hero-content">
         <div className="reveal">
-          <p className="micro">Blog — 2026年6月 ·  · 約 3 分で読了</p>
-          <h1 className="display">なぜオンチェーンか：<br /><span>API ベースコンプライアンスの終焉</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>今、暗号通貨のコンプライアンスに取り組む全員が、同じアーキテクチャ的誤りを犯している。彼らは間違ったことをやっている。そして、彼ら自身もそれを知っている。</p>
+          <p className="micro">ブログ — 2026年6月 · アーキテクチャ · 6分</p>
+          <h1 className="display">オンチェーン<br /><span>制御の境界</span></h1>
+          <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>オンチェーン実行とオフチェーンサービスは、コンプライアンスシステムの異なる課題を解決します。各層の保証、証拠、障害時の動作を明示する必要があります。</p>
         </div>
       </div>
     </section>
@@ -159,128 +162,95 @@ export default function ContentBlogWhyOnChainComplianceJP() {
 
 
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>
-      <p>誰も大声で言いたがらない事実がある。今日の暗号通貨コンプライアンスの主要スタックはすべて、根本的に破綻した前提の上に構築されている。トランザクションを実行すると、それは中央集権的な API にヒットし、その API はバージニア州のどこかにあるデータベースを確認し、それから——うまくいけば、いつか——送金をブロックすべきかどうかを伝える。</p>
+      <p>コンプライアンスアーキテクチャは、外部 API とスマートコントラクトの二者択一として語られがちですが、この枠組みは実際の設計作業を隠します。身元、所有権、分析、調査、報告、取引実行には異なる信頼・証拠要件があります。堅牢なシステムは各責任を明示的な層に割り当て、層間の連携を記録します。</p>
 
-      <p>一秒考えてみろ。ブロックチェーンの約束は<em>非中央集権化、透明性、検閲抵抗</em>だ。そして、あなたのコンプライアンス・ソリューションはバージニア州の中央集権的 API である。</p>
+      <h2>判断の境界から確認する</h2>
 
-      <p>それはフィーチャーではない。あなたが金を払って買っているバグだ。</p>
+      <p>外部サービスは顧客記録、所有権データ、ブロックチェーン分析、アナリストレビューで判断を補強できます。コントラクトは、実際にフックを呼び出すパスで設定済みポリシーを実行できます。一方の能力が他方を自動的に提供することはありません。</p>
 
-      <p>これらのシステムを構築している人々が愚かだと言っているわけではない。Chainalysis、Elliptic、TRM——彼らには優秀なエンジニアと良いデータがある。だが、彼らは間違った問題を間違ったアーキテクチャで解こうとしている。Web2 のコンプライアンスを Web3 のインフラにボルトで止めようとしている。その結果は、両方の世界の最悪を継承したフランケンシュタインだ。</p>
+      <ul>
+        <li><strong>オフチェーンサービス：</strong>身元・所有権証拠、動的分析、案件処理、報告、許可・認可対応を管理します。</li>
+        <li><strong>オンチェーン制御：</strong>利用可能なチェーン状態を読み、対象実行パスでアトミックな成功・リバートのセマンティクスにより決定論的ルールを適用します。</li>
+        <li><strong>証拠システム：</strong>ソース版、ポリシー版、取引レシート、保護された運用記録を関連付け、不要な個人データを公開しません。</li>
+      </ul>
 
-      <h2>API モデルは間違っている</h2>
+      <h2>スローガンではなく信頼性を測定する</h2>
 
-      <p>API モデルが間違っている理由を具体的に説明しよう。手を振るだけでは役に立たない。</p>
+      <p>高速性、可用性、信頼性はアーキテクチャによって自動的に得られるものではありません。完全なパスに測定・障害モデルを構築します。</p>
 
-      <p><strong>レイテンシー。</strong> API コールごとに、トランザクションフローにミリ秒、時に数秒が追加される。DeFi において、それは永遠だ。MEV ボットはあなたのコンプライアンス API が応答するのを待たない。DEX でトークンをスワップしようとしているユーザーも同様だ。その遅延は面倒なだけではない——経済的に破壊的だ。即時のファイナリティのために構築されたシステムに、バージニア州アシュバーンの誰かがデータベースの行を調べるのを待つように求めている。</p>
+      <ol>
+        <li><strong>遅延：</strong>サービス呼び出し、キュー、RPC アクセス、gas、ブロック確定、データ同期を測定し、想定した API 遅延や確定時間で観測を代替しません。</li>
+        <li><strong>可用性：</strong>タイムアウト、冪等性、レート制限、サーキットブレーカー、リトライ責任、手動レビュー、依存先障害時に許可・拒否・キュー・ブロックのいずれを行うかを定義します。</li>
+        <li><strong>信頼とガバナンス：</strong>ソース来歴、更新ロール、アクセス制御、アップグレード、スイッチ状態、監査アクセス、判断再現に必要なチェーン状態を記録します。</li>
+      </ol>
 
-      <p><strong>単一障害点。</strong> API がダウンしたらどうなる？ コンプライアンス・プロバイダーが停止したら？ 彼らの DNS が失敗したら？ レート制限が発動したら？ 私はそれを目の当たりりにした——大手取引所は、KYT プロバイダーの API がダウンしたため、出金を停止しなければならなかった。コンプライアンス・スタック全体は、SLA に包まれた単一障害点だった。SLA はライブの時に役に立たない。</p>
+      <h2>オンチェーン制御が保証できること</h2>
 
-      <p><strong>信頼の仮定。</strong> API が正しい答えを返すことを信頼しなければならない。データベースが最新であることを。プロバイダーが侵害されていないことを。転送中に応答が改竄されていないことを。トラストレスネスが全てのポイントである世界で、あなたは完全にサードパーティを信頼する必要があるコンプライアンス・システムを構築した。それはコンプライアンスについてすらトラストレスではない——<em>特に</em>コンプライアンスについて信頼しているのだ。</p>
+      <p>同一のチェーン状態と入力に対し、決定論的なコントラクトロジックは同一の実行結果を生成します。統合トークンまたはルーターがポリシーフックを呼び出す場合、不合格のチェックはその呼び出しをリバートでき、レシートや実装済みイベントが公開実行証拠を提供します。</p>
 
-      <p><strong>迂回経路。</strong> API チェックはトランザクションの<em>周り</em>で行われ、トランザクションの<em>内側</em>ではない。API が「ブロック」と言っても、フロントエンドは単に……ブロックしないこともできる。スマートコントラクトは知らない。ブロックチェーンは知らない。コンプライアンス・チェックはルールではなく提案だ。決意のある行為者はそれを完全に迂回できる。私たちはこれを何度も見てきた——制裁スクリーニングが、ユーザーフェイシング UI にのみ適用され、基礎となるスマートコントラクトには適用されない。それは茶番劇だ。</p>
-
-      <p>Chainalysis KYT は代表的な例だ。動作はこうだ：トランザクションがバックエンドにヒットし、バックエンドが Chainalysis を呼び出し、Chainalysis が応答し、バックエンドがどうするかを決定する。ブロックチェーンが最後に知る。コンプライアンス・レイヤーは、保護すべきシステムの外にいる門番だ。</p>
-
-      <p>そして Chainlink Functions もある。生の API よりは良いが、まだ間違っている。オラクル・モデルを押し付ける：リクエストを行い、オラクルネットワークがデータを取得し、オラクルがオンチェーンで返す。だが今、あなたはオラクルのガスを支払い、オラクルのレイテンシーを待ち、オラクルネットワークのセキュリティ・モデルを信頼している。改善だが、それでもラウンドトリップだ。コンプライアンス・チェックは実行環境にネイティブではない。訪問者だ。</p>
-
-      <h2>適切なパターン：オンチェーン・ネイティブ実行</h2>
-
-      <p>統合されたトークンやプロトコルでは、リスクデータとポリシー評価がトランザクションの実行コンテキストを共有でき、実行経路で個別のオフチェーン API リクエストを省けます。ただし、ブロック確定時間、データ更新の遅延、上流データソースの評価は依然として必要です。</p>
-
-      <p>統合コントラクトが受取人を確認し、ポリシー評価に不合格になれば、送金をリバートする、または定義された制御フローへ進めます。これらの結果は同一のアトミックなトランザクションに含まれ、同じチェーン状態に基づいて独立に再現できます。</p>
-
-      <p>重要なのは五つの工程特性です。</p>
-
-      <p><strong>1. 決定論的な実行。</strong>同じチェーン状態とトランザクション入力は同じ結果を生みます。リスクデータはブロック間で更新され得るため、統合側は鮮度と更新ポリシーを定義し、プロファイルが永久に不変だと想定してはいけません。</p>
-
-      <p><strong>2. 独立したオフチェーン要求なし。</strong>統合コントラクトは実行中に HTTP 要求を送らず、利用可能なオンチェーン状態を読み取ります。ガス、ブロック確定、RPC の可用性、オラクル同期は、性能と信頼性のモデルに含める必要があります。</p>
-
-      <p><strong>3. 明示的な実行境界。</strong>正しく統合された呼び出しでは、チェック不合格がリバートをもたらします。この保護は実際にポリシーを呼び出す入口にのみ適用され、他の入口や未統合コントラクトは個別のレビューが必要です。</p>
-
-      <p><strong>4. 検証可能な実行証拠。</strong>トランザクションのレシートと実装されたイベントは監査可能な呼び出し記録を提供しますが、法的分析、組織統制、ソースデータのレビュー、独立したセキュリティ評価を代替しません。</p>
-
-      <p><strong>5. コントラクトレベルの統合。</strong>トークン、ウォレット、その他のプロトコルは共通のレジストリとポリシーインターフェースを呼び出せます。統合には、アクセス制御、アップグレード、故障モード、カバレッジのテストが必要です。</p>
+      <p>この保証には境界があります。現実の身元、受益所有権、法的認可、ソース完全性、データ鮮度、未統合入口、無効スイッチ、オフチェーン報告をそれだけで示すものではありません。</p>
 
       <div className="callout">
-        <p><strong>例え：</strong>API スクリーニングは独立したサービスでチェックを行い、統合されたオンチェーン実行はトランザクション内のデータベース制約に似ています。この例えは実行境界を説明するもので、あらゆるシステム経路が自動的に保護されるという意味ではありません。</p>
+        <p><strong>境界：</strong>コントラクトは対象パスでどのロジックが実行されたかを証明できますが、すべての現実事実を証明したり、未統合パスを保護したりすることはできません。</p>
       </div>
 
-      <p>これは外部スクリーニングへの依存から実行層の制御への移行です。その価値は、正しい統合、データの鮮度、明示的な障害処理に依存します。</p>
+      <h2>多層リファレンスアーキテクチャ</h2>
 
-      <h2>FidesOrigin の実装</h2>
+      <ul>
+        <li><strong>ソース層：</strong>権威あるリスト、顧客・所有権記録、分析、アテステーションとその来歴。</li>
+        <li><strong>判断層：</strong>レビュー済みルール、案件判断、ポリシー版、更新ロール、レジストリ同期。</li>
+        <li><strong>実行層：</strong>設定済みポリシーを実際に呼び出すトークン、ウォレット、ルーターの入口。</li>
+        <li><strong>証拠層：</strong>レシート、実装済みイベント、ソース時刻、レビュー操作、保護された運用記録。</li>
+      </ul>
 
-      <p>FidesOrigin はこの原則に基づいて構築されている。リスクデータはチェーンに同期される。ポリシー・エンジンはスマートコントラクトだ。評価は転送フック内で行われる。</p>
+      <h2>ソースに沿った FidesOrigin の実装</h2>
 
-      <p>実際にどう見えるかを示そう。ステーブルコインがある。すべての転送を制裁リストとリスク・プロファイルに照らしてスクリーニングしたい。コンプライアンス・コントラクトを継承する。<code>_update</code> フックをオーバーライドする。そのフック内で、オンチェーン・リスク・エンジンを呼び出す。転送がポリシーに違反すれば、リバートする。以上だ。</p>
+      <p>CompliantStableCoin のソースは、<code>_update</code> 内でゼロアドレス以外の移転に <code>_checkCompliance</code> を呼び出します。ミント・バーンには別のフックがあり、ローカルポリシーとエンジンフックには独立したスイッチがあります。移転後フックは非ブロッキングです。以下の抜粋は、架空の継承インターフェースではなく、これらのセマンティクスを保持します。</p>
 
       <div className="blog-code-block">
         <div className="blog-code-header">
           <span>CompliantStableCoin.sol</span>
-          <span>Solidity 0.8.26</span>
+          <span>Solidity ^0.8.20</span>
         </div>
         <div className="blog-code-body">
-<pre tabIndex={0}><span className="tk-comment">// ステーブルコインはオンチェーン・リスク・スクリーニングを継承</span>
-{"\n"}<span className="tk-keyword">contract</span> <span className="tk-type">CompliantStableCoin</span> <span className="tk-keyword">is</span> <span className="tk-type">ERC20</span>, <span className="tk-type">IFidesCompliance</span> &#123;
-{"\n"}
-{"\n    "}<span className="tk-keyword">function</span> <span className="tk-func">_update</span>(
-{"\n        "}<span className="tk-keyword">address</span> from, <span className="tk-keyword">address</span> to,
-{"\n        "}<span className="tk-keyword">uint256</span> amount
-{"\n    "}) <span className="tk-keyword">internal override</span> &#123;
-{"\n        "}<span className="tk-comment">// 転送実行前に評価</span>
-{"\n        "}(<span className="tk-keyword">bool</span> allowed, <span className="tk-keyword">uint256</span> risk) =
-{"\n            "}fides.<span className="tk-func">evaluateTransaction</span>(
-{"\n                "}from, to, amount, <span className="tk-keyword">address</span>(<span className="tk-keyword">this</span>)
-{"\n            "});
-{"\n"}
-{"\n        "}<span className="tk-keyword">if</span> (!allowed)
-{"\n            "}<span className="tk-keyword">revert</span> <span className="tk-func">ComplianceViolation</span>(from, to, risk);
-{"\n"}
-{"\n        "}<span className="tk-keyword">super</span>.<span className="tk-func">_update</span>(from, to, amount);
+<pre tabIndex={0}><span className="tk-comment">// Source-aligned execution excerpt</span>
+{"\n"}<span className="tk-keyword">function</span> <span className="tk-func">_update</span>(
+{"\n    "}<span className="tk-keyword">address</span> from,
+{"\n    "}<span className="tk-keyword">address</span> to,
+{"\n    "}<span className="tk-keyword">uint256</span> amount
+{"\n"}) <span className="tk-keyword">internal virtual override</span> &#123;
+{"\n    "}<span className="tk-keyword">if</span> (from != <span className="tk-keyword">address</span>(0) &amp;&amp; to != <span className="tk-keyword">address</span>(0)) &#123;
+{"\n        "}<span className="tk-func">_checkCompliance</span>(from, to, amount);
 {"\n    "}&#125;
+{"\n    "}<span className="tk-keyword">super</span>.<span className="tk-func">_update</span>(from, to, amount);
+{"\n    "}<span className="tk-comment">// Daily accounting and a non-blocking post-hook follow.</span>
 {"\n"}&#125;</pre>
         </div>
       </div>
 
-      <p>API キーはない。レート制限はない。サービス依存はない。コンプライアンス・ロジックは転送自体と同じ実行コンテキスト内にある。トランザクションは有効か、そうでないかだ。「たぶん」はない。</p>
+      <p>対象実行パスは利用可能なチェーン状態を読むことで、コントラクト実行中の HTTP 要求を回避できます。ただし、設定済みレジストリ、上流更新プロセス、RPC・ネットワーク状態、有効なポリシー状態への依存は残り、テストと監視が必要です。</p>
 
-      <p>データ層は、対応するソースを定期的に更新します。同期はバックグラウンド処理であり、トランザクション実行中のオフチェーン要求ではありません。統合トランザクションは現在のオンチェーン状態を読み取り、その証拠の鮮度は直近の確認済み更新に依存します。</p>
+      <h2>レビューチェックリスト</h2>
 
-      <p>これは<em>問う</em>ことと<em>知る</em>ことの違いだ。API モデルは問う。オンチェーン・モデルは知る。</p>
+      <p>すべての入口と無効状態を棚卸しし、ロール、アップグレード、データ来歴、鮮度、障害時の動作を検証します。実行前後のフック結果を独立にテストし、身元、所有権、調査、報告の保護されたオフチェーン証拠を保持します。デプロイに適した法的・セキュリティレビューを受けてください。</p>
 
-      <h2>カテゴリーの定義：オンチェーンリスクエンフォースメント</h2>
-
-      <p>これには新しい名前が必要だ。「コンプライアンス API」は間違っている。「オラクルベース・コンプライアンス」も間違っている。私たちが構築しているものは<em>オンチェーンリスクエンフォースメント</em>だ。</p>
-
-      <p>リスク・スクリーニングではなく、リスク・エンフォースメントだ。スクリーニングは、何かを見て決定することだ。エンフォースメントは、システム自身が決定することだ。スクリーニングはオプションだ。エンフォースメントは必須だ。</p>
-
-      <p>オンチェーンであり、オフチェーンではない。ハイブリッドでもない。ブリッジでもない。エンフォースメント・ロジックは、それが統制するトランザクションと同じレイヤーで実行される。リスクデータはコンセンサス・データだ。ポリシー実行はコンセンサス実行だ。結果はコンセンサス的事実だ。</p>
-
-      <p>これは新しいカテゴリーだ。コンプライアンス API 全体を完全に置き換えるわけではない——調査ツール、フォレンジック分析、レポーティングのニーズは常に存在する。だが、転送ポリシーのリアルタイム執行において、API は間違ったツールだ。四角い穴に丸い杭を打ち込むようなものだ。その穴は日々大きくなっている。</p>
-
-      <p>重要なプラットフォーム——ステーブルコイン発行体、スマートコントラクト・ウォレット、RWA トークン化、エージェンティック・ペイメント・レール——は、コアリスク・コントロールを外部 API に依存することを許容できない。KYT 応答を待つ間、すべての転送を停止するステーブルコインはステーブルコインではない。それは手順が増えた銀行 API だ。コンプライアンスをサードパーティ・サービスに委任するスマートウォレットはスマートウォレットではない。バックドアのあるフロントエンドだ。</p>
-
-      <p>未来は、自身のルールを執行するコントラクトだ。自身のトランザクションをスクリーニングするプロトコルだ。許可を求めないウォレット——既に答えを知っているからだ。</p>
-
-      <p>FidesOrigin は、統合トランザクション向けに、決定論的な実行、検証可能な証拠、明示的な適用範囲を備え、対象となる実行経路で独立したオフチェーン要求を必要としないオンチェーン・リスク・エンジンを構築します。</p>
-
-      <p>次世代のオンチェーン・ファイナンスを構築しているなら、コンプライアンス・ベンダーは必要ない。コンプライアンス・プロトコルが必要だ。</p>
-
-      <p>暗号通貨コンプライアンスの API 時代は終わりを告げている。エンフォースメントの時代が始まっている。</p>
-    </article>
+      <h2>実装リファレンス</h2>
+      <ul>
+        <li><a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantStableCoin.sol" target="_blank" rel="noreferrer" className="source-link">CompliantStableCoin.sol——トークン統合ソース</a></li>
+        <li><a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/FidesCompliance.sol" target="_blank" rel="noreferrer" className="source-link">FidesCompliance.sol——プログラマブルコンプライアンスソース</a></li>
+      </ul>
+</article>
 
     <div className="hr-fade"></div>
 
 
     <section className="blog-cta">
       <div className="container" style={{ "maxWidth": "600px" }}>
-        <h2 className="h2" style={{ "marginBottom": "16px" }}>オンチェーンリスクエンフォースメントで構築</h2>
-        <p className="lead" style={{ "marginBottom": "32px" }}>FidesOrigin は、ステーブルコイン、スマートウォレット、RWA プラットフォーム、エージェンティック・ペイメント・レールのためのネイティブ・オンチェーン・リスク・エンジンだ。</p>
+        <h2 className="h2" style={{ "marginBottom": "16px" }}>実行境界をレビュー</h2>
+        <p className="lead" style={{ "marginBottom": "32px" }}>実際のコントラクトインターフェースを確認し、デプロイ前に対象呼び出し、ロール、スイッチ、運用証拠を整理します。</p>
         <div style={{ "display": "flex", "gap": "12px", "justifyContent": "center", "flexWrap": "wrap" }}>
-          <Link href="/jp" className="btn btn-primary" prefetch={false}>
-            FidesOrigin を探る
-            <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12l5-5-5-5" /></svg>
-          </Link>
-          <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">お問い合わせ</a>
+          <Link href="/jp/docs" className="btn btn-primary" prefetch={false}>統合ドキュメントを読む</Link>
+          <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">技術チームに相談</a>
         </div>
       </div>
     </section>

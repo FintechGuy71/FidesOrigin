@@ -185,10 +185,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Why On-Chain: The End of API-Based Compliance — FidesOrigin", description: "API-based screening has architectural limits. On-chain enforcement adds deterministic, independently verifiable checks at the execution layer." },
-      cn: { title: "为何链上：API 合规模式的终结 — FidesOrigin", description: "基于 API 的外围筛查存在架构边界。链上风险执行在执行层提供确定性、可独立验证的检查。" },
-      tw: { title: "為何鏈上：API 合規模式的終結 — FidesOrigin", description: "基於 API 的外圍篩查存在架構邊界。鏈上風險執行在執行層提供確定性、可獨立驗證的檢查。" },
-      jp: { title: "なぜオンチェーンか：API ベースコンプライアンスの終焉 — FidesOrigin", description: "API ベースの周辺スクリーニングにはアーキテクチャ上の限界があります。オンチェーン実行は、決定論的で独立に検証可能なチェックを実行層に追加します。" },
+      en: { title: "On-Chain Control Architecture: Execution, Evidence and Failure Boundaries — FidesOrigin Blog", description: "A source-aligned architecture for execution guarantees, off-chain evidence, measured reliability, and explicit failure boundaries." },
+      cn: { title: "链上控制架构：执行、证据与失败边界 — FidesOrigin 博客", description: "与源码一致的架构：执行保证、链下证据、可测量可靠性与明确的失败边界。" },
+      tw: { title: "鏈上控制架構：執行、證據與失敗邊界 — FidesOrigin 部落格", description: "與原始碼一致的架構：執行保證、鏈下證據、可測量可靠性與明確的失敗邊界。" },
+      jp: { title: "オンチェーン制御アーキテクチャ：実行、証拠、障害の境界 — FidesOrigin ブログ", description: "実行保証、オフチェーン証拠、測定可能な信頼性、明示的な障害境界をソースに沿って整理します。" },
       },
     },
     "case-studies": {
