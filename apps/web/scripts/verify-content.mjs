@@ -26,6 +26,33 @@ for (const file of files) {
   const text = fs.readFileSync(file, 'utf8');
   for (const [label, pattern] of forbidden) if (pattern.test(text)) failures.push(`${path.relative(root, file)}: ${label}`);
 }
+const travelRuleBoundaries = {
+  en: 'they do not by themselves satisfy Travel Rule information exchange or other legal obligations.',
+  cn: '它们本身并不满足旅行规则的信息交换或其他法律义务。',
+  tw: '它們本身並不滿足旅行規則的資訊交換或其他法律義務。',
+  jp: 'それだけでトラベルルールの情報交換やその他の法的義務を満たすものではありません。',
+};
+const travelRuleTitles = {
+  en: 'Travel Rule Architecture: VASP Messaging and On-Chain Controls',
+  cn: '旅行规则架构：VASP 信息交换与链上控制',
+  tw: '旅行規則架構：VASP 資訊交換與鏈上控制',
+  jp: 'トラベルルールの設計：VASP 情報交換とオンチェーン制御',
+};
+const travelRuleHeadings = {
+  en: 'Travel Rule Architecture',
+  cn: '旅行规则架构',
+  tw: '旅行規則架構',
+  jp: 'トラベルルールの設計',
+};
+const travelRegistry = fs.readFileSync(path.join(root, 'i18n/registry.ts'), 'utf8');
+for (const locale of ['en', 'cn', 'tw', 'jp']) {
+  const article = fs.readFileSync(path.join(root, `components/legacy/pages/blog-travel-rule-on-chain.${locale}.tsx`), 'utf8');
+  const articleText = article.replace(/<[^>]+>/g, '');
+  if (!article.includes(travelRuleBoundaries[locale]) || !articleText.includes(travelRuleHeadings[locale]) || !travelRegistry.includes(travelRuleTitles[locale])) failures.push(`travel rule ${locale}: missing refined title or legal boundary`);
+  if (!article.includes('Updated-Guidance-VA-VASP.pdf') || !article.includes('update-Recommendation-16-payment-transparency-june-2025') || !article.includes('eur-lex.europa.eu/eli/reg/2023/1113')) failures.push(`travel rule ${locale}: incomplete official sources`);
+  if (/above USD 1,000|screening cannot be bypassed|impossible to rewrite|Total added latency: zero off-chain round-trips|2-12 seconds|2–12 seconds|超过 1000 美元|超過 1,000 美元|1,000 米ドルを超える送金について/.test(article)) failures.push(`travel rule ${locale}: retired threshold, latency, or absolute-control claim remains`);
+  if (/className="micro">[^<]*·\s*·/.test(article)) failures.push(`travel rule ${locale}: empty or duplicated metadata label remains`);
+}
 const caseStudies = fs.readFileSync(path.join(root, 'components/legacy/pages/case-studies.en.tsx'), 'utf8');
 if (!caseStudies.includes('not customer deployments, measured outcomes, or endorsements')) failures.push('case studies: missing composite-scenario disclosure');
 if (/testimonial/i.test(caseStudies)) failures.push('case studies: unsupported testimonials remain');

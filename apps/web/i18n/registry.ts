@@ -175,10 +175,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "The Travel Rule On-Chain: What FATF Requires from Stablecoin Transfers — FidesOrigin Blog", description: "FATF Travel Rule requirements for stablecoin transfers in 2026, and why on-chain enforcement beats API-centric screening for pre-settlement compliance." },
-      cn: { title: "链上旅行规则：FATF 对稳定币转账的要求 — FidesOrigin 博客", description: "2026 年稳定币转账的 FATF 旅行规则要求，以及结算前合规中链上执行为何优于 API 中心化筛查。" },
-      tw: { title: "鏈上旅行規則：FATF 對穩定幣轉帳的要求 — FidesOrigin 部落格", description: "2026 年穩定幣轉帳的 FATF 旅行規則要求，以及結算前合規中鏈上執行為何優於 API 中心化篩查。" },
-      jp: { title: "オンチェーンのトラベルルール：FATF がステーブルコイン送金に求めるもの — FidesOrigin ブログ", description: "2026 年のステーブルコイン送金における FATF トラベルルール要件と、決済前コンプライアンスにおいてオンチェーンエンフォースメントが API セントリックなスクリーニングに勝る理由。" },
+      en: { title: "Travel Rule Architecture: VASP Messaging and On-Chain Controls — FidesOrigin Blog", description: "Travel Rule architecture for VASPs and stablecoins: jurisdiction-specific scope, secure information exchange, and bounded on-chain controls." },
+      cn: { title: "旅行规则架构：VASP 信息交换与链上控制 — FidesOrigin 博客", description: "面向 VASP 与稳定币的旅行规则架构：辖区适用范围、安全信息交换与有边界的链上控制。" },
+      tw: { title: "旅行規則架構：VASP 資訊交換與鏈上控制 — FidesOrigin 部落格", description: "面向 VASP 與穩定幣的旅行規則架構：轄區適用範圍、安全資訊交換與有邊界的鏈上控制。" },
+      jp: { title: "トラベルルールの設計：VASP 情報交換とオンチェーン制御 — FidesOrigin ブログ", description: "VASP とステーブルコインのためのトラベルルール設計。管轄区域ごとの適用範囲、安全な情報交換、境界を明示したオンチェーン制御。" },
       },
     },
     "blog/why-on-chain-compliance": {

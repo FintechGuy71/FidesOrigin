@@ -145,8 +145,8 @@ export default function ContentBlogJP() {
                 <span className="tag">規制</span>
                 <span className="date">2026年8月</span>
               </div>
-              <h2>オンチェーンのトラベルルール：FATF がステーブルコイン送金に求めるもの</h2>
-              <p>2026 年のステーブルコイン送金における FATF トラベルルール要件と、決済前コンプライアンスにおいてオンチェーン実行が API セントリックなスクリーニングに勝る理由。</p>
+              <h2>トラベルルールの設計</h2>
+              <p>管轄区域ごとのトラベルルール義務を、安全な VASP 情報交換、オンチェーン移転制御、レビュー可能な証拠にマッピングします。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

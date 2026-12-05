@@ -14,7 +14,8 @@ const PAGE_CSS = `
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
-    .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
+    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
+    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogTravelRuleOnChainEN() {
@@ -25,55 +26,65 @@ export default function ContentBlogTravelRuleOnChainEN() {
       <article className="blog-article">
         <div className="container">
           <div className="reveal">
-            <p className="micro">Blog · Regulation · 3 min read</p>
-            <h1>The Travel Rule On-Chain: What FATF Requires from Stablecoin Transfers</h1>
+            <p className="micro">Blog · Regulation</p>
+            <h1>Travel Rule Architecture</h1>
             <div className="blog-meta">
               <span>August 2026</span>
               <span className="tag">Regulation</span>
-              <span>6 min read</span>
+              <span>5 min read</span>
             </div>
           </div>
 
           <div className="blog-content reveal">
-            <p>The FATF Travel Rule (Recommendation 16) requires Virtual Asset Service Providers to exchange originator and beneficiary information for transfers above USD 1,000. For stablecoin issuers, this is no longer a theoretical obligation: Hong Kong, the EU under MiCA/TFR, Singapore, and Japan all enforce it in 2026. The open question is architectural — where does Travel Rule compliance actually execute?</p>
+            <p>FATF Recommendation 16 and its virtual-asset guidance require covered VASPs and other obliged entities to obtain, hold, and transmit specified originator and beneficiary information. A jurisdiction may adopt a de minimis threshold of up to USD/EUR 1,000 for certain virtual-asset transfers; that is not a universal exemption. Implementation, supervision, and recordkeeping duties remain jurisdiction-specific.</p>
 
-            <h2>What the Travel Rule Actually Demands</h2>
+            <p>For in-scope EU transfers, Regulation (EU) 2023/1113—the Transfer of Funds Regulation or TFR—applies information requirements when a crypto-asset service provider is involved, including domestic low-value crypto-asset transfers. It has distinct provisions for self-hosted addresses. MiCA and the TFR are separate instruments and should not be treated as interchangeable labels.</p>
 
-            <p>Strip away the legal language and three technical requirements remain:</p>
+            <h2>Start with legal scope, not a transfer hook</h2>
+
+            <p>The Travel Rule is primarily an information and counterparty process between obliged entities. A token contract cannot determine the applicable legal scope by itself. An integration review should distinguish at least three workstreams:</p>
 
             <ul>
-              <li><strong>Identity binding:</strong> sender and receiver must be attributable to verified identities, not just addresses.</li>
-              <li><strong>Pre-transmission screening:</strong> the transfer must be checked before value moves, not flagged after settlement.</li>
-              <li><strong>Provable records:</strong> regulators expect tamper-evident evidence that every transfer was screened, with outcomes retained for years.</li>
+              <li><strong>Required information:</strong> identify the originator and beneficiary fields, verification duties, and exceptions defined by the applicable framework.</li>
+              <li><strong>Secure exchange:</strong> transmit information through an appropriate channel before or alongside the transfer as required. EU rules do not require personal information to be embedded directly in the public ledger payload.</li>
+              <li><strong>Governance and records:</strong> define counterparty due diligence, missing-information handling, access controls, retention, and data-protection responsibilities.</li>
             </ul>
 
-            <h2>Why API-Centric Architectures Struggle</h2>
+            <h2>Where API-only workflows need explicit controls</h2>
 
-            <p>Most VASPs bolt the Travel Rule onto off-chain APIs. That works for custodial order books, but breaks down for on-chain stablecoin transfers:</p>
+            <p>A workflow that depends only on bilateral API messages must still account for blockchain settlement and self-hosted wallets. The engineering questions are concrete:</p>
 
             <ol>
-              <li><strong>Settlement outruns screening.</strong> A transfer confirms in 2-12 seconds; an API round-trip plus a counterparty VASP handshake can take longer. Screening after settlement is not compliance, it is forensics.</li>
-              <li><strong>Non-custodial hops escape the model.</strong> The moment funds touch a self-hosted wallet or a DeFi pool, the bilateral VASP-to-VASP message model has no hook to attach to.</li>
-              <li><strong>Logs are not proof.</strong> An off-chain screening log can be edited retroactively. Regulators increasingly ask why they should trust it.</li>
+              <li><strong>Sequencing:</strong> decide when authorization, information exchange, and settlement occur. Measure actual service and network latency instead of assuming a universal confirmation time.</li>
+              <li><strong>Wallet and counterparty boundaries:</strong> identify when a VASP or CASP is involved, which self-hosted-wallet rules apply, and how ownership or control evidence is handled.</li>
+              <li><strong>Evidence integrity:</strong> protect off-chain records with access controls and integrity measures. Chain events can supplement required records; they do not automatically replace them.</li>
             </ol>
 
-            <h2>The On-Chain Enforcement Pattern</h2>
+            <h2>A layered control pattern</h2>
 
-            <p>The alternative is to move the enforcement point into the transfer path itself:</p>
+            <p>On-chain controls are useful when they implement a reviewed policy without exposing unnecessary personal data:</p>
 
             <ul>
-              <li><strong>Identity registries on-chain:</strong> KYC attestations map addresses to verified entities, so identity binding becomes a lookup, not a message exchange.</li>
-              <li><strong>Pre-execution policy checks:</strong> the token contract (or a compliance router in front of it) evaluates the risk score and Travel Rule data requirements before the state transition happens. A non-compliant transfer simply reverts — screening cannot be bypassed, delayed, or down.</li>
-              <li><strong>Immutable audit events:</strong> every screening decision emits an on-chain event. The audit trail is the chain itself — deterministic, timestamped, and impossible to rewrite.</li>
+              <li><strong>Eligibility attestations:</strong> reference a reviewed claim with explicit issuer, expiration, revocation, and wallet-attribution semantics.</li>
+              <li><strong>Covered-call policy checks:</strong> evaluate configured rules in the token or router paths actually covered by the integration. Test direct calls, alternate entry points, disabled switches, and unavailable dependencies.</li>
+              <li><strong>Evidence references:</strong> connect events and transaction receipts to a policy version and protected off-chain records without publishing identity documents or Travel Rule payloads.</li>
             </ul>
 
-            <blockquote>When enforcement moves into the execution path, the Travel Rule stops being a reporting obligation you satisfy afterwards and becomes a property of the transfer itself.</blockquote>
+            <blockquote>On-chain controls can enforce a covered transfer policy; they do not by themselves satisfy Travel Rule information exchange or other legal obligations.</blockquote>
 
-            <h2>What This Looks Like in Practice</h2>
+            <h2>Evaluating a FidesOrigin integration</h2>
 
-            <p>With FidesOrigin, a stablecoin transfer flows through three gates in a single transaction: the risk oracle scores both counterparties, the policy engine evaluates the issuer's rules (jurisdiction, amount tiers, sanctioned entities), and the compliance engine either executes or reverts the transfer while writing the audit event. Total added latency: zero off-chain round-trips.</p>
+            <p>Start with the implemented interfaces. The CompliantStableCoin source defines covered transfer logic in <code>_update</code>, separate mint and burn hooks, local-policy settings, and an engine-enabled switch. Review the configured registry, data sources, policy roles, and the non-blocking behavior of the post-transfer hook.</p>
 
-            <p>For issuers facing Hong Kong's Stablecoin Ordinance, MiCA/TFR, or MAS guidelines, the conclusion is the same: the Travel Rule is solvable at the API layer only for the custodial slice of your flows. Everything that touches open networks needs enforcement where the transfer actually happens — on-chain.</p>
+            <p>Events and receipts can provide evidence inputs for an integration. VASP messaging, counterparty due diligence, personal-data handling, and jurisdiction-specific reporting remain separate workstreams. Document those boundaries before describing any deployment as compliant.</p>
+
+            <h2>Primary sources</h2>
+            <ul>
+              <li><a href="https://www.fatf-gafi.org/content/dam/fatf/documents/recommendations/Updated-Guidance-VA-VASP.pdf" target="_blank" rel="noreferrer" className="source-link">FATF: Updated Guidance for a Risk-Based Approach to Virtual Assets and VASPs</a></li>
+              <li><a href="https://www.fatf-gafi.org/en/publications/Fatfrecommendations/update-Recommendation-16-payment-transparency-june-2025.html" target="_blank" rel="noreferrer" className="source-link">FATF: June 2025 revisions to Recommendation 16 (compliance deadline 2030)</a></li>
+              <li><a href="https://eur-lex.europa.eu/eli/reg/2023/1113/oj/eng" target="_blank" rel="noreferrer" className="source-link">European Union: Regulation (EU) 2023/1113</a></li>
+            </ul>
+
           </div>
 
         </div>
