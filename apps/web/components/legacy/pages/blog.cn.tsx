@@ -188,8 +188,8 @@ export default function ContentBlogCN() {
                 <span className="tag">监管</span>
                 <span className="date">2026 年 7 月</span>
               </div>
-              <h2>中国香港稳定币牌照：合规要求</h2>
-              <p>中国香港稳定币发行方牌照制度指南：HKMA 要求、储备资产管理，以及面向 VASP 的链上合规。</p>
+              <h2>中国香港稳定币牌照</h2>
+              <p>将中国香港《稳定币条例》、储备与赎回义务及运营证据映射到有明确边界的链上控制。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

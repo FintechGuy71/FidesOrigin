@@ -29,6 +29,34 @@ for (const file of files) {
 const caseStudies = fs.readFileSync(path.join(root, 'components/legacy/pages/case-studies.en.tsx'), 'utf8');
 if (!caseStudies.includes('not customer deployments, measured outcomes, or endorsements')) failures.push('case studies: missing composite-scenario disclosure');
 if (/testimonial/i.test(caseStudies)) failures.push('case studies: unsupported testimonials remain');
+const hkBoundaries = {
+  en: 'It does not by itself obtain an HKMA licence, establish reserve backing, or certify legal compliance.',
+  cn: '它本身不会取得 HKMA 牌照、建立储备支持或证明法律合规。',
+  tw: '它本身不會取得 HKMA 牌照、建立儲備支持或證明法律合規。',
+  jp: 'それだけで HKMA ライセンスの取得、リザーブ裏付けの成立、法的コンプライアンスの認証を行うものではありません。',
+};
+const hkHeadings = {
+  en: 'Hong Kong Stablecoin Licensing',
+  cn: '中国香港稳定币牌照',
+  tw: '中國香港穩定幣牌照',
+  jp: '香港のステーブルコイン規制',
+};
+const hkSeoTitles = {
+  en: 'Hong Kong Stablecoin Issuer Licensing: Requirements and Control Boundaries',
+  cn: '中国香港稳定币发行方牌照：要求与控制边界',
+  tw: '中國香港穩定幣發行方牌照：要求與控制邊界',
+  jp: '香港のステーブルコイン発行者ライセンス：要件と制御の境界',
+};
+const hkRegistry = fs.readFileSync(path.join(root, 'i18n/registry.ts'), 'utf8');
+for (const locale of ['en', 'cn', 'tw', 'jp']) {
+  const article = fs.readFileSync(path.join(root, `components/legacy/pages/blog-hong-kong-stablecoin-license.${locale}.tsx`), 'utf8');
+  const articleText = article.replace(/<[^>]+>/g, '');
+  if (!article.includes(hkBoundaries[locale]) || !articleText.includes(hkHeadings[locale]) || !hkRegistry.includes(hkSeoTitles[locale])) failures.push(`Hong Kong stablecoin ${locale}: missing refined title or licensing boundary`);
+  if (!article.includes('20250729-4') || !article.includes('Guideline_on_supervision_of_licensed_stablecoin_issuers_eng.pdf') || !article.includes('Explanatory_Notes_on_Licensing_of_Stablecoin_Issuers_eng.pdf') || !article.includes('20260410-4') || !article.includes('stablecoin-issuers/')) failures.push(`Hong Kong stablecoin ${locale}: incomplete official sources`);
+  if ((article.match(/className="source-link"/g) || []).length !== 5) failures.push(`Hong Kong stablecoin ${locale}: expected five accessible source links`);
+  if (/introduced its stablecoin issuer licensing regime in 2024|All transfers must be screened|Continuous monitoring of all wallets|Automatic flagging and reporting|No API dependency means no downtime|Risk profiles are updated via Chainlink Functions|于 2024 年推出|於 2024 年推出|2024 年にステーブルコイン発行者|8000 港元|8,000 港元|8,000 HKD/.test(article)) failures.push(`Hong Kong stablecoin ${locale}: retired timeline, threshold, or absolute-control claim remains`);
+  if (/className="micro">[^<]*·\s*·/.test(article)) failures.push(`Hong Kong stablecoin ${locale}: empty or duplicated metadata label remains`);
+}
 const securityDisclosures = {
   en: 'These organizations did not perform this review',
   cn: '这些机构并未执行本次审查',
