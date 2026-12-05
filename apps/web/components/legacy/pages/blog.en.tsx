@@ -207,8 +207,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Category Definition</span>
                 <span className="date">June 2026</span>
               </div>
-              <h2>Why On-Chain: The End of API-Based Compliance</h2>
-              <p>Why screening transactions through off-chain APIs is structurally broken — and what "on-chain risk enforcement" means for digital asset infrastructure.</p>
+              <h2>On-Chain Control Boundaries</h2>
+              <p>A source-aligned architecture for execution guarantees, off-chain evidence, measured reliability, and explicit failure boundaries.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

@@ -160,8 +160,8 @@ export default function ContentBlogCN() {
                 <span className="tag">概念定义</span>
                 <span className="date">2026 年 6 月</span>
               </div>
-              <h2>为何链上：API 合规模式的终结</h2>
-              <p>基于 API 的外围筛查存在架构边界。链上风险执行在执行层提供确定性、可独立验证的检查。</p>
+              <h2>链上控制边界</h2>
+              <p>与源码一致的架构：执行保证、链下证据、可测量可靠性与明确的失败边界。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

@@ -136,6 +136,9 @@ const PAGE_CSS = `
       .blog-hero { padding: 120px 0 30px; }
       .blog-code-body pre { white-space: pre-wrap; word-break: break-all; }
     }
+    .article ul, .article ol { color: var(--text-secondary); line-height: 1.8; margin: 0 0 24px; padding-left: 24px; }
+    .article li { margin-bottom: 10px; }
+    .article .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogWhyOnChainComplianceEN() {
@@ -148,9 +151,9 @@ export default function ContentBlogWhyOnChainComplianceEN() {
       <div className="glow glow-1"></div>
       <div className="container blog-hero-content">
         <div className="reveal">
-          <p className="micro">Blog — June 2026 · Category Definition · 3 min read</p>
-          <h1 className="display">Why On-Chain:<br /><span>The End of API-Based Compliance</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>Everyone building in crypto compliance right now is making the same architectural mistake. They're doing the wrong thing, and they know it.</p>
+          <p className="micro">Blog — June 2026 · Architecture · 6 min read</p>
+          <h1 className="display">On-Chain<br /><span>Control Boundaries</span></h1>
+          <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>On-chain execution and off-chain services solve different parts of a compliance system. Define the guarantee each layer provides, its evidence, and its failure behavior.</p>
         </div>
       </div>
     </section>
@@ -159,128 +162,95 @@ export default function ContentBlogWhyOnChainComplianceEN() {
 
 
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>
-      <p>Here's the thing nobody wants to say out loud: every major compliance stack in crypto today is built on a fundamentally broken premise. You run a transaction, it hits a centralized API, that API checks a database somewhere in Virginia, and then — hopefully, eventually — it tells you whether to block the transfer.</p>
+      <p>Compliance architecture is often presented as a contest between an external API and a smart contract. That framing hides the actual design work. Identity, ownership, analytics, investigations, reporting, and transaction execution have different trust and evidence requirements. A robust system assigns each responsibility to an explicit layer and records how the layers interact.</p>
 
-      <p>Think about that for a second. The entire promise of blockchain is <em>decentralization, transparency, and censorship resistance</em>. And your compliance solution is a centralized API in Virginia.</p>
+      <h2>Start with the decision boundary</h2>
 
-      <p>That's not a feature. That's a bug you pay for.</p>
+      <p>An external service can enrich a decision with customer records, ownership data, blockchain analytics, or analyst review. A contract can enforce a configured policy on calls that actually invoke its hooks. Neither capability automatically supplies the other:</p>
 
-      <p>I'm not saying the people building these systems are stupid. Chainalysis, Elliptic, TRM — they have smart engineers and good data. But they're solving the wrong problem with the wrong architecture. They're trying to bolt Web2 compliance onto Web3 infrastructure, and the result is a Frankenstein that inherits the worst of both worlds.</p>
+      <ul>
+        <li><strong>Off-chain services:</strong> manage identity and ownership evidence, dynamic analytics, case handling, reporting, and licensed or authorized responses.</li>
+        <li><strong>On-chain controls:</strong> evaluate available chain state and apply deterministic rules to covered execution paths with atomic success or revert semantics.</li>
+        <li><strong>Evidence systems:</strong> connect source versions, policy versions, transaction receipts, and protected operational records without publishing unnecessary personal data.</li>
+      </ul>
 
-      <h2>The API Model Is Wrong</h2>
+      <h2>Measure reliability instead of using slogans</h2>
 
-      <p>Let's be specific about why the API model is wrong, because hand-waving isn't helpful.</p>
+      <p>No architecture is fast, available, or trustworthy by definition. Build a measurement and failure model for the complete path:</p>
 
-      <p><strong>Latency.</strong> Every API call adds milliseconds, sometimes seconds, to a transaction flow. In DeFi, that's an eternity. An MEV bot doesn't wait for your compliance API to respond. Neither does a user trying to swap tokens on a DEX. The delay is not just annoying — it's economically destructive. You're asking a system built for instant finality to pause while someone in Ashburn, Virginia looks up a database row.</p>
+      <ol>
+        <li><strong>Latency:</strong> measure service calls, queues, RPC access, gas, block confirmation, and data synchronization. Do not substitute an assumed API delay or confirmation time for observations.</li>
+        <li><strong>Availability:</strong> define timeouts, idempotency, rate-limit handling, circuit breakers, retry ownership, manual review, and whether a dependency failure allows, rejects, queues, or blocks an operation.</li>
+        <li><strong>Trust and governance:</strong> document source provenance, update roles, access control, upgrades, switch states, audit access, and the chain state needed to reproduce a decision.</li>
+      </ol>
 
-      <p><strong>Single point of failure.</strong> What happens when the API is down? When your compliance provider has an outage? When their DNS fails? When their rate limit kicks in? I've seen it happen — a major exchange had to halt withdrawals because their KYT provider's API went down. The entire compliance stack was a single point of failure wrapped in an SLA. SLAs don't help when you're live.</p>
+      <h2>What an on-chain control can guarantee</h2>
 
-      <p><strong>Trust assumptions.</strong> You have to trust that the API returns the right answer. That the database is up to date. That the provider hasn't been compromised. That the response hasn't been tampered with in transit. In a world where trustlessness is the whole point, you've built a compliance system that requires you to trust a third party completely. It's not even trustless about compliance — it's <em>especially</em> trusting about compliance.</p>
+      <p>For the same chain state and inputs, deterministic contract logic produces the same execution result. When an integrated token or router invokes a policy hook, a rejected check can revert that call, and receipts or implemented events provide public execution evidence.</p>
 
-      <p><strong>Bypass paths.</strong> The API check happens <em>around</em> the transaction, not <em>inside</em> it. If the API says "block," the frontend can just... not block. The smart contract doesn't know. The blockchain doesn't know. The compliance check is a suggestion, not a rule. A determined actor can route around it entirely. We've seen this over and over — sanctions screening that only applies to the user-facing UI, not the underlying smart contract. It's theater.</p>
-
-      <p>Chainalysis KYT is the canonical example. It works like this: your transaction hits your backend, your backend calls Chainalysis, Chainalysis responds, your backend decides what to do. The blockchain is the last thing to know. The compliance layer is a gatekeeper that lives outside the system it's supposed to protect.</p>
-
-      <p>And then there's Chainlink Functions. Better than a raw API, but still wrong. It pushes the oracle model: you make a request, the oracle network fetches data, the oracle returns it on-chain. But now you're paying for oracle gas, waiting for oracle latency, and trusting the oracle network's security model. It's an improvement, but it's still a round-trip. The compliance check is not native to the execution environment. It's a visitor.</p>
-
-      <h2>The Right Way: On-Chain Native Execution</h2>
-
-      <p>For an integrated token or protocol, risk data and policy evaluation can share the transaction's execution context. This removes a separate off-chain API request from that execution path. It does not remove blockchain confirmation time, data-update latency, or the need to assess the upstream data source.</p>
-
-      <p>When an integrated contract checks a recipient, a rejected policy evaluation can revert the transfer or route it to a defined control flow. These outcomes are part of the same atomic transaction and can be independently replayed against the same chain state.</p>
-
-      <p>Five engineering properties matter:</p>
-
-      <p><strong>1. Deterministic execution.</strong> The same chain state and transaction inputs produce the same result. Risk data can still be updated between blocks, so integrators must define freshness and update policies rather than assume a profile is permanent.</p>
-
-      <p><strong>2. No separate off-chain request.</strong> An integrated contract reads the available on-chain state without making an HTTP request during execution. Gas costs, block confirmation, RPC availability, and oracle synchronization still belong in the performance and reliability model.</p>
-
-      <p><strong>3. An explicit execution boundary.</strong> A failing check reverts a correctly integrated call. This protection applies only to entry points that actually invoke the policy; alternative entry points and unintegrated contracts require separate review.</p>
-
-      <p><strong>4. Verifiable execution evidence.</strong> Transaction receipts and implemented events provide an auditable record of executed calls. They do not replace legal analysis, organizational controls, source-data review, or an independent security assessment.</p>
-
-      <p><strong>5. Contract-level integration.</strong> Tokens, wallets, and other protocols can invoke the same registry and policy interfaces. Integration still requires access-control, upgrade, failure-mode, and coverage testing.</p>
+      <p>That guarantee is bounded. It says nothing by itself about real-world identity, beneficial ownership, legal authorization, source completeness, data freshness, unintegrated entry points, disabled switches, or off-chain reporting.</p>
 
       <div className="callout">
-        <p><strong>The analogy:</strong> API-based screening places a check in a separate service, while integrated on-chain enforcement behaves more like a database constraint inside the transaction. The analogy is about the execution boundary, not a claim that every possible system path is automatically covered.</p>
+        <p><strong>Boundary:</strong> a contract can prove which logic executed on a covered path. It cannot prove every real-world fact or protect an unintegrated path.</p>
       </div>
 
-      <p>This is a shift from an external screening dependency toward an execution-layer control. Its value depends on correct integration, current data, and explicit failure handling.</p>
+      <h2>A layered reference architecture</h2>
 
-      <h2>How FidesOrigin Does It</h2>
+      <ul>
+        <li><strong>Source layer:</strong> authoritative lists, customer and ownership records, analytics, attestations, and their provenance.</li>
+        <li><strong>Decision layer:</strong> reviewed rules, case decisions, policy versions, update roles, and registry synchronization.</li>
+        <li><strong>Execution layer:</strong> token, wallet, or router entry points that actually invoke the configured policy.</li>
+        <li><strong>Evidence layer:</strong> receipts, implemented events, source timestamps, reviewer actions, and protected operational records.</li>
+      </ul>
 
-      <p>FidesOrigin is built on this principle. The risk data is synced to the chain. The policy engine is a smart contract. The evaluation happens in the transfer hook.</p>
+      <h2>Source-aligned FidesOrigin implementation</h2>
 
-      <p>Here's what it looks like in practice. You have a stablecoin. You want every transfer to be screened against sanctions lists and risk profiles. You inherit the compliance contract. You override the <code>_update</code> hook. In that hook, you call the on-chain risk engine. If the transfer violates a policy, it reverts. That's it.</p>
+      <p>The CompliantStableCoin source calls <code>_checkCompliance</code> for non-zero-address transfers inside <code>_update</code>. Mint and burn have separate hooks. Local policy and engine hooks have independent switches, and the post-transfer hook is non-blocking. The excerpt below preserves those semantics rather than presenting a fictitious inheritance interface:</p>
 
       <div className="blog-code-block">
         <div className="blog-code-header">
           <span>CompliantStableCoin.sol</span>
-          <span>Solidity 0.8.26</span>
+          <span>Solidity ^0.8.20</span>
         </div>
         <div className="blog-code-body">
-<pre tabIndex={0}><span className="tk-comment">// Your stablecoin inherits on-chain risk screening</span>
-{"\n"}<span className="tk-keyword">contract</span> <span className="tk-type">CompliantStableCoin</span> <span className="tk-keyword">is</span> <span className="tk-type">ERC20</span>, <span className="tk-type">IFidesCompliance</span> &#123;
-{"\n"}
-{"\n    "}<span className="tk-keyword">function</span> <span className="tk-func">_update</span>(
-{"\n        "}<span className="tk-keyword">address</span> from, <span className="tk-keyword">address</span> to,
-{"\n        "}<span className="tk-keyword">uint256</span> amount
-{"\n    "}) <span className="tk-keyword">internal override</span> &#123;
-{"\n        "}<span className="tk-comment">// Evaluate before transfer executes</span>
-{"\n        "}(<span className="tk-keyword">bool</span> allowed, <span className="tk-keyword">uint256</span> risk) =
-{"\n            "}fides.<span className="tk-func">evaluateTransaction</span>(
-{"\n                "}from, to, amount, <span className="tk-keyword">address</span>(<span className="tk-keyword">this</span>)
-{"\n            "});
-{"\n"}
-{"\n        "}<span className="tk-keyword">if</span> (!allowed)
-{"\n            "}<span className="tk-keyword">revert</span> <span className="tk-func">ComplianceViolation</span>(from, to, risk);
-{"\n"}
-{"\n        "}<span className="tk-keyword">super</span>.<span className="tk-func">_update</span>(from, to, amount);
+<pre tabIndex={0}><span className="tk-comment">// Source-aligned execution excerpt</span>
+{"\n"}<span className="tk-keyword">function</span> <span className="tk-func">_update</span>(
+{"\n    "}<span className="tk-keyword">address</span> from,
+{"\n    "}<span className="tk-keyword">address</span> to,
+{"\n    "}<span className="tk-keyword">uint256</span> amount
+{"\n"}) <span className="tk-keyword">internal virtual override</span> &#123;
+{"\n    "}<span className="tk-keyword">if</span> (from != <span className="tk-keyword">address</span>(0) &amp;&amp; to != <span className="tk-keyword">address</span>(0)) &#123;
+{"\n        "}<span className="tk-func">_checkCompliance</span>(from, to, amount);
 {"\n    "}&#125;
+{"\n    "}<span className="tk-keyword">super</span>.<span className="tk-func">_update</span>(from, to, amount);
+{"\n    "}<span className="tk-comment">// Daily accounting and a non-blocking post-hook follow.</span>
 {"\n"}&#125;</pre>
         </div>
       </div>
 
-      <p>No API key. No rate limit. No service dependency. The compliance logic is in the same execution context as the transfer itself. The transaction is either valid or it is not. There is no "maybe."</p>
+      <p>The execution path can avoid an HTTP request during contract execution by reading available chain state. It still depends on the configured registry, upstream update process, RPC and network conditions, and the enabled policy state. Those dependencies must be tested and monitored.</p>
 
-      <p>The data layer refreshes supported sources on a recurring schedule. Synchronization is a background process, not an off-chain request during transaction execution. An integrated transaction reads the current on-chain state; its evidence is only as current as the latest confirmed update.</p>
+      <h2>Review checklist</h2>
 
-      <p>This is the difference between <em>asking</em> and <em>knowing</em>. The API model asks. The on-chain model knows.</p>
+      <p>Inventory every entry point and disabled state. Verify roles, upgrades, data provenance, freshness, and failure behavior. Test pre- and post-hook outcomes independently. Retain protected off-chain evidence for identity, ownership, investigations, and reporting, and obtain legal and security review appropriate to the deployment.</p>
 
-      <h2>Defining the Category: On-Chain Risk Enforcement</h2>
-
-      <p>We need a new name for this. "Compliance API" is wrong. "Oracle-based compliance" is wrong. What we're building is <em>On-Chain Risk Enforcement</em>.</p>
-
-      <p>Risk enforcement, not risk screening. Screening is what you do when you look at something and decide. Enforcement is what you do when the system itself decides. Screening is optional. Enforcement is mandatory.</p>
-
-      <p>On-chain, not off-chain. Not hybrid. Not bridged. The enforcement logic executes on the same layer as the transaction it governs. The risk data is consensus data. The policy execution is consensus execution. The result is a consensus fact.</p>
-
-      <p>This is a new category. It doesn't replace compliance APIs entirely — there will always be a need for investigative tools, forensic analysis, and reporting. But for the real-time enforcement of transfer policies, APIs are the wrong tool. They're a round peg in a square hole, and the hole is getting bigger every day.</p>
-
-      <p>The platforms that matter — stablecoin issuers, smart contract wallets, RWA tokenization, agentic payment rails — cannot afford to rely on external APIs for their core risk controls. A stablecoin that pauses every transfer while it waits for a KYT response is not a stablecoin. It's a banking API with extra steps. A smart wallet that delegates compliance to a third-party service is not a smart wallet. It's a frontend with a backdoor.</p>
-
-      <p>The future is contracts that enforce their own rules. Protocols that screen their own transactions. Wallets that don't ask permission because they already know the answer.</p>
-
-      <p>FidesOrigin builds an on-chain risk engine for integrated transactions: deterministic execution, verifiable evidence, explicit coverage boundaries, and no separate off-chain request in the covered execution path.</p>
-
-      <p>If you're building the next generation of on-chain finance, you don't need a compliance vendor. You need a compliance protocol.</p>
-
-      <p>The API era of crypto compliance is ending. The enforcement era is beginning.</p>
-    </article>
+      <h2>Implementation references</h2>
+      <ul>
+        <li><a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantStableCoin.sol" target="_blank" rel="noreferrer" className="source-link">CompliantStableCoin.sol — token integration source</a></li>
+        <li><a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/FidesCompliance.sol" target="_blank" rel="noreferrer" className="source-link">FidesCompliance.sol — programmable compliance source</a></li>
+      </ul>
+</article>
 
     <div className="hr-fade"></div>
 
 
     <section className="blog-cta">
       <div className="container" style={{ "maxWidth": "600px" }}>
-        <h2 className="h2" style={{ "marginBottom": "16px" }}>Build with on-chain risk enforcement</h2>
-        <p className="lead" style={{ "marginBottom": "32px" }}>FidesOrigin is a native on-chain risk engine for stablecoins, smart wallets, RWA platforms, and agentic payment rails.</p>
+        <h2 className="h2" style={{ "marginBottom": "16px" }}>Review the execution boundary</h2>
+        <p className="lead" style={{ "marginBottom": "32px" }}>Inspect the real contract interfaces and map covered calls, roles, switches, and operational evidence before deployment.</p>
         <div style={{ "display": "flex", "gap": "12px", "justifyContent": "center", "flexWrap": "wrap" }}>
-          <Link href="/" className="btn btn-primary" prefetch={false}>
-            Explore FidesOrigin
-            <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12l5-5-5-5" /></svg>
-          </Link>
-          <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">Get in touch</a>
+          <Link href="/docs" className="btn btn-primary" prefetch={false}>Read integration docs</Link>
+          <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">Contact engineering</a>
         </div>
       </div>
     </section>
