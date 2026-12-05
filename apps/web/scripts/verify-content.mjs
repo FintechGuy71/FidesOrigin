@@ -71,6 +71,14 @@ for (const locale of ['en', 'cn', 'tw', 'jp']) {
   if (!wallet.includes(walletBoundaries[locale]) || !wallet.includes('IWalletCompliance.Operation') || !wallet.includes('compliantOp') || !wallet.includes('examples/CompliantSmartWalletBase.sol')) failures.push(`smart wallet ${locale}: missing source-aligned execution excerpt or integration boundary`);
   if (/any ERC-4337 entrypoint|any bundler|Automatic screening of all destination addresses and call data|Risk checks at the entrypoint level|Session Key Support|before bundler acceptance|_validateUserOp|userOp\.dest/i.test(wallet)) failures.push(`smart wallet ${locale}: unsupported ERC-4337, bundler, or session-key claim remains`);
 }
+const registry = fs.readFileSync(path.join(root, 'i18n/registry.ts'), 'utf8');
+const refinedMetadataTitles = [
+  'RWA Transfer Controls', 'RWA 代币化控制', 'RWA 代幣化控制', 'RWA 移転制御',
+  'Smart Wallet Execution Controls', '智能钱包执行控制', '智能錢包執行控制', 'スマートウォレット実行制御',
+  'Stablecoin Execution Controls', '稳定币执行控制', '穩定幣執行控制', 'ステーブルコイン実行制御',
+];
+for (const title of refinedMetadataTitles) if (!registry.includes(title)) failures.push(`metadata: missing refined title ${title}`);
+if (/RWA Tokenization Compliance|Smart Wallet Compliance|Stablecoin Compliance Solution|Screen every userOp|Meet MiCA, Hong Kong|满足 MiCA、香港及全球|滿足 MiCA、香港及全球/i.test(registry)) failures.push('metadata: retired automatic-compliance claim remains');
 const shell = fs.readFileSync(path.join(root, 'components/legacy/LegacyShell.tsx'), 'utf8');
 if (!shell.includes('pagePath.startsWith("/blog/")') || !shell.includes('dict.footer.articleDisclaimer')) failures.push('blog articles: missing shared legal-scope disclaimer');
 for (const locale of ['en', 'cn', 'tw', 'jp']) {
