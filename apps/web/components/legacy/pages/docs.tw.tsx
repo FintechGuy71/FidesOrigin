@@ -29,8 +29,8 @@ export default function ContentDocsTW() {
 
 
     <div className="docs-content">
-      <h1>文件 <span className="docs-version">V2.1</span></h1>
-      <p className="docs-lead">將鏈上合規整合到您的協議所需的一切。現已支援 Guard 交易前攔截。</p>
+      <h1>文件 <span className="docs-version">協議 v3.1.0</span></h1>
+      <p className="docs-lead">整合明確的鏈上風險檢查，查閱目前 Sepolia 部署，並理解每項控制的執行邊界。</p>
 
       <div className="docs-cards">
         <Link href="/tw/docs/api" className="docs-card" prefetch={false}>
@@ -71,8 +71,8 @@ export default function ContentDocsTW() {
           <span>cURL</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>curl https://fidesorigin.com/api/v1/addresses/0x... \
-{"\n  "}-H "Authorization: Bearer YOUR_API_KEY"</code></pre>
+        <pre tabIndex={0}><code>curl https://fidesorigin.com/api/v1/address/0x.../risk \
+{"\n  "}-H "X-API-Key: YOUR_API_KEY"</code></pre>
       </div>
 
       <h3>2. 安裝 SDK</h3>
@@ -83,19 +83,21 @@ export default function ContentDocsTW() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
+      <p className="docs-note">SDK 透過 GitHub Packages 分發。執行安裝指令前，請在 <Link href="/tw/docs/sdk#rest-sdk" prefetch={false}>SDK 安裝指南</Link>中設定註冊表與存取權杖。</p>
 
-      <h3>3. Solidity 集成</h3>
+      <h3>3. Solidity 整合</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity 0.8.26</span>
+          <span>Solidity ^0.8.20</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
+        <pre tabIndex={0}><code>import "./CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyToken is CompliantStableCoin &#123;
-{"\n    "}constructor() CompliantStableCoin("MyToken", "MTK") &#123;&#125;
+{"\n    "}constructor(address engine) CompliantStableCoin("MyToken", "MTK", engine) &#123;&#125;
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note"><strong>原始碼準備：</strong>將 <code>apps/contracts/contracts/examples/CompliantStableCoin.sol</code> 及其相依項目複製到 Hardhat 專案。工作區合約套件為私有套件，不是公開 npm 相依項目。請傳入實作 <code>IAssetCompliance</code> 的非零 <code>engine</code> 地址。</p>
 
       <h2>核心概念</h2>
       <div className="docs-concept-grid">
@@ -105,11 +107,11 @@ export default function ContentDocsTW() {
         </div>
         <div className="docs-concept">
           <h3>交易前 Guard</h3>
-          <p>V2.1 引入 Guard——零 gas 的交易前攔截。在交易提交之前即可評估風險，並可配置阻止與警告門檻。</p>
+          <p>Guard 透過唯讀呼叫評估地址與交易意圖。阻止與警告門檻可設定；整合方決定如何執行返回的評估結果。gas 與授權取決於呼叫上下文。</p>
         </div>
         <div className="docs-concept">
           <h3>風險等級</h3>
-          <p>五個級別：UNKNOWN、LOW、MEDIUM、HIGH、CRITICAL。每個級別在 ComplianceEngine 和 Guard 中觸發不同的執行操作。</p>
+          <p>五個級別：UNKNOWN、LOW、MEDIUM、HIGH、CRITICAL。整合方將等級與評分映射到設定的操作；Guard 應用阻止與警告門檻。</p>
         </div>
         <div className="docs-concept">
           <h3>策略引擎</h3>
@@ -117,7 +119,7 @@ export default function ContentDocsTW() {
         </div>
         <div className="docs-concept">
           <h3>隔離金庫</h3>
-          <p>可疑轉賬被託管在隔離金庫中，直到人工審核或滿足自動化條件。</p>
+          <p>整合路徑中的轉帳可依所設定的控制流程進入託管，等待審核。</p>
         </div>
         <div className="docs-concept">
           <h3>合規規則</h3>
@@ -127,8 +129,9 @@ export default function ContentDocsTW() {
 
       <h2>Sepolia 測試網合約</h2>
       <p>在 Sepolia 測試網（chainId: 11155111）上與協議互動。</p>
+      <p className="docs-note"><strong>註冊表 v3.1.0：</strong>Sepolia 為測試網。整合前請核對目前註冊表與合約介面；歷史地址不可互換使用。</p>
       <div className="docs-table-wrap" tabIndex={0}>
-        <table className="docs-table">
+        <table className="docs-table docs-contract-table">
           <thead>
             <tr>
               <th>合約</th>
@@ -138,34 +141,34 @@ export default function ContentDocsTW() {
           </thead>
           <tbody>
             <tr>
-              <td>RiskRegistry (Proxy)</td>
-              <td><code className="copyable" data-copy="0x953f985f38f94d6159c0600d1f15D543895cE896" title="Click to copy">0x953f985f38f94d6159c0600d1f15D543895cE896</code></td>
-              <td>UUPS Proxy</td>
+              <td data-label="合約">RiskRegistry (Proxy)</td>
+              <td data-label="地址"><code className="copyable" data-copy="0x953f985f38f94d6159c0600d1f15D543895cE896" title="Click to copy">0x953f985f38f94d6159c0600d1f15D543895cE896</code></td>
+              <td data-label="類型">UUPS Proxy</td>
             </tr>
             <tr>
-              <td>PolicyEngine (Proxy)</td>
-              <td><code className="copyable" data-copy="0xCA12BB2daD2a6D429277823366D8C88a490EDDeA" title="Click to copy">0xCA12BB2daD2a6D429277823366D8C88a490EDDeA</code></td>
-              <td>UUPS Proxy</td>
+              <td data-label="合約">PolicyEngine (Proxy)</td>
+              <td data-label="地址"><code className="copyable" data-copy="0xCA12BB2daD2a6D429277823366D8C88a490EDDeA" title="Click to copy">0xCA12BB2daD2a6D429277823366D8C88a490EDDeA</code></td>
+              <td data-label="類型">UUPS Proxy</td>
             </tr>
             <tr>
-              <td>ComplianceEngine (Proxy)</td>
-              <td><code className="copyable" data-copy="0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E" title="Click to copy">0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E</code></td>
-              <td>UUPS Proxy</td>
+              <td data-label="合約">ComplianceEngine (Diamond)</td>
+              <td data-label="地址"><code className="copyable" data-copy="0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E" title="Click to copy">0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E</code></td>
+              <td data-label="類型">Diamond (EIP-2535)</td>
             </tr>
             <tr>
-              <td>QuarantineVault</td>
-              <td><code className="copyable" data-copy="0xF7c5c4DdcB0F868a6c271334131728CecA313DFb" title="Click to copy">0xF7c5c4DdcB0F868a6c271334131728CecA313DFb</code></td>
-              <td>Direct Deploy</td>
+              <td data-label="合約">QuarantineVault</td>
+              <td data-label="地址"><code className="copyable" data-copy="0xa5Db586Fd93F49582405803eaB99C147267EfCbE" title="Click to copy">0xa5Db586Fd93F49582405803eaB99C147267EfCbE</code></td>
+              <td data-label="類型">Direct Deploy</td>
             </tr>
             <tr>
-              <td>FidesCompliance</td>
-              <td><code className="copyable" data-copy="0x1176db6ECa38AA9C4d153Ae4d21C3972c6335707" title="Click to copy">0x1176db6ECa38AA9C4d153Ae4d21C3972c6335707</code></td>
-              <td>Direct Deploy</td>
+              <td data-label="合約">FidesCompliance (Proxy)</td>
+              <td data-label="地址"><code className="copyable" data-copy="0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5" title="Click to copy">0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5</code></td>
+              <td data-label="類型">UUPS Proxy</td>
             </tr>
             <tr>
-              <td>CompliantStableCoin (fUSD)</td>
-              <td><code className="copyable" data-copy="0x2245A8FCf6aca017327eA8950Ba510e9596595E9" title="Click to copy">0x2245A8FCf6aca017327eA8950Ba510e9596595E9</code></td>
-              <td>Direct Deploy</td>
+              <td data-label="合約">CompliantStableCoin (fUSD)</td>
+              <td data-label="地址"><code className="copyable" data-copy="0x2245A8FCf6aca017327eA8950Ba510e9596595E9" title="Click to copy">0x2245A8FCf6aca017327eA8950Ba510e9596595E9</code></td>
+              <td data-label="類型">Direct Deploy</td>
             </tr>
           </tbody>
         </table>
@@ -176,7 +179,7 @@ export default function ContentDocsTW() {
         <div className="docs-arch-item">
           <div className="docs-arch-icon">&#128279;</div>
           <div>
-            <h3>RiskRegistryV2</h3>
+            <h3>RiskRegistry</h3>
             <p>鏈上存儲 {siteMetrics.riskAddresses} 風險檔案、制裁名單和實體標籤。UUPS 可升級代理位於 <code>0x953f...E896</code>。</p>
           </div>
         </div>
@@ -184,14 +187,14 @@ export default function ContentDocsTW() {
           <div className="docs-arch-icon">&#9881;&#65039;</div>
           <div>
             <h3>ComplianceEngine</h3>
-            <p>策略評估、轉賬鉤子、保留管理與隔離編排。</p>
+            <p>位於 <code>0xdF36...4F0E</code> 的 Diamond（EIP-2535），提供策略評估、轉帳鉤子、保留管理與隔離編排。</p>
           </div>
         </div>
         <div className="docs-arch-item">
           <div className="docs-arch-icon">&#128737;&#65039;</div>
           <div>
-            <h3>PreTransactionGuard (V2.1)</h3>
-            <p>零 gas 的交易前風險評估。在交易提交前評估地址與交易，可配置阻止／警告門檻。與 GuardedComplianceEngine 整合。</p>
+            <h3>PreTransactionGuard</h3>
+            <p>提供門檻可設定的唯讀風險評估。GuardedComplianceEngine 可將評估結果與後備引擎結合。請在實際整合中測量 gas、授權和失敗行為。</p>
           </div>
         </div>
         <div className="docs-arch-item">

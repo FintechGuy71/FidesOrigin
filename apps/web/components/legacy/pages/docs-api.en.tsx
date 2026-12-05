@@ -31,7 +31,7 @@ export default function ContentDocsApiEN() {
 
     
     <div className="docs-content">
-      <h1>API Reference <span className="docs-version">V2.1</span></h1>
+      <h1>API Reference <span className="docs-version">REST API v1</span></h1>
       <p className="docs-lead">REST API for on-chain compliance, risk assessment, and rule management.</p>
 
       <h2>Base URL</h2>
@@ -40,7 +40,7 @@ export default function ContentDocsApiEN() {
       </div>
 
       <h2>Authentication</h2>
-      <p>All API requests require an API key. Use either the <code>Authorization</code> header with a Bearer token, or the <code>X-API-Key</code> header directly.</p>
+      <p>For endpoints that require authentication, send an API key using either an <code>Authorization</code> Bearer token or the <code>X-API-Key</code> header.</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>Header (Bearer)</span>
@@ -305,23 +305,14 @@ export default function ContentDocsApiEN() {
       </div>
 
       <h2>Guard Integration (On-Chain)</h2>
-      <p>V2.1 introduces the <strong>PreTransactionGuard</strong> — a zero-gas pre-transaction interception layer. Guard operations are executed directly on-chain via smart contract calls, not through the REST API. Use the <Link href="/docs/sdk#guard" prefetch={false}>On-Chain SDK</Link> for Guard integration.</p>
+      <p><strong>PreTransactionGuard</strong> exposes read-only address and transaction-intent assessments through contract calls, not REST endpoints. Use the <Link href="/docs/sdk#guard" prefetch={false}>On-Chain SDK</Link> for supported queries. Read-only results do not execute a transfer or protect an unintegrated path. When called inside a transaction, execution costs and authorization depend on the calling context.</p>
 
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity — Guard Interface</span>
+          <span>Solidity — Guard Interface Excerpt</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
         <pre tabIndex={0}><code>interface IPreTransactionGuard &#123;
-{"\n    "}struct TransactionIntent &#123;
-{"\n        "}address from;
-{"\n        "}address to;
-{"\n        "}uint256 value;
-{"\n        "}address token;
-{"\n        "}bytes data;
-{"\n        "}uint256 chainId;
-{"\n    "}&#125;
-{"\n"}
 {"\n    "}enum Action &#123; ALLOW, WARN, BLOCK &#125;
 {"\n"}
 {"\n    "}struct RiskAssessment &#123;
@@ -332,10 +323,22 @@ export default function ContentDocsApiEN() {
 {"\n        "}uint256 assessmentTime;
 {"\n    "}&#125;
 {"\n"}
+{"\n    "}struct TransactionIntent &#123;
+{"\n        "}address from;
+{"\n        "}address to;
+{"\n        "}uint256 value;
+{"\n        "}address token;
+{"\n        "}bytes data;
+{"\n        "}uint256 chainId;
+{"\n    "}&#125;
+{"\n"}
 {"\n    "}function assessAddress(address addr) external view returns (RiskAssessment memory);
 {"\n    "}function assessTransaction(TransactionIntent calldata intent) external view returns (RiskAssessment memory);
+{"\n    "}function assessBatch(address[] calldata addrs) external view returns (RiskAssessment[] memory);
+{"\n    "}function currentMerkleRoot() external view returns (bytes32);
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note">Interface excerpt from <code>apps/contracts/contracts/interfaces/IPreTransactionGuard.sol</code>. Guard assessments and downstream enforcement are separate integration decisions.</p>
 
       <h2>Error Codes</h2>
       <div className="docs-table-wrap" tabIndex={0}>

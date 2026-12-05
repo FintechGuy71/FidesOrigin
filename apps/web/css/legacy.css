@@ -1677,10 +1677,74 @@ textarea.form-input { min-height: 120px; resize: vertical; }
    与其余四个彩色徽标并排时视觉断裂。 */
 .docs-method.patch { background: var(--accent-dim); color: var(--accent); }
 
-/* 文档页 <h1> 的版本徽标。原先只有 en 版 docs/docs-api/docs-sdk 有
-   （且用内联样式），三语言缺失 —— 四语言标题行结构不一致。
-   抽成共享类，四语言 × 三家族统一使用。 */
-.docs-version { font-size: 0.5em; color: var(--accent); vertical-align: middle; }
+/* Compact, non-breaking package/version metadata shared by all four locales. */
+.docs-version {
+  display: inline-flex;
+  align-items: center;
+  margin: .25rem 0 .25rem .75rem;
+  padding: .32rem .55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: clamp(.6875rem, 1.2vw, .8125rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: .02em;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* Preserve readable technical columns in their keyboard-focusable scroll
+   region. Deployment addresses become labelled cards instead of narrow cells. */
+@media (max-width: 640px) {
+  .docs-table { min-width: 640px; }
+  .docs-contract-table { min-width: 0; border-collapse: separate; border-spacing: 0; }
+  .docs-contract-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .docs-contract-table tbody,
+  .docs-contract-table tbody tr,
+  .docs-contract-table tbody td { display: block; width: 100%; }
+  .docs-contract-table tbody tr {
+    margin-bottom: 12px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+  }
+  .docs-contract-table tbody td { padding: 0; border: 0; }
+  .docs-contract-table tbody td + td { margin-top: 12px; }
+  .docs-contract-table tbody td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text);
+    font-size: .6875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: .06em;
+  }
+  .docs-contract-table tbody td:first-child { color: var(--text); font-size: 1rem; font-weight: 600; }
+  .docs-contract-table code.copyable {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    font-size: .75rem;
+    line-height: 1.6;
+    white-space: normal;
+  }
+  .docs-contract-table tbody tr:hover td { background: transparent; }
+}
 
 /* 表格必须给 min-width，否则 .compare-table-wrap 的 overflow-x:auto
    永不触发（表格宽度永远等于容器），窄屏 4 列被挤到约 86px/列。 */

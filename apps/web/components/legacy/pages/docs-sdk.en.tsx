@@ -32,8 +32,8 @@ export default function ContentDocsSdkEN() {
 
     
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">v0.2.1</span></h1>
-      <p className="docs-lead">JavaScript SDK for wallet integration, on-chain compliance, and Guard pre-transaction interception.</p>
+      <h1>SDK <span className="docs-version">REST v0.3.5</span></h1>
+      <p className="docs-lead">JavaScript SDKs for REST API integration, read-only on-chain queries, and explicitly configured contract controls.</p>
 
       <h2>Packages</h2>
       {/* ⚠ 原为 style={{ gridTemplateColumns: "1fr 1fr" }}：未分层内联样式恒胜任何
@@ -54,7 +54,7 @@ export default function ContentDocsSdkEN() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
           </div>
           <h3>On-Chain SDK</h3>
-          <p>Direct smart contract interaction, Guard integration, gas-free reads.</p>
+          <p>Direct contract queries, explicit Guard integration, and compatible event listeners.</p>
         </a>
       </div>
 
@@ -211,8 +211,8 @@ export default function ContentDocsSdkEN() {
         </table>
       </div>
 
-      <h2 id="on-chain-sdk">On-Chain SDK</h2>
-      <p>For direct smart contract interaction, use the On-Chain SDK. All view functions are gas-free.</p>
+      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.1.0</span></h2>
+      <p>For direct contract interaction, use the On-Chain SDK with the GitHub Packages registry described above. Read-only <code>eth_call</code> queries do not themselves require a transaction fee. A view invoked inside a state-changing transaction still consumes gas within that transaction.</p>
 
       <h3>Installation</h3>
       <div className="docs-code-block">
@@ -238,59 +238,58 @@ export default function ContentDocsSdkEN() {
 {"\n"}const addresses = &#123;
 {"\n  "}complianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E',
 {"\n  "}riskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',
-{"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA',
-{"\n  "}riskOracle: '0x...' // optional
+{"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA'
 {"\n"}&#125;;
 {"\n"}
 {"\n"}const sdk = new FidesOriginSDK(addresses, provider);</code></pre>
       </div>
 
-      <h3 id="guard">Guard Integration (V2.1)</h3>
-      <p>Use the On-Chain SDK to interact with <strong>PreTransactionGuard</strong> and <strong>GuardedComplianceEngine</strong> for zero-gas pre-transaction risk assessment.</p>
+      <h3 id="guard">Transfer Validation and Guard Boundary</h3>
+      <p><code>validateTransfer</code> queries the contract configured as <code>complianceEngine</code>. It does not deploy or enable <strong>PreTransactionGuard</strong> automatically. Guard participates only when the selected target routes through <strong>GuardedComplianceEngine</strong> or another compatible integration.</p>
+      <p className="docs-note">A read-only decision does not execute a transfer or prove that a later transaction will succeed. The target may authorize the caller even for a view function. Verify caller context, fallback behavior, and the enforcement path; measure gas in the actual integration.</p>
 
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>TypeScript — Guard Assessment</span>
+          <span>TypeScript — Read-only Assessment</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>import &#123; FidesOriginSDK, Decision &#125; from '@fintechguy71/on-chain-sdk';
+        <pre tabIndex={0}><code>import &#123; Decision &#125; from '@fintechguy71/on-chain-sdk';
 {"\n"}
-{"\n"}// Validate a transfer through the compliance engine
-{"\n"}const validation = await sdk.validateTransfer(
-{"\n  "}'0xSender...',
-{"\n  "}'0xRecipient...',
-{"\n  "}1000000000000000000n, // 1 ETH in wei
-{"\n  "}'0xTokenAddress...'
-{"\n"});
+{"\n"}// Replace example accounts and confirm the target's caller authorization.
+{"\n"}const sender = '0x0000000000000000000000000000000000000001';
+{"\n"}const recipient = '0x0000000000000000000000000000000000000002';
+{"\n"}const asset = '0x34c76eE51f3A063365279f510dA9503dF809D374';
+{"\n"}const amount = 1_000_000n; // Base units; use the asset's decimals.
+{"\n"}
+{"\n"}const validation = await sdk.validateTransfer(sender, recipient, amount, asset);
 {"\n"}
 {"\n"}if (validation.decision === Decision.BLOCK) &#123;
-{"\n  "}console.warn('Transfer blocked:', validation.reason);
+{"\n  "}console.warn('BLOCK decision:', validation.reason);
 {"\n"}&#125; else if (validation.decision === Decision.FLAG) &#123;
-{"\n  "}console.warn('Transfer flagged for review:', validation.reason);
+{"\n  "}console.warn('FLAG decision:', validation.reason);
 {"\n"}&#125;
 {"\n"}
-{"\n"}// Quick check
-{"\n"}const canSend = await sdk.wouldTransferSucceed(
-{"\n  "}'0xSender...', '0xRecipient...', 1000000000000000000n, '0xTokenAddress...'
-{"\n"});
-{"\n"}console.log('Would succeed:', canSend);</code></pre>
+{"\n"}// True only for ALLOW or FLAG; this is not a transaction simulation.
+{"\n"}const allowedOrFlagged = await sdk.wouldTransferSucceed(sender, recipient, amount, asset);
+{"\n"}console.log('ALLOW or FLAG assessment:', allowedOrFlagged);</code></pre>
       </div>
 
-      <h3>Risk Profile Queries (Gas-free)</h3>
+      <h3>Risk Profile Queries (Read-only)</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile('0x...');
+        <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile(sender);
 {"\n"}console.log(profile.riskScore, profile.tier, profile.isSanctioned);
 {"\n"}
-{"\n"}const sanctioned = await sdk.isSanctioned('0x...');
-{"\n"}const tier = await sdk.getRiskTier('0x...');
-{"\n"}const tags = await sdk.getTags('0x...');</code></pre>
+{"\n"}const sanctioned = await sdk.isSanctioned(sender);
+{"\n"}const tier = await sdk.getRiskTier(sender);
+{"\n"}const tags = await sdk.getTags(sender);</code></pre>
       </div>
 
       <h3>Event Listeners</h3>
+      <p className="docs-note">Read-only queries do not emit events. Confirm that the target deployment emits the compatible event signatures through an integrated state-changing path before relying on these listeners.</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
@@ -307,38 +306,30 @@ export default function ContentDocsSdkEN() {
 {"\n"}&#125;);
 {"\n"}
 {"\n"}// Cleanup
+{"\n"}unsubscribe();
+{"\n"}unsubSanction();
 {"\n"}sdk.removeAllListeners();</code></pre>
       </div>
 
       <h2>Solidity Integration</h2>
-      <p>Import FidesOrigin contracts directly into your Solidity project:</p>
+      <p>Use the source-aligned inheritance example below; no public contracts-package installation is assumed.</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity 0.8.20</span>
+          <span>Solidity ^0.8.20</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
         <pre tabIndex={0}><code>// SPDX-License-Identifier: MIT
 {"\n"}pragma solidity ^0.8.20;
 {"\n"}
-{"\n"}import "@fidesorigin/contracts/CompliantStableCoin.sol";
+{"\n"}import "./CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyStableCoin is CompliantStableCoin &#123;
-{"\n    "}constructor()
-{"\n        "}CompliantStableCoin("MyStableCoin", "MSC")
-{"\n    "}&#123;
-{"\n        "}// Configure policy
-{"\n        "}policy = IssuerPolicy(&#123;
-{"\n            "}maxTxAmount: 1_000_000 * 10**6,
-{"\n            "}dailyLimit: 10_000_000 * 10**6,
-{"\n            "}allowMediumRisk: true,
-{"\n            "}allowHighRisk: false,
-{"\n            "}blockMixer: true,
-{"\n            "}requireDestinationKYC: true,
-{"\n            "}cooldownPeriod: 24 hours
-{"\n        "}&#125;);
-{"\n    "}&#125;
+{"\n    "}constructor(address engine)
+{"\n        "}CompliantStableCoin("MyStableCoin", "MSC", engine)
+{"\n    "}&#123;&#125;
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note"><strong>Source setup:</strong> Copy <code>apps/contracts/contracts/examples/CompliantStableCoin.sol</code> and its dependencies into your Hardhat project. The workspace contracts package is private, not a public npm dependency. Pass a nonzero <code>engine</code> address implementing <code>IAssetCompliance</code>; configure issuer policy separately through the authorized contract interface.</p>
 
       <h2>Types</h2>
       <div className="docs-code-block">
@@ -396,11 +387,10 @@ export default function ContentDocsSdkEN() {
 {"\n"}&#125;
 {"\n"}
 {"\n"}// On-Chain SDK types
-{"\n"}enum Decision &#123; ALLOW = 0, FLAG = 1, BLOCK = 2 &#125;
+{"\n"}enum Decision &#123; ALLOW = 0, BLOCK = 1, FLAG = 2, HOLD = 3 &#125;
 {"\n"}enum RiskTier &#123; UNKNOWN = 0, LOW = 1, MEDIUM = 2, HIGH = 3, CRITICAL = 4 &#125;
 {"\n"}
-{"\n"}interface TransferValidationResult &#123;
-{"\n  "}wouldSucceed: boolean;
+{"\n"}interface TransferValidation &#123;
 {"\n  "}decision: Decision;
 {"\n  "}reason: string;
 {"\n"}&#125;</code></pre>

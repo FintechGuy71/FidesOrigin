@@ -111,7 +111,7 @@
   .legal-page .legal-section h2 { font-size: 1.35rem; }
 
   .docs-layout { max-width: var(--editorial-max); gap: clamp(2rem, 4vw, 4rem); }
-  .docs-content > h1 { max-width: 16ch; font-size: clamp(2.5rem, 4.5vw, 4.25rem); line-height: 1.08; letter-spacing: -.045em; }
+  .docs-content > h1 { max-width: 22ch; font-size: clamp(2.5rem, 4.5vw, 4.25rem); line-height: 1.08; letter-spacing: -.045em; }
   .docs-sidebar { border-right: 1px solid var(--editorial-rule); }
   .docs-card { border-radius: var(--radius-md); }
   .docs-code-block, .uc-code, .article .blog-code-block { border-radius: var(--radius-md); }

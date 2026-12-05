@@ -218,6 +218,64 @@ for (const locale of ['en', 'cn', 'tw', 'jp']) {
   if (/Every transfer must be evaluated before execution|Even direct contract calls trigger compliance checks|FidesOrigin uses Chainlink Functions|On-chain enforcement is the answer|legal requirement for any protocol operating in or serving US persons|On-chain registries must be updated autonomously|每笔转账在执行前都必须经过评估|每筆轉帳在執行前都必須經過評估|すべての送金は実行前に評価しなければならない/.test(article)) failures.push(`OFAC ${locale}: retired universal-coverage or autonomous-update claim remains`);
   if (/className="micro">[^<]*·\s*·/.test(article)) failures.push(`OFAC ${locale}: empty or duplicated metadata label remains`);
 }
+const retiredDocumentationPatterns = [
+  ['unqualified zero-cost claim', /zero[ -]?gas|gas-free|零\s*gas|免\s*gas|ゼロガス|ガスゼロ|ガス不要|ガスフリー/i],
+  ['private contracts package presented as an import', /@fidesorigin\/contracts\/CompliantStableCoin\.sol/],
+  ['historical QuarantineVault address', /0xF7c5c4DdcB0F868a6c271334131728CecA313DFb/i],
+  ['historical FidesCompliance address', /0x1176db6ECa38AA9C4d153Ae4d21C3972c6335707/i],
+];
+for (const file of files) {
+  const text = fs.readFileSync(file, 'utf8');
+  for (const [label, pattern] of retiredDocumentationPatterns) if (pattern.test(text)) failures.push(`${path.relative(root, file)}: ${label}`);
+}
+const deploymentRegistry = JSON.parse(fs.readFileSync(path.join(root, '../../packages/config/deployments.json'), 'utf8'));
+const contractPackage = JSON.parse(fs.readFileSync(path.join(root, '../contracts/package.json'), 'utf8'));
+const restPackage = JSON.parse(fs.readFileSync(path.join(root, '../../packages/sdk/package.json'), 'utf8'));
+const onchainPackage = JSON.parse(fs.readFileSync(path.join(root, '../../packages/on-chain-sdk/package.json'), 'utf8'));
+if (!contractPackage.private) failures.push('documentation source setup: contracts package must remain explicitly private');
+const sepolia = deploymentRegistry.networks.sepolia;
+const sourceSetup = {
+  en: 'The workspace contracts package is private, not a public npm dependency.',
+  cn: '工作区合约包为私有包，不是公开 npm 依赖。',
+  tw: '工作區合約套件為私有套件，不是公開 npm 相依項目。',
+  jp: 'ワークスペースのコントラクトパッケージは非公開であり、公開 npm 依存関係ではありません。',
+};
+const invocationBoundaries = {
+  en: 'Gas and authorization depend on the invocation context.',
+  cn: 'gas 与授权取决于调用上下文。',
+  tw: 'gas 與授權取決於呼叫上下文。',
+  jp: 'ガスと認可は呼び出しコンテキストに依存します。',
+};
+const guardTargetBoundaries = {
+  en: 'It does not deploy or enable',
+  cn: '不会自动部署或启用',
+  tw: '不會自動部署或啟用',
+  jp: '自動でデプロイまたは有効化するものではありません',
+};
+for (const locale of ['en', 'cn', 'tw', 'jp']) {
+  const docs = fs.readFileSync(path.join(root, `components/legacy/pages/docs.${locale}.tsx`), 'utf8');
+  const sdk = fs.readFileSync(path.join(root, `components/legacy/pages/docs-sdk.${locale}.tsx`), 'utf8');
+  const api = fs.readFileSync(path.join(root, `components/legacy/pages/docs-api.${locale}.tsx`), 'utf8');
+  if (!docs.includes('constructor(address engine) CompliantStableCoin("MyToken", "MTK", engine)') || !docs.includes('import "./CompliantStableCoin.sol";')) failures.push(`docs ${locale}: constructor or local source import is not aligned`);
+  if (!sdk.includes('CompliantStableCoin("MyStableCoin", "MSC", engine)') || !sdk.includes('import "./CompliantStableCoin.sol";')) failures.push(`SDK ${locale}: source-aligned inheritance example missing`);
+  if (docs.includes('constructor()') || sdk.includes('constructor()') || sdk.includes('policy = IssuerPolicy')) failures.push(`documentation ${locale}: obsolete token initialization remains`);
+  if (!docs.includes(sourceSetup[locale]) || !sdk.includes(sourceSetup[locale]) || !docs.includes(invocationBoundaries[locale])) failures.push(`documentation ${locale}: missing source-installation or invocation boundary`);
+  for (const name of ['RiskRegistry', 'PolicyEngine', 'ComplianceEngine', 'QuarantineVault', 'FidesCompliance', 'CompliantStableCoin']) {
+    if (!docs.includes(sepolia.current[name])) failures.push(`docs ${locale}: missing current ${name} address`);
+  }
+  if (sepolia.diamond.diamond !== sepolia.current.ComplianceEngine || !docs.includes('ComplianceEngine (Diamond)') || !docs.includes('Diamond (EIP-2535)') || docs.includes('<td>ComplianceEngine (Proxy)</td>')) failures.push(`docs ${locale}: ComplianceEngine Diamond metadata is not aligned`);
+  if ((docs.match(/className="docs-table docs-contract-table"/g) || []).length !== 1 || (docs.match(/data-label=/g) || []).length !== 18) failures.push(`docs ${locale}: responsive deployment cards need one table and eighteen localized cell labels`);
+  if (!docs.includes(`v${deploymentRegistry.version}`) || docs.includes('<h3>RiskRegistryV2</h3>') || !docs.includes('<h3>RiskRegistry</h3>')) failures.push(`docs ${locale}: deployment generation or architecture label is stale`);
+  if (!sdk.includes(`REST v${restPackage.version}`) || !sdk.includes(`<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v${onchainPackage.version}</span></h2>`)) failures.push(`SDK ${locale}: package versions are not source-aligned`);
+  if (!sdk.includes(guardTargetBoundaries[locale]) || sdk.includes('riskOracle:') || !sdk.includes('const allowedOrFlagged =') || !sdk.includes('not a transaction simulation') && !sdk.includes('这不是交易模拟') && !sdk.includes('這不是交易模擬') && !sdk.includes('トランザクションシミュレーションではありません')) failures.push(`SDK ${locale}: Guard routing, deployment, or read-only result boundary missing`);
+  if (!sdk.includes('enum Decision &#123; ALLOW = 0, BLOCK = 1, FLAG = 2, HOLD = 3 &#125;') || !sdk.includes('interface TransferValidation &#123;') || sdk.includes('interface TransferValidationResult') || sdk.includes('wouldSucceed:')) failures.push(`SDK ${locale}: on-chain return types do not match the source package`);
+  if (!sdk.includes('unsubscribe();') || !sdk.includes('unsubSanction();')) failures.push(`SDK ${locale}: event-listener cleanup example is incomplete`);
+  if (!api.includes('function assessBatch(address[] calldata addrs)') || !api.includes('function currentMerkleRoot()') || !api.includes('apps/contracts/contracts/interfaces/IPreTransactionGuard.sol')) failures.push(`API ${locale}: Guard interface excerpt is incomplete or unsourced`);
+  if (!docs.includes('curl https://fidesorigin.com/api/v1/address/0x.../risk') || docs.includes('/api/v1/addresses/0x...') || !docs.includes('X-API-Key: YOUR_API_KEY') || !docs.includes('docs/sdk#rest-sdk')) failures.push(`docs ${locale}: REST path, SDK-authentication header, or package-installation prerequisite is stale`);
+  if (!api.includes('REST API v1') || !api.includes('Authorization: Bearer YOUR_API_KEY') || !api.includes('X-API-Key: YOUR_API_KEY') || api.includes('docs-version">V2.1')) failures.push(`API ${locale}: REST generation or supported authentication headers are not aligned`);
+}
+const documentationCompileFixture = fs.readFileSync(path.join(root, '../contracts/contracts/test/WebsiteDocumentationQuickstart.sol'), 'utf8');
+if (!documentationCompileFixture.includes('constructor(address engine) CompliantStableCoin("MyToken", "MTK", engine) {}')) failures.push('documentation compile fixture: source-aligned constructor missing');
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);

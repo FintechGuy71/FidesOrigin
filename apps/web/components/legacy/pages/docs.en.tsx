@@ -32,8 +32,8 @@ export default function ContentDocsEN() {
 
     
     <div className="docs-content">
-      <h1>Documentation <span className="docs-version">V2.1</span></h1>
-      <p className="docs-lead">Everything you need to integrate on-chain compliance into your protocol. Now with Guard pre-transaction interception.</p>
+      <h1>Documentation <span className="docs-version">Protocol v3.1.0</span></h1>
+      <p className="docs-lead">Integrate explicit on-chain risk checks, inspect current Sepolia deployments, and understand each control’s execution boundary.</p>
 
       <div className="docs-cards">
         <Link href="/docs/api" className="docs-card" prefetch={false}>
@@ -86,19 +86,21 @@ export default function ContentDocsEN() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
+      <p className="docs-note">The SDK is distributed through GitHub Packages. Configure the registry and access token in the <Link href="/docs/sdk#rest-sdk" prefetch={false}>SDK installation guide</Link> before running this command.</p>
 
       <h3>3. Integrate in Solidity</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity 0.8.20</span>
+          <span>Solidity ^0.8.20</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
+        <pre tabIndex={0}><code>import "./CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyToken is CompliantStableCoin &#123;
-{"\n    "}constructor() CompliantStableCoin("MyToken", "MTK") &#123;&#125;
+{"\n    "}constructor(address engine) CompliantStableCoin("MyToken", "MTK", engine) &#123;&#125;
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note"><strong>Source setup:</strong> Copy <code>apps/contracts/contracts/examples/CompliantStableCoin.sol</code> and its dependencies into your Hardhat project. The workspace contracts package is private, not a public npm dependency. Pass a nonzero <code>engine</code> address that implements <code>IAssetCompliance</code>.</p>
 
       <h2>Core Concepts</h2>
       <div className="docs-concept-grid">
@@ -108,11 +110,11 @@ export default function ContentDocsEN() {
         </div>
         <div className="docs-concept">
           <h3>Pre-Transaction Guard</h3>
-          <p>V2.1 introduces Guard — zero-gas pre-transaction interception. Assess risk before a transaction is even submitted, with configurable block and warn thresholds.</p>
+          <p>Guard evaluates addresses and transaction intents through read-only calls. Block and warn thresholds are configurable; integrators decide how a returned assessment is enforced. Gas and authorization depend on the invocation context.</p>
         </div>
         <div className="docs-concept">
           <h3>Risk Tiers</h3>
-          <p>Five levels: UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL. Each tier triggers different enforcement actions in the ComplianceEngine and Guard.</p>
+          <p>Five levels: UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL. Integrations map tiers and scores to configured actions; Guard applies block and warn thresholds.</p>
         </div>
         <div className="docs-concept">
           <h3>Policy Engine</h3>
@@ -120,7 +122,7 @@ export default function ContentDocsEN() {
         </div>
         <div className="docs-concept">
           <h3>Quarantine Vault</h3>
-          <p>Suspicious transfers are held in escrow until manual review or automated criteria are met.</p>
+          <p>Integrated transfers can be placed in escrow for review according to the configured control path.</p>
         </div>
         <div className="docs-concept">
           <h3>Compliance Rules</h3>
@@ -130,8 +132,9 @@ export default function ContentDocsEN() {
 
       <h2>Sepolia Testnet Contracts</h2>
       <p>Interact with the protocol on Sepolia testnet (chainId: 11155111).</p>
+      <p className="docs-note"><strong>Registry v3.1.0:</strong> Sepolia is a testnet. Confirm the current registry and contract interface before integrating; historical addresses are not interchangeable.</p>
       <div className="docs-table-wrap" tabIndex={0}>
-        <table className="docs-table">
+        <table className="docs-table docs-contract-table">
           <thead>
             <tr>
               <th>Contract</th>
@@ -141,34 +144,34 @@ export default function ContentDocsEN() {
           </thead>
           <tbody>
             <tr>
-              <td>RiskRegistry (Proxy)</td>
-              <td><code className="copyable" data-copy="0x953f985f38f94d6159c0600d1f15D543895cE896" title="Click to copy">0x953f985f38f94d6159c0600d1f15D543895cE896</code></td>
-              <td>UUPS Proxy</td>
+              <td data-label="Contract">RiskRegistry (Proxy)</td>
+              <td data-label="Address"><code className="copyable" data-copy="0x953f985f38f94d6159c0600d1f15D543895cE896" title="Click to copy">0x953f985f38f94d6159c0600d1f15D543895cE896</code></td>
+              <td data-label="Type">UUPS Proxy</td>
             </tr>
             <tr>
-              <td>PolicyEngine (Proxy)</td>
-              <td><code className="copyable" data-copy="0xCA12BB2daD2a6D429277823366D8C88a490EDDeA" title="Click to copy">0xCA12BB2daD2a6D429277823366D8C88a490EDDeA</code></td>
-              <td>UUPS Proxy</td>
+              <td data-label="Contract">PolicyEngine (Proxy)</td>
+              <td data-label="Address"><code className="copyable" data-copy="0xCA12BB2daD2a6D429277823366D8C88a490EDDeA" title="Click to copy">0xCA12BB2daD2a6D429277823366D8C88a490EDDeA</code></td>
+              <td data-label="Type">UUPS Proxy</td>
             </tr>
             <tr>
-              <td>ComplianceEngine (Proxy)</td>
-              <td><code className="copyable" data-copy="0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E" title="Click to copy">0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E</code></td>
-              <td>UUPS Proxy</td>
+              <td data-label="Contract">ComplianceEngine (Diamond)</td>
+              <td data-label="Address"><code className="copyable" data-copy="0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E" title="Click to copy">0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E</code></td>
+              <td data-label="Type">Diamond (EIP-2535)</td>
             </tr>
             <tr>
-              <td>QuarantineVault</td>
-              <td><code className="copyable" data-copy="0xF7c5c4DdcB0F868a6c271334131728CecA313DFb" title="Click to copy">0xF7c5c4DdcB0F868a6c271334131728CecA313DFb</code></td>
-              <td>Direct Deploy</td>
+              <td data-label="Contract">QuarantineVault</td>
+              <td data-label="Address"><code className="copyable" data-copy="0xa5Db586Fd93F49582405803eaB99C147267EfCbE" title="Click to copy">0xa5Db586Fd93F49582405803eaB99C147267EfCbE</code></td>
+              <td data-label="Type">Direct Deploy</td>
             </tr>
             <tr>
-              <td>FidesCompliance</td>
-              <td><code className="copyable" data-copy="0x1176db6ECa38AA9C4d153Ae4d21C3972c6335707" title="Click to copy">0x1176db6ECa38AA9C4d153Ae4d21C3972c6335707</code></td>
-              <td>Direct Deploy</td>
+              <td data-label="Contract">FidesCompliance (Proxy)</td>
+              <td data-label="Address"><code className="copyable" data-copy="0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5" title="Click to copy">0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5</code></td>
+              <td data-label="Type">UUPS Proxy</td>
             </tr>
             <tr>
-              <td>CompliantStableCoin (fUSD)</td>
-              <td><code className="copyable" data-copy="0x2245A8FCf6aca017327eA8950Ba510e9596595E9" title="Click to copy">0x2245A8FCf6aca017327eA8950Ba510e9596595E9</code></td>
-              <td>Direct Deploy</td>
+              <td data-label="Contract">CompliantStableCoin (fUSD)</td>
+              <td data-label="Address"><code className="copyable" data-copy="0x2245A8FCf6aca017327eA8950Ba510e9596595E9" title="Click to copy">0x2245A8FCf6aca017327eA8950Ba510e9596595E9</code></td>
+              <td data-label="Type">Direct Deploy</td>
             </tr>
           </tbody>
         </table>
@@ -179,7 +182,7 @@ export default function ContentDocsEN() {
         <div className="docs-arch-item">
           <div className="docs-arch-icon">&#128279;</div>
           <div>
-            <h3>RiskRegistryV2</h3>
+            <h3>RiskRegistry</h3>
             <p>On-chain storage for {siteMetrics.riskAddresses} risk profiles, sanctions lists, and entity tags. UUPS upgradeable proxy at <code>0x953f...E896</code>.</p>
           </div>
         </div>
@@ -187,14 +190,14 @@ export default function ContentDocsEN() {
           <div className="docs-arch-icon">&#9881;&#65039;</div>
           <div>
             <h3>ComplianceEngine</h3>
-            <p>Policy evaluation, transfer hooks, hold management, and quarantine orchestration.</p>
+            <p>Diamond (EIP-2535) at <code>0xdF36...4F0E</code>, with policy evaluation, transfer hooks, hold management, and quarantine orchestration.</p>
           </div>
         </div>
         <div className="docs-arch-item">
           <div className="docs-arch-icon">&#128737;&#65039;</div>
           <div>
-            <h3>PreTransactionGuard (V2.1)</h3>
-            <p>Zero-gas pre-transaction risk assessment. Assess addresses and transactions before submission with configurable block/warn thresholds. Integrates with GuardedComplianceEngine.</p>
+            <h3>PreTransactionGuard</h3>
+            <p>Provides read-only risk assessments with configurable thresholds. GuardedComplianceEngine can combine these results with a fallback engine. Measure gas, authorization, and failure behavior in the actual integration.</p>
           </div>
         </div>
         <div className="docs-arch-item">

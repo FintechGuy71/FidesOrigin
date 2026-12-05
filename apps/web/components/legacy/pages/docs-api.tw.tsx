@@ -27,7 +27,7 @@ export default function ContentDocsApiTW() {
 
 
     <div className="docs-content">
-      <h1>API 參考 <span className="docs-version">V2.1</span></h1>
+      <h1>API 參考 <span className="docs-version">REST API v1</span></h1>
       <p className="docs-lead">鏈上合規與風險評估的 REST API。</p>
 
       <h2>基礎 URL</h2>
@@ -36,13 +36,20 @@ export default function ContentDocsApiTW() {
       </div>
 
       <h2>認證</h2>
-      <p>所有 API 請求需要在 Authorization 頭中攜帶 Bearer token。</p>
+      <p>需要鑑權的端點接受兩種 API Key 請求標頭：<code>Authorization</code> Bearer token 或 <code>X-API-Key</code>。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Header</span>
+          <span>Header（Bearer）</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
         <pre tabIndex={0}><code>Authorization: Bearer YOUR_API_KEY</code></pre>
+      </div>
+      <div className="docs-code-block">
+        <div className="docs-code-header">
+          <span>Header（X-API-Key）</span>
+          <button className="docs-code-copy" aria-label="複製代碼">複製</button>
+        </div>
+        <pre tabIndex={0}><code>X-API-Key: YOUR_API_KEY</code></pre>
       </div>
 
       <h2>接口</h2>
@@ -295,23 +302,14 @@ export default function ContentDocsApiTW() {
       </div>
 
       <h2>Guard 整合（鏈上）</h2>
-      <p>V2.1 引入了 <strong>PreTransactionGuard</strong>——零 Gas 的交易前攔截層。Guard 操作透過智慧合約呼叫直接在鏈上執行，而非透過 REST API。請使用<Link href="/tw/docs/sdk#guard" prefetch={false}>鏈上 SDK</Link> 進行 Guard 整合。</p>
+      <p><strong>PreTransactionGuard</strong> 透過合約呼叫提供唯讀的地址與交易意圖評估，而非 REST 端點。支援的查詢請使用<Link href="/tw/docs/sdk#guard" prefetch={false}>鏈上 SDK</Link>。唯讀結果不會執行轉帳，也無法保護未整合的路徑。若在交易內部呼叫，執行成本與授權取決於呼叫上下文。</p>
 
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity — Guard Interface</span>
+          <span>Solidity — Guard 介面節選</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
         <pre tabIndex={0}><code>interface IPreTransactionGuard &#123;
-{"\n    "}struct TransactionIntent &#123;
-{"\n        "}address from;
-{"\n        "}address to;
-{"\n        "}uint256 value;
-{"\n        "}address token;
-{"\n        "}bytes data;
-{"\n        "}uint256 chainId;
-{"\n    "}&#125;
-{"\n"}
 {"\n    "}enum Action &#123; ALLOW, WARN, BLOCK &#125;
 {"\n"}
 {"\n    "}struct RiskAssessment &#123;
@@ -322,10 +320,22 @@ export default function ContentDocsApiTW() {
 {"\n        "}uint256 assessmentTime;
 {"\n    "}&#125;
 {"\n"}
+{"\n    "}struct TransactionIntent &#123;
+{"\n        "}address from;
+{"\n        "}address to;
+{"\n        "}uint256 value;
+{"\n        "}address token;
+{"\n        "}bytes data;
+{"\n        "}uint256 chainId;
+{"\n    "}&#125;
+{"\n"}
 {"\n    "}function assessAddress(address addr) external view returns (RiskAssessment memory);
 {"\n    "}function assessTransaction(TransactionIntent calldata intent) external view returns (RiskAssessment memory);
+{"\n    "}function assessBatch(address[] calldata addrs) external view returns (RiskAssessment[] memory);
+{"\n    "}function currentMerkleRoot() external view returns (bytes32);
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note">介面節選自 <code>apps/contracts/contracts/interfaces/IPreTransactionGuard.sol</code>。Guard 評估與後續執行控制是需要分別設計的整合決策。</p>
 
       <h2>錯誤碼</h2>
       <div className="docs-table-wrap" tabIndex={0}>

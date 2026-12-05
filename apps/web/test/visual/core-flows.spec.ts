@@ -133,7 +133,8 @@ test("primary navigation reaches pricing, documentation and the contact form", a
   await expect(page.getByRole("button", { name: "Send Message" })).toBeVisible();
 });
 
-test("mobile scroll regions are keyboard focusable", async ({ page }) => {
+test("mobile scroll regions are keyboard focusable and preserve readable content", async ({ page }) => {
+  await observeCopyPayload(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/pricing", { waitUntil: "networkidle" });
   const table = page.locator(".compare-table-wrap");
@@ -145,6 +146,32 @@ test("mobile scroll regions are keyboard focusable", async ({ page }) => {
   await expect(journey).toHaveAttribute("tabindex", "0");
   await journey.focus();
   await expect(journey).toBeFocused();
+
+  await page.goto("/docs/sdk", { waitUntil: "networkidle" });
+  const coreTable = page.locator(".docs-table-wrap").filter({ hasText: "checkRisk(input)" }).first();
+  await expect(coreTable).toHaveAttribute("tabindex", "0");
+  expect(await coreTable.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  await coreTable.focus();
+  await expect(coreTable).toBeFocused();
+  await coreTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await expect.poll(() => coreTable.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  await expect(coreTable.getByText("Single address risk assessment", { exact: true })).toBeInViewport();
+
+  await page.goto("/docs", { waitUntil: "networkidle" });
+  const contracts = page.locator(".docs-contract-table");
+  await expect(contracts.locator("tbody tr")).toHaveCount(6);
+  await expect(contracts.locator("[data-label]")).toHaveCount(18);
+  const address = "0xa5Db586Fd93F49582405803eaB99C147267EfCbE";
+  const addressCode = contracts.locator("code.copyable").nth(3);
+  await expect(addressCode).toHaveText(address);
+  await addressCode.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __copyPayload?: string }).__copyPayload)).toBe(address);
+  expect(await contracts.evaluate(element => Array.from(element.querySelectorAll("code.copyable")).every(code => {
+    const tableBounds = element.getBoundingClientRect();
+    const codeBounds = code.getBoundingClientRect();
+    return codeBounds.left >= tableBounds.left - 1 && codeBounds.right <= tableBounds.right + 1;
+  }))).toBe(true);
+  expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.body.scrollWidth - window.innerWidth))).toBeLessThanOrEqual(1);
 });
 
 test("SDK React example matches the exported hook in every locale", async ({ page }) => {

@@ -28,8 +28,8 @@ export default function ContentDocsSdkCN() {
 
 
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">v0.2.1</span></h1>
-      <p className="docs-lead">用于钱包集成和链上合规的 JavaScript SDK。</p>
+      <h1>SDK <span className="docs-version">REST v0.3.5</span></h1>
+      <p className="docs-lead">用于 REST API 集成、只读链上查询和显式配置合约控制的 JavaScript SDK。</p>
 
       <h2>Packages</h2>
       {/* ⚠ 原为 style={{ gridTemplateColumns: "1fr 1fr" }}：未分层内联样式恒胜任何
@@ -50,7 +50,7 @@ export default function ContentDocsSdkCN() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
           </div>
           <h3>On-Chain SDK</h3>
-          <p>直接与智能合约交互、Guard 集成、免 gas 读取。</p>
+          <p>直接合约查询、显式 Guard 集成，以及兼容的事件监听。</p>
         </a>
       </div>
 
@@ -168,8 +168,8 @@ export default function ContentDocsSdkCN() {
       </div>
 
 
-      <h2 id="on-chain-sdk">On-Chain SDK</h2>
-      <p>如需直接与智能合约交互，请使用 On-Chain SDK。所有 view 函数均免 gas。</p>
+      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.1.0</span></h2>
+      <p>如需直接与合约交互，请使用 On-Chain SDK，并沿用上述 GitHub Packages 注册表配置。只读 <code>eth_call</code> 查询本身不要求支付交易手续费。若在状态变更交易中调用 view 函数，仍会在该交易内消耗 gas。</p>
 
       <h3>安装</h3>
       <div className="docs-code-block">
@@ -195,59 +195,58 @@ export default function ContentDocsSdkCN() {
 {"\n"}const addresses = &#123;
 {"\n  "}complianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E',
 {"\n  "}riskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',
-{"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA',
-{"\n  "}riskOracle: '0x...' // 可选
+{"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA'
 {"\n"}&#125;;
 {"\n"}
 {"\n"}const sdk = new FidesOriginSDK(addresses, provider);</code></pre>
       </div>
 
-      <h3 id="guard">Guard 集成（V2.1）</h3>
-      <p>使用 On-Chain SDK 与 <strong>PreTransactionGuard</strong> 和 <strong>GuardedComplianceEngine</strong> 交互，实现零 gas 的交易前风险评估。</p>
+      <h3 id="guard">转账验证与 Guard 边界</h3>
+      <p><code>validateTransfer</code> 查询配置为 <code>complianceEngine</code> 的合约，不会自动部署或启用 <strong>PreTransactionGuard</strong>。只有所选目标经由 <strong>GuardedComplianceEngine</strong> 或其他兼容集成路由时，Guard 才会参与。</p>
+      <p className="docs-note">只读决策不会执行转账，也不能证明后续交易会成功。目标合约即使在 view 函数中也可能验证调用者权限。请核对调用者上下文、后备行为和执行路径，并在实际集成中测量 gas。</p>
 
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>TypeScript — Guard 评估</span>
+          <span>TypeScript — 只读评估</span>
           <button className="docs-code-copy" aria-label="复制代码">复制</button>
         </div>
-        <pre tabIndex={0}><code>import &#123; FidesOriginSDK, Decision &#125; from '@fintechguy71/on-chain-sdk';
+        <pre tabIndex={0}><code>import &#123; Decision &#125; from '@fintechguy71/on-chain-sdk';
 {"\n"}
-{"\n"}// 通过合规引擎验证转账
-{"\n"}const validation = await sdk.validateTransfer(
-{"\n  "}'0xSender...',
-{"\n  "}'0xRecipient...',
-{"\n  "}1000000000000000000n, // 1 ETH in wei
-{"\n  "}'0xTokenAddress...'
-{"\n"});
+{"\n"}// 请替换示例账户，并确认目标合约的调用者授权。
+{"\n"}const sender = '0x0000000000000000000000000000000000000001';
+{"\n"}const recipient = '0x0000000000000000000000000000000000000002';
+{"\n"}const asset = '0x34c76eE51f3A063365279f510dA9503dF809D374';
+{"\n"}const amount = 1_000_000n; // 基础单位；请使用资产的小数精度。
+{"\n"}
+{"\n"}const validation = await sdk.validateTransfer(sender, recipient, amount, asset);
 {"\n"}
 {"\n"}if (validation.decision === Decision.BLOCK) &#123;
-{"\n  "}console.warn('转账已被阻止:', validation.reason);
+{"\n  "}console.warn('BLOCK 决策:', validation.reason);
 {"\n"}&#125; else if (validation.decision === Decision.FLAG) &#123;
-{"\n  "}console.warn('转账已标记待审核:', validation.reason);
+{"\n  "}console.warn('FLAG 决策:', validation.reason);
 {"\n"}&#125;
 {"\n"}
-{"\n"}// 快速检查
-{"\n"}const canSend = await sdk.wouldTransferSucceed(
-{"\n  "}'0xSender...', '0xRecipient...', 1000000000000000000n, '0xTokenAddress...'
-{"\n"});
-{"\n"}console.log('是否可成功:', canSend);</code></pre>
+{"\n"}// 仅 ALLOW 或 FLAG 时为 true；这不是交易模拟。
+{"\n"}const allowedOrFlagged = await sdk.wouldTransferSucceed(sender, recipient, amount, asset);
+{"\n"}console.log('ALLOW 或 FLAG 评估:', allowedOrFlagged);</code></pre>
       </div>
 
-      <h3>风险档案查询（免 Gas）</h3>
+      <h3>风险档案查询（只读）</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="复制代码">复制</button>
         </div>
-        <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile('0x...');
+        <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile(sender);
 {"\n"}console.log(profile.riskScore, profile.tier, profile.isSanctioned);
 {"\n"}
-{"\n"}const sanctioned = await sdk.isSanctioned('0x...');
-{"\n"}const tier = await sdk.getRiskTier('0x...');
-{"\n"}const tags = await sdk.getTags('0x...');</code></pre>
+{"\n"}const sanctioned = await sdk.isSanctioned(sender);
+{"\n"}const tier = await sdk.getRiskTier(sender);
+{"\n"}const tags = await sdk.getTags(sender);</code></pre>
       </div>
 
       <h3>事件监听</h3>
+      <p className="docs-note">只读查询不会发出事件。依赖这些监听器前，请确认目标部署会在集成的状态变更路径中发出兼容的事件签名。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
@@ -264,37 +263,30 @@ export default function ContentDocsSdkCN() {
 {"\n"}&#125;);
 {"\n"}
 {"\n"}// 清理
+{"\n"}unsubscribe();
+{"\n"}unsubSanction();
 {"\n"}sdk.removeAllListeners();</code></pre>
       </div>
 
       <h2>Solidity 集成</h2>
-      <p>将 FidesOrigin 合约直接导入您的 Solidity 项目：</p>
+      <p>使用以下与源码一致的继承示例，无需假设存在可公开安装的合约包。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity 0.8.20</span>
+          <span>Solidity ^0.8.20</span>
           <button className="docs-code-copy" aria-label="复制代码">复制</button>
         </div>
         <pre tabIndex={0}><code>// SPDX-License-Identifier: MIT
 {"\n"}pragma solidity ^0.8.20;
 {"\n"}
-{"\n"}import "@fidesorigin/contracts/CompliantStableCoin.sol";
+{"\n"}import "./CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyStableCoin is CompliantStableCoin &#123;
-{"\n    "}constructor()
-{"\n        "}CompliantStableCoin("MyStableCoin", "MSC")
-{"\n    "}&#123;
-{"\n        "}policy = IssuerPolicy(&#123;
-{"\n            "}maxTxAmount: 1_000_000 * 10**6,
-{"\n            "}dailyLimit: 10_000_000 * 10**6,
-{"\n            "}allowMediumRisk: true,
-{"\n            "}allowHighRisk: false,
-{"\n            "}blockMixer: true,
-{"\n            "}requireDestinationKYC: true,
-{"\n            "}cooldownPeriod: 24 hours
-{"\n        "}&#125;);
-{"\n    "}&#125;
+{"\n    "}constructor(address engine)
+{"\n        "}CompliantStableCoin("MyStableCoin", "MSC", engine)
+{"\n    "}&#123;&#125;
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note"><strong>源码准备：</strong>将 <code>apps/contracts/contracts/examples/CompliantStableCoin.sol</code> 及其依赖复制到 Hardhat 项目。工作区合约包为私有包，不是公开 npm 依赖。请传入实现 <code>IAssetCompliance</code> 的非零 <code>engine</code> 地址；发行方策略应通过授权的合约接口单独配置。</p>
 
       <h2>类型</h2>
       <div className="docs-code-block">
@@ -352,11 +344,10 @@ export default function ContentDocsSdkCN() {
 {"\n"}&#125;
 {"\n"}
 {"\n"}// On-Chain SDK types
-{"\n"}enum Decision &#123; ALLOW = 0, FLAG = 1, BLOCK = 2 &#125;
+{"\n"}enum Decision &#123; ALLOW = 0, BLOCK = 1, FLAG = 2, HOLD = 3 &#125;
 {"\n"}enum RiskTier &#123; UNKNOWN = 0, LOW = 1, MEDIUM = 2, HIGH = 3, CRITICAL = 4 &#125;
 {"\n"}
-{"\n"}interface TransferValidationResult &#123;
-{"\n  "}wouldSucceed: boolean;
+{"\n"}interface TransferValidation &#123;
 {"\n  "}decision: Decision;
 {"\n  "}reason: string;
 {"\n"}&#125;</code></pre>

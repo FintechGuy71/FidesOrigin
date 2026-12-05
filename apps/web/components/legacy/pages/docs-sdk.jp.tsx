@@ -28,8 +28,8 @@ export default function ContentDocsSdkJP() {
 
 
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">v0.2.1</span></h1>
-      <p className="docs-lead">ウォレット統合とオンチェーン・コンプライアンス用 JavaScript SDK。</p>
+      <h1>SDK <span className="docs-version">REST v0.3.5</span></h1>
+      <p className="docs-lead">REST API 統合、読み取り専用オンチェーンクエリ、明示的に設定するコントラクト制御のための JavaScript SDK。</p>
 
       <h2>Packages</h2>
       {/* ⚠ 元は style={{ gridTemplateColumns: "1fr 1fr" }}：レイヤー未所属のインライン
@@ -50,7 +50,7 @@ export default function ContentDocsSdkJP() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
           </div>
           <h3>On-Chain SDK</h3>
-          <p>スマートコントラクトとの直接連携、Guard 統合、ガスフリー読み取り。</p>
+          <p>直接のコントラクトクエリ、明示的な Guard 統合、互換イベントリスナー。</p>
         </a>
       </div>
 
@@ -168,8 +168,8 @@ export default function ContentDocsSdkJP() {
       </div>
 
 
-      <h2 id="on-chain-sdk">On-Chain SDK</h2>
-      <p>スマートコントラクトと直接連携するには、On-Chain SDK を使用します。すべての view 関数はガスフリーです。</p>
+      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.1.0</span></h2>
+      <p>コントラクトと直接連携するには、上記の GitHub Packages レジストリ設定で On-Chain SDK を使用します。読み取り専用の <code>eth_call</code> クエリ自体にトランザクション手数料は不要です。状態変更トランザクション内で view 関数を呼び出す場合は、そのトランザクション内でガスを消費します。</p>
 
       <h3>インストール</h3>
       <div className="docs-code-block">
@@ -195,59 +195,58 @@ export default function ContentDocsSdkJP() {
 {"\n"}const addresses = &#123;
 {"\n  "}complianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E',
 {"\n  "}riskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',
-{"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA',
-{"\n  "}riskOracle: '0x...' // オプション
+{"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA'
 {"\n"}&#125;;
 {"\n"}
 {"\n"}const sdk = new FidesOriginSDK(addresses, provider);</code></pre>
       </div>
 
-      <h3 id="guard">Guard 統合（V2.1）</h3>
-      <p>On-Chain SDK を使用して <strong>PreTransactionGuard</strong> および <strong>GuardedComplianceEngine</strong> と連携し、ガス不要の取引前リスク評価を実行します。</p>
+      <h3 id="guard">送金検証と Guard の境界</h3>
+      <p><code>validateTransfer</code> は <code>complianceEngine</code> に設定したコントラクトを照会し、<strong>PreTransactionGuard</strong> を自動でデプロイまたは有効化するものではありません。選択したターゲットが <strong>GuardedComplianceEngine</strong> またはその他の互換統合を経由する場合にのみ、Guard が評価に参加します。</p>
+      <p className="docs-note">読み取り専用の判定は送金を実行せず、後続トランザクションの成功を証明するものでもありません。ターゲットは view 関数でも呼び出し元を認可する場合があります。呼び出し元のコンテキスト、フォールバック動作、実行パスを確認し、実際の統合でガスを測定してください。</p>
 
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>TypeScript — Guard 評価</span>
+          <span>TypeScript — 読み取り専用評価</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre tabIndex={0}><code>import &#123; FidesOriginSDK, Decision &#125; from '@fintechguy71/on-chain-sdk';
+        <pre tabIndex={0}><code>import &#123; Decision &#125; from '@fintechguy71/on-chain-sdk';
 {"\n"}
-{"\n"}// コンプライアンスエンジンで送金を検証
-{"\n"}const validation = await sdk.validateTransfer(
-{"\n  "}'0xSender...',
-{"\n  "}'0xRecipient...',
-{"\n  "}1000000000000000000n, // 1 ETH in wei
-{"\n  "}'0xTokenAddress...'
-{"\n"});
+{"\n"}// サンプルアカウントを置き換え、ターゲットの呼び出し元認可を確認してください。
+{"\n"}const sender = '0x0000000000000000000000000000000000000001';
+{"\n"}const recipient = '0x0000000000000000000000000000000000000002';
+{"\n"}const asset = '0x34c76eE51f3A063365279f510dA9503dF809D374';
+{"\n"}const amount = 1_000_000n; // 基本単位。アセットの小数精度を使用してください。
+{"\n"}
+{"\n"}const validation = await sdk.validateTransfer(sender, recipient, amount, asset);
 {"\n"}
 {"\n"}if (validation.decision === Decision.BLOCK) &#123;
-{"\n  "}console.warn('送金がブロックされました:', validation.reason);
+{"\n  "}console.warn('BLOCK 判定:', validation.reason);
 {"\n"}&#125; else if (validation.decision === Decision.FLAG) &#123;
-{"\n  "}console.warn('送金がレビュー対象としてフラグ付けされました:', validation.reason);
+{"\n  "}console.warn('FLAG 判定:', validation.reason);
 {"\n"}&#125;
 {"\n"}
-{"\n"}// 簡易チェック
-{"\n"}const canSend = await sdk.wouldTransferSucceed(
-{"\n  "}'0xSender...', '0xRecipient...', 1000000000000000000n, '0xTokenAddress...'
-{"\n"});
-{"\n"}console.log('成功見込み:', canSend);</code></pre>
+{"\n"}// ALLOW または FLAG の場合のみ true。トランザクションシミュレーションではありません。
+{"\n"}const allowedOrFlagged = await sdk.wouldTransferSucceed(sender, recipient, amount, asset);
+{"\n"}console.log('ALLOW または FLAG の評価:', allowedOrFlagged);</code></pre>
       </div>
 
-      <h3>リスクプロファイル照会（ガスフリー）</h3>
+      <h3>リスクプロファイル照会（読み取り専用）</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile('0x...');
+        <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile(sender);
 {"\n"}console.log(profile.riskScore, profile.tier, profile.isSanctioned);
 {"\n"}
-{"\n"}const sanctioned = await sdk.isSanctioned('0x...');
-{"\n"}const tier = await sdk.getRiskTier('0x...');
-{"\n"}const tags = await sdk.getTags('0x...');</code></pre>
+{"\n"}const sanctioned = await sdk.isSanctioned(sender);
+{"\n"}const tier = await sdk.getRiskTier(sender);
+{"\n"}const tags = await sdk.getTags(sender);</code></pre>
       </div>
 
       <h3>イベントリスナー</h3>
+      <p className="docs-note">読み取り専用クエリはイベントを発行しません。これらのリスナーに依存する前に、統合された状態変更パスでターゲットデプロイが互換イベントシグネチャを発行することを確認してください。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
@@ -264,37 +263,30 @@ export default function ContentDocsSdkJP() {
 {"\n"}&#125;);
 {"\n"}
 {"\n"}// クリーンアップ
+{"\n"}unsubscribe();
+{"\n"}unsubSanction();
 {"\n"}sdk.removeAllListeners();</code></pre>
       </div>
 
       <h2>Solidity 統合</h2>
-      <p>FidesOrigin コントラクトを Solidity プロジェクトに直接インポート：</p>
+      <p>以下はソースに一致した継承例です。公開インストール可能なコントラクトパッケージを前提としません。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity 0.8.20</span>
+          <span>Solidity ^0.8.20</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
         <pre tabIndex={0}><code>// SPDX-License-Identifier: MIT
 {"\n"}pragma solidity ^0.8.20;
 {"\n"}
-{"\n"}import "@fidesorigin/contracts/CompliantStableCoin.sol";
+{"\n"}import "./CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyStableCoin is CompliantStableCoin &#123;
-{"\n    "}constructor()
-{"\n        "}CompliantStableCoin("MyStableCoin", "MSC")
-{"\n    "}&#123;
-{"\n        "}policy = IssuerPolicy(&#123;
-{"\n            "}maxTxAmount: 1_000_000 * 10**6,
-{"\n            "}dailyLimit: 10_000_000 * 10**6,
-{"\n            "}allowMediumRisk: true,
-{"\n            "}allowHighRisk: false,
-{"\n            "}blockMixer: true,
-{"\n            "}requireDestinationKYC: true,
-{"\n            "}cooldownPeriod: 24 hours
-{"\n        "}&#125;);
-{"\n    "}&#125;
+{"\n    "}constructor(address engine)
+{"\n        "}CompliantStableCoin("MyStableCoin", "MSC", engine)
+{"\n    "}&#123;&#125;
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note"><strong>ソースの準備：</strong><code>apps/contracts/contracts/examples/CompliantStableCoin.sol</code> を依存関係とともに Hardhat プロジェクトへコピーしてください。ワークスペースのコントラクトパッケージは非公開であり、公開 npm 依存関係ではありません。<code>IAssetCompliance</code> を実装した非ゼロの <code>engine</code> アドレスを渡し、発行者ポリシーは権限のあるコントラクトインターフェースから個別に設定してください。</p>
 
       <h2>型</h2>
       <div className="docs-code-block">
@@ -352,11 +344,10 @@ export default function ContentDocsSdkJP() {
 {"\n"}&#125;
 {"\n"}
 {"\n"}// On-Chain SDK types
-{"\n"}enum Decision &#123; ALLOW = 0, FLAG = 1, BLOCK = 2 &#125;
+{"\n"}enum Decision &#123; ALLOW = 0, BLOCK = 1, FLAG = 2, HOLD = 3 &#125;
 {"\n"}enum RiskTier &#123; UNKNOWN = 0, LOW = 1, MEDIUM = 2, HIGH = 3, CRITICAL = 4 &#125;
 {"\n"}
-{"\n"}interface TransferValidationResult &#123;
-{"\n  "}wouldSucceed: boolean;
+{"\n"}interface TransferValidation &#123;
 {"\n  "}decision: Decision;
 {"\n  "}reason: string;
 {"\n"}&#125;</code></pre>

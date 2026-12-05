@@ -112,7 +112,7 @@ export default function ContentChangelogCN() {
             <h2>v2.1.0 — Guard 架构</h2>
             <div className="date">2026 年 7 月</div>
             <ul>
-              <li>FidesCompliance V2.1 集成 PreTransactionGuard，实现零 Gas 交易前拦截</li>
+              <li>FidesCompliance V2.1 集成 PreTransactionGuard，提供只读的交易前风险评估</li>
               <li>GNN 驱动的地址风险画像</li>
               <li>基于 UUPS 代理的可插拔合规模块</li>
             </ul>

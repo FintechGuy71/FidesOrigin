@@ -29,8 +29,8 @@ export default function ContentDocsJP() {
 
 
     <div className="docs-content">
-      <h1>ドキュメント <span className="docs-version">V2.1</span></h1>
-      <p className="docs-lead">プロトコルにオンチェーン・コンプライアンスを統合するために必要なすべて。Guard によるトランザクション前のインターセプトにも対応しました。</p>
+      <h1>ドキュメント <span className="docs-version">プロトコル v3.1.0</span></h1>
+      <p className="docs-lead">明示的なオンチェーンリスクチェックの統合、現在の Sepolia デプロイの確認、各制御の実行境界の理解に必要な情報をまとめています。</p>
 
       <div className="docs-cards">
         <Link href="/jp/docs/api" className="docs-card" prefetch={false}>
@@ -38,14 +38,14 @@ export default function ContentDocsJP() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
           </div>
           <h2>API リファレンス</h2>
-          <p>住所リスクチェック、ルール管理、一括スクリーニング、リアルタイムモニタリングの REST API エンドポイント。</p>
+          <p>アドレスリスクチェック、ルール管理、一括スクリーニング、リアルタイムモニタリングの REST API エンドポイント。</p>
         </Link>
         <Link href="/jp/docs/sdk" className="docs-card" prefetch={false}>
           <div className="docs-card-icon">
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
           </div>
           <h2>SDK</h2>
-          <p>ウォレット統合、住所スクリーニング、Guard 統合、イベント購読用 JavaScript SDK。</p>
+          <p>ウォレット統合、アドレススクリーニング、Guard 統合、イベント購読用 JavaScript SDK。</p>
         </Link>
         <Link href="/jp/demo" className="docs-card" prefetch={false}>
           <div className="docs-card-icon">
@@ -65,14 +65,14 @@ export default function ContentDocsJP() {
 
       <h2>クイックスタート</h2>
 
-      <h3>1. 住所をチェック</h3>
+      <h3>1. アドレスをチェック</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>cURL</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre tabIndex={0}><code>curl https://fidesorigin.com/api/v1/addresses/0x... \
-{"\n  "}-H "Authorization: Bearer YOUR_API_KEY"</code></pre>
+        <pre tabIndex={0}><code>curl https://fidesorigin.com/api/v1/address/0x.../risk \
+{"\n  "}-H "X-API-Key: YOUR_API_KEY"</code></pre>
       </div>
 
       <h3>2. SDK をインストール</h3>
@@ -83,41 +83,43 @@ export default function ContentDocsJP() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
+      <p className="docs-note">SDK は GitHub Packages で配布されています。インストールコマンドを実行する前に、<Link href="/jp/docs/sdk#rest-sdk" prefetch={false}>SDK インストールガイド</Link>でレジストリとアクセストークンを設定してください。</p>
 
       <h3>3. Solidity 統合</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
-          <span>Solidity 0.8.26</span>
+          <span>Solidity ^0.8.20</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre tabIndex={0}><code>import "@fidesorigin/contracts/CompliantStableCoin.sol";
+        <pre tabIndex={0}><code>import "./CompliantStableCoin.sol";
 {"\n"}
 {"\n"}contract MyToken is CompliantStableCoin &#123;
-{"\n    "}constructor() CompliantStableCoin("MyToken", "MTK") &#123;&#125;
+{"\n    "}constructor(address engine) CompliantStableCoin("MyToken", "MTK", engine) &#123;&#125;
 {"\n"}&#125;</code></pre>
       </div>
+      <p className="docs-note"><strong>ソースの準備：</strong><code>apps/contracts/contracts/examples/CompliantStableCoin.sol</code> を依存関係とともに Hardhat プロジェクトへコピーしてください。ワークスペースのコントラクトパッケージは非公開であり、公開 npm 依存関係ではありません。<code>IAssetCompliance</code> を実装した非ゼロの <code>engine</code> アドレスを渡してください。</p>
 
-      <h2>核心概念</h2>
+      <h2>主要概念</h2>
       <div className="docs-concept-grid">
         <div className="docs-concept">
-          <h3>オンチェーン・リスク・エンフォースメント</h3>
+          <h3>オンチェーンのリスク制御</h3>
           <p>リスクチェックは統合されたコントラクト呼び出し内で実行され、外部インターフェースだけに依存しません。決定論的で、独立に検証できます。</p>
         </div>
         <div className="docs-concept">
           <h3>トランザクション前 Guard</h3>
-          <p>V2.1 で Guard を導入。ガスゼロのトランザクション前インターセプトにより、トランザクションの送信前にリスクを評価します。ブロックと警告のしきい値は設定可能です。</p>
+          <p>Guard は読み取り専用呼び出しでアドレスとトランザクションインテントを評価します。ブロック／警告のしきい値は設定可能で、返された評価をどう実行に反映するかは統合側が決定します。ガスと認可は呼び出しコンテキストに依存します。</p>
         </div>
         <div className="docs-concept">
           <h3>リスクティア</h3>
-          <p>5 レベル：UNKNOWN、LOW、MEDIUM、HIGH、CRITICAL。各ティアは、ComplianceEngine と Guard において異なるエンフォースメントアクションをトリガーします。</p>
+          <p>5 レベル：UNKNOWN、LOW、MEDIUM、HIGH、CRITICAL。統合側がティアとスコアを設定済みのアクションへマッピングし、Guard はブロック／警告のしきい値を適用します。</p>
         </div>
         <div className="docs-concept">
           <h3>ポリシー・エンジン</h3>
-          <p>アセットごとに設定可能なルール：最大取引金額、日次制限、制裁住所ブロック、KYC 要件、クールダウン期間。</p>
+          <p>アセットごとに設定可能なルール：最大取引金額、日次制限、制裁アドレスのブロック、KYC 要件、クールダウン期間。</p>
         </div>
         <div className="docs-concept">
-          <h3>隔離金庫</h3>
-          <p>怪しい転送は、手動レビューまたは自動化条件が満たされるまで、隔離金庫に保持されます。</p>
+          <h3>隔離ボールト</h3>
+          <p>統合パス上の送金は、設定された制御フローに従ってレビュー対象のエスクローに置くことができます。</p>
         </div>
         <div className="docs-concept">
           <h3>コンプライアンスルール</h3>
@@ -127,8 +129,9 @@ export default function ContentDocsJP() {
 
       <h2>Sepolia テストネットコントラクト</h2>
       <p>Sepolia テストネット（chainId: 11155111）でプロトコルとやり取りできます。</p>
+      <p className="docs-note"><strong>レジストリ v3.1.0：</strong>Sepolia はテストネットです。統合前に現在のレジストリとコントラクトインターフェースを確認してください。過去のアドレスは相互に代替できません。</p>
       <div className="docs-table-wrap" tabIndex={0}>
-        <table className="docs-table">
+        <table className="docs-table docs-contract-table">
           <thead>
             <tr>
               <th>コントラクト</th>
@@ -138,34 +141,34 @@ export default function ContentDocsJP() {
           </thead>
           <tbody>
             <tr>
-              <td>RiskRegistry (Proxy)</td>
-              <td><code className="copyable" data-copy="0x953f985f38f94d6159c0600d1f15D543895cE896" title="Click to copy">0x953f985f38f94d6159c0600d1f15D543895cE896</code></td>
-              <td>UUPS プロキシ</td>
+              <td data-label="コントラクト">RiskRegistry (Proxy)</td>
+              <td data-label="アドレス"><code className="copyable" data-copy="0x953f985f38f94d6159c0600d1f15D543895cE896" title="Click to copy">0x953f985f38f94d6159c0600d1f15D543895cE896</code></td>
+              <td data-label="タイプ">UUPS プロキシ</td>
             </tr>
             <tr>
-              <td>PolicyEngine (Proxy)</td>
-              <td><code className="copyable" data-copy="0xCA12BB2daD2a6D429277823366D8C88a490EDDeA" title="Click to copy">0xCA12BB2daD2a6D429277823366D8C88a490EDDeA</code></td>
-              <td>UUPS プロキシ</td>
+              <td data-label="コントラクト">PolicyEngine (Proxy)</td>
+              <td data-label="アドレス"><code className="copyable" data-copy="0xCA12BB2daD2a6D429277823366D8C88a490EDDeA" title="Click to copy">0xCA12BB2daD2a6D429277823366D8C88a490EDDeA</code></td>
+              <td data-label="タイプ">UUPS プロキシ</td>
             </tr>
             <tr>
-              <td>ComplianceEngine (Proxy)</td>
-              <td><code className="copyable" data-copy="0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E" title="Click to copy">0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E</code></td>
-              <td>UUPS プロキシ</td>
+              <td data-label="コントラクト">ComplianceEngine (Diamond)</td>
+              <td data-label="アドレス"><code className="copyable" data-copy="0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E" title="Click to copy">0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E</code></td>
+              <td data-label="タイプ">Diamond (EIP-2535)</td>
             </tr>
             <tr>
-              <td>QuarantineVault</td>
-              <td><code className="copyable" data-copy="0xF7c5c4DdcB0F868a6c271334131728CecA313DFb" title="Click to copy">0xF7c5c4DdcB0F868a6c271334131728CecA313DFb</code></td>
-              <td>直接デプロイ</td>
+              <td data-label="コントラクト">QuarantineVault</td>
+              <td data-label="アドレス"><code className="copyable" data-copy="0xa5Db586Fd93F49582405803eaB99C147267EfCbE" title="Click to copy">0xa5Db586Fd93F49582405803eaB99C147267EfCbE</code></td>
+              <td data-label="タイプ">直接デプロイ</td>
             </tr>
             <tr>
-              <td>FidesCompliance</td>
-              <td><code className="copyable" data-copy="0x1176db6ECa38AA9C4d153Ae4d21C3972c6335707" title="Click to copy">0x1176db6ECa38AA9C4d153Ae4d21C3972c6335707</code></td>
-              <td>直接デプロイ</td>
+              <td data-label="コントラクト">FidesCompliance (Proxy)</td>
+              <td data-label="アドレス"><code className="copyable" data-copy="0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5" title="Click to copy">0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5</code></td>
+              <td data-label="タイプ">UUPS プロキシ</td>
             </tr>
             <tr>
-              <td>CompliantStableCoin (fUSD)</td>
-              <td><code className="copyable" data-copy="0x2245A8FCf6aca017327eA8950Ba510e9596595E9" title="Click to copy">0x2245A8FCf6aca017327eA8950Ba510e9596595E9</code></td>
-              <td>直接デプロイ</td>
+              <td data-label="コントラクト">CompliantStableCoin (fUSD)</td>
+              <td data-label="アドレス"><code className="copyable" data-copy="0x2245A8FCf6aca017327eA8950Ba510e9596595E9" title="Click to copy">0x2245A8FCf6aca017327eA8950Ba510e9596595E9</code></td>
+              <td data-label="タイプ">直接デプロイ</td>
             </tr>
           </tbody>
         </table>
@@ -176,7 +179,7 @@ export default function ContentDocsJP() {
         <div className="docs-arch-item">
           <div className="docs-arch-icon">&#128279;</div>
           <div>
-            <h3>RiskRegistryV2</h3>
+            <h3>RiskRegistry</h3>
             <p>{siteMetrics.riskAddresses} リスクプロファイル、制裁リスト、エンティティタグのオンチェーン・ストレージ。UUPS アップグレード可能プロキシ（<code>0x953f...E896</code>）。</p>
           </div>
         </div>
@@ -184,14 +187,14 @@ export default function ContentDocsJP() {
           <div className="docs-arch-icon">&#9881;&#65039;</div>
           <div>
             <h3>ComplianceEngine</h3>
-            <p>ポリシー評価、転送フック、ホールド管理、隔離のオーケストレーション。</p>
+            <p><code>0xdF36...4F0E</code> の Diamond（EIP-2535）。ポリシー評価、転送フック、ホールド管理、隔離のオーケストレーションを提供します。</p>
           </div>
         </div>
         <div className="docs-arch-item">
           <div className="docs-arch-icon">&#128737;&#65039;</div>
           <div>
-            <h3>PreTransactionGuard (V2.1)</h3>
-            <p>ガスゼロのトランザクション前リスク評価。送信前にアドレスとトランザクションを評価し、ブロック/警告のしきい値は設定可能。GuardedComplianceEngine と統合します。</p>
+            <h3>PreTransactionGuard</h3>
+            <p>設定可能なしきい値による読み取り専用リスク評価を提供します。GuardedComplianceEngine は評価結果をフォールバックエンジンと組み合わせられます。実際の統合でガス、認可、失敗時の動作を測定してください。</p>
           </div>
         </div>
         <div className="docs-arch-item">
