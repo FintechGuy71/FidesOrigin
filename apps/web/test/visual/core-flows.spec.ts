@@ -146,3 +146,15 @@ test("mobile scroll regions are keyboard focusable", async ({ page }) => {
   await journey.focus();
   await expect(journey).toBeFocused();
 });
+
+test("SDK React example matches the exported hook in every locale", async ({ page }) => {
+  for (const prefix of ["", "/cn", "/tw", "/jp"]) {
+    await page.goto(`${prefix}/docs/sdk`, { waitUntil: "networkidle" });
+    const block = page.locator(".docs-code-block").last();
+    await expect(block).toContainText("useRiskCheck({");
+    await expect(block).toContainText("void check(address, 'sepolia')");
+    await expect(block).toContainText("data.risk_level");
+    await expect(block).toContainText("data.risk_score");
+    await expect(block).not.toContainText("data.risk.level");
+  }
+});

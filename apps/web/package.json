@@ -12,7 +12,7 @@
   ],
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0",
-    "prebuild": "node scripts/fetch-metrics.mjs",
+    "prebuild": "node scripts/sync-sdk-docs-example.mjs --check && node scripts/fetch-metrics.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",

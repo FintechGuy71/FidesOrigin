@@ -1,5 +1,6 @@
 /* Auto-generated from public/jp/docs/sdk.html — do not edit by hand. */
 import Link from "next/link";
+import { WEBSITE_REACT_EXAMPLE } from "./docs-sdk-react-example";
 
 export default function ContentDocsSdkJP() {
   return (
@@ -367,25 +368,7 @@ export default function ContentDocsSdkJP() {
           <span>React</span>
           <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
         </div>
-        <pre tabIndex={0}><code>import &#123; useRiskCheck &#125; from '@fintechguy71/fidesorigin-sdk/react';
-{"\n"}
-{"\n"}function RiskBadge(&#123; address &#125;: &#123; address: string &#125;) &#123;
-{"\n  "}const &#123; data, loading, error, refetch &#125; = useRiskCheck(&#123;
-{"\n    "}options: &#123; baseUrl: 'https://fidesorigin.com', apiKey: 'pk_...' &#125;,
-{"\n    "}pollInterval: 30000,
-{"\n    "}enabled: true
-{"\n  "}&#125;);
-{"\n"}
-{"\n  "}if (loading) return &lt;span&gt;確認中...&lt;/span&gt;;
-{"\n  "}if (error) return &lt;span&gt;エラー: &#123;error.message&#125;&lt;/span&gt;;
-{"\n  "}if (!data) return null;
-{"\n"}
-{"\n  "}return (
-{"\n    "}&lt;span className=&#123;`risk-$&#123;data.risk.level&#125;`&#125;&gt;
-{"\n      "}&#123;data.risk.level.toUpperCase()&#125; (&#123;data.risk.score&#125;)
-{"\n    "}&lt;/span&gt;
-{"\n  "});
-{"\n"}&#125;</code></pre>
+        <pre tabIndex={0}><code>{WEBSITE_REACT_EXAMPLE}</code></pre>
       </div>
     </div>
   </div>
