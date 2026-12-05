@@ -202,8 +202,8 @@ export default function ContentBlogCN() {
                 <span className="tag">监管</span>
                 <span className="date">2026 年 7 月</span>
               </div>
-              <h2>稳定币的 MiCA 合规：技术指南</h2>
-              <p>面向稳定币发行方的欧盟 MiCA 合规技术指南：链上储备证明、交易筛查与监管报告要求。</p>
+              <h2>MiCA 稳定币监管</h2>
+              <p>区分 ART 与 EMT 义务、储备与赎回证据，以及链上代币控制的实际范围。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

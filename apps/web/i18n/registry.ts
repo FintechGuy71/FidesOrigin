@@ -155,10 +155,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "MiCA Compliance for Stablecoins: A Technical Guide — FidesOrigin Blog", description: "Technical guide to EU MiCA compliance for stablecoin issuers. On-chain reserve attestations, transaction screening, and regulatory reporting requirements." },
-      cn: { title: "稳定币的 MiCA 合规：技术指南 — FidesOrigin 博客", description: "面向稳定币发行方的欧盟 MiCA 合规技术指南。链上储备证明、交易筛查与监管报告要求。" },
-      tw: { title: "穩定幣的 MiCA 合規：技術指南 — FidesOrigin 部落格", description: "面向穩定幣發行方的歐盟 MiCA 合規技術指南。鏈上儲備證明、交易篩查與監管報告要求。" },
-      jp: { title: "ステーブルコインの MiCA コンプライアンス：技術ガイド — FidesOrigin ブログ", description: "ステーブルコイン発行者向け EU MiCA コンプライアンスの技術ガイド。オンチェーン準備資産証明、トランザクションスクリーニング、規制報告要件。" },
+      en: { title: "MiCA Stablecoins: ART/EMT Classification, Redemption and Control Boundaries — FidesOrigin Blog", description: "Distinguish MiCA ART and EMT duties, reserve and redemption evidence, and the actual scope of on-chain token controls." },
+      cn: { title: "MiCA 稳定币：ART／EMT 分类、赎回与控制边界 — FidesOrigin 博客", description: "区分 MiCA 的 ART 与 EMT 义务、储备与赎回证据，以及链上代币控制的实际范围。" },
+      tw: { title: "MiCA 穩定幣：ART／EMT 分類、贖回與控制邊界 — FidesOrigin 部落格", description: "區分 MiCA 的 ART 與 EMT 義務、儲備與贖回證據，以及鏈上代幣控制的實際範圍。" },
+      jp: { title: "MiCA ステーブルコイン：ART／EMT 分類、償還、制御の境界 — FidesOrigin ブログ", description: "MiCA の ART・EMT 義務、リザーブ・償還証拠、オンチェーントークン制御の実際の範囲を整理します。" },
       },
     },
     "blog/ofac-sanctions-screening-blockchain": {

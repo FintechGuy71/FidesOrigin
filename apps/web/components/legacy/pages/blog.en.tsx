@@ -192,8 +192,8 @@ export default function ContentBlogEN() {
                 <span className="tag">Regulation</span>
                 <span className="date">July 2026</span>
               </div>
-              <h2>MiCA Compliance for Stablecoins: A Technical Guide</h2>
-              <p>Technical guide to EU MiCA compliance for stablecoin issuers. On-chain reserve attestations, transaction screening, and regulatory reporting.</p>
+              <h2>MiCA Stablecoin Controls</h2>
+              <p>Distinguish ART and EMT duties, reserve and redemption evidence, and the actual scope of on-chain token controls.</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

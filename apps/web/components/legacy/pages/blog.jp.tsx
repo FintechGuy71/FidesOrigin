@@ -202,8 +202,8 @@ export default function ContentBlogJP() {
                 <span className="tag">規制</span>
                 <span className="date">2026年7月</span>
               </div>
-              <h2>ステーブルコインの MiCA コンプライアンス：技術ガイド</h2>
-              <p>ステーブルコイン発行者向け EU MiCA コンプライアンスの技術ガイド：オンチェーン準備資産証明、トランザクションスクリーニング、規制報告要件。</p>
+              <h2>MiCA ステーブルコイン規制</h2>
+              <p>ART と EMT の義務、リザーブ・償還証拠、オンチェーントークン制御の実際の範囲を区別します。</p>
             </div>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9 5l7 7-7 7" /></svg>
           </Link>

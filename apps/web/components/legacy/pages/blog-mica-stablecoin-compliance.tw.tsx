@@ -14,7 +14,8 @@ const PAGE_CSS = `
     .blog-content li { margin-bottom: 8px; }
     .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
     .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
-    .blog-content blockquote { border-left: 3px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: italic; }
+    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
+    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export default function ContentBlogMicaStablecoinComplianceTW() {
@@ -25,76 +26,77 @@ export default function ContentBlogMicaStablecoinComplianceTW() {
     <article className="blog-article">
       <div className="container">
         <div className="reveal">
-          <p className="micro">部落格 ·  · 約 3 分鐘閱讀</p>
-          <h1>穩定幣的 MiCA 合規：技術指南</h1>
+          <p className="micro">部落格 · 監管</p>
+          <h1>MiCA 穩定幣監管</h1>
           <div className="blog-meta">
             <span>2026 年 7 月</span>
             <span className="tag">監管</span>
-            <span>8 分鐘閱讀</span>
+            <span>6 分鐘閱讀</span>
           </div>
         </div>
 
         <div className="blog-content reveal">
-          <p>歐盟《加密資產市場法規》（MiCA）於 2024 年全面生效，建立了全球首個針對加密資產的完整監管框架。對穩定幣發行方而言，MiCA 帶來了特定要求，從根本上改變了合規架構的設計方式。</p>
+          <p>歐盟第 2023/1114 號條例，即《加密資產市場條例》（MiCA），為資產參考代幣（ART）和電子貨幣代幣（EMT）建立了不同制度。架構設計之前必須先完成分類。ART 不是 EMT，它透過參考其他價值、權利或其組合來維持穩定價值；EMT 則參考單一官方貨幣。分析還應檢查適用的排除條款及其他金融服務法律。</p>
 
-          <h2>MiCA 對穩定幣的要求</h2>
+          <h2>ART 與 EMT 的義務並不相同</h2>
 
-          <p>MiCA 將穩定幣分為兩類：<strong>資產掛鉤代幣（ART）</strong>與<strong>電子貨幣代幣（EMT）</strong>。兩者都面臨以下嚴格要求：</p>
+          <p>用一份清單把相同的授權、儲備和贖回規則套用到所有穩定幣，會產生誤導：</p>
 
           <ul>
-            <li><strong>儲備管理：</strong>以流動資產進行 1:1 支持、每日估值與資產隔離</li>
-            <li><strong>贖回權利：</strong>保證按面額贖回，五個營業日內完成</li>
-            <li><strong>交易篩查：</strong>所有轉帳均須進行反洗錢（AML）檢查</li>
-            <li><strong>白皮書：</strong>全面揭露風險、權利與技術細節</li>
-            <li><strong>授權：</strong>發行須取得 CASP 牌照</li>
+            <li><strong>ART：</strong>適用範圍內的發行方需要相應授權，並滿足治理、揭露、自有資金及始終維持儲備資產等要求。第 39 條規定持續贖回權；根據發行方的詳細政策，贖回以相當於參考資產市場價值的資金支付，或交付參考資產，並非普遍承諾按面額贖回。</li>
+            <li><strong>EMT：</strong>發行方必須是獲授權的信用機構或電子貨幣機構。適用規則包括收到資金時按面額發行、持有人可隨時按面額贖回，以及白皮書、資金保障、投資和其他義務。</li>
+            <li><strong>持續監理：</strong>治理、報告、復原與贖回計畫以及「重要性」評估可能增加要求。ESMA、EBA 和各成員國主管機關承擔不同角色。</li>
           </ul>
 
-          <h2>為什麼鏈上合規對 MiCA 至關重要</h2>
+          <h2>不要把 MiCA 寫成指定技術堆疊</h2>
 
-          <p>傳統合規架構依賴鏈下 API 來篩查交易。這會產生幾個問題，而 MiCA 使其更加惡化：</p>
+          <p>法律義務需要有證據支持的實作，但本文概括的條款並未普遍指定某個供應商、預言機或轉帳篩查模式：</p>
 
           <ol>
-            <li><strong>延遲：</strong>每筆交易的 API 呼叫會引入 100–500 毫秒的延遲。規模化之後，這會破壞 DeFi 的可組合性。</li>
-            <li><strong>可用性：</strong>如果 API 停擺，交易不是失敗就是繞過檢查——在 MiCA 之下兩者都不可接受。</li>
-            <li><strong>可稽核性：</strong>監管機構要求提供每筆交易都經過篩查的證明。鏈下日誌可能被竄改。</li>
-            <li><strong>確定性：</strong>MiCA 要求規則被一致地套用。鏈下系統對相同查詢可能回傳不同結果。</li>
+            <li><strong>沒有統一的鏈上篩查規則：</strong>不要宣稱 MiCA 要求每筆代幣轉帳都接受確定性的鏈上篩查。反洗錢／反恐融資、限制措施控制和資訊傳輸義務需要各自的法律與營運分析。</li>
+            <li><strong>沒有指定的儲備證明產品：</strong>不要把 Chainlink Proof of Reserve 或每日鏈上證明描述為 MiCA 的統一要求。儲備構成、估值、託管、報告和鑑證需要符合代幣分類與適用規則的證據。</li>
+            <li><strong>沒有通用的發行方 CASP 牌照：</strong>不要把 ART 或 EMT 發行簡化為一句「需要 CASP 牌照」。發行方身分、活動、代幣分類和主管機關共同決定授權路徑。</li>
           </ol>
 
-          <blockquote>「證明合規的唯一方法，就是讓繞過變得不可能。」——這正是鏈上強制執行的核心原則。</blockquote>
+          <h2>建立證據架構，而不是貼上合規標籤</h2>
 
-          <h2>技術實作</h2>
-
-          <p>FidesOrigin 的做法是將合規直接嵌入代幣合約：</p>
-
-          <pre tabIndex={0}><code>// Every transfer is screened on-chain
-{"\n"}function _update(address from, address to, uint256 amount) internal override &#123;
-{"\n    "}// Evaluate against risk registry
-{"\n    "}(bool allowed, uint256 risk) = compliance.evaluate(from, to, amount);
-{"\n"}
-{"\n    "}if (!allowed) &#123;
-{"\n        "}// Quarantine instead of revert for review
-{"\n        "}quarantine.hold(from, to, amount, risk);
-{"\n        "}return;
-{"\n    "}&#125;
-{"\n"}
-{"\n    "}super._update(from, to, amount);
-{"\n"}&#125;</code></pre>
-
-          <h2>儲備證明</h2>
-
-          <p>MiCA 要求每日出具儲備證明。透過 Chainlink Proof of Reserve 進行的鏈上認證可提供：</p>
+          <p>有效的實作應將每項經審查義務映射到責任人、控制和可供獨立審查的證據：</p>
 
           <ul>
-            <li>對支持資產的即時驗證</li>
-            <li>透明、可稽核的儲備比率</li>
-            <li>儲備低於門檻時自動暫停鑄造</li>
+            <li><strong>分類與授權紀錄：</strong>在代幣合約之外保留法律分析、實體許可、白皮書版本和監理往來紀錄。</li>
+            <li><strong>儲備與贖回證據：</strong>將代幣供應量與託管、銀行、估值、會計和鑑證紀錄核對，並保留贖回政策、請求、結算紀錄、例外及復原或贖回計畫。</li>
+            <li><strong>代幣控制證據：</strong>明確實際覆蓋的入口、角色、策略版本、開關狀態、風險資料來源和測試結果。事件與回執補充受保護的營運紀錄，但不會取代這些紀錄。</li>
           </ul>
 
-          <h2>為 MiCA 做好準備</h2>
+          <h2>與原始碼一致的 FidesOrigin 範圍</h2>
 
-          <p>對於以歐盟市場為目標的穩定幣發行方而言，合規架構必須從第一天起就設計進協議之中。事後將合規改裝到既有代幣上，難度與風險都會呈指數級上升。</p>
+          <p>CompliantStableCoin 原始碼在 <code>_update</code> 中實作覆蓋的轉帳檢查，並提供獨立的鑄造與銷毀鉤子、角色管理、本地限額與接收方 KYC 設定，以及相互獨立的引擎和本地策略開關。轉帳後鉤子不會阻斷轉帳。這些行為可以支持經過審查的整合，但不構成儲備會計、贖回營運或 MiCA 授權材料。</p>
 
-          <p>FidesOrigin 提供基礎設施層，讓 MiCA 合規具備確定性、可稽核性與可擴展性——同時不犧牲區塊鏈價值根源的去中心化特性。</p>
+          <pre tabIndex={0}><code>// Source-aligned constructor excerpt
+{"\n"}constructor(
+{"\n    "}string memory name,
+{"\n    "}string memory symbol,
+{"\n    "}address _complianceEngine
+{"\n"}) ERC20(name, symbol) &#123;
+{"\n    "}if (_complianceEngine == address(0)) revert InvalidAddress();
+{"\n    "}complianceEngine = IAssetCompliance(_complianceEngine);
+{"\n    "}// Role grants and default policy continue in source.
+{"\n"}&#125;</code></pre>
+
+          <blockquote>FidesOrigin 可以協助執行經審查的代幣策略並產生證據輸入，但它不會為資產分類、取得授權、證明儲備資產或認證 MiCA 合規。</blockquote>
+
+          <h2>實用審查順序</h2>
+
+          <p>先由法律顧問審查 ART／EMT 分類並建立義務矩陣，確認發行方與服務提供商角色，梳理儲備和贖回流程，再配置並測試實際已實作的技術控制。獨立核對鏈上與鏈下證據，並持續關注 EBA、ESMA 的現行資料與登記冊。</p>
+
+          <h2>官方資料</h2>
+          <ul>
+            <li><a href="https://eur-lex.europa.eu/eli/reg/2023/1114/oj/eng" target="_blank" rel="noreferrer" className="source-link">EUR-Lex：歐盟第 2023/1114 號條例（MiCA）</a></li>
+            <li><a href="https://eur-lex.europa.eu/EN/legal-content/summary/european-crypto-assets-regulation-mica.html" target="_blank" rel="noreferrer" className="source-link">EUR-Lex：歐盟加密資產監管條例摘要</a></li>
+            <li><a href="https://www.eba.europa.eu/regulation-and-policy/asset-referenced-and-e-money-tokens-mica" target="_blank" rel="noreferrer" className="source-link">EBA：MiCA 下的資產參考代幣與電子貨幣代幣</a></li>
+            <li><a href="https://www.esma.europa.eu/esmas-activities/digital-finance-and-innovation/markets-crypto-assets-regulation-mica" target="_blank" rel="noreferrer" className="source-link">ESMA：MiCA 實施措施與登記冊</a></li>
+          </ul>
+
         </div>
 
       </div>
