@@ -47,6 +47,8 @@ const ALLOWED_ORIGINS = [
   'https://fidesorigin.com',
   'https://www.fidesorigin.com',
   'https://admin.fidesorigin.com',
+  // Production backup website; preview and lookalike origins remain rejected.
+  'https://repo-opal-mu.vercel.app',
   'http://localhost:3000',
   'http://localhost:5173',
 ];

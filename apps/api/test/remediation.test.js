@@ -100,3 +100,22 @@ test('executable rules use the PostgreSQL backend and HMAC', async () => {
   assert.match(calls[0].url, /\/api\/v1\/rules\/$/);
   assert.match(calls[0].options.headers['X-Request-Signature'], /^[a-f0-9]{64}$/);
 });
+
+test('backup production origin is explicit without opening preview or lookalike origins', async () => {
+  const { checkOrigin } = require('../api/_lib/utils');
+  const allowed = res();
+  assert.equal(checkOrigin({ headers: { origin: 'https://repo-opal-mu.vercel.app' } }, allowed), true);
+  assert.equal(allowed.headers['access-control-allow-origin'], 'https://repo-opal-mu.vercel.app');
+
+  const preview = res();
+  assert.equal(checkOrigin({
+    headers: { origin: 'https://fidesorigin-website-gr6lrpn04-fintechguy71s-projects.vercel.app' },
+  }, preview), false);
+  assert.equal(preview.statusCode, 403);
+
+  const lookalike = res();
+  assert.equal(checkOrigin({
+    headers: { origin: 'https://repo-opal-mu.vercel.app.evil.example' },
+  }, lookalike), false);
+  assert.equal(lookalike.statusCode, 403);
+});
