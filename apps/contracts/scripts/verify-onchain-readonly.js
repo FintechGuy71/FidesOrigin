@@ -17,6 +17,12 @@ const artifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '..', '
 const facetArtifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'artifacts', 'contracts', 'facets', `${name}.sol`, `${name}.json`), 'utf8')).abi;
 
 (async () => {
+  // The deployment directory is intentionally not committed. Require an explicit
+  // public admin address before making any network request.
+  const documentedTestnetAdmin = process.env.TESTNET_ADMIN_ADDRESS;
+  if (!ethers.isAddress(documentedTestnetAdmin)) {
+    throw new Error('TESTNET_ADMIN_ADDRESS must be explicitly set to the public admin address being checked');
+  }
   const request = new ethers.FetchRequest(process.env.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com');
   request.setHeader('User-Agent', 'FidesOrigin-Readonly-Acceptance');
   const provider = new ethers.JsonRpcProvider(request);
@@ -44,10 +50,9 @@ const facetArtifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '.
   const admin = ethers.ZeroHash;
   const oracle = ethers.keccak256(ethers.toUtf8Bytes('ORACLE_ROLE'));
   const complianceEngine = ethers.keccak256(ethers.toUtf8Bytes('COMPLIANCE_ENGINE_ROLE'));
-  const legacyTestnetAdmin = require('../deployments/sepolia-latest.json').deployer;
   for (const name of ['RiskRegistry', 'PolicyEngine', 'ComplianceEngine']) {
     const contract = new ethers.Contract(CURRENT[name], accessAbi, provider);
-    check(`${name}.DEFAULT_ADMIN_ROLE→documented testnet admin`, await contract.hasRole(admin, legacyTestnetAdmin), legacyTestnetAdmin);
+    check(`${name}.DEFAULT_ADMIN_ROLE→documented testnet admin`, await contract.hasRole(admin, documentedTestnetAdmin), documentedTestnetAdmin);
   }
   const risk = new ethers.Contract(CURRENT.RiskRegistry, accessAbi, provider);
   check('RiskRegistry.ORACLE_ROLE→Diamond', await risk.hasRole(oracle, CURRENT.ComplianceEngine), CURRENT.ComplianceEngine);
