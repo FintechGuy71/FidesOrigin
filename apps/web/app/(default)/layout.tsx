@@ -8,12 +8,12 @@ export const metadata = siteMetadata;
 
 export default function DefaultRootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={fontVariableClassNames} suppressHydrationWarning>
       <head>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
         <script dangerouslySetInnerHTML={{ __html: 'document.documentElement.classList.add("js");' }} />
       </head>
-      <body className={`${fontVariableClassNames} font-sans antialiased`}>
+      <body className="font-sans antialiased">
         <HomeChrome lang="en">{children}</HomeChrome>
         <WebVitalsRum />
       </body>

@@ -19,12 +19,12 @@ export default async function LocaleRootLayout({ children, params }: { children:
   const { lang } = await params;
   if (!isPrefixedLocale(lang)) notFound();
   return (
-    <html lang={htmlLang[lang]} suppressHydrationWarning>
+    <html lang={htmlLang[lang]} className={fontVariableClassNames} suppressHydrationWarning>
       <head>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
         <script dangerouslySetInnerHTML={{ __html: 'document.documentElement.classList.add("js");' }} />
       </head>
-      <body className={`${fontVariableClassNames} font-sans antialiased`}>{children}<WebVitalsRum /></body>
+      <body className="font-sans antialiased">{children}<WebVitalsRum /></body>
     </html>
   );
 }
