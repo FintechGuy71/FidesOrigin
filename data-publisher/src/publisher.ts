@@ -1,4 +1,5 @@
 import { ethers, Contract, Signer, JsonRpcProvider, TransactionResponse, NonceManager } from 'ethers';
+import { randomUUID } from 'crypto';
 import { createClient, RedisClientType } from 'redis';
 import { RiskProfile, PublisherConfig, TxResult, RiskTier } from './types';
 import { config } from './config';
@@ -31,75 +32,80 @@ const RISK_ORACLE_ABI = [
  * - 使用 Redis SET NX EX 实现独占锁
  * - 支持锁自动续期和自动释放
  */
-class DistributedLockManager {
+export class DistributedLockManager {
   private redis: RedisClientType | null = null;
+  private redisConnection: Promise<RedisClientType> | null = null;
   private readonly lockPrefix: string = 'fides:lock';
-  private readonly lockTtl: number = 30; // 锁过期时间（秒）
-  private readonly watchdogInterval: number = 10; // 看门狗续期间隔（秒）
+  private readonly lockTtl: number = 30;
+  private readonly watchdogInterval: number = 10;
   private watchdogTimers: Map<string, NodeJS.Timeout> = new Map();
+  private watchdogTokens: Map<string, string> = new Map();
 
   constructor(private redisUrl: string) {}
 
   private async getRedis(): Promise<RedisClientType> {
-    if (!this.redis) {
-      this.redis = createClient({ url: this.redisUrl });
-      this.redis.on('error', err => {
-        logger.error('Lock manager Redis error', { error: err.message });
+    if (this.redis) return this.redis;
+    if (!this.redisConnection) {
+      const connection = (async (): Promise<RedisClientType> => {
+        const client = createClient({ url: this.redisUrl }) as RedisClientType;
+        client.on('error', err => logger.error('Lock manager Redis error', { error: err.message }));
+        try {
+          await client.connect();
+          this.redis = client;
+          return client;
+        } catch (error) {
+          if (client.isOpen) await client.disconnect().catch(() => undefined);
+          throw error;
+        }
+      })().finally(() => {
+        this.redisConnection = null;
       });
-      await this.redis.connect();
+      this.redisConnection = connection;
     }
-    return this.redis;
+    return this.redisConnection!;
   }
 
   private lockKey(resource: string): string {
+    if (!resource || resource.length > 200) throw new Error('Invalid lock resource');
     return `${this.lockPrefix}:${resource}`;
   }
 
   private generateToken(): string {
-    return `${Date.now()}-${Math.random().toString(36).substring(2)}-${process.pid}`;
+    return `${process.pid}-${randomUUID()}`;
   }
 
-  /**
-   * P0-3 Fix: 获取分布式锁
-   */
   async acquireLock(
     resource: string,
     ttl: number = this.lockTtl,
     blocking: boolean = true,
     blockingTimeout: number = 60,
   ): Promise<string | null> {
+    if (!Number.isInteger(ttl) || ttl <= 0) throw new Error('Lock TTL must be a positive integer');
+    if (!Number.isFinite(blockingTimeout) || blockingTimeout < 0) {
+      throw new Error('blockingTimeout must be finite and non-negative');
+    }
     const redis = await this.getRedis();
     const lockKey = this.lockKey(resource);
     const token = this.generateToken();
-    const startTime = Date.now();
+    const startTime = performance.now();
 
     while (true) {
-      // 尝试获取锁（SET NX EX）
-      const acquired = await redis.set(lockKey, token, {
-        NX: true,
-        EX: ttl,
-      });
-
+      const acquired = await redis.set(lockKey, token, { NX: true, EX: ttl });
       if (acquired) {
         logger.info('Lock acquired', { resource, lockKey, token: token.substring(0, 20) + '...' });
-        // 启动看门狗自动续期
         this.startWatchdog(resource, lockKey, token, ttl);
         return token;
       }
-
       if (!blocking) {
         logger.debug('Lock not acquired (non-blocking)', { resource, lockKey });
         return null;
       }
-
-      // 检查阻塞超时
-      if (Date.now() - startTime >= blockingTimeout * 1000) {
+      const remainingMs = blockingTimeout * 1000 - (performance.now() - startTime);
+      if (remainingMs <= 0) {
         logger.warning('Lock acquire timeout', { resource, lockKey, blockingTimeout });
         return null;
       }
-
-      // 等待后重试
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await new Promise(resolve => setTimeout(resolve, Math.min(500, remainingMs)));
     }
   }
 
@@ -110,8 +116,8 @@ class DistributedLockManager {
     const redis = await this.getRedis();
     const lockKey = this.lockKey(resource);
 
-    // 停止看门狗
-    this.stopWatchdog(resource);
+    // 只有当前 token 的持有者才能停止对应 watchdog。
+    this.stopWatchdog(resource, token);
 
     // 使用 Lua 脚本安全释放锁
     const luaScript = `
@@ -156,6 +162,9 @@ class DistributedLockManager {
    * P0-3 Fix: 延长锁过期时间
    */
   async extendLock(resource: string, token: string, additionalTtl: number): Promise<boolean> {
+    if (!Number.isInteger(additionalTtl) || additionalTtl <= 0) {
+      throw new Error('Lock TTL must be a positive integer');
+    }
     const redis = await this.getRedis();
     const lockKey = this.lockKey(resource);
 
@@ -184,42 +193,64 @@ class DistributedLockManager {
    */
   private startWatchdog(resource: string, lockKey: string, token: string, ttl: number): void {
     this.stopWatchdog(resource);
+    this.watchdogTokens.set(resource, token);
+    const intervalMs = Math.max(
+      100,
+      Math.min(this.watchdogInterval * 1000, Math.floor(ttl * 1000 / 3)),
+    );
 
-    const timer = setInterval(async () => {
+    const renew = async (): Promise<void> => {
+      if (this.watchdogTokens.get(resource) !== token) return;
       try {
-        const extended = await this.extendLock(resource, token, ttl);
-        if (!extended) {
-          logger.warning('Watchdog lock extend failed', { resource, lockKey });
-          this.stopWatchdog(resource);
-        } else {
-          logger.debug('Watchdog lock extended', { resource, lockKey });
+        const redis = await this.getRedis();
+        const extended = await redis.eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("expire", KEYS[1], ARGV[2]) else return 0 end',
+          { keys: [lockKey], arguments: [token, String(ttl)] },
+        );
+        if (Number(extended) !== 1) {
+          logger.warning('Watchdog lock ownership lost', { resource, lockKey });
+          this.stopWatchdog(resource, token);
+          return;
         }
+        logger.debug('Watchdog lock extended', { resource, lockKey });
       } catch (error) {
-        logger.error('Watchdog error', { resource, error: (error as Error).message });
-        this.stopWatchdog(resource);
+        logger.error('Watchdog renewal error; retrying before TTL expiry', {
+          resource,
+          error: (error as Error).message,
+        });
       }
-    }, this.watchdogInterval * 1000);
+      if (this.watchdogTokens.get(resource) === token) {
+        const timer = setTimeout(renew, intervalMs);
+        timer.unref();
+        this.watchdogTimers.set(resource, timer);
+      }
+    };
 
+    const timer = setTimeout(renew, intervalMs);
+    timer.unref();
     this.watchdogTimers.set(resource, timer);
   }
 
-  /**
-   * P0-3 Fix: 停止看门狗
-   */
-  private stopWatchdog(resource: string): void {
+  private stopWatchdog(resource: string, expectedToken?: string): void {
+    if (expectedToken && this.watchdogTokens.get(resource) !== expectedToken) return;
     const timer = this.watchdogTimers.get(resource);
-    if (timer) {
-      clearInterval(timer);
-      this.watchdogTimers.delete(resource);
-    }
+    if (timer) clearTimeout(timer);
+    this.watchdogTimers.delete(resource);
+    this.watchdogTokens.delete(resource);
   }
 
   async close(): Promise<void> {
-    for (const resource of this.watchdogTimers.keys()) {
-      this.stopWatchdog(resource);
-    }
+    for (const resource of [...this.watchdogTimers.keys()]) this.stopWatchdog(resource);
+    this.watchdogTokens.clear();
+    if (this.redisConnection) await this.redisConnection.catch(() => null);
     if (this.redis) {
-      await this.redis.quit();
+      if (this.redis.isOpen) {
+        try {
+          await this.redis.quit();
+        } catch {
+          await this.redis.disconnect().catch(() => undefined);
+        }
+      }
       this.redis = null;
     }
   }
@@ -250,6 +281,9 @@ export class BlockchainPublisher {
   
   // P0-3 Fix: 是否启用锁检查
   private lockEnabled: boolean = true;
+  private deferredCountReporting = false;
+  private deferredCountTimer: NodeJS.Timeout | null = null;
+  private deferredCountPoll: Promise<void> | null = null;
 
   constructor(cfg: PublisherConfig) {
     const rpcUrls = (cfg.rpcUrls && cfg.rpcUrls.length > 0) ? cfg.rpcUrls : [cfg.rpcUrl];
@@ -328,6 +362,15 @@ export class BlockchainPublisher {
    */
   private async setupMessageQueueSubscriber(): Promise<void> {
     this.messageQueue.onMessage('risk_update', async (envelope: MessageEnvelope) => {
+      // publisher 发出的消息是完成通知，不是新的写入指令。原实现会由同一
+      // consumer group 再消费一次，造成重复链上交易。
+      if (envelope.source === 'publisher') {
+        logger.debug('Ignoring publisher completion notification', {
+          messageId: envelope.message_id,
+        });
+        return;
+      }
+
       logger.info('Received risk_update message from queue', {
         messageId: envelope.message_id,
         source: envelope.source,
@@ -335,12 +378,19 @@ export class BlockchainPublisher {
         score: envelope.payload?.score,
         tier: envelope.payload?.tier,
       });
-      
+
       try {
-        // 从消息中提取数据
         const { address, score, tier } = envelope.payload as any;
-        
-        if (!address || score === undefined || !tier) {
+        if (
+          typeof address !== 'string' ||
+          !ethers.isAddress(address) ||
+          typeof score !== 'number' ||
+          !Number.isFinite(score) ||
+          score < 0 ||
+          score > 100 ||
+          typeof tier !== 'string' ||
+          !tier
+        ) {
           throw new Error('Invalid risk_update message payload');
         }
         
@@ -444,7 +494,7 @@ export class BlockchainPublisher {
               sanctioned: profile[5],
               timestamp: Number(profile[2]),
             };
-          } catch (error) {
+          } catch {
             // Address not registered yet
             return null;
           }
@@ -505,7 +555,7 @@ export class BlockchainPublisher {
           }
         }
         
-        return profiles.map(p => ({
+        return profiles.map(() => ({
           hash: 'skipped-backend-writing',
           status: 'skipped' as const,
           error: 'Backend is writing to chain, queued for later',
@@ -521,7 +571,7 @@ export class BlockchainPublisher {
         logger.warning('Failed to acquire chain write lock, skipping batch', {
           profilesCount: profiles.length,
         });
-        return profiles.map(p => ({
+        return profiles.map(() => ({
           hash: 'skipped-lock-failed',
           status: 'skipped' as const,
           error: 'Failed to acquire chain write lock',
@@ -634,7 +684,7 @@ export class BlockchainPublisher {
           blockNumber: 0,
         };
       }
-    } catch (error) {
+    } catch {
       // Address not yet registered on chain — proceed with publish
       logger.debug(`No on-chain data for ${profile.address}, proceeding with publish`);
     }
@@ -788,7 +838,7 @@ export class BlockchainPublisher {
       }
 
       // Check RPC connection
-      const blockNumber = await this.provider.getBlockNumber();
+      await this.provider.getBlockNumber();
       
       // Check role
       const hasRole = await this.contract.hasRole(this.oracleRole, this.address);
@@ -839,38 +889,65 @@ export class BlockchainPublisher {
    * P0-3 Fix: 关闭 publisher，释放锁和消息队列
    */
   async close(): Promise<void> {
-    await this.lockManager.close();
-    await this.messageQueue.close();
+    this.deferredCountReporting = false;
+    if (this.deferredCountTimer) {
+      clearTimeout(this.deferredCountTimer);
+      this.deferredCountTimer = null;
+    }
+    if (this.deferredCountPoll) await this.deferredCountPoll;
+
+    const results = await Promise.allSettled([
+      this.lockManager.close(),
+      this.messageQueue.close(),
+    ]);
+    const failures = results.filter(result => result.status === 'rejected');
+    if (failures.length > 0) {
+      throw new AggregateError(failures.map(result => (result as PromiseRejectedResult).reason));
+    }
     logger.info('Publisher closed');
   }
 
-  /**
-   * Start periodic monitoring of RiskOracle deferredCount.
-   * Reports the value to the monitor every 60 seconds.
-   */
+  /** Start one non-overlapping deferredCount reporting loop. */
   startDeferredCountReporting(monitor: MonitorServer): void {
     if (!this.riskOracle) {
       logger.warn('RiskOracle address not configured, deferred count monitoring disabled');
       return;
     }
-
+    if (this.deferredCountReporting) return;
+    this.deferredCountReporting = true;
     const intervalMs = 60000;
 
-    const poll = async () => {
-      try {
-        const count = await this.riskOracle!.deferredCount();
-        const countNum = Number(count);
-        monitor.setOracleDeferredCount(countNum);
-        logger.debug('RiskOracle deferredCount updated', { count: countNum });
-      } catch (error) {
-        logger.warn('Failed to read RiskOracle deferredCount', { error: (error as Error).message });
+    const poll = async (): Promise<void> => {
+      const operation = (async () => {
+        let timeout: NodeJS.Timeout | undefined;
+        try {
+          const count = await Promise.race([
+            this.riskOracle!.deferredCount(),
+            new Promise<never>((_, reject) => {
+              timeout = setTimeout(() => reject(new Error('deferredCount query timeout')), 15000);
+              timeout.unref();
+            }),
+          ]);
+          const countNum = Number(count);
+          if (!Number.isFinite(countNum) || countNum < 0) throw new Error('Invalid deferredCount value');
+          monitor.setOracleDeferredCount(countNum);
+          logger.debug('RiskOracle deferredCount updated', { count: countNum });
+        } catch (error) {
+          logger.warn('Failed to read RiskOracle deferredCount', { error: (error as Error).message });
+        } finally {
+          if (timeout) clearTimeout(timeout);
+        }
+      })();
+      this.deferredCountPoll = operation;
+      await operation;
+      if (this.deferredCountPoll === operation) this.deferredCountPoll = null;
+      if (this.deferredCountReporting) {
+        this.deferredCountTimer = setTimeout(() => void poll(), intervalMs);
+        this.deferredCountTimer.unref();
       }
     };
 
-    // Run immediately, then every 60s
-    poll();
-    setInterval(poll, intervalMs);
-
+    void poll();
     logger.info('RiskOracle deferred count monitoring started', {
       intervalMs,
       riskOracleAddress: this.riskOracle.target,

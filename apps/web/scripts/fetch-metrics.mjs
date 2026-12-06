@@ -59,6 +59,7 @@ async function fetchStats() {
 async function fetchOnchainProfileCount() {
   let lastId = "";
   let total = 0;
+  const seenCursors = new Set();
   while (true) {
     const query = `query($lastId:ID!){
       riskProfiles(first:1000,orderBy:id,orderDirection:asc,where:{id_gt:$lastId}){id}
@@ -74,8 +75,11 @@ async function fetchOnchainProfileCount() {
     total += rows.length;
     if (total > MAX_ONCHAIN_PROFILES) throw new Error("On-chain profile count exceeds safety bound");
     if (rows.length < 1000) return total;
-    const nextId = rows[rows.length - 1].id;
-    if (nextId === lastId) throw new Error("Subgraph pagination did not advance");
+    const nextId = rows[rows.length - 1]?.id;
+    if (typeof nextId !== "string" || !nextId || seenCursors.has(nextId)) {
+      throw new Error("Subgraph pagination did not advance with a valid unique cursor");
+    }
+    seenCursors.add(nextId);
     lastId = nextId;
   }
 }

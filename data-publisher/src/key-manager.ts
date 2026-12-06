@@ -3,7 +3,7 @@
 // [Audit Fix #1] Removed AWSKMSKeyManager and AzureKeyVaultManager dummy wallet implementations.
 // All production KMS signing must go through kms-key-manager.ts which provides proper
 // AbstractSigner implementations without loading dummy private keys into memory.
-import { ethers, Signer, Wallet, JsonRpcProvider } from 'ethers';
+import { Signer, Wallet, JsonRpcProvider } from 'ethers';
 import { config } from './config';
 import logger from './logger';
 

@@ -1,4 +1,4 @@
-import { Contract, JsonRpcProvider, TransactionResponse, Wallet, AbstractSigner } from 'ethers';
+import { Contract, JsonRpcProvider, TransactionResponse, AbstractSigner } from 'ethers';
 import { AddressJurisdiction } from './address-enricher';
 import { stringToBytes32 as safeStringToBytes32 } from './address-utils';
 import { config } from './config';

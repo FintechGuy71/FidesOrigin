@@ -142,7 +142,7 @@ function generateMockTransaction(): Transaction {
 
   const from = addresses[Math.floor(Math.random() * addresses.length)];
   let to = addresses[Math.floor(Math.random() * addresses.length)];
-  while (to === from) {
+  while (addresses.length > 1 && to === from) {
     to = addresses[Math.floor(Math.random() * addresses.length)];
   }
 

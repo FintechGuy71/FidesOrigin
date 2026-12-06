@@ -48,6 +48,21 @@ export type WebSocketErrorCallback = (error: FidesOriginError) => void;
 export type WebSocketConnectCallback = () => void;
 export type WebSocketDisconnectCallback = () => void;
 
+const SUBSCRIBABLE_EVENTS = new Set(['transaction', 'risk_alert', 'compliance_alert']);
+
+function validateSubscriptionEvents(eventTypes: WebSocketEventType[]): void {
+  if (
+    !Array.isArray(eventTypes) ||
+    eventTypes.length === 0 ||
+    eventTypes.some(event => !SUBSCRIBABLE_EVENTS.has(event))
+  ) {
+    throw new FidesOriginError(
+      'Subscriptions require non-empty transaction/risk_alert/compliance_alert event types',
+      'BAD_REQUEST'
+    );
+  }
+}
+
 /**
  * FidesOriginWebSocket - Real-time WebSocket client
  *
@@ -107,6 +122,18 @@ export class FidesOriginWebSocket {
       apiKey: '',
       ...options,
     };
+    if (!this.options.url || typeof this.options.url !== 'string') {
+      throw new FidesOriginError('WebSocket URL is required', 'BAD_REQUEST');
+    }
+    if (!Number.isFinite(this.options.reconnectInterval) || this.options.reconnectInterval < 0) {
+      throw new FidesOriginError('reconnectInterval must be finite and non-negative', 'BAD_REQUEST');
+    }
+    if (!Number.isInteger(this.options.maxReconnectAttempts) || this.options.maxReconnectAttempts < 0) {
+      throw new FidesOriginError('maxReconnectAttempts must be a non-negative integer', 'BAD_REQUEST');
+    }
+    if (!Number.isFinite(this.options.heartbeatInterval) || this.options.heartbeatInterval <= 0) {
+      throw new FidesOriginError('heartbeatInterval must be finite and positive', 'BAD_REQUEST');
+    }
   }
 
   /**
@@ -142,45 +169,63 @@ export class FidesOriginWebSocket {
         console.log('[FidesOriginWebSocket] Connecting to', connectUrl);
       }
 
-      this.ws = new (getWebSocketImpl())(connectUrl) as WebSocket;
-
-      // [High Fix] Connection timeout to prevent Promise hanging
-      const connectionTimeout = setTimeout(() => {
-        const err = new FidesOriginError(
-          'WebSocket connection timeout (10s)',
-          'TIMEOUT'
-        );
-        this.errorCallbacks.forEach((cb) => cb(err));
-        this.ws?.close();
-        this.connectingPromise = null;
-        reject(err);
-      }, 10000);
-
-      this.ws.onopen = () => {
-        clearTimeout(connectionTimeout);
-        if (this.options.debug) {
-          console.log('[FidesOriginWebSocket] Connected');
-        }
-        this.reconnectAttempts = 0;
-        this.startHeartbeat();
-        // [High Fix] Send auth after connection instead of exposing apiKey in URL
-        if (this.options.apiKey) {
-          // [High Fix] Redact API key in debug logs
-          if (this.options.debug) {
-            console.log('[FidesOriginWebSocket] Sending auth message');
-          }
-          this.send('auth', { apiKey: this.options.apiKey });
-        }
-        this.connectCallbacks.forEach((cb) => cb());
+      const socket = new (getWebSocketImpl())(connectUrl) as WebSocket;
+      this.ws = socket;
+      let settled = false;
+      const resolveOnce = () => {
+        if (settled) return;
+        settled = true;
         this.connectingPromise = null;
         resolve();
       };
-
-      this.ws.onmessage = (event) => {
-        this.handleMessage(event.data);
+      const rejectOnce = (error: FidesOriginError) => {
+        if (settled) return;
+        settled = true;
+        this.connectingPromise = null;
+        reject(error);
       };
 
-      this.ws.onerror = (error) => {
+      const connectionTimeout = setTimeout(() => {
+        if (this.ws !== socket) return;
+        const err = new FidesOriginError('WebSocket connection timeout (10s)', 'TIMEOUT');
+        this.errorCallbacks.forEach((cb) => cb(err));
+        socket.close();
+        rejectOnce(err);
+      }, 10000);
+
+      socket.onopen = () => {
+        if (this.ws !== socket || this.isManualClose) {
+          socket.close();
+          rejectOnce(new FidesOriginError('WebSocket connection was cancelled', 'NETWORK_ERROR'));
+          return;
+        }
+        clearTimeout(connectionTimeout);
+        if (this.options.debug) console.log('[FidesOriginWebSocket] Connected');
+        // 只有收到服务端的 authenticated/connected 消息才清零重连计数。
+        this.startHeartbeat();
+        if (this.options.apiKey) {
+          if (this.options.debug) console.log('[FidesOriginWebSocket] Sending auth message');
+          try {
+            // Backend contract: {"type":"auth","api_key":"..."}.
+            socket.send(JSON.stringify({ type: 'auth', api_key: this.options.apiKey }));
+          } catch {
+            const err = new FidesOriginError('Failed to send WebSocket authentication', 'NETWORK_ERROR');
+            this.errorCallbacks.forEach((cb) => cb(err));
+            socket.close();
+            rejectOnce(err);
+            return;
+          }
+        }
+        this.connectCallbacks.forEach((cb) => cb());
+        resolveOnce();
+      };
+
+      socket.onmessage = (event) => {
+        if (this.ws === socket) this.handleMessage(event.data);
+      };
+
+      socket.onerror = (error) => {
+        if (this.ws !== socket) return;
         clearTimeout(connectionTimeout);
         const err = new FidesOriginError(
           'WebSocket connection error',
@@ -188,19 +233,18 @@ export class FidesOriginWebSocket {
           { cause: error instanceof Error ? error : undefined }
         );
         this.errorCallbacks.forEach((cb) => cb(err));
-        this.connectingPromise = null;
-        reject(err);
+        rejectOnce(err);
+        socket.close();
       };
 
-      this.ws.onclose = () => {
+      socket.onclose = () => {
+        if (this.ws !== socket) return;
         clearTimeout(connectionTimeout);
         this.stopHeartbeat();
+        this.ws = null;
         this.disconnectCallbacks.forEach((cb) => cb());
-        this.connectingPromise = null;
-
-        if (!this.isManualClose) {
-          this.scheduleReconnect();
-        }
+        rejectOnce(new FidesOriginError('WebSocket closed before opening', 'NETWORK_ERROR'));
+        if (!this.isManualClose) this.scheduleReconnect();
       };
     });
 
@@ -220,8 +264,9 @@ export class FidesOriginWebSocket {
     }
 
     if (this.ws) {
+      // 保留实例身份到 onclose，使 pending connect() 能被拒绝并清理；
+      // isManualClose 会阻止该 close 事件安排重连。
       this.ws.close();
-      this.ws = null;
     }
 
     // [Fix] Clear callback arrays on disconnect to prevent memory leaks in long-running apps
@@ -241,6 +286,7 @@ export class FidesOriginWebSocket {
    * Subscribe to server-side event types
    */
   subscribe(eventTypes: WebSocketEventType[]): void {
+    validateSubscriptionEvents(eventTypes);
     this.send('subscribe', { eventTypes });
   }
 
@@ -248,6 +294,7 @@ export class FidesOriginWebSocket {
    * Unsubscribe from server-side event types
    */
   unsubscribe(eventTypes: WebSocketEventType[]): void {
+    validateSubscriptionEvents(eventTypes);
     this.send('unsubscribe', { eventTypes });
   }
 
@@ -362,27 +409,47 @@ export class FidesOriginWebSocket {
   }
 
   private handleMessage(data: string | ArrayBufferLike | ArrayBufferView): void {
+    let message: WebSocketMessage<unknown>;
     try {
-      const message = JSON.parse(data.toString()) as WebSocketMessage<TransactionEvent>;
-
-      if (this.options.debug) {
-        console.log('[FidesOriginWebSocket] Message received', message.type);
-      }
-
-      const event = message.data;
-      const callbacks = this.eventCallbacks[event.type];
-
-      if (callbacks) {
-        callbacks.forEach((cb) => cb(event));
-      }
+      const parsed = JSON.parse(data.toString());
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') return;
+      message = parsed as WebSocketMessage<unknown>;
     } catch (error) {
-      if (this.options.debug) {
-        console.error('[FidesOriginWebSocket] Failed to parse message', error);
+      if (this.options.debug) console.error('[FidesOriginWebSocket] Failed to parse message', error);
+      return;
+    }
+
+    if (this.options.debug) {
+      console.log('[FidesOriginWebSocket] Message received', message.type);
+    }
+    if (message.type === 'system') {
+      const payload = message.data;
+      if (payload && typeof payload === 'object' && (payload as any).event === 'connected') {
+        this.reconnectAttempts = 0;
+      }
+      return;
+    }
+    if (!['transaction', 'risk_alert', 'compliance_alert'].includes(message.type)) return;
+
+    const callbacks = this.eventCallbacks[message.type as 'transaction' | 'risk_alert' | 'compliance_alert'];
+    const payload = message.data;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    // 服务端的事件类型在外层；兼容旧服务端把 type 放在 data 内的格式。
+    const event = (typeof (payload as TransactionEvent).type === 'string'
+      ? payload
+      : { ...payload, type: message.type }) as TransactionEvent;
+    for (const callback of [...callbacks]) {
+      try {
+        callback(event);
+      } catch (error) {
+        // 一个业务回调不能中断其他回调或连接的消息循环。
+        if (this.options.debug) console.error('[FidesOriginWebSocket] Event callback failed', error);
       }
     }
   }
 
   private scheduleReconnect(): void {
+    if (this.isManualClose || this.reconnectTimer) return;
     if (this.reconnectAttempts >= this.options.maxReconnectAttempts) {
       const error = new FidesOriginError(
         `Max reconnection attempts (${this.options.maxReconnectAttempts}) reached`,
@@ -393,13 +460,10 @@ export class FidesOriginWebSocket {
     }
 
     this.reconnectAttempts++;
-
-    // [High Fix] Exponential backoff with cap to prevent reconnection storm
     const baseDelay = this.options.reconnectInterval;
-    const maxDelay = 30000; // 30s cap
     const exponentialDelay = Math.min(
       baseDelay * Math.pow(2, this.reconnectAttempts - 1),
-      maxDelay
+      30000
     );
 
     if (this.options.debug) {
@@ -409,16 +473,22 @@ export class FidesOriginWebSocket {
     }
 
     this.reconnectTimer = setTimeout(() => {
-      this.connect().catch(() => {
-        // Error handled by onerror callback
-      });
+      this.reconnectTimer = null;
+      if (!this.isManualClose) void this.connect().catch(() => undefined);
     }, exponentialDelay);
   }
 
   private startHeartbeat(): void {
+    this.stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
-      if (this.ws?.readyState === getWebSocketImpl().OPEN) {
+      const socket = this.ws;
+      if (socket?.readyState !== getWebSocketImpl().OPEN) return;
+      try {
         this.send('ping', {});
+      } catch (error) {
+        const err = new FidesOriginError('WebSocket heartbeat failed', 'NETWORK_ERROR');
+        this.errorCallbacks.forEach((cb) => cb(err));
+        socket.close();
       }
     }, this.options.heartbeatInterval);
   }

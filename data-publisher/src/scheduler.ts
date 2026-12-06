@@ -147,9 +147,23 @@ export class JobScheduler {
       }
     }
 
-    // Try to acquire distributed lock (if cluster mode)
+    // 集群锁查询也必须受本地 mutex 的异常安全保护；否则一次 Redis
+    // 故障会让后续所有同步永久等待。
     if (this.cluster) {
-      const lockAcquired = await this.cluster.acquireLock(`sync:${type}`);
+      let lockAcquired: boolean;
+      try {
+        lockAcquired = await this.cluster.acquireLock(`sync:${type}`);
+      } catch (error) {
+        job.status = 'failed';
+        job.completedAt = new Date();
+        job.errors.push(truncateError(`Failed to acquire distributed lock: ${(error as Error).message}`));
+        logger.error('Distributed lock acquisition failed', {
+          jobId,
+          error: (error as Error).stack,
+        });
+        release();
+        return job;
+      }
       if (!lockAcquired) {
         logger.info(`Another instance is running ${type} sync, skipping`);
         job.status = 'skipped';
@@ -251,8 +265,12 @@ export class JobScheduler {
         error: (error as Error).stack,
       });
     } finally {
-      release();
-      await this.releaseLock(type);
+      try {
+        // 先释放集群锁，再唤醒本地等待者，避免下一个任务被误判为冲突。
+        await this.releaseLock(type);
+      } finally {
+        release();
+      }
     }
 
     return job;
@@ -290,12 +308,15 @@ export class JobScheduler {
   /**
    * Stop all scheduled jobs
    */
-  stop(): void {
+  async stop(): Promise<void> {
     for (const task of this.tasks) {
       task.stop();
     }
     this.tasks = [];
     this.isRunning = false;
+    // 获取再释放 mutex，表示所有已进入队列的同步均已结束。
+    const release = await this.localMutex.acquire();
+    release();
     logger.info('Scheduler stopped');
   }
 

@@ -2,8 +2,9 @@
 FidesOrigin Blockscout 服务(重构版)
 策略模式:封装外部 API 调用,支持重试、限流、断路器
 """
+
 import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -11,45 +12,48 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 
 from app.config import get_settings
 from app.core.exceptions import BlockscoutAPIException
+from app.core.logging import get_logger
+
 
 # [P1-006 Fix] 断路器开路专用异常,避免 tenacity 无效重试
 class CircuitBreakerOpenException(BlockscoutAPIException):
     """断路器已开路,无需重试"""
+
     def __init__(self, message: str = "Circuit breaker is open - too many consecutive failures"):
         super().__init__(message=message, status_code=503)
 
+
 # 向后兼容别名:旧代码使用 BlockscoutAPIError
 BlockscoutAPIError = BlockscoutAPIException
-from app.core.logging import get_logger
-
 # [LOW Fix #25] 不再使用 pickle 进行序列化/反序列化,改用 JSON
 # pickle 反序列化存在任意代码执行风险
-import json as _json_for_pickle_replacement
 
 logger = get_logger(__name__)
 settings = get_settings()
 
 # [P2-7 Fix] SSRF 防护 — 允许的 Blockscout URL 白名单
-_ALLOWED_BLOCKSCOUT_HOSTS = frozenset({
-    "blockscout.com",
-    "eth.blockscout.com",
-    "sepolia.blockscout.com",
-    "polygon.blockscout.com",
-    "optimism.blockscout.com",
-    "arbitrum.blockscout.com",
-    "base.blockscout.com",
-    "gnosis.blockscout.com",
-    "celo.blockscout.com",
-    "sokol.blockscout.com",
-    "localhost",
-    "127.0.0.1",
-})
+_ALLOWED_BLOCKSCOUT_HOSTS = frozenset(
+    {
+        "blockscout.com",
+        "eth.blockscout.com",
+        "sepolia.blockscout.com",
+        "polygon.blockscout.com",
+        "optimism.blockscout.com",
+        "arbitrum.blockscout.com",
+        "base.blockscout.com",
+        "gnosis.blockscout.com",
+        "celo.blockscout.com",
+        "sokol.blockscout.com",
+        "localhost",
+        "127.0.0.1",
+    }
+)
 
 
 def _validate_blockscout_url(url: str) -> bool:
     """
     [P2-7 Fix] 验证 Blockscout URL 是否在白名单中
-    
+
     防止 SSRF 攻击，确保只访问合法的 Blockscout 实例。
     """
     try:
@@ -92,19 +96,19 @@ class BlockscoutService:
     CIRCUIT_TTL = 300  # 断路器状态在 Redis 中保留 5 分钟
 
     def __init__(self, cache=None):
-        raw_url = settings.BLOCKSCOUT_BASE_URL.rstrip('/')
+        raw_url = settings.BLOCKSCOUT_BASE_URL.rstrip("/")
         # [P2-7 Fix] SSRF 防护：初始化时校验 base_url
         if raw_url and not _validate_blockscout_url(raw_url):
             raise BlockscoutAPIException(
                 f"BLOCKSCOUT_BASE_URL '{raw_url}' is not in the allowed whitelist. "
                 f"Allowed hosts: {', '.join(sorted(_ALLOWED_BLOCKSCOUT_HOSTS))}",
-                status_code=400
+                status_code=400,
             )
         self.base_url = raw_url
         self.api_key = settings.BLOCKSCOUT_API_KEY
         self.timeout = settings.BLOCKSCOUT_TIMEOUT
         self._semaphore = None
-        self._client: Optional[httpx.AsyncClient] = None
+        self._client: httpx.AsyncClient | None = None
         self._failure_count = 0
         self._circuit_open = False
         self._circuit_threshold = 5  # 连续失败阈值
@@ -115,7 +119,7 @@ class BlockscoutService:
         if self._client is None or self._client.is_closed:
             headers = {
                 "Accept": "application/json",
-                "User-Agent": f"FidesOrigin/{settings.APP_VERSION}"
+                "User-Agent": f"FidesOrigin/{settings.APP_VERSION}",
             }
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
@@ -124,10 +128,7 @@ class BlockscoutService:
                 headers=headers,
                 timeout=httpx.Timeout(self.timeout),
                 follow_redirects=True,
-                limits=httpx.Limits(
-                    max_connections=20,
-                    max_keepalive_connections=10
-                )
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
             )
             self._semaphore = asyncio.Semaphore(settings.BLOCKSCOUT_RATE_LIMIT)
             # [P0-001 Fix] 信号量已在 connect() 中同步初始化,避免竞态条件
@@ -151,9 +152,11 @@ class BlockscoutService:
                 self._failure_count = state.get("failure_count", self._failure_count)
                 self._circuit_open = state.get("circuit_open", self._circuit_open)
                 if self._circuit_open:
-                    self._circuit_opened_at = asyncio.get_event_loop().time()
-                    logger.info("blockscout_circuit_state_restored_from_redis",
-                               failure_count=self._failure_count)
+                    self._circuit_opened_at = asyncio.get_running_loop().time()
+                    logger.info(
+                        "blockscout_circuit_state_restored_from_redis",
+                        failure_count=self._failure_count,
+                    )
         except Exception as e:
             logger.warning("blockscout_circuit_load_failed", error=str(e))
 
@@ -165,7 +168,7 @@ class BlockscoutService:
             await self._cache.set_json(
                 self.CIRCUIT_KEY,
                 {"failure_count": self._failure_count, "circuit_open": self._circuit_open},
-                expire=self.CIRCUIT_TTL
+                expire=self.CIRCUIT_TTL,
             )
         except Exception as e:
             logger.warning("blockscout_circuit_save_failed", error=str(e))
@@ -183,7 +186,10 @@ class BlockscoutService:
         放行一次试探请求，成功则由 _record_success 关闭断路器）"""
         if self._circuit_open:
             opened_at = getattr(self, "_circuit_opened_at", None)
-            if opened_at is None or (asyncio.get_event_loop().time() - opened_at) < self.CIRCUIT_TTL:
+            if (
+                opened_at is None
+                or (asyncio.get_running_loop().time() - opened_at) < self.CIRCUIT_TTL
+            ):
                 raise CircuitBreakerOpenException()
             logger.info("blockscout_circuit_half_open_probe")
 
@@ -205,11 +211,11 @@ class BlockscoutService:
         self._failure_count += 1
         if self._failure_count >= self._circuit_threshold:
             self._circuit_open = True
-            self._circuit_opened_at = asyncio.get_event_loop().time()
+            self._circuit_opened_at = asyncio.get_running_loop().time()
             logger.error(
                 "blockscout_circuit_opened",
                 failure_count=self._failure_count,
-                threshold=self._circuit_threshold
+                threshold=self._circuit_threshold,
             )
         # [P0-4 Fix] 使用 await 替代 asyncio.create_task() 避免同步上下文中调用竞态
         try:
@@ -221,34 +227,29 @@ class BlockscoutService:
         self,
         method: str,
         endpoint: str,
-        params: Optional[Dict[str, Any]] = None,
-        json_data: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
+        params: dict[str, Any] | None = None,
+        json_data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """发送 HTTP 请求（带限流和断路器）"""
-        import asyncio
-        
+
         self._check_circuit()
-        
+
         if self._client is None:
             await self.connect()
-        
-        url = urljoin(f"{self.base_url}/", endpoint.lstrip('/'))
-        
+
+        url = urljoin(f"{self.base_url}/", endpoint.lstrip("/"))
+
         # [P2-7 Fix] SSRF 二次校验：确保拼接后的 URL 仍在白名单中
         if not _validate_blockscout_url(url):
             logger.error("blockscout_url_blocked_by_ssrf_filter", url=url)
             raise BlockscoutAPIException(
-                f"URL '{url}' is not in the allowed Blockscout whitelist",
-                status_code=403
+                f"URL '{url}' is not in the allowed Blockscout whitelist", status_code=403
             )
-        
+
         async with self._get_semaphore():
             try:
                 response = await self._client.request(
-                    method=method,
-                    url=url,
-                    params=params,
-                    json=json_data
+                    method=method, url=url, params=params, json=json_data
                 )
                 response.raise_for_status()
                 await self._record_success()
@@ -259,11 +260,11 @@ class BlockscoutService:
                     "blockscout_http_error",
                     status_code=e.response.status_code,
                     response=e.response.text[:200],
-                    url=url
+                    url=url,
                 )
                 raise BlockscoutAPIException(
                     f"HTTP {e.response.status_code}: {e.response.text[:200]}",
-                    status_code=e.response.status_code
+                    status_code=e.response.status_code,
                 )
             except httpx.RequestError as e:
                 await self._record_failure()
@@ -299,9 +300,9 @@ class BlockscoutService:
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=10),
         retry=retry_if_exception(_should_retry_blockscout),
-        reraise=True
+        reraise=True,
     )
-    async def get_address_info(self, address: str) -> Dict[str, Any]:
+    async def get_address_info(self, address: str) -> dict[str, Any]:
         """获取地址基本信息"""
         return await self._request("GET", f"/addresses/{address}")
 
@@ -309,14 +310,14 @@ class BlockscoutService:
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=10),
         retry=retry_if_exception(_should_retry_blockscout),
-        reraise=True
+        reraise=True,
     )
     async def get_address_transactions(
         self,
         address: str,
-        limit: int = 50,
-        page: int = 1
-    ) -> Dict[str, Any]:
+        limit: int = 50,  # noqa: ARG002 - 保留旧调用契约
+        page: int = 1,  # noqa: ARG002 - 保留旧调用契约
+    ) -> dict[str, Any]:
         """获取地址交易历史
 
         [AUDIT FIX 2026-09-24 B7] 实测当前 Blockscout v2（eth / eth-sepolia
@@ -331,9 +332,9 @@ class BlockscoutService:
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=10),
         retry=retry_if_exception(_should_retry_blockscout),
-        reraise=True
+        reraise=True,
     )
-    async def get_transaction(self, tx_hash: str) -> Dict[str, Any]:
+    async def get_transaction(self, tx_hash: str) -> dict[str, Any]:
         """获取交易详情"""
         return await self._request("GET", f"/transactions/{tx_hash}")
 
@@ -341,13 +342,13 @@ class BlockscoutService:
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=10),
         retry=retry_if_exception(_should_retry_blockscout),
-        reraise=True
+        reraise=True,
     )
     async def get_address_token_transfers(
         self,
         address: str,
-        limit: int = 50
-    ) -> Dict[str, Any]:
+        limit: int = 50,  # noqa: ARG002 - 保留旧调用契约
+    ) -> dict[str, Any]:
         """获取地址代币转账记录（[AUDIT FIX 2026-09-24 B7] 同上：不发 limit）"""
         return await self._request("GET", f"/addresses/{address}/token-transfers")
 
@@ -355,19 +356,19 @@ class BlockscoutService:
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=10),
         retry=retry_if_exception(_should_retry_blockscout),
-        reraise=True
+        reraise=True,
     )
     async def get_address_internal_transactions(
         self,
         address: str,
-        limit: int = 50
-    ) -> Dict[str, Any]:
+        limit: int = 50,  # noqa: ARG002 - 保留旧调用契约
+    ) -> dict[str, Any]:
         """获取地址内部交易记录（[AUDIT FIX 2026-09-24 B7] 同上：不发 limit）"""
         return await self._request("GET", f"/addresses/{address}/internal-transactions")
 
     # ==================== 聚合查询 ====================
 
-    async def get_address_stats(self, address: str) -> Dict[str, Any]:
+    async def get_address_stats(self, address: str) -> dict[str, Any]:
         """获取地址统计信息
 
         [AUDIT FIX 2026-09-24 B7] 原 实现 按旧版 Blockscout schema 读键，实测
@@ -440,10 +441,8 @@ class BlockscoutService:
     # ==================== 批量操作 ====================
 
     async def batch_get_transactions(
-        self,
-        tx_hashes: List[str],
-        max_concurrent: int = 5
-    ) -> List[Optional[Dict[str, Any]]]:
+        self, tx_hashes: list[str], max_concurrent: int = 5
+    ) -> list[dict[str, Any] | None]:
         """批量获取交易详情
 
         [AUDIT FIX 2026-09-24 B10] 原实现 gather(return_exceptions=True) 后
@@ -457,39 +456,29 @@ class BlockscoutService:
 
         semaphore = asyncio.Semaphore(max_concurrent)
 
-        async def fetch_with_limit(tx_hash: str) -> Optional[Dict[str, Any]]:
+        async def fetch_with_limit(tx_hash: str) -> dict[str, Any] | None:
             async with semaphore:
                 try:
                     return await self.get_transaction(tx_hash)
                 except BlockscoutAPIException as e:
-                    logger.warning(
-                        "blockscout_batch_tx_failed",
-                        tx_hash=tx_hash,
-                        error=str(e)
-                    )
+                    logger.warning("blockscout_batch_tx_failed", tx_hash=tx_hash, error=str(e))
                     return None
                 except Exception as e:
                     # 意外异常不可静默——记录后按失败处理
                     logger.error(
-                        "blockscout_batch_tx_unexpected_error",
-                        tx_hash=tx_hash,
-                        error=str(e)
+                        "blockscout_batch_tx_unexpected_error", tx_hash=tx_hash, error=str(e)
                     )
                     return None
 
         tasks = [fetch_with_limit(tx_hash) for tx_hash in tx_hashes]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        aligned: List[Optional[Dict[str, Any]]] = []
-        for tx_hash, r in zip(tx_hashes, results):
+        aligned: list[dict[str, Any] | None] = []
+        for tx_hash, r in zip(tx_hashes, results, strict=False):
             if isinstance(r, BaseException):
                 # gather 层面捕获到的异常（理论上 fetch_with_limit 已全覆盖，
                 # 防御性兜底）：记日志并对齐为 None
-                logger.error(
-                    "blockscout_batch_task_crashed",
-                    tx_hash=tx_hash,
-                    error=str(r)
-                )
+                logger.error("blockscout_batch_task_crashed", tx_hash=tx_hash, error=str(r))
                 aligned.append(None)
             else:
                 aligned.append(r)
@@ -498,7 +487,7 @@ class BlockscoutService:
 
 # ==================== 向后兼容:全局单例管理 ====================
 
-_blockscout_service_instance: Optional[BlockscoutService] = None
+_blockscout_service_instance: BlockscoutService | None = None
 
 
 def get_blockscout_client() -> BlockscoutService:

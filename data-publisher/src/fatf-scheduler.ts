@@ -52,8 +52,13 @@ export class FATFScheduler {
       logger.info('FATFScheduler: disabled via config, skipping');
       return;
     }
+    if (this.task) {
+      logger.warn('FATFScheduler already running');
+      return;
+    }
 
     const cronExpr = config.fatf.cron;
+    if (!cron.validate(cronExpr)) throw new Error(`Invalid FATF cron expression: ${cronExpr}`);
     logger.info('FATFScheduler: scheduling', { cron: cronExpr });
 
     this.task = cron.createTask(cronExpr, async () => {
@@ -69,12 +74,14 @@ export class FATFScheduler {
   /**
    * Stop the cron job.
    */
-  stop(): void {
+  async stop(): Promise<void> {
     if (this.task) {
       this.task.stop();
       this.task = undefined;
     }
-    this.running = false;
+    while (this.running) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     logger.info('FATFScheduler: stopped');
   }
 

@@ -62,6 +62,10 @@ jobs:
         working-directory: data-publisher
         run: npx tsc --noEmit -p tsconfig.json
 
+      - name: Lint
+        working-directory: data-publisher
+        run: npm run lint
+
       # npm test = `tsc && jest`：测试跑的是编译产物 dist/，
       # 因为本包未装 ts-jest / @babel/preset-typescript，jest 无法直接转译 .ts。
       - name: Run tests

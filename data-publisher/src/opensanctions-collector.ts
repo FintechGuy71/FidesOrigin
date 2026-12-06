@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { isValidEthAddress, normalizeAddress } from './address-utils';
+import { normalizeAddress } from './address-utils';
 import logger from './logger';
 
 /**
@@ -103,11 +103,6 @@ export class OpenSanctionsCollector {
     const readline = await import('readline');
     const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
 
-    let buffer = '';
-    let depth = 0;
-    let inString = false;
-    let escape = false;
-
     for await (const line of rl) {
       byteCount += Buffer.byteLength(line, 'utf8');
 
@@ -133,8 +128,7 @@ export class OpenSanctionsCollector {
             }
           }
         } catch {
-          // Not a valid JSON line — might be part of a pretty-printed array
-          // Fall through to buffered parsing below
+          // Ignore non-JSON-lines fragments in the streamed dataset.
         }
       }
     }
@@ -154,7 +148,6 @@ export class OpenSanctionsCollector {
     const fs = await import('fs');
     const path = await import('path');
     const os = await import('os');
-    const { Readable } = await import('stream');
     // Dynamic import of csv-parser (ESM interop)
     const csvParser = (await import('csv-parser')).default;
 
