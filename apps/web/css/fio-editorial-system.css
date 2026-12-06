@@ -242,6 +242,15 @@
     transition: border-color var(--dur-base) var(--ease-standard);
   }
   :is(.uc-feature, .value-card, .stat-item) { background: var(--surface-paper); }
+
+  /* ── 5b. 窄视口防溢出 ───────────────────────────────────────────────
+     .audit-list li 是 flex 容器，其匿名文本子项 min-width:auto 遇到
+     cancelDiamondCutProposal() 这类不可断标识符时无法收缩，会把整页撑出
+     横向滚动（WebKit 320px 实测溢出 7px，Chromium / Firefox 因叠加滚动条
+     不复现）。anywhere 同时影响 min-content，弹性子项才得以收缩并在词内断行；
+     容器宽度由父级块决定，常规宽度下不产生任何视觉变化。 */
+  .audit-list li,
+  .audit-card :is(p, li, dd, dt) { overflow-wrap: anywhere; }
   :is(.feature-card, .docs-card, .pricing-card, .blog-card, .uc-feature, .value-card,
       .case-study-card, .security-item):hover {
     transform: none;
