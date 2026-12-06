@@ -134,7 +134,7 @@ publisher 完整 `npm audit`（含开发依赖）仍报告 **18 个中危**传�
 
 ## 6. 全仓门禁补充修复
 
-1. **subgraph typecheck**：不再使用与 AssemblyScript 不兼容的普通 `tsc`，改为 `graph build`。全部 6 个 WASM 数据源编译成功，全仓 `npm run typecheck` 通过；CI 已改为对全部 workspace 执行 typecheck。
+1. **subgraph typecheck**：不再使用与 AssemblyScript 不兼容的普通 `tsc`，改为自包含的 `graph codegen && graph build`。干净 checkout 无 `generated/` 时全部 6 个 WASM 数据源仍编译成功，全仓 `npm run typecheck` 通过；CI 已改为对全部 workspace 执行 typecheck。
 2. **publisher lint**：新增本地 ESLint 9 flat config，清理全部 24 个未使用导入/变量问题，`npm run lint` 通过；独立 publisher workflow 已加入 lint 步骤。
 3. **全仓验证**：monorepo 官方 `pnpm test` 共 9 个任务通过，其中合约测试 450 项通过；Web 及其依赖生产构建成功。
 4. 直接从 monorepo 根无筛选运行 Vitest 会收集嵌套依赖和 Playwright 用例，因此 loop 专项验证采用各包自己的测试入口；发布门禁采用仓库官方 Turbo 测试任务。
