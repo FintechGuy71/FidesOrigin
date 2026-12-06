@@ -1,0 +1,123 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "generatedAt": "2026-12-06T14:46:46.149Z",
+  "registryVersion": "3.1.0",
+  "merkleRoot": "0x8cf59a3dfda91bae01744fde498534538c107acdea7640b118f2991c77308986",
+  "results": [
+    {
+      "name": "chainId=11155111",
+      "ok": true,
+      "detail": "11155111"
+    },
+    {
+      "name": "code:RiskRegistry",
+      "ok": true,
+      "detail": "0x953f985f38f94d6159c0600d1f15D543895cE896 · 170 bytes"
+    },
+    {
+      "name": "code:PolicyEngine",
+      "ok": true,
+      "detail": "0xCA12BB2daD2a6D429277823366D8C88a490EDDeA · 170 bytes"
+    },
+    {
+      "name": "code:ComplianceEngine",
+      "ok": true,
+      "detail": "0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E · 532 bytes"
+    },
+    {
+      "name": "code:FidesCompliance",
+      "ok": true,
+      "detail": "0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5 · 170 bytes"
+    },
+    {
+      "name": "code:QuarantineVault",
+      "ok": true,
+      "detail": "0xa5Db586Fd93F49582405803eaB99C147267EfCbE · 17769 bytes"
+    },
+    {
+      "name": "code:MerkleRiskRegistry",
+      "ok": true,
+      "detail": "0x31A034efbe22eDc1a78ceb37F52BA869D869c33B · 10062 bytes"
+    },
+    {
+      "name": "code:FidesOriginTimelock",
+      "ok": true,
+      "detail": "0x02c7e72a10E9893Fd5bE12B62CA67954035a1DFA · 10063 bytes"
+    },
+    {
+      "name": "code:TestUSD",
+      "ok": true,
+      "detail": "0x34c76eE51f3A063365279f510dA9503dF809D374 · 10664 bytes"
+    },
+    {
+      "name": "code:CompliantStableCoin",
+      "ok": true,
+      "detail": "0x2245A8FCf6aca017327eA8950Ba510e9596595E9 · 13378 bytes"
+    },
+    {
+      "name": "impl:RiskRegistry",
+      "ok": true,
+      "detail": "0x3F2856D2C0Ed2FeBf6ae20AFfD488F2588bea817"
+    },
+    {
+      "name": "impl:PolicyEngine",
+      "ok": true,
+      "detail": "0x7E2a41B7330aD4Ffec2CaBB2BBD11541fbF73dd2"
+    },
+    {
+      "name": "impl:FidesCompliance",
+      "ok": true,
+      "detail": "0x0f11220069B5Ad9fe1246Ff6981a6Fb083B3421d"
+    },
+    {
+      "name": "merkleRoot is current non-zero state",
+      "ok": true,
+      "detail": "0x8cf59a3dfda91bae01744fde498534538c107acdea7640b118f2991c77308986"
+    },
+    {
+      "name": "lastOracleRootUpdate>0",
+      "ok": true,
+      "detail": "2026-08-24T13:55:36.000Z"
+    },
+    {
+      "name": "RiskRegistry.DEFAULT_ADMIN_ROLE→documented testnet admin",
+      "ok": true,
+      "detail": "0x5F6Ae278e7a62E64F9F467a91B693f372b84a374"
+    },
+    {
+      "name": "PolicyEngine.DEFAULT_ADMIN_ROLE→documented testnet admin",
+      "ok": true,
+      "detail": "0x5F6Ae278e7a62E64F9F467a91B693f372b84a374"
+    },
+    {
+      "name": "ComplianceEngine.DEFAULT_ADMIN_ROLE→documented testnet admin",
+      "ok": true,
+      "detail": "0x5F6Ae278e7a62E64F9F467a91B693f372b84a374"
+    },
+    {
+      "name": "RiskRegistry.ORACLE_ROLE→Diamond",
+      "ok": true,
+      "detail": "0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E"
+    },
+    {
+      "name": "PolicyEngine.COMPLIANCE_ENGINE_ROLE→Diamond",
+      "ok": true,
+      "detail": "0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E"
+    },
+    {
+      "name": "Diamond facets match current registry",
+      "ok": true,
+      "detail": "6 facets"
+    },
+    {
+      "name": "Diamond selectors are unique and non-empty",
+      "ok": true,
+      "detail": "79 selectors"
+    }
+  ],
+  "summary": {
+    "passed": 22,
+    "failed": 0
+  }
+}
