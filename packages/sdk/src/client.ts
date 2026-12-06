@@ -228,7 +228,8 @@ async function fetchWithRetry<T>(
 
         const err = new FidesOriginError(
           `API error ${response.status}${redacted ? `: ${redacted}` : ""}`,
-          getErrorCode(response.status)
+          getErrorCode(response.status),
+          { status: response.status }
         );
         // rawBody 仅在内部对象上保留，不参与 toJSON 序列化
         Object.defineProperty(err, "rawBody", {
@@ -275,14 +276,19 @@ async function fetchWithRetry<T>(
         lastError = new FidesOriginError(normalizedMessage, "UNKNOWN");
       }
 
-      // 超时错误也属于可重试范围（避免连接假死永久挂起）
-      const isTimeout = lastError instanceof FidesOriginError && lastError.code === "TIMEOUT";
+      const method = (options.method || 'GET').toUpperCase();
+      const idempotent = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+      const isTimeout = lastError instanceof FidesOriginError && lastError.code === 'TIMEOUT';
+      const isNetworkFailure = lastError instanceof FidesOriginError
+        && lastError.code === 'NETWORK_ERROR'
+        && !options.signal?.aborted;
 
-      const shouldRetry =
-        attempt < maxRetries &&
-        (lastError instanceof FidesOriginError
-          ? retryableStatusCodes.includes(lastError.status || 0) || isTimeout
-          : true);
+      // Writes are not retried by default: a timeout/5xx may happen after the
+      // server committed, and replaying create/update/delete is not idempotent.
+      const shouldRetry = attempt < maxRetries
+        && idempotent
+        && lastError instanceof FidesOriginError
+        && (retryableStatusCodes.includes(lastError.status) || isTimeout || isNetworkFailure);
 
       if (!shouldRetry) break;
 
@@ -337,6 +343,8 @@ const CHAIN_NAME_TO_ID: Record<string, number> = {
   arbitrum: 42161,
   optimism: 10,
   base: 8453,
+  zksync: 324,
+  linea: 59144,
 };
 
 const CHAIN_ID_TO_NAME = Object.fromEntries(
@@ -444,6 +452,20 @@ export class FidesOriginClient {
     this.wsUrl = this.baseUrl.replace(/^https/i, "wss").replace(/^http/i, "ws") + "/api/v1/monitor/stream";
     this.timeoutMs = config.timeoutMs ?? config.timeout ?? 30000;
     this.allowBrowserUsage = config.allowBrowserUsage === true;
+
+    const { maxRetries, baseDelayMs, maxDelayMs, retryableStatusCodes } = this.retryConfig;
+    if (!Number.isInteger(maxRetries) || maxRetries < 0) {
+      throw new FidesOriginError('retryConfig.maxRetries must be a non-negative integer', 'CONFIG_ERROR');
+    }
+    if (!Number.isFinite(baseDelayMs) || baseDelayMs < 0 || !Number.isFinite(maxDelayMs) || maxDelayMs < baseDelayMs) {
+      throw new FidesOriginError('retryConfig delays must be finite and maxDelayMs >= baseDelayMs >= 0', 'CONFIG_ERROR');
+    }
+    if (!Array.isArray(retryableStatusCodes) || retryableStatusCodes.some(code => !Number.isInteger(code) || code < 100 || code > 599)) {
+      throw new FidesOriginError('retryConfig.retryableStatusCodes must contain valid HTTP statuses', 'CONFIG_ERROR');
+    }
+    if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
+      throw new FidesOriginError('timeoutMs must be finite and positive', 'CONFIG_ERROR');
+    }
 
     // [H-01 修复] 浏览器/Worker 环境下，禁止使用服务端 Secret API Key
     // [MEDIUM-7 FIX] 完全阻止非 pk_ 前缀的 key 在浏览器中使用，无论 allowBrowserUsage 设置
@@ -584,8 +606,16 @@ export class FidesOriginClient {
     if (!strategies.has(req.name) && req.condition.always_apply !== true) {
       throw new FidesOriginError('Rule is not executable by the backend risk engine', 'NON_EXECUTABLE_RULE');
     }
+    const aliases: Record<string, string> = {
+      custom: 'PATTERN', sanctions: 'PATTERN', threat_intelligence: 'PATTERN',
+      transaction_monitoring: 'THRESHOLD',
+    };
+    const ruleType = aliases[req.rule_type.toLowerCase()] || req.rule_type.toUpperCase();
+    if (!['PATTERN', 'THRESHOLD', 'ML_MODEL', 'MANUAL'].includes(ruleType)) {
+      throw new FidesOriginError('rule_type must be PATTERN, THRESHOLD, ML_MODEL or MANUAL', 'BAD_REQUEST');
+    }
     const path = '/api/v1/rules/';
-    const body = JSON.stringify(req);
+    const body = JSON.stringify({ ...req, rule_type: ruleType });
     const response = await fetchWithRetry<any>(
       buildUrl(this.baseUrl, path),
       { method: 'POST', body },
@@ -653,12 +683,23 @@ export class FidesOriginClient {
     return toBatchRiskCheckResponse(result);
   }
 
-  createWebSocket(config?: WebSocketConfig): FidesOriginWebSocket {
+  createWebSocket(config: WebSocketConfig = {}): FidesOriginWebSocket {
+    const { addresses, ...options } = config;
+    const url = new URL(options.url || this.wsUrl);
+    if (addresses !== undefined) {
+      if (!Array.isArray(addresses) || addresses.length === 0 || addresses.length > 100) {
+        throw new FidesOriginError('addresses must contain 1-100 EVM addresses', 'BAD_REQUEST');
+      }
+      url.searchParams.set('addresses', addresses.map(validateAddress).join(','));
+    }
+    if (!url.searchParams.get('addresses')) {
+      throw new FidesOriginError('addresses are required for the monitor stream', 'CONFIG_ERROR');
+    }
     return new FidesOriginWebSocket({
-      url: this.wsUrl,
+      ...options,
+      url: url.toString(),
       apiKey: this.apiKey,
-      ...config,
-    } as any);
+    });
   }
 }
 

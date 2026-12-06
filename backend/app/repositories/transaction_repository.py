@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import DatabaseException, NotFoundException
+from app.core.exceptions import NotFoundException
 from app.core.logging import get_logger
 from app.models import RiskLevel, Transaction
 
@@ -82,8 +82,13 @@ class TransactionRepository:
 
         try:
             value_decimal = _Decimal(str(value))
-        except Exception:
-            value_decimal = _Decimal(0)
+            if not value_decimal.is_finite() or value_decimal < 0:
+                raise ValueError("Transaction value must be a finite non-negative integer")
+            if value_decimal != value_decimal.to_integral_value():
+                raise ValueError("Transaction value must be an integer in wei")
+        except Exception as exc:
+            from app.core.exceptions import ValidationException
+            raise ValidationException("Invalid transaction value in wei", field="value") from exc
 
         tx = Transaction(
             tx_hash=tx_hash,

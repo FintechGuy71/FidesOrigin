@@ -1,4 +1,11 @@
-import { ethers, JsonRpcProvider, Wallet, AbstractSigner, TypedDataDomain, TypedDataField } from 'ethers';
+import {
+  ethers,
+  JsonRpcProvider,
+  Wallet,
+  AbstractSigner,
+  TypedDataDomain,
+  TypedDataField,
+} from 'ethers';
 import { config } from './config';
 import logger from './logger';
 
@@ -27,13 +34,7 @@ class KMSAbstractSigner extends AbstractSigner {
   }
 
   connect(provider: JsonRpcProvider): KMSAbstractSigner {
-    return new KMSAbstractSigner(
-      this.kmsClient,
-      this.address,
-      provider,
-      this.chainId,
-      this.signFn
-    );
+    return new KMSAbstractSigner(this.kmsClient, this.address, provider, this.chainId, this.signFn);
   }
 
   async getAddress(): Promise<string> {
@@ -45,12 +46,9 @@ class KMSAbstractSigner extends AbstractSigner {
     const txObj = ethers.Transaction.from(populated);
     const unsignedHash = txObj.unsignedHash;
     const flatSig = await this.signFn(unsignedHash);
-    // flatSig is 0x{r:64hex}{s:64hex}{v:2hex}
-    const sig = ethers.Signature.from({
-      r: flatSig.slice(0, 66),
-      s: '0x' + flatSig.slice(66, 130),
-      v: parseInt(flatSig.slice(130, 132), 16),
-    });
+    // ethers parses both 27/28 and EIP-155 recovery values; slicing only two
+    // hex digits corrupted v on chains such as Sepolia.
+    const sig = ethers.Signature.from(flatSig);
     txObj.signature = sig;
     return txObj.serialized;
   }
@@ -108,11 +106,19 @@ export class AWSKMSKeyManager implements IKeyManager {
   private kmsClient?: KMSClientType;
   private publicKeyPromise?: Promise<Uint8Array>;
 
-  constructor(keyId: string, provider: JsonRpcProvider, chainId: number, private region?: string) {
+  constructor(
+    keyId: string,
+    provider: JsonRpcProvider,
+    chainId: number,
+    private region?: string
+  ) {
     this.keyId = keyId;
     this.provider = provider;
     this.chainId = chainId;
-    logger.info('[AWSKMSKeyManager] Initialized', { keyId: keyId.substring(0, 20) + '...', region: region || 'default' });
+    logger.info('[AWSKMSKeyManager] Initialized', {
+      keyId: keyId.substring(0, 20) + '...',
+      region: region || 'default',
+    });
   }
 
   /**
@@ -179,12 +185,14 @@ export class AWSKMSKeyManager implements IKeyManager {
    */
   private async kmsSign(client: KMSClientType, msgHash: string, address: string): Promise<string> {
     const { SignCommand } = await import('@aws-sdk/client-kms');
-    const response = await client.send(new SignCommand({
-      KeyId: this.keyId,
-      Message: Buffer.from(msgHash.slice(2), 'hex'),
-      MessageType: 'DIGEST',
-      SigningAlgorithm: 'ECDSA_SHA_256',
-    }));
+    const response = await client.send(
+      new SignCommand({
+        KeyId: this.keyId,
+        Message: Buffer.from(msgHash.slice(2), 'hex'),
+        MessageType: 'DIGEST',
+        SigningAlgorithm: 'ECDSA_SHA_256',
+      })
+    );
 
     if (!response.Signature) {
       throw new Error('KMS signing failed: no signature returned');
@@ -243,7 +251,9 @@ export class AWSKMSKeyManager implements IKeyManager {
     // The remaining bytes are the EC point
     const ecPoint = buf.subarray(offset, offset + bitStrLen - 1);
     if (ecPoint.length !== 65 || ecPoint[0] !== 0x04) {
-      throw new Error(`Invalid EC point: expected 65 bytes starting with 0x04, got ${ecPoint.length} bytes starting with 0x${ecPoint[0]?.toString(16)}`);
+      throw new Error(
+        `Invalid EC point: expected 65 bytes starting with 0x04, got ${ecPoint.length} bytes starting with 0x${ecPoint[0]?.toString(16)}`
+      );
     }
 
     // Exclude 0x04 prefix, hash with keccak256, take last 20 bytes
@@ -341,10 +351,15 @@ export class AWSKMSKeyManager implements IKeyManager {
       for (let recId = 0; recId <= 1; recId++) {
         try {
           const v = chainId * 2 + 35 + recId;
-          const pubKey = ethers.SigningKey.recoverPublicKey(msgHash, { r: rHex, s: sNormalized, v });
+          const pubKey = ethers.SigningKey.recoverPublicKey(msgHash, {
+            r: rHex,
+            s: sNormalized,
+            v,
+          });
           const recoveredAddr = '0x' + ethers.keccak256('0x' + pubKey.slice(4)).slice(26);
           if (recoveredAddr.toLowerCase() === address.toLowerCase()) {
-            return rHex + sNormalized.slice(2) + v.toString(16).padStart(2, '0');
+            const vHex = v.toString(16);
+            return rHex + sNormalized.slice(2) + (vHex.length % 2 ? '0' + vHex : vHex);
           }
         } catch {
           // try next recovery id
@@ -439,11 +454,13 @@ class VaultKeyManager implements IKeyManager {
       try {
         const buf = Buffer.from(privateKey);
         buf.fill(0);
-      } catch { /* ignore cleanup errors */ }
+      } catch {
+        /* ignore cleanup errors */
+      }
 
       logger.warn(
         '[VaultKeyManager] ⚠️ Signer created with secrets engine — private key was loaded into memory. ' +
-        'For production, use Vault transit engine or AWS KMS.'
+          'For production, use Vault transit engine or AWS KMS.'
       );
 
       this.cachedSigner = wallet;
@@ -492,7 +509,12 @@ export async function createKeyManager(provider: JsonRpcProvider): Promise<IKeyM
 
   // Priority 1: AWS KMS
   if (publisher.kmsProvider === 'aws' && publisher.kmsKeyId) {
-    return new AWSKMSKeyManager(publisher.kmsKeyId, provider, publisher.chainId, publisher.awsRegion);
+    return new AWSKMSKeyManager(
+      publisher.kmsKeyId,
+      provider,
+      publisher.chainId,
+      publisher.awsRegion
+    );
   }
 
   // Priority 2: HashiCorp Vault
@@ -511,7 +533,7 @@ export async function createKeyManager(provider: JsonRpcProvider): Promise<IKeyM
     if (config.env === 'production') {
       throw new Error(
         'SECURITY VIOLATION: Plaintext private keys are NOT allowed in production. ' +
-        'Use AWS KMS (KMS_PROVIDER=aws + KMS_KEY_ID) or HashiCorp Vault (KMS_PROVIDER=vault).'
+          'Use AWS KMS (KMS_PROVIDER=aws + KMS_KEY_ID) or HashiCorp Vault (KMS_PROVIDER=vault).'
       );
     }
     logger.warn('[DEV ONLY] Using plaintext private key');
@@ -520,8 +542,8 @@ export async function createKeyManager(provider: JsonRpcProvider): Promise<IKeyM
 
   throw new Error(
     'No key manager configured. Set one of:\n' +
-    '  - KMS_PROVIDER=aws + KMS_KEY_ID\n' +
-    '  - KMS_PROVIDER=vault + VAULT_ADDR + VAULT_SECRET_PATH + VAULT_KEY_NAME\n' +
-    '  - PUBLISHER_PRIVATE_KEY (dev only)'
+      '  - KMS_PROVIDER=aws + KMS_KEY_ID\n' +
+      '  - KMS_PROVIDER=vault + VAULT_ADDR + VAULT_SECRET_PATH + VAULT_KEY_NAME\n' +
+      '  - PUBLISHER_PRIVATE_KEY (dev only)'
   );
 }

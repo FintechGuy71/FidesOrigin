@@ -3,7 +3,7 @@
 // 阶段3（紧急操作就绪后，+4h）: execute 执行该紧急操作
 // 用法: pnpm exec hardhat run scripts/verify-timelock-h1.js --network sepolia -- --phase 2
 require('dotenv').config();
-const hre = require('hardhat');
+const hre = require('./lib/hardhat-runtime.cjs');
 const fs = require('fs');
 const path = require('path');
 
@@ -12,6 +12,7 @@ const UPDATE_DELAY_SIG = 'updateDelay(uint256)';
 const STATE = path.join(__dirname, '..', 'deployments', 'timelock-h1-state.json');
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [deployer] = await hre.ethers.getSigners();
   const rec = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'deployments', 'sepolia-timelock.json')));
   const tl = await hre.ethers.getContractAt('FidesOriginTimelock', rec.address, deployer);

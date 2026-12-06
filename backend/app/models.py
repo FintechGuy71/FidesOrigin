@@ -4,10 +4,8 @@ FidesOrigin SQLAlchemy ORM 模型
 """
 
 import uuid
-from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Dict, List, Optional
 
 from sqlalchemy import (
     JSON,

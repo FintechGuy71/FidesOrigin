@@ -111,6 +111,7 @@ class BlockscoutService:
         self._client: httpx.AsyncClient | None = None
         self._failure_count = 0
         self._circuit_open = False
+        self._half_open_probe_active = False
         self._circuit_threshold = 5  # 连续失败阈值
         self._cache = cache  # [M-4 Fix] 可选的 CacheService 用于持久化断路器状态
 
@@ -127,7 +128,10 @@ class BlockscoutService:
             self._client = httpx.AsyncClient(
                 headers=headers,
                 timeout=httpx.Timeout(self.timeout),
-                follow_redirects=True,
+                # The initial URL is allowlisted, but redirects are not revalidated
+                # by httpx. Refuse them instead of allowing an allowlisted host to
+                # redirect requests (and potentially credentials) to an internal host.
+                follow_redirects=False,
                 limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
             )
             self._semaphore = asyncio.Semaphore(settings.BLOCKSCOUT_RATE_LIMIT)
@@ -189,8 +193,10 @@ class BlockscoutService:
             if (
                 opened_at is None
                 or (asyncio.get_running_loop().time() - opened_at) < self.CIRCUIT_TTL
+                or self._half_open_probe_active
             ):
                 raise CircuitBreakerOpenException()
+            self._half_open_probe_active = True
             logger.info("blockscout_circuit_half_open_probe")
 
     async def _record_success(self):
@@ -232,6 +238,9 @@ class BlockscoutService:
     ) -> dict[str, Any]:
         """发送 HTTP 请求（带限流和断路器）"""
 
+        if not getattr(self, "_circuit_state_loaded", False):
+            self._circuit_state_loaded = True
+            await self._load_circuit_state()
         self._check_circuit()
 
         if self._client is None:
@@ -265,15 +274,18 @@ class BlockscoutService:
                 raise BlockscoutAPIException(
                     f"HTTP {e.response.status_code}: {e.response.text[:200]}",
                     status_code=e.response.status_code,
-                )
+                ) from e
             except httpx.RequestError as e:
                 await self._record_failure()
                 logger.error("blockscout_request_error", error=str(e), url=url)
-                raise BlockscoutAPIException(f"Request failed: {str(e)}")
+                raise BlockscoutAPIException(f"Request failed: {str(e)}") from e
             except Exception as e:
                 await self._record_failure()
                 logger.error("blockscout_unexpected_error", error=str(e), url=url)
-                raise BlockscoutAPIException(f"Unexpected error: {str(e)}")
+                raise BlockscoutAPIException(f"Unexpected error: {str(e)}") from e
+            finally:
+                # Success or failure both finish the single half-open probe.
+                self._half_open_probe_active = False
 
     # ==================== 重试策略 ====================
 
@@ -436,7 +448,7 @@ class BlockscoutService:
             raise
         except Exception as e:
             logger.error("blockscout_stats_error", error=str(e), address=address)
-            raise BlockscoutAPIException(f"Failed to get stats: {str(e)}")
+            raise BlockscoutAPIException(f"Failed to get stats: {str(e)}") from e
 
     # ==================== 批量操作 ====================
 

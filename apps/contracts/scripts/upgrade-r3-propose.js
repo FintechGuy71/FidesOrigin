@@ -2,7 +2,7 @@
 // 升级路径：UUPS 代理 × 3（RiskRegistry/PolicyEngine/FidesCompliance）
 //         + Diamond facet 替换 × 3（Wallet/Asset/Loupe）
 // 全部走 48h 时间锁：本脚本只做 deploy + propose，execute 由 upgrade-r3-execute.js 在 48h 后执行
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require("fs");
 const path = require("path");
 
@@ -32,6 +32,7 @@ const LOUPE_ABI = [
 ];
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [signer] = await ethers.getSigners();
   console.log("signer:", signer.address);
   if (signer.address.toLowerCase() !== ADMIN.toLowerCase()) {

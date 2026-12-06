@@ -1,3 +1,4 @@
+require('../hardhat-v3.cjs');
 const { expect } = require("chai");
 const { ethers, upgrades } = require("hardhat");
 
@@ -30,13 +31,18 @@ describe("FidesCompliance Guard Integration", function () {
     await vault.waitForDeployment();
     
     // Deploy ComplianceEngine (UUPS upgradeable via proxy)
-    const ComplianceEngine = await ethers.getContractFactory("ComplianceEngine");
+    const ComplianceViews = await ethers.getContractFactory('ComplianceViews');
+    const complianceViews = await ComplianceViews.deploy();
+    const ComplianceEngine = await ethers.getContractFactory("ComplianceEngine", {
+      libraries: { ComplianceViews: await complianceViews.getAddress() },
+    });
     const complianceEngine = await upgrades.deployProxy(ComplianceEngine, [
       await riskRegistry.getAddress(),
       await policyEngine.getAddress()
     ], {
       initializer: 'initialize',
-      unsafeAllow: ['constructor']
+      unsafeAllow: ['constructor'],
+      unsafeAllowLinkedLibraries: true
     });
     await complianceEngine.waitForDeployment();
     

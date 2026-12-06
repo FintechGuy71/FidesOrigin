@@ -13,18 +13,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """
     应用配置类
-    
+
     所有配置项集中在此，通过环境变量或 .env 文件读取
     生产环境必须设置所有安全相关变量，不允许使用默认值
     """
-    
+
     # ==================== 应用基本信息 ====================
     APP_NAME: str = Field(default="FidesOrigin", description="应用名称")
     APP_VERSION: str = Field(default="2.0.0", description="应用版本")
     APP_ENV: str = Field(default="development", description="运行环境")
     DEBUG: bool = Field(default=False, description="调试模式")
     LOG_LEVEL: str = Field(default="INFO", description="日志级别")
-    
+
     # ==================== 数据库配置 ====================
     DB_HOST: str = Field(default="localhost", description="数据库主机")
     DB_PORT: int = Field(default=5432, description="数据库端口")
@@ -35,14 +35,20 @@ class Settings(BaseSettings):
     DB_MAX_OVERFLOW: int = Field(default=10, description="连接池溢出")
     DB_POOL_TIMEOUT: int = Field(default=30, description="连接池超时")
     DB_POOL_RECYCLE: int = Field(default=3600, description="连接回收时间")
-    
-    # 同步数据库 URL（Alembic 迁移使用）
-    DATABASE_URL_SYNC_VALUE: Optional[str] = Field(default=None, description="同步数据库URL")
-    
+
+    # Explicit deployment URLs are honored before host/user/password expansion.
+    DATABASE_URL_VALUE: Optional[str] = Field(
+        default=None, validation_alias="DATABASE_URL", description="异步数据库URL"
+    )
+    DATABASE_URL_SYNC_VALUE: Optional[str] = Field(
+        default=None, validation_alias="DATABASE_URL_SYNC", description="同步数据库URL"
+    )
+
     @cached_property
     def DATABASE_URL(self) -> str:
         """异步数据库 URL（首次访问后缓存）"""
-        # [M-10 Fix] 使用明确的测试模式标志，避免仅通过 TEST_DATABASE_URL 存在性判断
+        if self.DATABASE_URL_VALUE:
+            return self.DATABASE_URL_VALUE
         if os.environ.get("TESTING", "").lower() == "true":
             test_url = os.environ.get("TEST_DATABASE_URL")
             if test_url:
@@ -75,7 +81,7 @@ class Settings(BaseSettings):
             port=self.DB_PORT,
             database=self.DB_NAME,
         ).render_as_string(hide_password=False)
-    
+
     # ==================== Redis 配置 ====================
     REDIS_URL: Optional[str] = Field(default=None, description="Redis URL (e.g. redis://localhost:6379)")
     REDIS_HOST: str = Field(default="localhost", description="Redis主机")
@@ -85,7 +91,7 @@ class Settings(BaseSettings):
     REDIS_SSL: bool = Field(default=False, description="Redis SSL")
     REDIS_POOL_SIZE: int = Field(default=50, description="Redis连接池大小")
     REDIS_POOL_TIMEOUT: int = Field(default=10, description="Redis连接池超时")
-    
+
     # ==================== Blockscout 配置 ====================
     BLOCKSCOUT_BASE_URL: str = Field(
         default="https://eth.blockscout.com/api/v2",
@@ -94,7 +100,7 @@ class Settings(BaseSettings):
     BLOCKSCOUT_API_KEY: Optional[str] = Field(default=None, description="Blockscout API Key")
     BLOCKSCOUT_TIMEOUT: int = Field(default=30, description="请求超时")
     BLOCKSCOUT_RATE_LIMIT: int = Field(default=5, description="并发请求限制")
-    
+
     # ==================== CORS 配置 ====================
     CORS_ORIGINS: List[str] = Field(
         default_factory=lambda: [
@@ -125,7 +131,7 @@ class Settings(BaseSettings):
         ],
         description="允许的 HTTP 头"
     )
-    
+
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def validate_cors_origins(cls, v):
@@ -144,17 +150,17 @@ class Settings(BaseSettings):
             if "*" in origins:
                 raise ValueError("CORS_ORIGINS cannot contain '*' in production")
         return origins
-    
+
     # ==================== 登录安全配置 ====================
     LOGIN_MAX_ATTEMPTS: int = Field(default=5, description="登录失败最大尝试次数")
     LOGIN_LOCKOUT_MINUTES: int = Field(default=15, description="登录锁定时间（分钟）")
-    
+
     # ==================== 速率限制 / 代理配置 ====================
     TRUSTED_PROXIES: List[str] = Field(
         default_factory=list,
         description="可信代理 IP 列表（CIDR 或精确 IP），用于解析 X-Forwarded-For"
     )
-    
+
     # ==================== API Key / HMAC 配置 ====================
     API_KEY_PEPPER: str = Field(
         default="",
@@ -172,7 +178,7 @@ class Settings(BaseSettings):
     )
     HMAC_ENABLED: bool = Field(default=True, description="是否启用 HMAC 签名验证")
     HMAC_SECRET: str = Field(default="", description="HMAC 签名密钥")
-    
+
     # ==================== 风险引擎配置 ====================
     RISK_CACHE_TTL: int = Field(default=300, description="风险缓存 TTL（秒）")
     RISK_ENGINE_TIMEOUT: int = Field(default=30, description="风险引擎超时")
@@ -187,11 +193,11 @@ class Settings(BaseSettings):
     )
     SEPOLIA_RPC_URLS: Optional[str] = Field(default=None, description="逗号分隔的备用 Sepolia RPC")
     CHAIN_READ_TIMEOUT: int = Field(default=10, description="链上回读超时（秒）")
-    
+
     # ==================== 监控配置 ====================
     MONITOR_WS_PING_INTERVAL: int = Field(default=30, description="WebSocket ping 间隔")
     MONITOR_MAX_CONNECTIONS: int = Field(default=100, description="最大 WebSocket 连接数")
-    
+
     # ==================== 告警配置 ====================
     ALERT_ENABLED: bool = Field(default=False, description="是否启用告警")
     ALERT_WEBHOOK_URL: Optional[str] = Field(default=None, description="告警 Webhook URL")
@@ -204,7 +210,7 @@ class Settings(BaseSettings):
         default="contact@fidesorigin.com",
         description="联系表单通知收件邮箱"
     )
-    
+
     # ==================== 请求限制配置 ====================
     MAX_BODY_SIZE_BYTES: int = Field(default=10_485_760, description="最大请求体大小（10MB）")
     QUERY_TIMEOUT_SECONDS: int = Field(default=30, description="查询超时时间（秒）")
@@ -212,7 +218,7 @@ class Settings(BaseSettings):
     # ==================== 速率限制配置 ====================
     RATE_LIMIT_ENABLED: bool = Field(default=True, description="是否启用速率限制")
     RATE_LIMIT_REQUESTS_PER_MINUTE: int = Field(default=60, description="每分钟请求数限制")
-    
+
     # ==================== 环境变量文件配置 ====================
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -222,13 +228,13 @@ class Settings(BaseSettings):
         # 运行时不应被修改（依靠约定和显式验证，而非 pydantic frozen 模式，
         # 以便测试可以 monkeypatch）
     )
-    
+
     # ==================== 安全验证 ====================
     @property
     def is_production(self) -> bool:
         """是否是生产环境"""
         return self.APP_ENV == "production"
-    
+
     # [HIGH Fix #6] Admin 密码强度校验
     @staticmethod
     def validate_admin_password(password: str) -> None:
@@ -251,7 +257,7 @@ class Settings(BaseSettings):
             raise ValueError("ADMIN_PASSWORD must contain at least one digit")
         if not re.search(r"[!@#$%^&*()_+\-=\[\]{};':\",\\.<>\/?]", password):
             raise ValueError("ADMIN_PASSWORD must contain at least one special character")
-    
+
     def validate_security(self) -> None:
         """
         生产环境安全验证
@@ -262,7 +268,7 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY is required and must be set via environment variable")
         if len(self.SECRET_KEY) < 32:
             raise ValueError(f"SECRET_KEY must be at least 32 characters, got {len(self.SECRET_KEY)}")
-        
+
         if self.APP_ENV == "production":
             missing = []
             if not self.DB_PASSWORD or self.DB_PASSWORD == "default_password":
@@ -273,7 +279,7 @@ class Settings(BaseSettings):
                 missing.append("API_KEY_PEPPER (must be >= 32 chars)")
             if self.CORS_ORIGINS == ["*"]:
                 missing.append("CORS_ORIGINS (cannot be '*')")
-            
+
             # [CRITICAL Fix] 拒绝使用默认/占位符密码
             admin_pwd = os.environ.get("ADMIN_PASSWORD", "")
             if admin_pwd in ("", "CHANGE_ME_IN_PRODUCTION", "Your_Str0ng!AdminP@ssw0rd"):
@@ -282,7 +288,7 @@ class Settings(BaseSettings):
                 self.validate_admin_password(admin_pwd)
             else:
                 missing.append("ADMIN_PASSWORD")
-            
+
             if missing:
                 raise ValueError(
                     f"Production security validation failed. "

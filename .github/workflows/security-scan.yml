@@ -41,13 +41,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install contract deps
-        working-directory: apps/contracts
-        run: pnpm install --ignore-scripts --no-frozen-lockfile --config.block-exotic-subdeps=false
+      - name: Install workspace dependencies
+        run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
 
-      - name: Compile contracts
+      - name: Build contracts and enforce EIP-170
         working-directory: apps/contracts
-        run: npx hardhat compile
+        run: pnpm build
 
       - name: Install Slither
         run: pip install slither-analyzer==0.11.6 solc-select

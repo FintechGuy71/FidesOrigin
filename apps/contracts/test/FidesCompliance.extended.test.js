@@ -1,6 +1,8 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
 const { ethers } = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
+const { getComplianceEngineFactory } = require('./shared/linkedFactories');
 
 describe('FidesCompliance Extended', function () {
   let fidesCompliance, complianceEngine, riskRegistry, policyEngine, quarantineVault;
@@ -389,7 +391,7 @@ describe('FidesCompliance Extended', function () {
     it('should revert when non-admin tries to propose parameters', async function () {
       await expect(
         fidesCompliance.connect(addr1).proposeMinRiskScoreForQuarantine(70)
-      ).to.be.reverted;
+      ).to.revert(ethers);
     });
   });
 
@@ -436,7 +438,7 @@ describe('FidesCompliance Extended', function () {
     it('should revert emergency activation by non-admin', async function () {
       await expect(
         fidesCompliance.connect(addr1).activateEmergency()
-      ).to.be.reverted;
+      ).to.revert(ethers);
     });
   });
 
@@ -474,7 +476,7 @@ describe('FidesCompliance Extended', function () {
 
   describe('Two-Step Confirmation Setters', function () {
     it('should propose and execute compliance engine update', async function () {
-      const MockCE = await ethers.getContractFactory('ComplianceEngine');
+      const MockCE = await getComplianceEngineFactory();
       const mockCE = await MockCE.deploy();
       await mockCE.waitForDeployment();
 
@@ -490,7 +492,7 @@ describe('FidesCompliance Extended', function () {
     });
 
     it('should revert executing update before delay', async function () {
-      const MockCE = await ethers.getContractFactory('ComplianceEngine');
+      const MockCE = await getComplianceEngineFactory();
       const mockCE = await MockCE.deploy();
       await mockCE.waitForDeployment();
 
@@ -582,7 +584,7 @@ describe('FidesCompliance Extended', function () {
     it('should revert whitelist management by non-admin', async function () {
       await expect(
         fidesCompliance.connect(addr1).proposeWhitelist(addr2.address, true)
-      ).to.be.reverted;
+      ).to.revert(ethers);
     });
 
     it('should reject legacy instant setWhitelist [M-5 FIX]', async function () {
@@ -610,7 +612,7 @@ describe('FidesCompliance Extended', function () {
     });
 
     it('should revert pause by non-admin', async function () {
-      await expect(fidesCompliance.connect(addr1).pause()).to.be.reverted;
+      await expect(fidesCompliance.connect(addr1).pause()).to.revert(ethers);
     });
   });
 

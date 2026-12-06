@@ -2,17 +2,15 @@
 FidesOrigin 安全中间件
 认证、授权、速率限制、请求追踪、CSRF保护、会话管理
 """
-import asyncio
 import hashlib
 import hmac
-import json
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Callable, Optional
 
 import jwt
-from fastapi import Depends, HTTPException, Request, Security, status
+from fastapi import Depends, Request, Security
 from fastapi.security import APIKeyHeader, HTTPBearer, OAuth2PasswordBearer
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -154,10 +152,22 @@ def _decode_refresh_token(token: str) -> dict:
 async def _revoke_refresh_family(family: str) -> None:
     redis = _require_refresh_store()
     family_key = f"{REFRESH_TOKEN_FAMILY_PREFIX}{family}"
-    members = await redis.smembers(family_key)
-    if members:
-        await redis.delete(*(f"{REFRESH_TOKEN_JTI_PREFIX}{member}" for member in members))
-    await redis.delete(family_key)
+    # Enumerating and deleting in separate commands can race a rotation: the new
+    # JTI may be added after enumeration but after the family set was deleted.
+    # A single Redis script makes family revocation a serializable operation.
+    script = """
+    local members = redis.call('SMEMBERS', KEYS[1])
+    for _, member in ipairs(members) do
+        redis.call('DEL', ARGV[1] .. member)
+    end
+    redis.call('DEL', KEYS[1])
+    return #members
+    """
+    try:
+        await redis.eval(script, 1, family_key, REFRESH_TOKEN_JTI_PREFIX)
+    except Exception as exc:
+        logger.error("refresh_token_revocation_store_failed", error_type=type(exc).__name__)
+        raise AuthenticationException("Refresh token store unavailable") from exc
 
 
 async def revoke_refresh_token(token: str) -> None:
@@ -248,10 +258,10 @@ def decode_access_token(token: str) -> TokenData:
         if not username or not isinstance(role, str) or not role:
             raise AuthenticationException("Invalid token: missing subject or role")
         return TokenData(username=username, role=role)
-    except jwt.ExpiredSignatureError:
-        raise AuthenticationException("Token expired")
-    except jwt.InvalidTokenError:
-        raise AuthenticationException("Invalid token")
+    except jwt.ExpiredSignatureError as exc:
+        raise AuthenticationException("Token expired") from exc
+    except jwt.InvalidTokenError as exc:
+        raise AuthenticationException("Invalid token") from exc
 
 
 async def get_current_user(
@@ -625,6 +635,9 @@ class RateLimiter:
         Returns:
             bool: 是否允许
         """
+        effective_limit = self.requests_per_minute if limit is None else limit
+        if isinstance(effective_limit, bool) or not isinstance(effective_limit, int) or effective_limit <= 0:
+            raise ValueError("Rate limit must be a positive integer")
         try:
             from app.core.di import get_container
             cache = get_container().cache
@@ -650,7 +663,7 @@ class RateLimiter:
             )
             count = await cache.redis.eval(_INCR_EXPIRE_LUA, 1, cache_key, 60)
 
-            if count > (limit or self.requests_per_minute):
+            if count > effective_limit:
                 return False
             return True
 
@@ -659,7 +672,7 @@ class RateLimiter:
             logger.warning("rate_limit_redis_fallback", error=str(e))
             now = int(time.time())
             window_start = now - 60
-            return self._local_check(key, now, window_start)
+            return self._local_check(key, now, window_start, effective_limit)
     
     def _cleanup_local_cache(self, now: int, window_start: int):
         """[MEDIUM-2 FIX] 全局清理本地缓存中所有过期条目"""
@@ -672,35 +685,22 @@ class RateLimiter:
             del self._local_cache[k]
         self._last_local_cleanup = now
     
-    def _local_check(self, key: str, now: int, window_start: int) -> bool:
-        """本地内存限流（降级方案）"""
-        # [S-8 Fix] 本地内存降级：每个实例独立计数，多实例部署时必须使用 Redis
+    def _local_check(self, key: str, now: int, window_start: int, limit: int = None) -> bool:
+        """本地滑动窗口降级；使用与 Redis 分支相同的有效配额。"""
+        effective_limit = self.requests_per_minute if limit is None else limit
         logger.warning(
             "rate_limit_local_fallback_active",
-            message="Rate limiting fell back to per-instance local memory. "
-                    "In multi-instance deployments, all instances share the same rate limit budget. "
-                    "Configure Redis for distributed rate limiting."
+            message="Rate limiting is using per-instance local memory; configure Redis for multi-instance enforcement.",
         )
-        # [MEDIUM-2 FIX] 周期性全局清理，防止攻击者用大量唯一 key 撑爆内存
         if now - self._last_local_cleanup > self._local_cleanup_interval:
             self._cleanup_local_cache(now, window_start)
-
         if key not in self._local_cache:
             self._local_cache[key] = []
-
-        # 清理过期记录（防止内存泄漏）
         self._local_cache[key] = [
             ts for ts in self._local_cache[key] if ts > window_start
         ]
-
-        # [AUDIT FIX 2026-09-24 B1] 原实现在空键清理分支（del + return True）
-        # 中提前返回，本次请求的时间戳从未被 append → 滑动窗口计数永远为空，
-        # 每个请求都走"空→放行"路径，本地降级限流实际完全失效（无限放行）。
-        # 正确顺序：先判额、再记录、后放行。过期空键的清理交给
-        # _cleanup_local_cache 的周期性全局清理。
-        if len(self._local_cache[key]) >= self.requests_per_minute:
+        if len(self._local_cache[key]) >= effective_limit:
             return False
-
         self._local_cache[key].append(now)
         return True
     
@@ -867,47 +867,42 @@ async def get_current_api_key(
 
 
 def _get_client_ip(request: Request) -> str:
-    """
-    [HIGH Fix #1] 安全获取客户端真实 IP，防止 X-Forwarded-For 伪造。
-    
-    1. 如果配置了 TRUSTED_PROXIES，只信任这些代理发送的 X-Forwarded-For。
-    2. 从 X-Forwarded-For 链中取最右侧的不可信代理之前的 IP 作为真实客户端 IP。
-    3. 无代理或无信任配置时，直接返回 request.client.host。
-    """
+    """Resolve XFF only through exact-IP or CIDR trusted proxies."""
+    import ipaddress
+
     _settings = get_settings()
-    trusted_proxies = set(_settings.TRUSTED_PROXIES)
+    networks = []
+    for configured in _settings.TRUSTED_PROXIES:
+        try:
+            networks.append(ipaddress.ip_network(configured, strict=False))
+        except ValueError:
+            logger.warning("client_ip_invalid_trusted_proxy", proxy=configured)
+
+    def is_trusted(value: str) -> bool:
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            return False
+        return any(address in network for network in networks)
+
     direct_ip = request.client.host if request.client else "unknown"
-    
     forwarded_for = request.headers.get("X-Forwarded-For", "")
     if not forwarded_for:
         return direct_ip
-    
-    # [S-9 Fix] 如果没有配置可信代理但收到 X-Forwarded-For，记录警告
-    # 因为此时所有反向代理后的请求会共享同一个 rate limit bucket
-    if not trusted_proxies:
-        logger.warning(
-            "client_ip_trusted_proxies_empty",
-            message="TRUSTED_PROXIES is empty but X-Forwarded-For header is present. "
-                    "All requests behind a reverse proxy will share the same rate limit bucket. "
-                    "Configure TRUSTED_PROXIES for accurate client IP resolution."
-        )
+    if not networks:
+        logger.warning("client_ip_trusted_proxies_empty")
         return direct_ip
-    
-    # [AUDIT FIX 2026-09-18 R3-M5] 直连来源不在可信代理列表时，XFF 可能是
-    # 攻击者伪造（绕过 CDN 直连源站）——整体忽略该头。
-    if direct_ip not in trusted_proxies:
+    if not is_trusted(direct_ip):
         return direct_ip
 
-    # 解析 X-Forwarded-For 链（从左到右：客户端 -> 最近代理）
-    ips = [ip.strip() for ip in forwarded_for.split(",")]
-    
-    # 从右向左扫描，找到第一个不在可信代理列表中的 IP（真实客户端）
-    # 如果所有 IP 都是可信代理，返回最左侧的（最原始客户端）
+    ips = [ip.strip() for ip in forwarded_for.split(",") if ip.strip()]
     for ip in reversed(ips):
-        if ip not in trusted_proxies:
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            return direct_ip
+        if not is_trusted(ip):
             return ip
-    
-    # 全是可信代理，返回最左侧（最原始的）
     return ips[0] if ips else direct_ip
 
 
@@ -930,14 +925,10 @@ async def rate_limit_middleware(
     
     api_key = request.headers.get("X-API-Key", "")
     
-    # 构建限流键
-    # [AUDIT FIX 2026-09-18 R3-M4] 原对已提供的 key 只用 key 前缀作键，
-    # 且验证发生在限流之后 → 攻击者每请求换随机 X-API-Key 即换桶，IP 限流
-    # 完全失效（含登录爆破）。限流键始终包含 IP 维度。
-    if api_key:
-        rate_key = f"api:{api_key[:16]}:ip:{client_ip}"
-    else:
-        rate_key = f"ip:{client_ip}"
+    # The outer request budget is always per client IP. Including any part of
+    # the caller-controlled API key lets attackers mint a fresh bucket per request.
+    # Valid API keys have a separate, authenticated quota in verify_api_key().
+    rate_key = f"ip:{client_ip}"
     
     limiter = get_rate_limiter()
     
@@ -978,8 +969,11 @@ async def request_tracing_middleware(
     """
     import uuid
     
-    # 生成或复用追踪 ID
-    trace_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+    # Accept only bounded, printable trace IDs; arbitrary client headers must not
+    # become response-header or log-injection vectors.
+    candidate = request.headers.get("X-Request-ID", "")
+    import re
+    trace_id = candidate if re.fullmatch(r"[A-Za-z0-9._-]{1,128}", candidate) else str(uuid.uuid4())
     request.state.trace_id = trace_id
 
     # 记录请求开始 - 安全地记录信息，不泄露敏感数据
@@ -1041,9 +1035,6 @@ async def request_tracing_middleware(
         
     except Exception as e:
         duration_ms = (time.time() - start_time) * 1000
-        
-        # 使用脱敏函数处理错误信息
-        error_msg = sanitize_log_message(str(e))
         
         # 不记录异常的具体内容到日志，避免泄露敏感信息
         logger.error(

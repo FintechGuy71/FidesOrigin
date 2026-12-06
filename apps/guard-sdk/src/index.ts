@@ -3,7 +3,7 @@ import { ethers, Contract, JsonRpcProvider } from 'ethers';
 export enum Action {
   ALLOW = 'ALLOW',
   WARN = 'WARN',
-  BLOCK = 'BLOCK'
+  BLOCK = 'BLOCK',
 }
 
 export enum RiskCategory {
@@ -12,7 +12,7 @@ export enum RiskCategory {
   MEDIUM = 'MEDIUM',
   HIGH = 'HIGH',
   CRITICAL = 'CRITICAL',
-  SANCTIONED = 'SANCTIONED'
+  SANCTIONED = 'SANCTIONED',
 }
 
 export interface RiskAssessment {
@@ -40,59 +40,77 @@ interface CacheEntry {
   timestamp: number;
 }
 
+type NumericValue = bigint | number | string;
+interface OnchainRiskAssessment {
+  action: NumericValue;
+  riskScore: NumericValue;
+  category: NumericValue;
+  tags: ReadonlyArray<{ toString(): string }>;
+  confidence: NumericValue;
+  reason: string;
+  merkleRoot: string;
+  assessmentTime: NumericValue;
+}
+
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour
 const GUARD_ABI = [
   {
     inputs: [{ name: 'addr', type: 'address' }],
     name: 'assessAddress',
-    outputs: [{
-      components: [
-        { name: 'action', type: 'uint8' },
-        { name: 'riskScore', type: 'uint256' },
-        { name: 'category', type: 'uint8' },
-        { name: 'tags', type: 'bytes32[]' },
-        { name: 'confidence', type: 'uint256' },
-        { name: 'reason', type: 'string' },
-        { name: 'merkleRoot', type: 'bytes32' },
-        { name: 'assessmentTime', type: 'uint256' }
-      ],
-      name: '',
-      type: 'tuple'
-    }],
+    outputs: [
+      {
+        components: [
+          { name: 'action', type: 'uint8' },
+          { name: 'riskScore', type: 'uint256' },
+          { name: 'category', type: 'uint8' },
+          { name: 'tags', type: 'bytes32[]' },
+          { name: 'confidence', type: 'uint256' },
+          { name: 'reason', type: 'string' },
+          { name: 'merkleRoot', type: 'bytes32' },
+          { name: 'assessmentTime', type: 'uint256' },
+        ],
+        name: '',
+        type: 'tuple',
+      },
+    ],
     stateMutability: 'view',
-    type: 'function'
+    type: 'function',
   },
   {
-    inputs: [{
-      components: [
-        { name: 'from', type: 'address' },
-        { name: 'to', type: 'address' },
-        { name: 'value', type: 'uint256' },
-        { name: 'token', type: 'address' },
-        { name: 'data', type: 'bytes' },
-        { name: 'chainId', type: 'uint256' }
-      ],
-      name: 'intent',
-      type: 'tuple'
-    }],
+    inputs: [
+      {
+        components: [
+          { name: 'from', type: 'address' },
+          { name: 'to', type: 'address' },
+          { name: 'value', type: 'uint256' },
+          { name: 'token', type: 'address' },
+          { name: 'data', type: 'bytes' },
+          { name: 'chainId', type: 'uint256' },
+        ],
+        name: 'intent',
+        type: 'tuple',
+      },
+    ],
     name: 'assessTransaction',
-    outputs: [{
-      components: [
-        { name: 'action', type: 'uint8' },
-        { name: 'riskScore', type: 'uint256' },
-        { name: 'category', type: 'uint8' },
-        { name: 'tags', type: 'bytes32[]' },
-        { name: 'confidence', type: 'uint256' },
-        { name: 'reason', type: 'string' },
-        { name: 'merkleRoot', type: 'bytes32' },
-        { name: 'assessmentTime', type: 'uint256' }
-      ],
-      name: '',
-      type: 'tuple'
-    }],
+    outputs: [
+      {
+        components: [
+          { name: 'action', type: 'uint8' },
+          { name: 'riskScore', type: 'uint256' },
+          { name: 'category', type: 'uint8' },
+          { name: 'tags', type: 'bytes32[]' },
+          { name: 'confidence', type: 'uint256' },
+          { name: 'reason', type: 'string' },
+          { name: 'merkleRoot', type: 'bytes32' },
+          { name: 'assessmentTime', type: 'uint256' },
+        ],
+        name: '',
+        type: 'tuple',
+      },
+    ],
     stateMutability: 'view',
-    type: 'function'
-  }
+    type: 'function',
+  },
 ];
 
 export class FidesGuardError extends Error {
@@ -108,11 +126,7 @@ export class FidesGuard {
   private localCache: Map<string, CacheEntry> = new Map();
   private cacheEnabled: boolean;
 
-  constructor(
-    rpcUrl: string,
-    guardAddress: string,
-    options: { cacheEnabled?: boolean } = {}
-  ) {
+  constructor(rpcUrl: string, guardAddress: string, options: { cacheEnabled?: boolean } = {}) {
     this.provider = new JsonRpcProvider(rpcUrl);
     this.guardContract = new Contract(guardAddress, GUARD_ABI, this.provider);
     this.cacheEnabled = options.cacheEnabled !== false;
@@ -137,7 +151,7 @@ export class FidesGuard {
     if (this.cacheEnabled) {
       this.localCache.set(addr.toLowerCase(), {
         assessment,
-        timestamp: Date.now()
+        timestamp: Date.now(),
       });
     }
 
@@ -158,7 +172,7 @@ export class FidesGuard {
       value: tx.value || '0',
       token: tx.token || ethers.ZeroAddress,
       data: tx.data || '0x',
-      chainId: tx.chainId || 1
+      chainId: tx.chainId || 1,
     };
 
     // [H-6 FIX] 缓存键包含 from 与金额
@@ -166,7 +180,7 @@ export class FidesGuard {
       tx.from?.toLowerCase() ?? '',
       tx.to?.toLowerCase() ?? '',
       tx.token?.toLowerCase() ?? '',
-      tx.value ?? '0'
+      tx.value ?? '0',
     ].join('_');
     if (this.cacheEnabled && tx.to) {
       const cached = this.localCache.get(cacheKey);
@@ -181,7 +195,7 @@ export class FidesGuard {
     if (this.cacheEnabled && tx.to) {
       this.localCache.set(cacheKey, {
         assessment,
-        timestamp: Date.now()
+        timestamp: Date.now(),
       });
     }
 
@@ -211,7 +225,7 @@ export class FidesGuard {
    * 批量评估
    */
   async assessBatch(addresses: string[]): Promise<RiskAssessment[]> {
-    return Promise.all(addresses.map(addr => this.assessAddress(addr)));
+    return Promise.all(addresses.map((addr) => this.assessAddress(addr)));
   }
 
   /**
@@ -227,11 +241,11 @@ export class FidesGuard {
   getCacheStats(): { size: number; keys: string[] } {
     return {
       size: this.localCache.size,
-      keys: Array.from(this.localCache.keys())
+      keys: Array.from(this.localCache.keys()),
     };
   }
 
-  private _parseAssessment(result: any): RiskAssessment {
+  private _parseAssessment(result: OnchainRiskAssessment): RiskAssessment {
     // [L-23 FIX] 枚举越界防御：未知 action/category 值兜底为 UNKNOWN，
     // 不再返回 undefined（原实现 actionMap[3+] 为 undefined 透传给调用方）
     const actionMap = ['ALLOW', 'WARN', 'BLOCK'] as const;
@@ -243,11 +257,11 @@ export class FidesGuard {
       action: (actionMap[actionIdx] ?? 'WARN') as Action,
       riskScore: Number(result.riskScore),
       category: (categoryMap[categoryIdx] ?? 'UNKNOWN') as RiskCategory,
-      tags: result.tags.map((t: string) => t.toString()),
+      tags: result.tags.map((t) => t.toString()),
       confidence: Number(result.confidence),
       reason: result.reason,
       merkleRoot: result.merkleRoot,
-      assessmentTime: Number(result.assessmentTime)
+      assessmentTime: Number(result.assessmentTime),
     };
   }
 }

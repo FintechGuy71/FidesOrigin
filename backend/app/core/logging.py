@@ -7,7 +7,7 @@ import re
 import sys
 import uuid
 from contextvars import ContextVar
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 # [S-1 Fix] Module-level ContextVar — creating a new instance per call breaks set()/get()
 _request_id_var: ContextVar[Optional[str]] = ContextVar("request_id", default=None)
@@ -28,7 +28,7 @@ _SENSITIVE_FIELDS = frozenset({
     "authorization", "auth", "cookie", "session", "credit_card",
     "cvv", "ssn", "private_key", "mnemonic", "seed",
     "db_password", "redis_password", "hmac_secret", "bearer",
-    "refresh_token", "access_token", "apikey", "x-api-key",
+    "refresh_token", "access_token", "x-api-key",
 })
 
 # [P2-4 Fix] 敏感值正则模式 — 用于检测值中的敏感信息

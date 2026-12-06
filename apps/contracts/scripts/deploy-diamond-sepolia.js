@@ -15,7 +15,7 @@
  *   3. Local Hardhat: deploys mock RiskRegistry + PolicyEngine so initialize() passes code.length check
  */
 
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 // Existing contracts on Sepolia (ignored on local Hardhat — fresh mocks are deployed)
 const RISK_REGISTRY_SEPOLIA = "0x7a41abE5B170085fDe9d4e0a3BaD47A70bAC52bc";
@@ -64,6 +64,7 @@ function dedupeSelectors(selectorList, seen) {
 // ─── main ──────────────────────────────────────────────────────────────
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [signer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
     const isLocal = network.chainId === 31337n;

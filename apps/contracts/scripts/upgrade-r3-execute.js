@@ -1,7 +1,7 @@
 // R3 升级：execute 阶段（48h 时间锁到期后执行）
 // 执行 UUPS upgradeToAndCall × 3 + diamondCut × 1
 // 用法：ADMIN_PRIVATE_KEY=0x... node_modules/.bin/hardhat run scripts/upgrade-r3-execute.js --network sepolia
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require("fs");
 const path = require("path");
 
@@ -25,6 +25,7 @@ const CUT_ABI = [
 const LOUPE_ABI = ["function facetFunctionSelectors(address facet) view returns (bytes4[])"];
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [signer] = await ethers.getSigners();
   if (signer.address.toLowerCase() !== ADMIN.toLowerCase()) throw new Error("signer != ADMIN");
 

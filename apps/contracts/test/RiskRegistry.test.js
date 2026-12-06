@@ -1,5 +1,6 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const { ethers } = require('hardhat');
+const {ethers, network} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 
 /**
@@ -73,7 +74,7 @@ describe('RiskRegistry', function () {
     it('should block non-oracle from updating profile', async function () {
       await expect(
         riskRegistry.connect(user1).updateRiskProfile(user2.address, 50, 1, [], false)
-      ).to.be.reverted;
+      ).to.revert(ethers);
     });
 
     it('should batch update risk profiles', async function () {
@@ -198,7 +199,7 @@ describe('RiskRegistry', function () {
       await riskRegistry.connect(admin).unpause();
       await expect(
         riskRegistry.connect(oracle).updateRiskProfile(user1.address, 50, 1, [], false)
-      ).to.not.be.reverted;
+      ).to.not.revert(ethers);
     });
   });
 });

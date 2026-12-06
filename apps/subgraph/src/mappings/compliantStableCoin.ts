@@ -13,8 +13,8 @@ import {
 import { BigInt, log } from '@graphprotocol/graph-ts';
 
 export function handleTransfer(event: Transfer): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let transfer = new TokenTransfer(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const transfer = new TokenTransfer(id);
   transfer.from = event.params.from.toHexString();
   transfer.to = event.params.to.toHexString();
   transfer.amount = event.params.value;
@@ -31,8 +31,8 @@ export function handleTransfer(event: Transfer): void {
 }
 
 export function handleTransferBlocked(event: TransferBlocked): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let blocked = new TokenTransferBlocked(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const blocked = new TokenTransferBlocked(id);
   blocked.from = event.params.from.toHexString();
   blocked.to = event.params.to.toHexString();
   blocked.amount = event.params.amount;
@@ -51,7 +51,7 @@ export function handleTransferBlocked(event: TransferBlocked): void {
 }
 
 export function handleKYCStatusUpdated(event: KYCStatusUpdated): void {
-  let account = event.params.account.toHexString();
+  const account = event.params.account.toHexString();
   let status = KYCStatus.load(account);
   if (!status) {
     status = new KYCStatus(account);

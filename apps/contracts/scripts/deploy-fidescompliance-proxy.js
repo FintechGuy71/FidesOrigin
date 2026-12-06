@@ -16,7 +16,9 @@
  *   ADMIN_PRIVATE_KEY=0x... SEPOLIA_RPC=... npx hardhat run scripts/deploy-fidescompliance-proxy.js --network sepolia
  */
 
-const { ethers, upgrades } = require("hardhat");
+throw new Error('This deprecated deployment script cannot run. Use scripts/deploy-full.js.');
+
+const { ethers, upgrades } = require('./lib/hardhat-runtime.cjs');
 
 // Existing contracts on Sepolia (ignored on local Hardhat)
 const COMPLIANCE_ENGINE_SEPOLIA = "0x0000000000000000000000000000000000000000"; // Replace with actual
@@ -25,6 +27,7 @@ const POLICY_ENGINE_SEPOLIA = "0x87089F67A61F9643796AE154663A6a9F21196b38";
 const QUARANTINE_VAULT_SEPOLIA = "0x0000000000000000000000000000000000000000"; // Replace with actual
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [signer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
     const isLocal = network.chainId === 31337n;

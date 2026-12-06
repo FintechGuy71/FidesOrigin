@@ -241,6 +241,7 @@ contract QuarantineVault is AccessControl, ReentrancyGuard {
             uint256 balanceBefore = IERC20(tokens[i]).balanceOf(address(this));
             IERC20(tokens[i]).safeTransferFrom(msg.sender, address(this), amounts[i]);
             uint256 actualAmount = IERC20(tokens[i]).balanceOf(address(this)) - balanceBefore;
+            if (actualAmount == 0) revert InvalidAmount();
 
             records[recordId] = QuarantineRecord({
                 originalOwner: owners[i],
@@ -408,6 +409,7 @@ contract QuarantineVault is AccessControl, ReentrancyGuard {
         uint256 balanceBefore = IERC20(token).balanceOf(address(this));
         IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
         uint256 actualAmount = IERC20(token).balanceOf(address(this)) - balanceBefore;
+        if (actualAmount == 0) revert InvalidAmount();
 
         // [H-48] update record amount to actual received
         if (actualAmount != amount) {
@@ -768,8 +770,8 @@ contract QuarantineVault is AccessControl, ReentrancyGuard {
     function _bytes32ToHexString(bytes32 data) internal pure returns (string memory) {
         bytes memory hexChars = "0123456789abcdef";
         bytes memory result = new bytes(2 + 64);
-        result[0] = '0';
-        result[1] = 'x';
+        result[0] = "0";
+        result[1] = "x";
         for (uint256 i = 0; i < 32; i++) {
             result[2 + i * 2] = hexChars[uint8(data[i]) >> 4];
             result[2 + i * 2 + 1] = hexChars[uint8(data[i]) & 0x0f];

@@ -18,7 +18,7 @@
  *   - 建议先在测试网完整验证后再执行主网转移
  */
 
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require("fs");
 const path = require("path");
 
@@ -63,6 +63,7 @@ function loadSafeRecord(networkName) {
 // 主函数
 // ═══════════════════════════════════════════════════════════════════
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [deployer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
     const chainId = Number(network.chainId);

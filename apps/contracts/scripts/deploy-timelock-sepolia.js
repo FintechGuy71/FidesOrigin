@@ -1,10 +1,11 @@
 // 部署 FidesOriginTimelock 到 Sepolia + H-1 路径前置（操作员 + 提议启用紧急模式）
 // 用法: pnpm exec hardhat run scripts/deploy-timelock-sepolia.js --network sepolia
-const hre = require('hardhat');
+const hre = require('./lib/hardhat-runtime.cjs');
 const fs = require('fs');
 const path = require('path');
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [deployer] = await hre.ethers.getSigners();
   console.log('deployer:', deployer.address);
   console.log('balance:', hre.ethers.formatEther(await hre.ethers.provider.getBalance(deployer.address)), 'ETH');

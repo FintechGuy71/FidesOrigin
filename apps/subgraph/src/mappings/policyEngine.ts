@@ -28,14 +28,14 @@ function getDecision(decisionValue: i32): string {
 }
 
 export function handleIssuerPolicySet(event: IssuerPolicySet): void {
-  let issuer = event.params.issuer.toHexString();
-  let engine = PolicyEngineContract.bind(event.address);
-  let result = engine.try_issuerPolicies(event.params.issuer);
+  const issuer = event.params.issuer.toHexString();
+  const engine = PolicyEngineContract.bind(event.address);
+  const result = engine.try_issuerPolicies(event.params.issuer);
   if (result.reverted) {
     log.warning('[handleIssuerPolicySet] issuerPolicies reverted for {}; keeping previous state', [issuer]);
     return;
   }
-  let chainPolicy = result.value;
+  const chainPolicy = result.value;
 
   let policy = Policy.load(issuer);
   let previousVersion = 0;
@@ -44,7 +44,7 @@ export function handleIssuerPolicySet(event: IssuerPolicySet): void {
     policy.issuer = issuer;
     policy.version = 0;
   } else {
-    let prevVersion = PolicyVersion.load(issuer + '-' + policy.version.toString());
+    const prevVersion = PolicyVersion.load(issuer + '-' + policy.version.toString());
     if (prevVersion) {
       prevVersion.active = false;
       prevVersion.save();
@@ -52,7 +52,7 @@ export function handleIssuerPolicySet(event: IssuerPolicySet): void {
     previousVersion = policy.version;
   }
 
-  let newVersion = previousVersion + 1;
+  const newVersion = previousVersion + 1;
   policy.version = newVersion;
   policy.maxTxAmount = chainPolicy.getMaxTxAmount();
   policy.dailyLimit = chainPolicy.getDailyLimit();
@@ -64,7 +64,7 @@ export function handleIssuerPolicySet(event: IssuerPolicySet): void {
   policy.updatedAt = event.block.timestamp;
   policy.save();
 
-  let version = new PolicyVersion(issuer + '-' + newVersion.toString());
+  const version = new PolicyVersion(issuer + '-' + newVersion.toString());
   version.policy = issuer;
   version.version = newVersion;
   version.maxTxAmount = chainPolicy.getMaxTxAmount();
@@ -84,14 +84,14 @@ export function handleIssuerPolicySet(event: IssuerPolicySet): void {
 }
 
 export function handleWalletPolicySet(event: WalletPolicySet): void {
-  let wallet = event.params.wallet.toHexString();
-  let engine = PolicyEngineContract.bind(event.address);
-  let result = engine.try_walletPolicies(event.params.wallet);
+  const wallet = event.params.wallet.toHexString();
+  const engine = PolicyEngineContract.bind(event.address);
+  const result = engine.try_walletPolicies(event.params.wallet);
   if (result.reverted) {
     log.warning('[handleWalletPolicySet] walletPolicies reverted for {}; keeping previous state', [wallet]);
     return;
   }
-  let chainPolicy = result.value;
+  const chainPolicy = result.value;
 
   let walletPolicy = WalletPolicy.load(wallet);
   if (!walletPolicy) {
@@ -119,8 +119,8 @@ export function handleWalletPolicySet(event: WalletPolicySet): void {
 }
 
 export function handleTransferEvaluated(event: TransferEvaluated): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let evaluation = new PolicyEvaluation(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const evaluation = new PolicyEvaluation(id);
   // [P1-3 FIX] 合约 TransferEvaluated 无 operator/reason 字段：
   // operator 以交易发送者近似，reason 置空串（schema 为非空 String!）
   evaluation.operator = event.transaction.from.toHexString();
@@ -142,8 +142,8 @@ export function handleTransferEvaluated(event: TransferEvaluated): void {
 }
 
 export function handleRuleCreated(event: RuleCreated): void {
-  let id = event.params.ruleId.toHexString();
-  let rule = new FidesRule(id);
+  const id = event.params.ruleId.toHexString();
+  const rule = new FidesRule(id);
   rule.name = event.params.name;
   rule.ruleType = getDecision(event.params.action as i32);
   rule.status = 'ACTIVE';
@@ -155,7 +155,7 @@ export function handleRuleCreated(event: RuleCreated): void {
 }
 
 export function handleRuleUpdated(event: RuleUpdated): void {
-  let id = event.params.ruleId.toHexString();
+  const id = event.params.ruleId.toHexString();
   let rule = FidesRule.load(id);
   if (!rule) {
     rule = new FidesRule(id);
@@ -169,8 +169,8 @@ export function handleRuleUpdated(event: RuleUpdated): void {
 }
 
 export function handleRuleActivated(event: RuleActivated): void {
-  let id = event.params.ruleId.toHexString();
-  let rule = FidesRule.load(id);
+  const id = event.params.ruleId.toHexString();
+  const rule = FidesRule.load(id);
   if (rule) {
     rule.status = 'ACTIVE';
     rule.updatedAt = event.block.timestamp;
@@ -179,8 +179,8 @@ export function handleRuleActivated(event: RuleActivated): void {
 }
 
 export function handleRuleDeactivated(event: RuleDeactivated): void {
-  let id = event.params.ruleId.toHexString();
-  let rule = FidesRule.load(id);
+  const id = event.params.ruleId.toHexString();
+  const rule = FidesRule.load(id);
   if (rule) {
     rule.status = 'PAUSED';
     rule.updatedAt = event.block.timestamp;

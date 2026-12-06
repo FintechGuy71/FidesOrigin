@@ -30,7 +30,7 @@ function assertExecutable(request: Partial<CreateRuleRequest>): void {
 /** Fluent builder for the executable FastAPI rule contract. */
 export class RuleBuilder {
   private request: Partial<CreateRuleRequest> = {
-    rule_type: 'custom',
+    rule_type: 'PATTERN',
     category: 'custom',
     condition: {},
     priority: 50,
@@ -90,13 +90,13 @@ export function createRuleBuilder(client: FidesOriginClient): RuleBuilder {
   return new RuleBuilder(client);
 }
 
-/** Templates backed by real RiskEngineService strategies. */
+/** Templates backed by real RiskEngineService strategies and the database enum. */
 export const RuleTemplates = {
   flagSanctioned(priority = 100): CreateRuleRequest {
     return {
       name: 'sanctioned_list',
       description: 'OFAC/SDN official sanctions list match',
-      rule_type: 'sanctions',
+      rule_type: 'PATTERN',
       category: 'compliance',
       condition: {},
       risk_weight: 1,
@@ -109,7 +109,7 @@ export const RuleTemplates = {
     return {
       name: 'scam_list',
       description: 'Community phishing, scam and fraud intelligence match',
-      rule_type: 'threat_intelligence',
+      rule_type: 'PATTERN',
       category: 'reputation',
       condition: {},
       risk_weight: 1,
@@ -122,7 +122,7 @@ export const RuleTemplates = {
     return {
       name: 'large_amount_transfer',
       description: `Review transfers above ${thresholdEth} ETH`,
-      rule_type: 'transaction_monitoring',
+      rule_type: 'THRESHOLD',
       category: 'amount',
       condition: { threshold_eth: thresholdEth },
       risk_weight: 1,
@@ -135,7 +135,7 @@ export const RuleTemplates = {
     return {
       name: 'high_frequency_transactions',
       description: 'Review unusually frequent transaction activity',
-      rule_type: 'transaction_monitoring',
+      rule_type: 'THRESHOLD',
       category: 'behavior',
       condition: { max_transactions_per_hour: maxTransactionsPerHour },
       risk_weight: 1,

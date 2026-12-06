@@ -1,3 +1,4 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
 const { ethers } = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
@@ -59,7 +60,7 @@ describe('TestUSD', function () {
     it('should revert on insufficient balance', async function () {
       await expect(
         testUSD.connect(user1).transfer(user2.address, ethers.parseEther('100000'))
-      ).to.be.reverted;
+      ).to.revert(ethers);
     });
   });
 
@@ -77,12 +78,12 @@ describe('TestUSD', function () {
       await testUSD.connect(owner).setRiskLimits(2, ethers.parseEther('50'), ethers.parseEther('50'));
 
       // First transfer 30 TUSD should succeed
-      await expect(testUSD.connect(user1).transfer(user2.address, ethers.parseEther('30'))).to.not.be.reverted;
+      await expect(testUSD.connect(user1).transfer(user2.address, ethers.parseEther('30'))).to.not.revert(ethers);
 
       // Second transfer 30 TUSD should fail (60 > 50 daily limit)
       await expect(
         testUSD.connect(user1).transfer(user2.address, ethers.parseEther('30'))
-      ).to.be.reverted;
+      ).to.revert(ethers);
     });
 
     it('should track daily usage', async function () {
@@ -122,7 +123,7 @@ describe('TestUSD', function () {
     it('should revert batch with mismatched lengths', async function () {
       await expect(
         testUSD.connect(user1).batchTransfer([user2.address], [ethers.parseEther('10'), ethers.parseEther('20')])
-      ).to.be.reverted;
+      ).to.revert(ethers);
     });
   });
 
@@ -140,10 +141,10 @@ describe('TestUSD', function () {
       await testUSD.pause();
       await expect(
         testUSD.connect(user1).transfer(user2.address, ethers.parseEther('1'))
-      ).to.be.reverted;
+      ).to.revert(ethers);
 
       await testUSD.unpause();
-      await expect(testUSD.connect(user1).transfer(user2.address, ethers.parseEther('1'))).to.not.be.reverted;
+      await expect(testUSD.connect(user1).transfer(user2.address, ethers.parseEther('1'))).to.not.revert(ethers);
     });
   });
 });

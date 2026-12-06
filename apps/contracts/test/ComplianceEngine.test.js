@@ -1,3 +1,4 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
 const { ethers } = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
@@ -110,7 +111,7 @@ describe('ComplianceEngine', function () {
         cooldownPeriod: 0,
         blockedTokens: [],
       };
-      await expect(complianceEngine.connect(owner).setIssuerPolicy(issuer.address, policy)).to.not.be.reverted;
+      await expect(complianceEngine.connect(owner).setIssuerPolicy(issuer.address, policy)).to.not.revert(ethers);
     });
   });
 

@@ -97,6 +97,7 @@ export class FidesOriginWebSocket {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private isManualClose = false;
   private connectingPromise: Promise<void> | null = null;
+  private connectedHandler: (() => void) | null = null;
 
   private eventCallbacks: {
     transaction: WebSocketEventCallback[];
@@ -193,20 +194,24 @@ export class FidesOriginWebSocket {
         rejectOnce(err);
       }, 10000);
 
+      this.connectedHandler = () => {
+        clearTimeout(connectionTimeout);
+        this.connectedHandler = null;
+        this.startHeartbeat();
+        this.connectCallbacks.forEach((cb) => cb());
+        resolveOnce();
+      };
+
       socket.onopen = () => {
         if (this.ws !== socket || this.isManualClose) {
           socket.close();
           rejectOnce(new FidesOriginError('WebSocket connection was cancelled', 'NETWORK_ERROR'));
           return;
         }
-        clearTimeout(connectionTimeout);
-        if (this.options.debug) console.log('[FidesOriginWebSocket] Connected');
-        // 只有收到服务端的 authenticated/connected 消息才清零重连计数。
-        this.startHeartbeat();
+        if (this.options.debug) console.log('[FidesOriginWebSocket] Transport opened; awaiting authentication');
         if (this.options.apiKey) {
           if (this.options.debug) console.log('[FidesOriginWebSocket] Sending auth message');
           try {
-            // Backend contract: {"type":"auth","api_key":"..."}.
             socket.send(JSON.stringify({ type: 'auth', api_key: this.options.apiKey }));
           } catch {
             const err = new FidesOriginError('Failed to send WebSocket authentication', 'NETWORK_ERROR');
@@ -216,8 +221,7 @@ export class FidesOriginWebSocket {
             return;
           }
         }
-        this.connectCallbacks.forEach((cb) => cb());
-        resolveOnce();
+        // connect() resolves only after handleMessage receives system/connected.
       };
 
       socket.onmessage = (event) => {
@@ -240,6 +244,7 @@ export class FidesOriginWebSocket {
       socket.onclose = () => {
         if (this.ws !== socket) return;
         clearTimeout(connectionTimeout);
+        this.connectedHandler = null;
         this.stopHeartbeat();
         this.ws = null;
         this.disconnectCallbacks.forEach((cb) => cb());
@@ -256,6 +261,7 @@ export class FidesOriginWebSocket {
    */
   disconnect(): void {
     this.isManualClose = true;
+    this.connectedHandler = null;
     this.stopHeartbeat();
 
     if (this.reconnectTimer) {
@@ -426,6 +432,7 @@ export class FidesOriginWebSocket {
       const payload = message.data;
       if (payload && typeof payload === 'object' && (payload as any).event === 'connected') {
         this.reconnectAttempts = 0;
+        this.connectedHandler?.();
       }
       return;
     }

@@ -47,7 +47,9 @@ function checkOrigin(req, res) {
 // [SEC-01 Fix] Development mode now supports optional TEST_API_KEY authentication.
 const TEST_API_KEY = process.env.TEST_API_KEY;
 if (process.env.NODE_ENV !== 'production' && !TEST_API_KEY) {
-  console.warn('⚠️ TEST_API_KEY not set. Dev environment auth is BYPASSED. Set TEST_API_KEY for secure dev mode.');
+  console.warn(
+    '⚠️ TEST_API_KEY not set. Dev environment auth is BYPASSED. Set TEST_API_KEY for secure dev mode.'
+  );
 }
 
 // [L-16 FIX] 常数时间比较（SHA-256 定长哈希后 timingSafeEqual）：
@@ -89,7 +91,6 @@ function checkApiKey(req, res) {
 // 已迁移到 apps/api/middleware/rateLimit.js
 // 配置：REDIS_URL 环境变量；默认 60 req/min per IP，sliding window 算法
 
-
 // ==================== Vercel KV 缓存（如果可用）====================
 let kvCache = null;
 try {
@@ -105,9 +106,8 @@ try {
 let memoryCache = null;
 
 function isMemoryCacheValid() {
-  return memoryCache && (Date.now() - memoryCache.timestamp) < CACHE_TTL * 1000;
+  return memoryCache && Date.now() - memoryCache.timestamp < CACHE_TTL * 1000;
 }
-
 
 // HTTP请求工具 - 带超时和重试
 function httpGet(url, headers = {}, retries = 3) {
@@ -127,7 +127,7 @@ function httpGet(url, headers = {}, retries = 3) {
           return;
         }
         let data = '';
-        res.on('data', chunk => data += chunk);
+        res.on('data', (chunk) => (data += chunk));
         res.on('end', () => {
           try {
             resolve(JSON.parse(data));
@@ -145,13 +145,9 @@ function httpGet(url, headers = {}, retries = 3) {
         }
       });
       req.on('timeout', () => {
-        req.destroy();
-        if (remainingRetries > 0) {
-          console.warn(`HTTP request timeout, retrying... (${remainingRetries} retries left)`);
-          setTimeout(() => attempt(remainingRetries - 1), 1000);
-        } else {
-          reject(new Error('Timeout after retries'));
-        }
+        // destroy() also emits error; retry only there so one timeout can never
+        // schedule two independent upstream requests.
+        req.destroy(new Error('Upstream request timeout'));
       });
     };
     attempt(retries);
@@ -163,18 +159,20 @@ function httpGet(url, headers = {}, retries = 3) {
 // 1. Metamask 钓鱼地址库
 async function fetchMetamaskPhishing() {
   try {
-    const data = await httpGet('https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/master/src/config.json');
-    
+    const data = await httpGet(
+      'https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/master/src/config.json'
+    );
+
     if (data.blacklist && Array.isArray(data.blacklist)) {
       return data.blacklist
-        .filter(addr => addr.startsWith('0x') && addr.length === 42)
-        .map(addr => ({
+        .filter((addr) => addr.startsWith('0x') && addr.length === 42)
+        .map((addr) => ({
           address: addr,
           tag: 'Phishing',
           source: 'Metamask',
           risk: 'HIGH',
           category: 'Phishing',
-          metadata: { list: 'eth-phishing-detect' }
+          metadata: { list: 'eth-phishing-detect' },
         }));
     }
     return [];
@@ -197,7 +195,7 @@ function getPresetAddresses() {
       source: 'FidesOrigin',
       risk: 'CRITICAL',
       category: 'Hack',
-      metadata: { reason: 'Known exploit contract' }
+      metadata: { reason: 'Known exploit contract' },
     },
     {
       address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
@@ -205,8 +203,8 @@ function getPresetAddresses() {
       source: 'FidesOrigin',
       risk: 'WHITELIST',
       category: 'Token',
-      metadata: { reason: 'Official USDT contract' }
-    }
+      metadata: { reason: 'Official USDT contract' },
+    },
   ];
 }
 
@@ -217,13 +215,13 @@ module.exports = async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
-  
+
   // 2. 速率限制（Redis-backed，自动降级到内存）
   if (!(await checkRateLimit(req, res))) return;
-  
+
   // 3. API Key 认证（仅生产环境）
   if (!checkApiKey(req, res)) return;
-  
+
   // 4. 强制刷新参数
   /* [AUDIT FIX 2026-09-18 R3-C5] 原 ?refresh=true 无条件绕过缓存，每次触发
      从 GitHub 拉取 ~5MB → 认证调用方可循环放大出站流量（费用/配额 DoS）。
@@ -232,7 +230,10 @@ module.exports = async function handler(req, res) {
   if (forceRefresh) {
     if (kvCache) {
       try {
-        const acquired = await kvCache.set('risk-sync-refresh-lock', Date.now(), { nx: true, ex: 60 });
+        const acquired = await kvCache.set('risk-sync-refresh-lock', Date.now(), {
+          nx: true,
+          ex: 60,
+        });
         forceRefresh = Boolean(acquired);
       } catch (error) {
         console.warn('Refresh lock unavailable, using cached data:', error.message);
@@ -254,12 +255,12 @@ module.exports = async function handler(req, res) {
     if (kvCache) {
       try {
         const cached = await kvCache.get('risk-sync-cache');
-        if (cached && (now - cached.timestamp) < CACHE_TTL * 1000) {
+        if (cached && now - cached.timestamp < CACHE_TTL * 1000) {
           return res.json({
             success: true,
             source: 'cache',
             cachedAt: new Date(cached.timestamp).toISOString(),
-            data: cached.data
+            data: cached.data,
           });
         }
       } catch (e) {
@@ -270,39 +271,48 @@ module.exports = async function handler(req, res) {
         success: true,
         source: 'cache',
         cachedAt: new Date(memoryCache.timestamp).toISOString(),
-        data: memoryCache.data
+        data: memoryCache.data,
       });
     }
   }
-  
+
   // 6. 如果是特定地址查询，验证输入
   if (req.url?.includes('/address/')) {
     const addressMatch = req.url.match(/\/address\/(0x[a-fA-F0-9]{40})\/risk/);
     if (!addressMatch) {
-      return res.status(400).json({ error: 'Invalid Ethereum address format. Must be 0x followed by 40 hex characters.' });
+      return res
+        .status(400)
+        .json({
+          error: 'Invalid Ethereum address format. Must be 0x followed by 40 hex characters.',
+        });
     }
   }
-  
+
   try {
     // 获取数据
     const [metamaskData, presetData] = await Promise.allSettled([
       fetchMetamaskPhishing(),
-      Promise.resolve(getPresetAddresses())
+      Promise.resolve(getPresetAddresses()),
     ]);
 
     // 合并结果
     const allAddresses = [
       ...(metamaskData.status === 'fulfilled' ? metamaskData.value : []),
-      ...(presetData.status === 'fulfilled' ? presetData.value : [])
+      ...(presetData.status === 'fulfilled' ? presetData.value : []),
     ];
 
     // 按地址去重（优先级合并）
     const addressMap = new Map();
     const riskPriority = {
-      'CRITICAL': 4, 'HIGH': 3, 'MEDIUM': 2, 'LOW': 1, 'UNKNOWN': 0, 'WHITELIST': -1
+      CRITICAL: 4,
+      HIGH: 3,
+      MEDIUM: 2,
+      LOW: 1,
+      UNKNOWN: 0,
+      WHITELIST: -1,
     };
 
-    allAddresses.forEach(item => {
+    allAddresses.forEach((item) => {
       const addr = item.address.toLowerCase();
       const existing = addressMap.get(addr);
       if (!existing || (riskPriority[item.risk] || 0) > (riskPriority[existing.risk] || 0)) {
@@ -314,17 +324,17 @@ module.exports = async function handler(req, res) {
 
     const stats = {
       total: uniqueAddresses.length,
-      critical: uniqueAddresses.filter(a => a.risk === 'CRITICAL').length,
-      high: uniqueAddresses.filter(a => a.risk === 'HIGH').length,
-      whitelist: uniqueAddresses.filter(a => a.risk === 'WHITELIST').length,
+      critical: uniqueAddresses.filter((a) => a.risk === 'CRITICAL').length,
+      high: uniqueAddresses.filter((a) => a.risk === 'HIGH').length,
+      whitelist: uniqueAddresses.filter((a) => a.risk === 'WHITELIST').length,
       sources: {
         metamask: metamaskData.status === 'fulfilled' ? metamaskData.value.length : 0,
-        preset: presetData.status === 'fulfilled' ? presetData.value.length : 0
-      }
+        preset: presetData.status === 'fulfilled' ? presetData.value.length : 0,
+      },
     };
 
     const result = { stats, addresses: uniqueAddresses.slice(0, 100) };
-    
+
     // 7. 更新缓存
     const cacheEntry = { data: result, timestamp: now };
     if (kvCache) {
@@ -343,15 +353,14 @@ module.exports = async function handler(req, res) {
       source: metamaskData.status === 'fulfilled' ? 'live' : 'degraded',
       ...(metamaskData.status !== 'fulfilled' ? { degradedSources: ['metamask-phishing'] } : {}),
       fetchedAt: new Date(now).toISOString(),
-      data: result
+      data: result,
     });
-
   } catch (error) {
     console.error('Handler error:', error);
     // [Medium Fix #10] Don't leak internal error details to client.
     return res.status(500).json({
       success: false,
-      error: 'Internal server error. Please try again later.'
+      error: 'Internal server error. Please try again later.',
     });
   }
 };

@@ -14,23 +14,21 @@ function validatedAddresses(list: string[], label: string): string[] {
       throw new Error(`[detector] ${label} 含非法地址: ${a}`);
     }
   }
-  return list.map(a => a.toLowerCase());
+  return list.map((a) => a.toLowerCase());
 }
 
-const TORNADO_CASH_ADDRESSES = validatedAddresses([
-  '0x722122dF12D4e14e13Ac3b6895a86e84145b6967',
-  '0xd90e2f925DA726b50C4Ed8D0Fb90Ad053324c31a',
-], 'TORNADO_CASH_ADDRESSES');
+const TORNADO_CASH_ADDRESSES = validatedAddresses(
+  ['0x722122dF12D4e14e13Ac3b6895a86e84145b6967', '0xd90e2f925DA726b50C4Ed8D0Fb90Ad053324c31a'],
+  'TORNADO_CASH_ADDRESSES'
+);
 
-const KNOWN_LENDING_POOLS = validatedAddresses([
-  '0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2', // Aave V3
-  '0x7d2768dE32b0b80b7a3454c06BdAc94A69DDc7A9', // Aave V2
-], 'KNOWN_LENDING_POOLS');
-
-const KNOWN_DEX_ROUTERS = validatedAddresses([
-  '0xE592427A0AEce92De3Edee1F18E0157C05861564', // Uniswap V3
-  '0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D', // Uniswap V2
-], 'KNOWN_DEX_ROUTERS');
+const KNOWN_LENDING_POOLS = validatedAddresses(
+  [
+    '0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2', // Aave V3
+    '0x7d2768dE32b0b80b7a3454c06BdAc94A69DDc7A9', // Aave V2
+  ],
+  'KNOWN_LENDING_POOLS'
+);
 
 type RuleFn = (tx: MempoolTx) => boolean;
 
@@ -47,20 +45,18 @@ export const RULES: RuleDef[] = [
     indicators: [
       (tx) => tx.value === BigInt(0) && tx.data.length > 500,
       (tx) => tx.data.toLowerCase().includes('flashloan') || tx.data.includes('0xab9c4b5d'),
-      (tx) => KNOWN_LENDING_POOLS.some(p => tx.to?.toLowerCase() === p)
+      (tx) => KNOWN_LENDING_POOLS.some((p) => tx.to?.toLowerCase() === p),
     ],
     riskScore: 95,
-    action: 'BLOCK'
+    action: 'BLOCK',
   },
   {
     name: 'tornado_cash_mixer',
     // [AUDIT FIX 2026-09-18 R3-W6] 原要求「命中地址 AND value>1ETH」双条件 →
     // 0.1 ETH 档小额存款全部漏检。命中受制裁混币器地址本身即高危。
-    indicators: [
-      (tx) => TORNADO_CASH_ADDRESSES.some(a => tx.to?.toLowerCase() === a)
-    ],
+    indicators: [(tx) => TORNADO_CASH_ADDRESSES.some((a) => tx.to?.toLowerCase() === a)],
     riskScore: 100,
-    action: 'BLOCK'
+    action: 'BLOCK',
   },
   {
     name: 'suspicious_contract_creation',
@@ -69,16 +65,14 @@ export const RULES: RuleDef[] = [
       (tx) => tx.data.length < 200, // 极小合约
     ],
     riskScore: 70,
-    action: 'WARN'
+    action: 'WARN',
   },
   {
     name: 'high_gas_price',
-    indicators: [
-      (tx) => tx.gasPrice > ethers.parseUnits('500', 'gwei')
-    ],
+    indicators: [(tx) => tx.gasPrice > ethers.parseUnits('500', 'gwei')],
     riskScore: 60,
-    action: 'WARN'
-  }
+    action: 'WARN',
+  },
 ];
 
 export class DetectionEngine {
@@ -90,8 +84,12 @@ export class DetectionEngine {
     let maxConfidence = 0;
 
     for (const rule of RULES) {
-      const matchCount = rule.indicators.filter(fn => {
-        try { return fn(tx); } catch { return false; }
+      const matchCount = rule.indicators.filter((fn) => {
+        try {
+          return fn(tx);
+        } catch {
+          return false;
+        }
       }).length;
 
       if (matchCount === rule.indicators.length) {
@@ -119,9 +117,10 @@ export class DetectionEngine {
       confidence: maxConfidence,
       riskScore: maxScore,
       patterns: matchedPatterns,
-      reason: matchedPatterns.length > 0 
-        ? `Matched: ${matchedPatterns.join(', ')}` 
-        : 'No patterns matched'
+      reason:
+        matchedPatterns.length > 0
+          ? `Matched: ${matchedPatterns.join(', ')}`
+          : 'No patterns matched',
     };
   }
 
@@ -144,7 +143,7 @@ export class DetectionEngine {
     history.entries.push({ t: now, value: tx.value });
 
     // [R1-014] 时间戳与金额同窗口过期；窗口内量额实时重算
-    history.entries = history.entries.filter(e => now - e.t < WINDOW_MS);
+    history.entries = history.entries.filter((e) => now - e.t < WINDOW_MS);
     if (history.entries.length === 0) {
       this.txHistory.delete(from); // 防内存无界增长
     }

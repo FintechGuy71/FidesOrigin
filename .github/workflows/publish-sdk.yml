@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write   # GitHub Packages 发布需要 packages:write（CI 自动 GITHUB_TOKEN，零用户凭据）
+      packages: write # GitHub Packages 发布需要 packages:write（CI 自动 GITHUB_TOKEN，零用户凭据）
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [INFO-4 FIX: pin]
@@ -32,6 +32,17 @@ jobs:
           fi
           echo "✅ Verified signed/annotated tag: $TAG_NAME"
 
+      - name: Verify cryptographic tag signature
+        env:
+          RELEASE_GPG_PUBLIC_KEY: ${{ secrets.RELEASE_GPG_PUBLIC_KEY }}
+        run: |
+          if [ -z "$RELEASE_GPG_PUBLIC_KEY" ]; then
+            echo "RELEASE_GPG_PUBLIC_KEY is required for release publishing"
+            exit 1
+          fi
+          printf '%s' "$RELEASE_GPG_PUBLIC_KEY" | gpg --batch --import
+          git verify-tag "$TAG_NAME"
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 [INFO-4 FIX: pin]
         with:
@@ -45,7 +56,10 @@ jobs:
       # [D2 Fix] SDK 已自包含（shared vendor 进 src/_shared.ts，零内部引用），
       # 用 pnpm 安装（monorepo 需要），tsup 构建，发 GitHub Packages。
       - name: Install dependencies
-        run: pnpm install --ignore-scripts --no-frozen-lockfile --config.blockExoticSubdeps=false
+        run: pnpm install --ignore-scripts --frozen-lockfile --config.blockExoticSubdeps=false
+
+      - name: Test SDK
+        run: pnpm --filter @fintechguy71/fidesorigin-sdk run test
 
       - name: Build SDK (tsup, self-contained)
         run: pnpm --filter @fintechguy71/fidesorigin-sdk run build

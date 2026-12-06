@@ -287,6 +287,9 @@ type QuarantineRecord @entity(immutable: false) {
   transactionHash: String!
   released: Boolean!
   releasedAt: BigInt
+  frozen: Boolean!
+  frozenAt: BigInt
+  frozenBy: String
   expired: Boolean!
   expiredAt: BigInt
 }

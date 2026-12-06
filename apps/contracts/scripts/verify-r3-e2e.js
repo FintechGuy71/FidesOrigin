@@ -1,7 +1,7 @@
 // [2026-09-20 #3] R3 升级端到端验证：发一笔真实 checkAddressCompliance 交易，
 // 触发 Diamond（ComplianceCoreFacet）的 ComplianceCheckPerformed 事件，
 // 证明升级后事件发射路径工作，并供 subgraph 索引验证。
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 const ADMIN = "0x5F6Ae278e7a62E64F9F467a91B693f372b84a374";
 const DIAMOND = "0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E";
@@ -14,6 +14,7 @@ const ABI = [
 const TEST_ADDR = "0x1111111111111111111111111111111111111111";
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [signer] = await ethers.getSigners();
   if (signer.address.toLowerCase() !== ADMIN.toLowerCase()) {
     throw new Error("signer != ADMIN");

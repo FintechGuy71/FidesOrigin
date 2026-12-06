@@ -105,7 +105,7 @@ const RISK_REGISTRY_ABI = [
 
 // MerkleRiskRegistry ABI（v3.1.0 现役）
 const MERKLE_REGISTRY_ABI = [
-  'function updateMerkleRoot(bytes32 newRoot) external',
+  'function updateMerkleRootFromOracle(bytes32 newRoot) external',
   'function merkleRoot() view returns (bytes32)',
   'function lastOracleRootUpdate() view returns (uint256)',
   'event MerkleRootUpdated(bytes32 indexed oldRoot, bytes32 indexed newRoot, uint256 timestamp, string version)',
@@ -136,7 +136,7 @@ class DailySyncService {
     });
   }
 
-  async init() {
+  async init(dryRun = false) {
     console.log('🚀 DailySync initializing...');
     
     const rpcUrls = (process.env.RPC_URLS || CONFIG.rpcUrl)
@@ -147,10 +147,22 @@ class DailySyncService {
       : providers[0];
     
     if (CONFIG.privateKey) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('Plaintext private keys are forbidden in production; configure AWS KMS instead');
+      }
       this.wallet = new ethers.Wallet(CONFIG.privateKey, this.provider);
-      console.log(`🔑 Operator: ${this.wallet.address}`);
-      
-      const balance = await this.provider.getBalance(this.wallet.address);
+    } else if (process.env.KMS_PROVIDER === 'aws' || process.env.AWS_KMS_KEY_ID) {
+      const { createSigner } = require('../../packages/shared/dist/index.js');
+      this.wallet = await createSigner({ providerInstance: this.provider });
+    }
+
+    if (!dryRun && (CONFIG.riskRegistryAddress || CONFIG.merkleRegistryAddress) && !this.wallet) {
+      throw new Error('No signing capability configured; refusing to report skipped writes as a successful sync');
+    }
+    if (this.wallet) {
+      const address = await this.wallet.getAddress();
+      console.log(`🔑 Operator: ${address}`);
+      const balance = await this.provider.getBalance(address);
       console.log(`💰 Balance: ${ethers.formatEther(balance)} ETH`);
     }
     
@@ -849,10 +861,10 @@ class DailySyncService {
         return { unchanged: true, root: tree.root };
       }
 
-      const gasEstimate = await this.merkleContract.updateMerkleRoot.estimateGas(tree.root);
+      const gasEstimate = await this.merkleContract.updateMerkleRootFromOracle.estimateGas(tree.root);
       console.log(`   ⛽ Gas estimate: ${gasEstimate}`);
 
-      const tx = await this.merkleContract.updateMerkleRoot(tree.root, {
+      const tx = await this.merkleContract.updateMerkleRootFromOracle(tree.root, {
         gasLimit: gasEstimate * 12n / 10n, // +20% buffer，与批次写链一致
       });
       console.log(`   📝 TX: ${tx.hash}`);
@@ -1017,7 +1029,7 @@ class DailySyncService {
     // 重置本轮溯源汇总累加器（多次 run() 复用同一实例时不串轮）
     this.lastProvenanceSummary = {};
     
-    await this.init();
+    await this.init(dryRun);
     
     // 1. 收集数据 —— 由 SOURCE_REGISTRY 驱动（全量自动发现）
     //    新增数据源只需在 src/provenance.js 的 SOURCE_REGISTRY 注册一项

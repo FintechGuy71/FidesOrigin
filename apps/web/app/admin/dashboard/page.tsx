@@ -1,11 +1,11 @@
-"use client";
+'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 
-import LiveTransactionStream, { Transaction } from "@/components/LiveTransactionStream";
+import LiveTransactionStream, { Transaction } from '@/components/LiveTransactionStream';
+import { authedFetch } from '@/lib/authed-fetch';
 
-import { RiskBadge, RiskScore } from "@fidesorigin/ui";
-
+import { RiskBadge, RiskScore } from '@fidesorigin/ui';
 
 // 事件显示配置
 /* [AUDIT FIX R2-016/R2-017 收尾] 原 MAX_EVENT_NAME_LENGTH / MAX_ADDRESS_LENGTH /
@@ -38,10 +38,10 @@ const DASHBOARD_REFRESH_INTERVAL = 30000;
    API 走同源 rewrite（/api/v1/* 反代到网关 fidesorigin-api.vercel.app），
    同源使 cookie 成为第一方，避免跨域第三方 cookie 被浏览器拦截。
    不再在 sessionStorage 存 token；fetch 一律 credentials: "include" 由浏览器自动带 cookie。 */
-const API_BASE = "/api/v1";
+const API_BASE = '/api/v1';
 // [L-24 FIX] 移除硬编码生产 WS 回退地址：环境变量未配置时不建立 WS 连接
 // （原实现静默指向生产 wss://api.fidesorigin.com/ws，环境错配难以察觉）
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "";
+const WS_URL = process.env.NEXT_PUBLIC_WS_URL || '';
 
 // WebSocket 重连配置
 const WS_INITIAL_RETRY_DELAY = 1000;
@@ -80,9 +80,9 @@ interface RiskEvent {
   type: string;
   address: string;
   amount: string;
-  risk: "极高" | "高" | "中" | "低";
+  risk: '极高' | '高' | '中' | '低';
   time: string;
-  status: "已拦截" | "审核中" | "已标记" | "误报";
+  status: '已拦截' | '审核中' | '已标记' | '误报';
   timestamp?: number;
 }
 
@@ -123,23 +123,23 @@ function useDashboardWebSocket(
         setError(null);
         reconnectAttempts.current = 0;
         // 订阅仪表盘数据
-        socket.send(JSON.stringify({ type: "subscribe", channel: "dashboard" }));
+        socket.send(JSON.stringify({ type: 'subscribe', channel: 'dashboard' }));
       };
 
       socket.onmessage = (event) => {
         if (ws.current !== socket) return; // [R3-M1] 过期实例不投递
         try {
           const data = JSON.parse(event.data);
-          if (data.type === "stats" && data.stats) {
+          if (data.type === 'stats' && data.stats) {
             /* [AUDIT FIX 2026-09-18 R3] WS 推送原样绕过适配层：后端 WS 下发的
                snake_case 字段会让统计卡显示 "—"，事件的大写枚举让等级/状态
                比较全部落空。与 REST 路径一致走 adapt*。 */
             onStatsUpdate(adaptStats(data.stats as Record<string, unknown>));
-          } else if (data.type === "event" && data.event) {
+          } else if (data.type === 'event' && data.event) {
             onNewEvent(adaptEvent(data.event as Record<string, unknown>));
           }
         } catch (_e) {
-          console.error("WebSocket message parse error:", _e);
+          console.error('WebSocket message parse error:', _e);
         }
       };
 
@@ -149,22 +149,25 @@ function useDashboardWebSocket(
         if (closedByUser.current) return; // [R1-003] 主动关闭/卸载后不重连
         if (reconnectAttempts.current < maxReconnectAttempts) {
           reconnectAttempts.current++;
-          const delay = Math.min(WS_INITIAL_RETRY_DELAY * Math.pow(WS_RETRY_MULTIPLIER, reconnectAttempts.current), WS_MAX_RETRY_DELAY);
+          const delay = Math.min(
+            WS_INITIAL_RETRY_DELAY * Math.pow(WS_RETRY_MULTIPLIER, reconnectAttempts.current),
+            WS_MAX_RETRY_DELAY
+          );
           reconnectTimeout.current = setTimeout(connect, delay);
         } else {
           /* [AUDIT FIX 2026-09-18 R3] 原实现重连耗尽后静默死亡——
              LiveIndicator 恒显"连接中..."，运营无法察觉监控失联。 */
-          setError("实时监控连接已断开（重连失败），请刷新页面重试");
+          setError('实时监控连接已断开（重连失败），请刷新页面重试');
         }
       };
 
       socket.onerror = () => {
         if (ws.current !== socket) return; // [R3-M1]
-        setError("WebSocket connection error");
+        setError('WebSocket connection error');
         setIsConnected(false);
       };
     } catch {
-      setError("Failed to create WebSocket connection");
+      setError('Failed to create WebSocket connection');
     }
   }, [url, onStatsUpdate, onNewEvent, enabled]);
 
@@ -209,20 +212,24 @@ interface BackendStats {
 }
 
 function metricValue(m: number | BackendMetric | undefined, flat?: number): number {
-  if (typeof m === "number") return m;
-  if (m && typeof m.value === "number") return m.value;
+  if (typeof m === 'number') return m;
+  if (m && typeof m.value === 'number') return m.value;
   return flat ?? 0;
 }
 
 function metricChange(m: number | BackendMetric | undefined, flat?: number): number {
-  if (m && typeof m === "object" && typeof m.change === "number") return m.change;
+  if (m && typeof m === 'object' && typeof m.change === 'number') return m.change;
   return flat ?? 0;
 }
 
 // snake_case → camelCase 适配层
 function adaptStats(raw: BackendStats): DashboardStats {
   return {
-    riskTrend: (Array.isArray(raw.risk_trend) ? raw.risk_trend : Array.isArray(raw.riskTrend) ? raw.riskTrend : []) as DashboardStats["riskTrend"],
+    riskTrend: (Array.isArray(raw.risk_trend)
+      ? raw.risk_trend
+      : Array.isArray(raw.riskTrend)
+        ? raw.riskTrend
+        : []) as DashboardStats['riskTrend'],
     todayBlocked: metricValue(raw.today_blocked),
     todayBlockedChange: metricChange(raw.today_blocked, raw.today_blocked_change),
     riskAddresses: metricValue(raw.risk_addresses),
@@ -230,7 +237,10 @@ function adaptStats(raw: BackendStats): DashboardStats {
     complianceRate: metricValue(raw.compliance_rate),
     complianceRateChange: metricChange(raw.compliance_rate, raw.compliance_rate_change),
     monitoredTransactions: metricValue(raw.monitored_transactions),
-    monitoredTransactionsChange: metricChange(raw.monitored_transactions, raw.monitored_transactions_change),
+    monitoredTransactionsChange: metricChange(
+      raw.monitored_transactions,
+      raw.monitored_transactions_change
+    ),
   };
 }
 
@@ -241,68 +251,47 @@ function adaptStats(raw: BackendStats): DashboardStats {
    全部落入 ?? 兜底，HIGH/CRITICAL 被系统性降级显示为「中」。
    现统一 toUpperCase 归一后映射，并补全 LOW/UNKNOWN 与全部后端状态枚举。 */
 function adaptEvent(raw: Record<string, unknown>): RiskEvent {
-  const riskMap: Record<string, RiskEvent["risk"]> = {
-    CRITICAL: "极高",
-    HIGH: "高",
-    MEDIUM: "中",
-    LOW: "低",
-    UNKNOWN: "中",
+  const riskMap: Record<string, RiskEvent['risk']> = {
+    CRITICAL: '极高',
+    HIGH: '高',
+    MEDIUM: '中',
+    LOW: '低',
+    UNKNOWN: '中',
   };
-  const statusMap: Record<string, RiskEvent["status"]> = {
-    BLOCKED: "已拦截",
-    CONFIRMED: "已拦截",
-    PENDING: "审核中",
-    UNDER_REVIEW: "审核中",
-    REVIEWING: "审核中",
-    FALSE_POSITIVE: "误报",
-    FLAGGED: "已标记",
+  const statusMap: Record<string, RiskEvent['status']> = {
+    BLOCKED: '已拦截',
+    CONFIRMED: '已拦截',
+    PENDING: '审核中',
+    UNDER_REVIEW: '审核中',
+    REVIEWING: '审核中',
+    FALSE_POSITIVE: '误报',
+    FLAGGED: '已标记',
   };
-  const riskZhMap: Record<string, RiskEvent["risk"]> = {
-    "极高": "极高", "高": "高", "中": "中", "低": "低",
+  const riskZhMap: Record<string, RiskEvent['risk']> = {
+    极高: '极高',
+    高: '高',
+    中: '中',
+    低: '低',
   };
-  const statusZhMap: Record<string, RiskEvent["status"]> = {
-    "已拦截": "已拦截", "审核中": "审核中", "已标记": "已标记", "误报": "误报",
+  const statusZhMap: Record<string, RiskEvent['status']> = {
+    已拦截: '已拦截',
+    审核中: '审核中',
+    已标记: '已标记',
+    误报: '误报',
   };
-  const riskRaw = String(raw.risk ?? raw.risk_level ?? "中");
-  const statusRaw = String(raw.status ?? "已标记");
-  const ts = typeof raw.timestamp === "number" ? raw.timestamp : undefined;
+  const riskRaw = String(raw.risk ?? raw.risk_level ?? '中');
+  const statusRaw = String(raw.status ?? '已标记');
+  const ts = typeof raw.timestamp === 'number' ? raw.timestamp : undefined;
   return {
-    id: String(raw.id ?? raw.event_id ?? ""),
-    type: String(raw.type ?? raw.event_type ?? ""),
-    address: String(raw.address ?? ""),
-    amount: String(raw.amount ?? ""),
-    risk: riskMap[riskRaw.toUpperCase()] ?? riskZhMap[riskRaw] ?? "中",
-    time: String(raw.time ?? raw.created_at ?? ""),
-    status: statusMap[statusRaw.toUpperCase()] ?? statusZhMap[statusRaw] ?? "已标记",
+    id: String(raw.id ?? raw.event_id ?? ''),
+    type: String(raw.type ?? raw.event_type ?? ''),
+    address: String(raw.address ?? ''),
+    amount: String(raw.amount ?? ''),
+    risk: riskMap[riskRaw.toUpperCase()] ?? riskZhMap[riskRaw] ?? '中',
+    time: String(raw.time ?? raw.created_at ?? ''),
+    status: statusMap[statusRaw.toUpperCase()] ?? statusZhMap[statusRaw] ?? '已标记',
     timestamp: ts,
   };
-}
-
-// 带凭证的请求：401 时自动用 httpOnly refresh cookie 换新 token 重试一次。
-// [D1 Fix] 凭证在 cookie（浏览器自动携带），前端不再读写 token。
-async function authedFetch(path: string, retry = true): Promise<Response> {
-  let response = await fetch(`${API_BASE}${path}`, {
-    method: "GET",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-  });
-  if (response.status === 401 && retry) {
-    // access 过期：refresh cookie 换新（网关读 cookie，前端不传值）
-    const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    if (refreshRes.ok) {
-      response = await fetch(`${API_BASE}${path}`, {
-        method: "GET",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-  }
-  return response;
 }
 
 // 获取仪表盘数据
@@ -316,8 +305,8 @@ async function fetchDashboardData(): Promise<{
 } | null> {
   try {
     const [statsRes, eventsRes] = await Promise.all([
-      authedFetch("/dashboard/stats"),
-      authedFetch("/dashboard/events"),
+      authedFetch('/dashboard/stats'),
+      authedFetch('/dashboard/events'),
     ]);
 
     if (statsRes.status === 401 || eventsRes.status === 401) {
@@ -340,7 +329,7 @@ async function fetchDashboardData(): Promise<{
       events: rawEvents.map(adaptEvent),
     };
   } catch (error) {
-    console.warn("仪表盘 API 调用失败:", error);
+    console.warn('仪表盘 API 调用失败:', error);
     return null;
   }
 }
@@ -351,42 +340,68 @@ async function fetchDashboardData(): Promise<{
 // 图标组件
 function ShieldIcon() {
   return (
-    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+    <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+      />
     </svg>
   );
 }
 
 function AlertIcon() {
   return (
-    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+    <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+      />
     </svg>
   );
 }
 
 function CheckIcon() {
   return (
-    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+    <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+      />
     </svg>
   );
 }
 
 function ChartIcon() {
   return (
-    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+    <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+      />
     </svg>
   );
 }
 
-function LiveIndicator({ isConnected, wsConfigured }: { isConnected: boolean; wsConfigured: boolean }) {
+function LiveIndicator({
+  isConnected,
+  wsConfigured,
+}: {
+  isConnected: boolean;
+  wsConfigured: boolean;
+}) {
   /* [AUDIT FIX R2-056] 未配置 WS 时显示"未配置"而非恒显"连接中..."：
      与 LiveTransactionStream 头部状态口径一致，避免同屏矛盾。 */
   if (!wsConfigured) {
     return (
-      <span className="text-sm font-medium text-[var(--fio-text-3)] px-2 py-0.5 rounded-full bg-[var(--fio-surface-2)]">
+      <span className="rounded-full bg-[var(--fio-surface-2)] px-2 py-0.5 text-sm font-medium text-[var(--fio-text-3)]">
         实时流未配置
       </span>
     );
@@ -395,20 +410,20 @@ function LiveIndicator({ isConnected, wsConfigured }: { isConnected: boolean; ws
     <div className="flex items-center gap-2">
       <span className="relative flex h-3 w-3">
         <span
-          className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-            isConnected ? "bg-emerald-400" : "bg-yellow-400"
+          className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
+            isConnected ? 'bg-emerald-400' : 'bg-yellow-400'
           }`}
         ></span>
         <span
-          className={`relative inline-flex rounded-full h-3 w-3 ${
-            isConnected ? "bg-emerald-500" : "bg-yellow-500"
+          className={`relative inline-flex h-3 w-3 rounded-full ${
+            isConnected ? 'bg-emerald-500' : 'bg-yellow-500'
           }`}
         ></span>
       </span>
       <span
-        className={`text-sm font-medium ${isConnected ? "text-emerald-400" : "text-yellow-400"}`}
+        className={`text-sm font-medium ${isConnected ? 'text-emerald-400' : 'text-yellow-400'}`}
       >
-        {isConnected ? "实时监控中" : "连接中..."}
+        {isConnected ? '实时监控中' : '连接中...'}
       </span>
     </div>
   );
@@ -417,10 +432,10 @@ function LiveIndicator({ isConnected, wsConfigured }: { isConnected: boolean; ws
 // 格式化数字
 function formatNumber(num: number): string {
   if (num >= FORMATTING.million) {
-    return (num / FORMATTING.million).toFixed(1) + "M";
+    return (num / FORMATTING.million).toFixed(1) + 'M';
   }
   if (num >= FORMATTING.thousand) {
-    return (num / FORMATTING.thousand).toFixed(1) + "K";
+    return (num / FORMATTING.thousand).toFixed(1) + 'K';
   }
   return num.toString();
 }
@@ -428,7 +443,7 @@ function formatNumber(num: number): string {
 // 格式化时间
 function formatTimeAgo(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / FORMATTING.second);
-  if (seconds < FORMATTING.minute) return "刚刚";
+  if (seconds < FORMATTING.minute) return '刚刚';
   const minutes = Math.floor(seconds / FORMATTING.minute);
   if (minutes < FORMATTING.minute) return `${minutes}分钟前`;
   const hours = Math.floor(minutes / FORMATTING.minute);
@@ -452,15 +467,15 @@ export default function DashboardPage() {
      那样本地探测，改为水合后调 /auth/me 确认会话有效性（401 → 未登录）。
      初始为 null：SSR/水合完成前不渲染后台内容，避免未授权闪现。 */
   const [authed, setAuthed] = useState<boolean | null>(null);
-  const [usernameInput, setUsernameInput] = useState("");
-  const [pwdInput, setPwdInput] = useState("");
+  const [usernameInput, setUsernameInput] = useState('');
+  const [pwdInput, setPwdInput] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginSubmitting, setLoginSubmitting] = useState(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === 'undefined') return;
     // 会话探测：cookie 存在且未过期 → 200；否则 401 → 登录表单
-    fetch(`${API_BASE}/auth/me`, { credentials: "include" })
+    fetch(`${API_BASE}/auth/me`, { credentials: 'include' })
       .then((res) => setAuthed(res.ok))
       .catch(() => setAuthed(false));
   }, []);
@@ -471,9 +486,9 @@ export default function DashboardPage() {
     setLoginSubmitting(true);
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: usernameInput, password: pwdInput }),
       });
       // [D1 Fix] token 已由网关 Set-Cookie 落进 httpOnly cookie，响应体不再含 token，
@@ -481,14 +496,14 @@ export default function DashboardPage() {
       if (res.ok) {
         setAuthed(true);
       } else if (res.status === 401) {
-        setLoginError("用户名或密码错误");
+        setLoginError('用户名或密码错误');
       } else if (res.status === 423) {
-        setLoginError("账户已锁定，请稍后再试");
+        setLoginError('账户已锁定，请稍后再试');
       } else {
-        setLoginError("服务器错误，请稍后再试");
+        setLoginError('服务器错误，请稍后再试');
       }
     } catch {
-      setLoginError("无法连接服务器");
+      setLoginError('无法连接服务器');
     } finally {
       setLoginSubmitting(false);
     }
@@ -519,7 +534,7 @@ export default function DashboardPage() {
         }
       } catch (error) {
         if (active) {
-          console.error("加载数据失败:", error);
+          console.error('加载数据失败:', error);
           setDataUnavailable(true);
         }
       } finally {
@@ -557,44 +572,55 @@ export default function DashboardPage() {
 
   // WebSocket 连接
   // [AUDIT FIX 2026-09-17 R1-004] 未登录（authed !== true）不建立 WS 连接
-  const { isConnected, error: wsError } = useDashboardWebSocket(WS_URL, handleStatsUpdate, handleNewEvent, authed === true);
+  const { isConnected, error: wsError } = useDashboardWebSocket(
+    WS_URL,
+    handleStatsUpdate,
+    handleNewEvent,
+    authed === true
+  );
 
   /* [AUDIT FIX R2-057] 变化率此前恒以 `+` 前缀拼接：后端下发 -5 时显示 "+-5%"；
      且 changeType 按卡片写死，不随数值符号变化——下降的拦截量也显示绿色。
      改为按符号生成前缀，changeType 由数值方向决定。
      ⚠ 「风险地址」语义相反：风险地址**减少**是好事（绿），增加是坏事（红），
         因此该卡的 changeType 取反。 */
-  const changeText = (v: number) => `${v >= 0 ? "+" : ""}${v}%`;
+  const changeText = (v: number) => `${v >= 0 ? '+' : ''}${v}%`;
 
   // 统计数据卡片（[M-15 FIX] 无数据时显示占位符而非虚构数字）
   const statCards = [
     {
-      title: "今日拦截",
-      value: stats ? formatNumber(stats.todayBlocked) : "—",
-      change: stats ? changeText(stats.todayBlockedChange) : "",
-      changeType: (stats?.todayBlockedChange ?? 0) >= 0 ? ("positive" as const) : ("negative" as const),
+      title: '今日拦截',
+      value: stats ? formatNumber(stats.todayBlocked) : '—',
+      change: stats ? changeText(stats.todayBlockedChange) : '',
+      changeType:
+        (stats?.todayBlockedChange ?? 0) >= 0 ? ('positive' as const) : ('negative' as const),
       icon: ShieldIcon,
     },
     {
-      title: "风险地址",
-      value: stats ? formatNumber(stats.riskAddresses) : "—",
-      change: stats ? changeText(stats.riskAddressesChange) : "",
+      title: '风险地址',
+      value: stats ? formatNumber(stats.riskAddresses) : '—',
+      change: stats ? changeText(stats.riskAddressesChange) : '',
       // 风险地址增加 = 负面（红），减少 = 正面（绿）——与其它卡方向相反
-      changeType: (stats?.riskAddressesChange ?? 0) >= 0 ? ("negative" as const) : ("positive" as const),
+      changeType:
+        (stats?.riskAddressesChange ?? 0) >= 0 ? ('negative' as const) : ('positive' as const),
       icon: AlertIcon,
     },
     {
-      title: "合规通过率",
-      value: stats ? `${stats.complianceRate}%` : "—",
-      change: stats ? changeText(stats.complianceRateChange) : "",
-      changeType: (stats?.complianceRateChange ?? 0) >= 0 ? ("positive" as const) : ("negative" as const),
+      title: '合规通过率',
+      value: stats ? `${stats.complianceRate}%` : '—',
+      change: stats ? changeText(stats.complianceRateChange) : '',
+      changeType:
+        (stats?.complianceRateChange ?? 0) >= 0 ? ('positive' as const) : ('negative' as const),
       icon: CheckIcon,
     },
     {
-      title: "监控交易",
-      value: stats ? formatNumber(stats.monitoredTransactions) : "—",
-      change: stats ? changeText(stats.monitoredTransactionsChange) : "",
-      changeType: (stats?.monitoredTransactionsChange ?? 0) >= 0 ? ("positive" as const) : ("negative" as const),
+      title: '监控交易',
+      value: stats ? formatNumber(stats.monitoredTransactions) : '—',
+      change: stats ? changeText(stats.monitoredTransactionsChange) : '',
+      changeType:
+        (stats?.monitoredTransactionsChange ?? 0) >= 0
+          ? ('positive' as const)
+          : ('negative' as const),
       icon: ChartIcon,
     },
   ];
@@ -615,10 +641,10 @@ export default function DashboardPage() {
     const counts = new Map<string, number>();
     for (const e of events) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
     const palette = [
-      { color: "bg-[var(--fio-danger)]", textColor: "text-[var(--fio-danger)]" },
-      { color: "bg-[var(--fio-warn)]",   textColor: "text-[var(--fio-warn)]" },
-      { color: "bg-[var(--fio-info)]",   textColor: "text-[var(--fio-info)]" },
-      { color: "bg-[var(--fio-success)]", textColor: "text-[var(--fio-success)]" },
+      { color: 'bg-[var(--fio-danger)]', textColor: 'text-[var(--fio-danger)]' },
+      { color: 'bg-[var(--fio-warn)]', textColor: 'text-[var(--fio-warn)]' },
+      { color: 'bg-[var(--fio-info)]', textColor: 'text-[var(--fio-info)]' },
+      { color: 'bg-[var(--fio-success)]', textColor: 'text-[var(--fio-success)]' },
     ];
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
@@ -630,7 +656,8 @@ export default function DashboardPage() {
       }));
   })();
 
-  const latestRiskScore = riskTrendData.length > 0 ? riskTrendData[riskTrendData.length - 1].score : null;
+  const latestRiskScore =
+    riskTrendData.length > 0 ? riskTrendData[riskTrendData.length - 1].score : null;
 
   const handleTransactionClick = (tx: Transaction) => {
     setSelectedTx(tx);
@@ -643,20 +670,32 @@ export default function DashboardPage() {
     if (!selectedTx) return;
     const previousFocus = document.activeElement as HTMLElement | null;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setSelectedTx(null); return; }
-      if (event.key !== "Tab") return;
-      const focusable = Array.from(modalRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])') ?? []);
+      if (event.key === 'Escape') {
+        setSelectedTx(null);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(
+        modalRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      );
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
     };
-    document.addEventListener("keydown", onKeyDown);
-    modalRef.current?.querySelector<HTMLElement>("[data-modal-close]")?.focus();
+    document.addEventListener('keydown', onKeyDown);
+    modalRef.current?.querySelector<HTMLElement>('[data-modal-close]')?.focus();
     const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    document.body.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
       previousFocus?.focus();
     };
@@ -671,7 +710,10 @@ export default function DashboardPage() {
   }
   if (authed === false) {
     return (
-      <div role="main" className="admin-shell admin-login flex min-h-screen items-center justify-center bg-[var(--fio-ink)] px-4">
+      <div
+        role="main"
+        className="admin-shell admin-login flex min-h-screen items-center justify-center bg-[var(--fio-ink)] px-4"
+      >
         <form onSubmit={tryLogin} className="admin-login-card" aria-label="管理员登录">
           <p className="admin-login-kicker">FIDESORIGIN / OPERATIONS</p>
           <h1>管理员登录</h1>
@@ -682,7 +724,10 @@ export default function DashboardPage() {
             type="text"
             required
             value={usernameInput}
-            onChange={(e) => { setUsernameInput(e.target.value); setLoginError(null); }}
+            onChange={(e) => {
+              setUsernameInput(e.target.value);
+              setLoginError(null);
+            }}
             placeholder="请输入用户名"
             aria-label="管理员用户名"
             autoComplete="username"
@@ -693,14 +738,21 @@ export default function DashboardPage() {
             type="password"
             required
             value={pwdInput}
-            onChange={(e) => { setPwdInput(e.target.value); setLoginError(null); }}
+            onChange={(e) => {
+              setPwdInput(e.target.value);
+              setLoginError(null);
+            }}
             placeholder="请输入密码"
             aria-label="管理员密码"
             autoComplete="current-password"
           />
-          {loginError && <p className="admin-login-error" role="alert">{loginError}</p>}
+          {loginError && (
+            <p className="admin-login-error" role="alert">
+              {loginError}
+            </p>
+          )}
           <button type="submit" disabled={loginSubmitting} className="fio-btn fio-btn-primary">
-            {loginSubmitting ? "登录中..." : "登录"}
+            {loginSubmitting ? '登录中...' : '登录'}
           </button>
         </form>
       </div>
@@ -711,55 +763,55 @@ export default function DashboardPage() {
     <div role="main" className="admin-shell min-h-screen bg-[var(--fio-ink)]">
       {/* Header */}
       <div className="border-b border-[var(--fio-border)] bg-[var(--fio-surface)] backdrop-blur-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h1 className="text-2xl sm:text-3xl font-semibold text-white">运营仪表盘</h1>
-              <p className="text-[var(--fio-text-2)] mt-1">FidesOrigin 实时风险监控与合规数据概览</p>
+              <h1 className="text-2xl font-semibold text-white sm:text-3xl">运营仪表盘</h1>
+              <p className="mt-1 text-[var(--fio-text-2)]">
+                FidesOrigin 实时风险监控与合规数据概览
+              </p>
             </div>
             <div className="flex items-center gap-4">
               {dataUnavailable && (
-                <span className="text-xs px-2 py-1 rounded-full bg-red-500/20 text-red-400">
+                <span className="rounded-full bg-red-500/20 px-2 py-1 text-xs text-red-400">
                   数据不可用
                 </span>
               )}
               <LiveIndicator isConnected={isConnected} wsConfigured={!!WS_URL} />
-              {wsError && (
-                <span className="text-xs text-red-400 ml-2">{wsError}</span>
-              )}
+              {wsError && <span className="ml-2 text-xs text-red-400">{wsError}</span>}
             </div>
           </div>
         </div>
       </div>
 
       {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         {/* Stats Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {statCards.map((card, index) => (
             <div
               key={index}
-              className="bg-[var(--fio-surface)] border border-[var(--fio-border)] rounded-[var(--radius-lg)] p-6 hover:border-[var(--fio-border-light)] transition-colors"
+              className="rounded-[var(--radius-lg)] border border-[var(--fio-border)] bg-[var(--fio-surface)] p-6 transition-colors hover:border-[var(--fio-border-light)]"
             >
               <div className="flex items-start justify-between">
                 <div>
-                  <p className="text-[var(--fio-text-2)] text-sm">{card.title}</p>
-                  <p className="text-2xl sm:text-3xl font-semibold text-white mt-2">
-                    {loading ? "-" : card.value}
+                  <p className="text-sm text-[var(--fio-text-2)]">{card.title}</p>
+                  <p className="mt-2 text-2xl font-semibold text-white sm:text-3xl">
+                    {loading ? '-' : card.value}
                   </p>
                   {/* [AUDIT FIX 2026-09-17 R1-021] 无数据时 change 为空串，
                       此前残留孤立文案「 较昨日」；有数据时才渲染整行。 */}
                   {card.change && (
                     <p
-                      className={`text-sm mt-1 ${
-                        card.changeType === "positive" ? "text-emerald-400" : "text-red-400"
+                      className={`mt-1 text-sm ${
+                        card.changeType === 'positive' ? 'text-emerald-400' : 'text-red-400'
                       }`}
                     >
                       {card.change} 较昨日
                     </p>
                   )}
                 </div>
-                <div className="p-3 bg-[var(--fio-surface-2)]/50 rounded-[var(--radius-md)] text-[var(--fio-text-2)]">
+                <div className="bg-[var(--fio-surface-2)]/50 rounded-[var(--radius-md)] p-3 text-[var(--fio-text-2)]">
                   <card.icon />
                 </div>
               </div>
@@ -768,26 +820,39 @@ export default function DashboardPage() {
         </div>
 
         {/* Charts Row */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+        <div className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
           {/* Risk Trend Chart */}
-          <div className="lg:col-span-2 bg-[var(--fio-surface)] border border-[var(--fio-border)] rounded-[var(--radius-lg)] p-6">
-            <div className="flex items-center justify-between mb-6">
+          <div className="rounded-[var(--radius-lg)] border border-[var(--fio-border)] bg-[var(--fio-surface)] p-6 lg:col-span-2">
+            <div className="mb-6 flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">风险趋势监控</h2>
               <div className="flex gap-2">
-                <span className="text-xs px-2 py-1 rounded bg-[var(--fio-surface-2)] text-[var(--fio-text-2)]">24H</span>
-                <span className="text-xs px-2 py-1 rounded bg-emerald-500/20 text-emerald-400">实时</span>
+                <span className="rounded bg-[var(--fio-surface-2)] px-2 py-1 text-xs text-[var(--fio-text-2)]">
+                  24H
+                </span>
+                <span className="rounded bg-emerald-500/20 px-2 py-1 text-xs text-emerald-400">
+                  实时
+                </span>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
+            <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
               {riskTrendData.map((point, i) => (
-                <div key={i} className="text-center p-3 rounded-[var(--radius-md)] bg-[var(--fio-surface-2)]">
-                  <div className={`text-xl font-semibold ${
-                    /* [AUDIT FIX R2-016] 此前误用 MAX_EVENTS_DISPLAY(50)/MAX_EVENT_NAME_LENGTH(30)
+                <div
+                  key={i}
+                  className="rounded-[var(--radius-md)] bg-[var(--fio-surface-2)] p-3 text-center"
+                >
+                  <div
+                    className={`text-xl font-semibold ${
+                      /* [AUDIT FIX R2-016] 此前误用 MAX_EVENTS_DISPLAY(50)/MAX_EVENT_NAME_LENGTH(30)
                        当风险分阈值，与同页柱状图（RISK_SCORE_HIGH=70/MEDIUM=40）配色矛盾：
                        同一分数在两块区域一个判红一个判黄。统一用语义阈值常量。 */
-                    point.score >= RISK_SCORE_HIGH ? "text-red-400" : point.score >= RISK_SCORE_MEDIUM ? "text-yellow-400" : "text-green-400"
-                  }`}>
+                      point.score >= RISK_SCORE_HIGH
+                        ? 'text-red-400'
+                        : point.score >= RISK_SCORE_MEDIUM
+                          ? 'text-yellow-400'
+                          : 'text-green-400'
+                    }`}
+                  >
                     {point.score}
                   </div>
                   <div className="mt-1 text-xs text-[var(--fio-text-2)]">{point.time}</div>
@@ -795,37 +860,39 @@ export default function DashboardPage() {
               ))}
             </div>
 
-            <div className="h-48 flex items-end justify-between gap-2">
+            <div className="flex h-48 items-end justify-between gap-2">
               {riskTrendData.length === 0 ? (
                 <div className="flex h-full w-full items-center justify-center text-sm text-[var(--fio-text-2)]">
                   暂无趋势数据
                 </div>
-              ) : riskTrendData.map((point, i) => {
-                const height = `${Math.max(MIN_BAR_HEIGHT_PERCENT, point.score)}%`;
-                const color =
-                  point.score >= RISK_SCORE_HIGH
-                    ? "bg-[var(--fio-danger)]"
-                    : point.score >= RISK_SCORE_MEDIUM
-                      ? "bg-[var(--fio-warn)]"
-                      : "bg-[var(--fio-success)]";
-                return (
-                  <div key={i} className="flex-1 flex flex-col items-center gap-2">
-                    <div className="w-full bg-[var(--fio-surface-2)] rounded-t-lg relative h-32">
-                      <div
-                        className={`absolute bottom-0 left-0 right-0 ${color} rounded-t-lg transition-all duration-500`}
-                        style={{ height }}
-                      />
+              ) : (
+                riskTrendData.map((point, i) => {
+                  const height = `${Math.max(MIN_BAR_HEIGHT_PERCENT, point.score)}%`;
+                  const color =
+                    point.score >= RISK_SCORE_HIGH
+                      ? 'bg-[var(--fio-danger)]'
+                      : point.score >= RISK_SCORE_MEDIUM
+                        ? 'bg-[var(--fio-warn)]'
+                        : 'bg-[var(--fio-success)]';
+                  return (
+                    <div key={i} className="flex flex-1 flex-col items-center gap-2">
+                      <div className="relative h-32 w-full rounded-t-lg bg-[var(--fio-surface-2)]">
+                        <div
+                          className={`absolute bottom-0 left-0 right-0 ${color} rounded-t-lg transition-all duration-500`}
+                          style={{ height }}
+                        />
+                      </div>
+                      <span className="text-xs text-[var(--fio-text-2)]">{point.time}</span>
                     </div>
-                    <span className="text-xs text-[var(--fio-text-2)]">{point.time}</span>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
 
           {/* 风险类型分布 */}
-          <div className="bg-[var(--fio-surface)] border border-[var(--fio-border)] rounded-[var(--radius-lg)] p-6">
-            <h2 className="text-lg font-semibold text-white mb-6">风险类型分布</h2>
+          <div className="rounded-[var(--radius-lg)] border border-[var(--fio-border)] bg-[var(--fio-surface)] p-6">
+            <h2 className="mb-6 text-lg font-semibold text-white">风险类型分布</h2>
             {/* ⚠ 原先这里是一份硬编码的百分比（35/28/15/22），永远是同一组数字。
                 改为从真实事件列表派生；无事件时显示占位符。 */}
             {events.length === 0 ? (
@@ -833,22 +900,28 @@ export default function DashboardPage() {
                 暂无风险事件记录
               </div>
             ) : (
-            <div className="grid grid-cols-2 gap-4">
-              {riskTypeDistribution.map((item) => (
-                <div key={item.name} className="text-center p-4 bg-[var(--fio-surface-2)] rounded-[var(--radius-md)]">
-                  <div className={`text-2xl font-bold ${item.textColor}`}>{item.percent}%</div>
-                  <div className="text-sm text-[var(--fio-text-2)] mt-1">{item.name}</div>
-                  <div className="mt-2 h-1.5 bg-[var(--fio-surface-3)] rounded-full overflow-hidden">
-                    <div className={`h-full ${item.color} rounded-full`} style={{ width: `${item.percent}%` }} />
+              <div className="grid grid-cols-2 gap-4">
+                {riskTypeDistribution.map((item) => (
+                  <div
+                    key={item.name}
+                    className="rounded-[var(--radius-md)] bg-[var(--fio-surface-2)] p-4 text-center"
+                  >
+                    <div className={`text-2xl font-bold ${item.textColor}`}>{item.percent}%</div>
+                    <div className="mt-1 text-sm text-[var(--fio-text-2)]">{item.name}</div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--fio-surface-3)]">
+                      <div
+                        className={`h-full ${item.color} rounded-full`}
+                        style={{ width: `${item.percent}%` }}
+                      />
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
             )}
             {/* 总体风险评分 */}
-            <div className="mt-6 pt-6 border-t border-[var(--fio-border)]">
+            <div className="mt-6 border-t border-[var(--fio-border)] pt-6">
               <div className="text-center">
-                <p className="text-sm text-[var(--fio-text-2)] mb-2">当前系统风险评分</p>
+                <p className="mb-2 text-sm text-[var(--fio-text-2)]">当前系统风险评分</p>
                 {/* ⚠ 原先硬编码 score={42} level="medium"：无论后端返回什么，
                     页面永远显示 42/中等。改为取趋势末点，无数据时显示占位符。 */}
                 {latestRiskScore === null ? (
@@ -856,7 +929,13 @@ export default function DashboardPage() {
                 ) : (
                   <RiskScore
                     score={latestRiskScore}
-                    level={latestRiskScore >= RISK_SCORE_HIGH ? "high" : latestRiskScore >= RISK_SCORE_MEDIUM ? "medium" : "low"}
+                    level={
+                      latestRiskScore >= RISK_SCORE_HIGH
+                        ? 'high'
+                        : latestRiskScore >= RISK_SCORE_MEDIUM
+                          ? 'medium'
+                          : 'low'
+                    }
                     size="md"
                   />
                 )}
@@ -878,8 +957,8 @@ export default function DashboardPage() {
         />
 
         {/* Recent Events Table */}
-        <div className="bg-[var(--fio-surface)] border border-[var(--fio-border)] rounded-[var(--radius-lg)] overflow-hidden mb-8">
-          <div className="p-6 border-b border-[var(--fio-border)]">
+        <div className="mb-8 overflow-hidden rounded-[var(--radius-lg)] border border-[var(--fio-border)] bg-[var(--fio-surface)]">
+          <div className="border-b border-[var(--fio-border)] p-6">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">最近风险事件</h2>
               {/* [AUDIT FIX R2-058] "查看全部"此前是无 onClick/href 的死按钮（虚假可供性）。
@@ -893,25 +972,25 @@ export default function DashboardPage() {
             <table className="w-full">
               <thead>
                 <tr className="bg-[var(--fio-surface-2)]/50">
-                  <th className="text-left text-xs font-medium text-[var(--fio-text-2)] uppercase tracking-wider px-6 py-4">
+                  <th className="px-6 py-4 text-left text-xs font-medium uppercase tracking-wider text-[var(--fio-text-2)]">
                     事件ID
                   </th>
-                  <th className="text-left text-xs font-medium text-[var(--fio-text-2)] uppercase tracking-wider px-6 py-4">
+                  <th className="px-6 py-4 text-left text-xs font-medium uppercase tracking-wider text-[var(--fio-text-2)]">
                     类型
                   </th>
-                  <th className="text-left text-xs font-medium text-[var(--fio-text-2)] uppercase tracking-wider px-6 py-4">
+                  <th className="px-6 py-4 text-left text-xs font-medium uppercase tracking-wider text-[var(--fio-text-2)]">
                     地址
                   </th>
-                  <th className="text-left text-xs font-medium text-[var(--fio-text-2)] uppercase tracking-wider px-6 py-4">
+                  <th className="px-6 py-4 text-left text-xs font-medium uppercase tracking-wider text-[var(--fio-text-2)]">
                     金额
                   </th>
-                  <th className="text-left text-xs font-medium text-[var(--fio-text-2)] uppercase tracking-wider px-6 py-4">
+                  <th className="px-6 py-4 text-left text-xs font-medium uppercase tracking-wider text-[var(--fio-text-2)]">
                     风险等级
                   </th>
-                  <th className="text-left text-xs font-medium text-[var(--fio-text-2)] uppercase tracking-wider px-6 py-4">
+                  <th className="px-6 py-4 text-left text-xs font-medium uppercase tracking-wider text-[var(--fio-text-2)]">
                     时间
                   </th>
-                  <th className="text-left text-xs font-medium text-[var(--fio-text-2)] uppercase tracking-wider px-6 py-4">
+                  <th className="px-6 py-4 text-left text-xs font-medium uppercase tracking-wider text-[var(--fio-text-2)]">
                     状态
                   </th>
                 </tr>
@@ -931,46 +1010,47 @@ export default function DashboardPage() {
                   </tr>
                 ) : (
                   events.map((event) => (
-                    <tr key={event.id} className="hover:bg-[var(--fio-surface-2)] transition-colors">
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-white">
+                    <tr
+                      key={event.id}
+                      className="transition-colors hover:bg-[var(--fio-surface-2)]"
+                    >
+                      <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-white">
                         {event.id}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-[var(--fio-text)]">
+                      <td className="whitespace-nowrap px-6 py-4 text-sm text-[var(--fio-text)]">
                         {event.type}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-[var(--fio-text-2)] font-mono">
+                      <td className="whitespace-nowrap px-6 py-4 font-mono text-sm text-[var(--fio-text-2)]">
                         {event.address}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-white">
+                      <td className="whitespace-nowrap px-6 py-4 text-sm text-white">
                         {event.amount}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="whitespace-nowrap px-6 py-4">
                         <RiskBadge
                           level={
-                            event.risk === "极高"
-                              ? "critical"
-                              : event.risk === "高"
-                              ? "high"
-                              : event.risk === "低"
-                              ? "low"
-                              : "medium"
+                            event.risk === '极高'
+                              ? 'critical'
+                              : event.risk === '高'
+                                ? 'high'
+                                : event.risk === '低'
+                                  ? 'low'
+                                  : 'medium'
                           }
                           text={event.risk}
                         />
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-[var(--fio-text-2)]">
-                        {event.timestamp
-                          ? formatTimeAgo(event.timestamp)
-                          : event.time}
+                      <td className="whitespace-nowrap px-6 py-4 text-sm text-[var(--fio-text-2)]">
+                        {event.timestamp ? formatTimeAgo(event.timestamp) : event.time}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
+                      <td className="whitespace-nowrap px-6 py-4">
                         <span
-                          className={`inline-flex px-2 py-1 text-xs font-medium rounded-full ${
-                            event.status === "已拦截"
-                              ? "bg-emerald-500/20 text-emerald-400"
-                              : event.status === "审核中"
-                              ? "bg-blue-500/20 text-blue-400"
-                              : "bg-gray-500/20 text-[var(--fio-text-2)]"
+                          className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${
+                            event.status === '已拦截'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : event.status === '审核中'
+                                ? 'bg-blue-500/20 text-blue-400'
+                                : 'bg-gray-500/20 text-[var(--fio-text-2)]'
                           }`}
                         >
                           {event.status}
@@ -988,25 +1068,25 @@ export default function DashboardPage() {
         {/* [AUDIT FIX R2-058] 此前 4 个 <button> 均无 onClick/href，可聚焦、有 hover 态，
             但点击零反馈——虚假可供性。对应后端功能尚未实现，改为非交互占位卡
             （div + aria-disabled + "即将上线"标记），不再用 button 语义误导用户。 */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { title: "生成报告", desc: "导出今日风险分析" },
-            { title: "配置规则", desc: "更新风控策略" },
-            { title: "地址查询", desc: "查询风险地址" },
-            { title: "系统设置", desc: "管理通知与阈值" },
+            { title: '生成报告', desc: '导出今日风险分析' },
+            { title: '配置规则', desc: '更新风控策略' },
+            { title: '地址查询', desc: '查询风险地址' },
+            { title: '系统设置', desc: '管理通知与阈值' },
           ].map((action, index) => (
             <div
               key={index}
               aria-disabled="true"
-              className="p-4 bg-[var(--fio-surface)] border border-[var(--fio-border)] rounded-[var(--radius-lg)] text-left opacity-70"
+              className="rounded-[var(--radius-lg)] border border-[var(--fio-border)] bg-[var(--fio-surface)] p-4 text-left opacity-70"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-medium text-white">{action.title}</h3>
-                <span className="text-[0.625rem] px-1.5 py-0.5 rounded bg-[var(--fio-surface-2)] text-[var(--fio-text-3)]">
+                <span className="rounded bg-[var(--fio-surface-2)] px-1.5 py-0.5 text-[0.625rem] text-[var(--fio-text-3)]">
                   即将上线
                 </span>
               </div>
-              <p className="text-sm text-[var(--fio-text-2)] mt-1">{action.desc}</p>
+              <p className="mt-1 text-sm text-[var(--fio-text-2)]">{action.desc}</p>
             </div>
           ))}
         </div>
@@ -1025,19 +1105,21 @@ export default function DashboardPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="tx-detail-title"
-            className="bg-[var(--fio-surface)] border border-[var(--fio-border-light)] rounded-[var(--radius-lg)] p-6 max-w-lg w-full"
+            className="w-full max-w-lg rounded-[var(--radius-lg)] border border-[var(--fio-border-light)] bg-[var(--fio-surface)] p-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-4">
-              <h3 id="tx-detail-title" className="text-lg font-medium text-white">交易详情</h3>
+            <div className="mb-4 flex items-center justify-between">
+              <h3 id="tx-detail-title" className="text-lg font-medium text-white">
+                交易详情
+              </h3>
               <button
                 data-modal-close
                 onClick={() => setSelectedTx(null)}
                 aria-label="关闭交易详情"
-                className="text-[var(--fio-text-2)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fio-gold)] rounded"
+                className="rounded text-[var(--fio-text-2)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fio-gold)]"
               >
                 <svg
-                  className="w-6 h-6"
+                  className="h-6 w-6"
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
@@ -1059,24 +1141,27 @@ export default function DashboardPage() {
                 {/* 原 text-indigo-400 依赖已删除的 tailwind.config.js 色板，
                     在 v4 下落回默认蓝紫。改用品牌强调色令牌。 */}
                 <span className="font-mono text-[var(--fio-accent)]">
-                  {selectedTx.hash.slice(0, HASH_PREVIEW_LENGTH)}...{selectedTx.hash.slice(-HASH_TAIL_LENGTH)}
+                  {selectedTx.hash.slice(0, HASH_PREVIEW_LENGTH)}...
+                  {selectedTx.hash.slice(-HASH_TAIL_LENGTH)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[var(--fio-text-2)]">发送方</span>
                 <span className="font-mono text-[var(--fio-text)]">
-                  {selectedTx.from.slice(0, ADDRESS_PREVIEW_LENGTH)}...{selectedTx.from.slice(-ADDRESS_TAIL_LENGTH)}
+                  {selectedTx.from.slice(0, ADDRESS_PREVIEW_LENGTH)}...
+                  {selectedTx.from.slice(-ADDRESS_TAIL_LENGTH)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[var(--fio-text-2)]">接收方</span>
                 <span className="font-mono text-[var(--fio-text)]">
-                  {selectedTx.to.slice(0, ADDRESS_PREVIEW_LENGTH)}...{selectedTx.to.slice(-ADDRESS_TAIL_LENGTH)}
+                  {selectedTx.to.slice(0, ADDRESS_PREVIEW_LENGTH)}...
+                  {selectedTx.to.slice(-ADDRESS_TAIL_LENGTH)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[var(--fio-text-2)]">金额</span>
-                <span className="text-white font-medium">
+                <span className="font-medium text-white">
                   {selectedTx.amount} {selectedTx.token}
                 </span>
               </div>
@@ -1088,29 +1173,29 @@ export default function DashboardPage() {
                 <span className="text-[var(--fio-text-2)]">状态</span>
                 <span
                   className={`${
-                    selectedTx.status === "confirmed"
-                      ? "text-green-400"
-                      : selectedTx.status === "flagged"
-                      ? "text-orange-400"
-                      : selectedTx.status === "failed"
-                      ? "text-red-400"
-                      : "text-yellow-400"
+                    selectedTx.status === 'confirmed'
+                      ? 'text-green-400'
+                      : selectedTx.status === 'flagged'
+                        ? 'text-orange-400'
+                        : selectedTx.status === 'failed'
+                          ? 'text-red-400'
+                          : 'text-yellow-400'
                   }`}
                 >
-                  {selectedTx.status === "confirmed" && "已确认"}
-                  {selectedTx.status === "flagged" && "已标记"}
-                  {selectedTx.status === "failed" && "失败"}
-                  {selectedTx.status === "pending" && "待确认"}
+                  {selectedTx.status === 'confirmed' && '已确认'}
+                  {selectedTx.status === 'flagged' && '已标记'}
+                  {selectedTx.status === 'failed' && '失败'}
+                  {selectedTx.status === 'pending' && '待确认'}
                 </span>
               </div>
               {selectedTx.tags && selectedTx.tags.length > 0 && (
-                <div className="pt-4 border-t border-[var(--fio-border)]">
-                  <span className="text-[var(--fio-text-2)] text-sm">风险标签:</span>
-                  <div className="flex flex-wrap gap-2 mt-2">
+                <div className="border-t border-[var(--fio-border)] pt-4">
+                  <span className="text-sm text-[var(--fio-text-2)]">风险标签:</span>
+                  <div className="mt-2 flex flex-wrap gap-2">
                     {selectedTx.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="text-xs px-2 py-1 rounded bg-red-500/20 text-red-400"
+                        className="rounded bg-red-500/20 px-2 py-1 text-xs text-red-400"
                       >
                         {tag}
                       </span>

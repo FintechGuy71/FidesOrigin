@@ -19,8 +19,8 @@
 const crypto = require('crypto');
 
 // ==================== Environment & Config ====================
-const RISK_SYNC_API_KEY = process.env.RISK_SYNC_API_KEY;       // 只读作用域
-const RULES_ADMIN_API_KEY = process.env.RULES_ADMIN_API_KEY;   // 读写作用域（规则管理）
+const RISK_SYNC_API_KEY = process.env.RISK_SYNC_API_KEY; // 只读作用域
+const RULES_ADMIN_API_KEY = process.env.RULES_ADMIN_API_KEY; // 读写作用域（规则管理）
 
 // [H-5 FIX] 显式鉴权开关：默认开启。设 AUTH_REQUIRED=false 可在本地开发关闭
 // （会打印显著警告）。不再依赖 NODE_ENV 隐式判定。
@@ -33,8 +33,15 @@ const CACHE_TTL = 3600; // seconds
    「已知链白名单」名存实亡。isValidChainId 保持范围校验（接受任意合法 EVM
    chain id，避免误伤新链），删除死常量，消除两套口径并存的误导。 */
 const CHAIN_ID_TO_NAME = {
-  1: 'ethereum', 11155111: 'sepolia', 10: 'optimism', 56: 'bsc', 137: 'polygon',
-  42161: 'arbitrum', 8453: 'base', 324: 'zksync', 59144: 'linea',
+  1: 'ethereum',
+  11155111: 'sepolia',
+  10: 'optimism',
+  56: 'bsc',
+  137: 'polygon',
+  42161: 'arbitrum',
+  8453: 'base',
+  324: 'zksync',
+  59144: 'linea',
 };
 const ALLOWED_ORIGINS = [
   'https://fidesorigin.com',
@@ -47,7 +54,7 @@ const ALLOWED_ORIGINS = [
 if (!AUTH_REQUIRED) {
   console.warn(
     '⚠️ [SECURITY] AUTH_REQUIRED=false — 所有端点（含规则写操作）当前无鉴权。' +
-    '仅限本地开发；切勿在生产部署中设置该值。'
+      '仅限本地开发；切勿在生产部署中设置该值。'
   );
 }
 if (AUTH_REQUIRED && !RISK_SYNC_API_KEY) {
@@ -56,7 +63,7 @@ if (AUTH_REQUIRED && !RISK_SYNC_API_KEY) {
 if (AUTH_REQUIRED && !RULES_ADMIN_API_KEY) {
   console.warn(
     '⚠️ RULES_ADMIN_API_KEY not set — rules write operations will be rejected ' +
-    'in authenticated mode (fail-closed).'
+      'in authenticated mode (fail-closed).'
   );
 }
 
@@ -128,7 +135,9 @@ function checkApiKey(req, res, requiredScope = SCOPE.READ) {
 
   if (requiredScope === SCOPE.WRITE) {
     if (!RULES_ADMIN_API_KEY || !_timingSafeEqualStr(token, RULES_ADMIN_API_KEY)) {
-      res.status(401).json({ code: 'UNAUTHORIZED', message: 'Admin API key required for write operations' });
+      res
+        .status(401)
+        .json({ code: 'UNAUTHORIZED', message: 'Admin API key required for write operations' });
       return false;
     }
     return true;
@@ -199,12 +208,8 @@ function httpGet(url, headers = {}, retries = 3) {
         }
       });
       req.on('timeout', () => {
-        req.destroy();
-        if (remaining > 0) {
-          setTimeout(() => attempt(remaining - 1), 1000);
-        } else {
-          reject(new Error('Timeout after retries'));
-        }
+        // destroy() also emits error; keep retry scheduling in one handler only.
+        req.destroy(new Error('Upstream request timeout'));
       });
     };
     attempt(retries);
@@ -273,13 +278,16 @@ function computeRiskScore(address, riskData) {
       level: 'unknown',
       confidence: 0,
       knownAddress: false,
-      flags: [{
-        id: 'no-profile',
-        name: 'No Risk Profile',
-        category: 'Data',
-        severity: 'info',
-        description: 'Address is not present in any configured risk data source. No assessment can be made.',
-      }],
+      flags: [
+        {
+          id: 'no-profile',
+          name: 'No Risk Profile',
+          category: 'Data',
+          severity: 'info',
+          description:
+            'Address is not present in any configured risk data source. No assessment can be made.',
+        },
+      ],
       addressType: 'unknown',
     };
   }
@@ -290,14 +298,16 @@ function computeRiskScore(address, riskData) {
       level: 'critical',
       confidence: 0.95,
       knownAddress: true,
-      flags: [{
-        id: 'known-critical',
-        name: known.tag,
-        category: known.category,
-        severity: 'critical',
-        description: known.metadata?.reason || 'Known critical risk address',
-        metadata: known.metadata,
-      }],
+      flags: [
+        {
+          id: 'known-critical',
+          name: known.tag,
+          category: known.category,
+          severity: 'critical',
+          description: known.metadata?.reason || 'Known critical risk address',
+          metadata: known.metadata,
+        },
+      ],
       addressType: known.category === 'Token' ? 'contract' : 'wallet',
     };
   }
@@ -307,14 +317,16 @@ function computeRiskScore(address, riskData) {
       level: 'high',
       confidence: 0.9,
       knownAddress: true,
-      flags: [{
-        id: 'known-high',
-        name: known.tag,
-        category: known.category,
-        severity: 'high',
-        description: known.metadata?.reason || 'Known high risk address',
-        metadata: known.metadata,
-      }],
+      flags: [
+        {
+          id: 'known-high',
+          name: known.tag,
+          category: known.category,
+          severity: 'high',
+          description: known.metadata?.reason || 'Known high risk address',
+          metadata: known.metadata,
+        },
+      ],
       addressType: 'wallet',
     };
   }
@@ -324,14 +336,16 @@ function computeRiskScore(address, riskData) {
       level: 'low',
       confidence: 0.99,
       knownAddress: true,
-      flags: [{
-        id: 'whitelisted',
-        name: known.tag,
-        category: known.category,
-        severity: 'low',
-        description: known.metadata?.reason || 'Verified safe address',
-        metadata: known.metadata,
-      }],
+      flags: [
+        {
+          id: 'whitelisted',
+          name: known.tag,
+          category: known.category,
+          severity: 'low',
+          description: known.metadata?.reason || 'Verified safe address',
+          metadata: known.metadata,
+        },
+      ],
       addressType: 'contract',
     };
   }
@@ -357,7 +371,12 @@ function buildRiskCheckResult(address, chainId, riskData) {
     overallLevel: assessment.level,
     knownAddress: assessment.knownAddress,
     scores: [
-      { score: assessment.score, level: assessment.level, confidence: assessment.confidence, category: 'overall' },
+      {
+        score: assessment.score,
+        level: assessment.level,
+        confidence: assessment.confidence,
+        category: 'overall',
+      },
     ],
     flags: assessment.flags,
     addressType: assessment.addressType,
@@ -428,8 +447,8 @@ const memoryRulesStore = {
 if (!_kv) {
   console.warn(
     '⚠️ [RULES] @vercel/kv unavailable — rules store falls back to in-memory. ' +
-    'In serverless deployments rules will NOT persist across invocations/instances. ' +
-    'Configure Vercel KV (KV_REST_API_URL / KV_REST_API_TOKEN) for production.'
+      'In serverless deployments rules will NOT persist across invocations/instances. ' +
+      'Configure Vercel KV (KV_REST_API_URL / KV_REST_API_TOKEN) for production.'
   );
 }
 
@@ -442,17 +461,12 @@ function generateRuleId() {
 
 async function _loadRules() {
   if (_kv) {
-    try {
-      const rules = await _kv.get(RULES_KV_KEY);
-      if (Array.isArray(rules)) {
-        memoryRulesStore.rules = rules;
-      }
-      const nextId = await _kv.get(RULES_KV_ID_KEY);
-      if (Number.isInteger(nextId) && nextId > memoryRulesStore.nextId) {
-        memoryRulesStore.nextId = nextId;
-      }
-    } catch (err) {
-      console.error('[RULES] KV load failed, using memory snapshot:', err.message);
+    // A stale memory snapshot must never silently become authoritative.
+    const rules = await _kv.get(RULES_KV_KEY);
+    if (Array.isArray(rules)) memoryRulesStore.rules = rules;
+    const nextId = await _kv.get(RULES_KV_ID_KEY);
+    if (Number.isInteger(nextId) && nextId > memoryRulesStore.nextId) {
+      memoryRulesStore.nextId = nextId;
     }
   }
   return memoryRulesStore.rules;
@@ -460,12 +474,35 @@ async function _loadRules() {
 
 async function _persistRules() {
   if (_kv) {
-    try {
-      await _kv.set(RULES_KV_KEY, memoryRulesStore.rules);
-      await _kv.set(RULES_KV_ID_KEY, memoryRulesStore.nextId);
-    } catch (err) {
-      console.error('[RULES] KV persist failed:', err.message);
-    }
+    // Persistence failures must reach the caller instead of returning false success.
+    await _kv.set(RULES_KV_KEY, memoryRulesStore.rules);
+    await _kv.set(RULES_KV_ID_KEY, memoryRulesStore.nextId);
+  }
+}
+
+const RULES_WRITE_LOCK_KEY = 'fidesorigin:rules:write-lock:v1';
+let memoryWriteChain = Promise.resolve();
+async function _withRulesLock(fn) {
+  if (!_kv) {
+    const operation = memoryWriteChain.then(fn);
+    memoryWriteChain = operation.catch(() => {});
+    return operation;
+  }
+  const token = crypto.randomUUID();
+  const acquired = await _kv.set(RULES_WRITE_LOCK_KEY, token, { nx: true, ex: 30 });
+  if (!acquired) {
+    const error = new Error('Another rules update is in progress');
+    error.statusCode = 409;
+    throw error;
+  }
+  try {
+    return await fn();
+  } finally {
+    await _kv.eval(
+      "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+      [RULES_WRITE_LOCK_KEY],
+      [token]
+    );
   }
 }
 
@@ -473,95 +510,84 @@ async function getRules() {
   return _loadRules();
 }
 
-/* [AUDIT FIX 2026-09-18 R3-C1] KV 无 CAS/事务，并发写仍存在
-   「读-改-写」丢失窗口；现已把窗口缩到最小（写前立即重读 KV 快照）。
-   需要强一致时应迁移到带事务的存储。 */
 async function addRule(rule) {
-  await _loadRules();
-  memoryRulesStore.rules.push(rule);
-  await _persistRules();
-  return rule;
+  return _withRulesLock(async () => {
+    await _loadRules();
+    memoryRulesStore.rules.push(rule);
+    await _persistRules();
+    return rule;
+  });
 }
 
 async function updateRule(id, mutator) {
-  await _loadRules();
-  const idx = memoryRulesStore.rules.findIndex((r) => r.id === id);
-  if (idx === -1) return null;
-  // [AUDIT-FIX] 写回 mutator 返回值：原实现仅取返回值不回写数组，
-  // 依赖调用方原地修改才生效——一旦写成不可变更新（r => ({...r, name})），
-  // 更新会静默丢失且仍返回 200。现在统一回写。
-  const updated = mutator(memoryRulesStore.rules[idx]);
-  memoryRulesStore.rules[idx] = updated;
-  await _persistRules();
-  return updated;
+  return _withRulesLock(async () => {
+    await _loadRules();
+    const idx = memoryRulesStore.rules.findIndex((r) => r.id === id);
+    if (idx === -1) return null;
+    const updated = mutator(memoryRulesStore.rules[idx]);
+    memoryRulesStore.rules[idx] = updated;
+    await _persistRules();
+    return updated;
+  });
 }
 
 async function deleteRule(id) {
-  await _loadRules();
-  const idx = memoryRulesStore.rules.findIndex((r) => r.id === id);
-  if (idx === -1) return false;
-  memoryRulesStore.rules.splice(idx, 1);
-  await _persistRules();
-  return true;
+  return _withRulesLock(async () => {
+    await _loadRules();
+    const idx = memoryRulesStore.rules.findIndex((r) => r.id === id);
+    if (idx === -1) return false;
+    memoryRulesStore.rules.splice(idx, 1);
+    await _persistRules();
+    return true;
+  });
 }
 
 // [H-5 FIX R3] 默认规则初始化改为 KV 感知的异步流程：
 // 原实现仅检查实例内存（冷实例必为空），导致每个冷启动都把 3 条默认规则
 // 异步写回 KV，覆盖已持久化的自定义规则（与 deleteRule 的 _loadRules 竞态）。
 async function initDefaultRules() {
-  await _loadRules();
-  if (memoryRulesStore.rules.length === 0) {
-    const now = new Date().toISOString();
-    memoryRulesStore.rules.push(
-      {
-        id: generateRuleId(),
-        name: 'Block Critical Risk Addresses',
-        description: 'Automatically block transactions to addresses with critical risk score',
-        status: 'active',
-        priority: 100,
-        conditions: [
-          { field: 'risk.score', operator: 'greater_than', value: 90 },
-        ],
-        actions: [
-          { type: 'block', params: { reason: 'Critical risk score exceeded' } },
-        ],
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: generateRuleId(),
-        name: 'Flag High Risk for Review',
-        description: 'Flag transactions to high risk addresses for manual review',
-        status: 'active',
-        priority: 50,
-        conditions: [
-          { field: 'risk.score', operator: 'greater_than', value: 70 },
-        ],
-        actions: [
-          { type: 'review', params: { reason: 'High risk address requires review' } },
-        ],
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: generateRuleId(),
-        name: 'Allow Whitelisted Addresses',
-        description: 'Allow all transactions to known safe addresses',
-        status: 'active',
-        priority: 200,
-        conditions: [
-          { field: 'risk.level', operator: 'equals', value: 'low' },
-        ],
-        actions: [
-          { type: 'allow', params: { reason: 'Known safe address' } },
-        ],
-        createdAt: now,
-        updatedAt: now,
-      }
-    );
-    // 默认规则仅在存储为空时初始化（首次启动），持久化交给下一次写操作或显式调用
-    _persistRules().catch(() => {});
-  }
+  return _withRulesLock(async () => {
+    await _loadRules();
+    if (memoryRulesStore.rules.length === 0) {
+      const now = new Date().toISOString();
+      memoryRulesStore.rules.push(
+        {
+          id: generateRuleId(),
+          name: 'Block Critical Risk Addresses',
+          description: 'Automatically block transactions to addresses with critical risk score',
+          status: 'active',
+          priority: 100,
+          conditions: [{ field: 'risk.score', operator: 'greater_than', value: 90 }],
+          actions: [{ type: 'block', params: { reason: 'Critical risk score exceeded' } }],
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: generateRuleId(),
+          name: 'Flag High Risk for Review',
+          description: 'Flag transactions to high risk addresses for manual review',
+          status: 'active',
+          priority: 50,
+          conditions: [{ field: 'risk.score', operator: 'greater_than', value: 70 }],
+          actions: [{ type: 'review', params: { reason: 'High risk address requires review' } }],
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: generateRuleId(),
+          name: 'Allow Whitelisted Addresses',
+          description: 'Allow all transactions to known safe addresses',
+          status: 'active',
+          priority: 200,
+          conditions: [{ field: 'risk.level', operator: 'equals', value: 'low' }],
+          actions: [{ type: 'allow', params: { reason: 'Known safe address' } }],
+          createdAt: now,
+          updatedAt: now,
+        }
+      );
+      await _persistRules();
+    }
+  });
 }
 
 // ==================== Middleware Wrapper ====================
@@ -595,14 +621,19 @@ function withMiddleware(handler, requiredScope = SCOPE.READ) {
     // 3. Auth（作用域分级）
     if (!checkApiKey(req, res, requiredScope)) return;
     // 4. JSON body parsing for POST/PUT/PATCH
-    if (['POST', 'PUT', 'PATCH'].includes(req.method)
-        && req.body === undefined
-        && req.headers['content-type']?.includes('application/json')) {
+    if (
+      ['POST', 'PUT', 'PATCH'].includes(req.method) &&
+      req.body === undefined &&
+      req.headers['content-type']?.includes('application/json')
+    ) {
       /* [AUDIT FIX 2026-09-18 R3-C2] parseBody 超限 reject 原在 try 之外 →
          未捕获 rejection，客户端拿不到 413（且 req.destroy 后表现为连接重置）。 */
       try {
         await parseBody(req);
       } catch (err) {
+        if (err?.statusCode === 400) {
+          return sendError(res, 400, 'BAD_REQUEST', 'Malformed JSON request body');
+        }
         return sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'Request body too large');
       }
     }
@@ -676,24 +707,36 @@ function parseBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
     let size = 0;
-    const MAX_BODY_SIZE = 1024 * 1024; // 1MB limit [SEC-FIX]
+    let settled = false;
+    const MAX_BODY_SIZE = 1024 * 1024;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     req.on('data', (chunk) => {
+      if (settled) return;
       size += chunk.length;
       if (size > MAX_BODY_SIZE) {
-        req.destroy();
-        return reject(new Error('Request body too large'));
+        req.pause();
+        return fail(new Error('Request body too large'));
       }
       body += chunk;
     });
     req.on('end', () => {
+      if (settled) return;
       try {
         req.body = body ? JSON.parse(body) : {};
+        settled = true;
+        resolve();
       } catch {
-        req.body = {};
+        const error = new Error('Malformed JSON request body');
+        error.statusCode = 400;
+        fail(error);
       }
-      resolve();
     });
-    req.on('error', reject);
+    req.on('error', fail);
+    req.on('aborted', () => fail(new Error('Request aborted')));
   });
 }
 

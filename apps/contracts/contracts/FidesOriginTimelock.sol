@@ -150,11 +150,10 @@ contract FidesOriginTimelock is TimelockController {
         for (uint256 i = pendingOperations.length; i > 0; i--) {
             bytes32 id = pendingOperations[i - 1];
             if (isOperationPending(id)) {
-                // [AUDIT FIX 2026-09-18 R3-M2] super.cancel 的 onlyRole(CANCELLER_ROLE)
-                // 校验外部调用者（executor）。构造函数已改为给每个 executor 授予
-                // CANCELLER_ROLE（executeEmergencyModeChange 本就 onlyRole(EXECUTOR_ROLE)，
-                // 权限语义一致：能执行紧急切换者即可取消遗留操作）。
+                // super.cancel 只清标准存储；紧急操作还必须清除独立时间戳，
+                // 否则退出紧急模式后仍可通过 getTimestamp() 恢复并执行。
                 super.cancel(id);
+                delete _emergencyTimestamps[id];
                 cancelled++;
             }
             // 清理列表（无论是否成功取消）
@@ -247,6 +246,7 @@ contract FidesOriginTimelock is TimelockController {
         }
         uint256 readyAt = block.timestamp + EMERGENCY_DELAY;
         _emergencyTimestamps[id] = readyAt;
+        _addPendingOperation(id);
         emit EmergencyCallScheduled(id, target, value, readyAt);
     }
 

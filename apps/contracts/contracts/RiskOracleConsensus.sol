@@ -107,9 +107,11 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
             }
         }
 
-        // H-4: 自动收敛，防止死锁
-        if (requiredOracleConfirmations > oracleList.length) {
-            requiredOracleConfirmations = oracleList.length;
+        // H-4: 自动收敛，防止死锁；空列表保留阈值 1，避免重新添加
+        // 单个预言机后出现 requiredOracleConfirmations == 0 的零共识写入。
+        uint256 minimumValidThreshold = oracleList.length == 0 ? 1 : oracleList.length;
+        if (requiredOracleConfirmations > minimumValidThreshold) {
+            requiredOracleConfirmations = minimumValidThreshold;
             emit RequiredConfirmationsAutoAdjusted(requiredOracleConfirmations);
         }
 
@@ -239,9 +241,16 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
             emit OracleResponseRevoked(msg.sender, account, prevHash);
         }
 
-        // 写入新响应
+        // 写入新响应。累计计数仅用于审计；达成共识时必须重新统计当前仍获授权
+        // 的预言机，确保被移除地址的历史投票不再影响风险档案。
         oracleResponses[account][msg.sender] = responseHash;
-        uint256 currentConfirmations = ++responseConfirmations[account][responseHash];
+        responseConfirmations[account][responseHash]++;
+        uint256 currentConfirmations = 0;
+        for (uint256 i = 0; i < oracleList.length; i++) {
+            if (oracleResponses[account][oracleList[i]] == responseHash) {
+                currentConfirmations++;
+            }
+        }
 
         emit OracleResponseReceived(msg.sender, account, responseHash, currentConfirmations);
 
@@ -259,6 +268,7 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
                 revert UpdateCooldownActive(account);
             }
             confirmedUpdates[account] = true;
+            lastUpdateTime[account] = block.timestamp;
 
             bytes32[] memory emptyTags = new bytes32[](0);
             // H-1: 不再截断，直接使用 uint8
@@ -275,8 +285,6 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
                 isSanctioned,
                 confidence
             );
-
-            lastUpdateTime[account] = block.timestamp;
 
             emit MultiOracleUpdateConfirmed(account, responseHash, currentConfirmations);
             emit RiskProfileUpdated(bytes32(0), account, score, tier, isSanctioned);

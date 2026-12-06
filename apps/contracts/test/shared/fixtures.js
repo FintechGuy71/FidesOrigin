@@ -1,3 +1,4 @@
+require('../hardhat-v3.cjs');
 const { ethers, upgrades } = require('hardhat');
 
 /**
@@ -30,7 +31,11 @@ async function deployFidesOriginFixture() {
   // [High Fix #35] Replaced Math.random with fixed values for deterministic test results.
   const donId = ethers.encodeBytes32String('test-don-fixed-001');
   const subscriptionId = 42;
-  const RiskOracle = await ethers.getContractFactory('RiskOracle');
+  const RiskOracleResponse = await ethers.getContractFactory('RiskOracleResponse');
+  const responseHandler = await RiskOracleResponse.deploy();
+  const RiskOracle = await ethers.getContractFactory('RiskOracle', {
+    libraries: { RiskOracleResponse: await responseHandler.getAddress() },
+  });
   const riskOracle = await RiskOracle.deploy(
     mockRouter,
     donId,
@@ -40,13 +45,18 @@ async function deployFidesOriginFixture() {
   await riskOracle.waitForDeployment();
 
   // 4. Deploy ComplianceEngine (UUPS upgradeable via proxy)
-  const ComplianceEngine = await ethers.getContractFactory('ComplianceEngine');
+  const ComplianceViews = await ethers.getContractFactory('ComplianceViews');
+  const complianceViews = await ComplianceViews.deploy();
+  const ComplianceEngine = await ethers.getContractFactory('ComplianceEngine', {
+    libraries: { ComplianceViews: await complianceViews.getAddress() },
+  });
   const complianceEngine = await upgrades.deployProxy(ComplianceEngine, [
     await riskRegistry.getAddress(),
     await policyEngine.getAddress()
-  ], { 
+  ], {
     initializer: 'initialize',
-    unsafeAllow: ['constructor']
+    unsafeAllow: ['constructor'],
+    unsafeAllowLinkedLibraries: true
   });
   await complianceEngine.waitForDeployment();
 

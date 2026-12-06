@@ -11,7 +11,9 @@
  * RiskOracleLite — Sepolia 部署脚本
  */
 
-const { ethers } = require("hardhat");
+throw new Error('RiskOracleLite is deprecated and cannot be deployed. Use scripts/deploy-full.js.');
+
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require('fs');
 const path = require('path');
 
@@ -23,6 +25,7 @@ const CHAINLINK_CONFIG = {
 };
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [deployer] = await ethers.getSigners();
   console.log("═══════════════════════════════════════════════════════════════");
   console.log("  FidesOrigin — RiskOracleLite Sepolia Deployment");

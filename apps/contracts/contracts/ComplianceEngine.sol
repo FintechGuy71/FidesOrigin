@@ -6,8 +6,9 @@ import "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/utils/ContextUpgradeable.sol";
-import "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 import "./interfaces/IComplianceEngine.sol";
+import "./interfaces/IComplianceHistory.sol";
+import "./ComplianceViews.sol";
 import "./interfaces/IAssetCompliance.sol";
 import "./interfaces/IWalletCompliance.sol";
 import "./utils/ReentrancyGuardUpgradeable.sol";
@@ -32,16 +33,6 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
 
     uint256 public quarantineNonce;
 
-    struct CheckRecord {
-        address addr;
-        uint256 riskScore;
-        bool isCompliant;
-        uint256 timestamp;
-        uint256 blockNumber;
-        bytes32 checkType;
-        string reason;
-    }
-
     CheckRecord[] public checkHistory;
     mapping(address => uint256) public addressCheckCount;
     mapping(bytes32 => bool) public pausedRules;
@@ -51,17 +42,6 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
 
     mapping(bytes32 => QuarantineRecord) public quarantinedTxs;
     bytes32[] public quarantineList;
-
-    struct QuarantineRecord {
-        address from;
-        address to;
-        uint256 amount;
-        address token;
-        uint256 timestamp;
-        bool released;
-        address operator;
-        string reason;
-    }
 
     uint256 public upgradeTimelockDelay;
     mapping(bytes32 => uint256) public upgradeProposals;
@@ -152,27 +132,18 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
 
     // ============ Internal Helpers ============
 
-    /// @dev Returns (blocked, score, reason). reason="" if clean.
+    /// @dev Risk evaluation is stateless; all state transitions remain here.
     function _checkRisk(address addr) internal view returns (bool blocked, uint256 score, string memory reason) {
-        (uint256 s, , , , , bool sanctioned, bool exists, ) = riskRegistry.getProfile(addr);
-        score = s;
-        // [F-05 FIX R2] 未知地址默认 fail-open（与 FidesCompliance 一致）；
-        // 严格模式（blockUnknownProfiles=true）下恢复 fail-closed。
-        if (!exists) {
-            if (blockUnknownProfiles) { blocked = true; reason = "No profile - fail closed"; }
-        }
-        else if (sanctioned) { blocked = true; reason = "Sanctioned"; }
-        else if (s >= 95) { blocked = true; reason = "Critical"; }
-        else if (s >= 80) { blocked = true; reason = "High risk"; }
+        return ComplianceViews.checkRisk(riskRegistry, blockUnknownProfiles, addr);
     }
 
-    /// @dev Block helper: emit + increment + return
-    function _blk(address f, address t, uint256 a, address tk, string memory r)
-        internal returns (Decision, string memory)
-    {
-        emit TransactionBlocked(f, t, a, tk, r, block.timestamp, block.number);
-        blockedTransactions++;
-        return (Decision.BLOCK, r);
+    /// @dev Alias to the existing counters; no additional proxy storage is introduced.
+    function _executionState() internal view returns (ExecutionState storage state) {
+        assembly { state.slot := blockedTransactions.slot }
+    }
+
+    function _checkCounter() internal view returns (CheckCounter storage counter) {
+        assembly { counter.slot := totalChecks.slot }
     }
 
     // ============ M-03: UUPS Upgrade Timelock ============
@@ -250,28 +221,14 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
         if (addr == address(0)) revert InvalidAddress();
         if (address(riskRegistry) == address(0)) revert RegistryNotSet();
 
-        (bool blocked, uint256 s, string memory r) = _checkRisk(addr);
-        riskScore = s;
-        if (blocked) { isCompliant = false; reason = r; }
-        else { isCompliant = true; reason = "Low risk"; }
-
-        totalChecks++;
-        addressCheckCount[addr]++;
-
-        CheckRecord memory rec = CheckRecord({
-            addr: addr, riskScore: riskScore, isCompliant: isCompliant,
-            timestamp: block.timestamp, blockNumber: block.number,
-            checkType: "address", reason: reason
-        });
-        if (checkHistory.length >= MAX_HISTORY_SIZE) {
-            checkHistory[(totalChecks - 1) % MAX_HISTORY_SIZE] = rec;
-        } else {
-            checkHistory.push(rec);
-        }
-
-        // [AUDIT FIX 2026-09-18 R3-H2] 原只写 storage 不 emit →
-        // subgraph ComplianceCheck 实体与 totalComplianceChecks 恒为 0。
-        emit ComplianceCheckPerformed(addr, riskScore, isCompliant, block.timestamp, block.number, "address");
+        return ComplianceViews.recordAddressCheck(
+            riskRegistry,
+            blockUnknownProfiles,
+            checkHistory,
+            addressCheckCount,
+            _checkCounter(),
+            addr
+        );
     }
 
     function checkTransfer(address from, address to, uint256 amount, address token)
@@ -293,100 +250,31 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
         if (from == address(0) || to == address(0)) revert InvalidAddress();
         if (address(policyEngine) == address(0)) revert PolicyNotSet();
 
-        (bool blkFrom, , string memory rFrom) = _checkRisk(from);
-        if (blkFrom) return _blk(from, to, amount, token, rFrom);
-
-        (bool blkTo, , string memory rTo) = _checkRisk(to);
-        if (blkTo) return _blk(from, to, amount, token, rTo);
-
-        IssuerPolicy memory policy = issuerPolicies[token];
-
-        for (uint256 i = 0; i < policy.blockedTokens.length; i++) {
-            if (policy.blockedTokens[i] == to)
-                return _blk(from, to, amount, token, "Dest blocked");
-        }
-
-        if (policy.maxTxAmount > 0 && amount > policy.maxTxAmount)
-            return _blk(from, to, amount, token, "Max tx");
-
-        if (policy.dailyLimit > 0) {
-            uint256 dayKey = block.timestamp / 1 days;
-            if (dailySpent[from][dayKey] + amount > policy.dailyLimit)
-                return _blk(from, to, amount, token, "Daily limit exceeded");
-        }
-
-        // [F-04 FIX R2] 策略引擎接线：开启后执行 PolicyEngine 的策略判定。
-        // 原实现仅存储 policyEngine 引用而从不调用，策略规则（mixer/tier/限额等）零效力。
-        // try/catch fail-open：策略引擎未配置或不匹配时不引入新的单点故障。
-        if (policyEngineHooksEnabled && address(policyEngine) != address(0)) {
-            try policyEngine.evaluateTransaction(from, to, amount, token) returns (
-                IAssetCompliance.RiskTier, uint256, PolicyEngine.ActionType act, string memory r2
-            ) {
-                if (act == PolicyEngine.ActionType.BLOCK) {
-                    return _blk(from, to, amount, token, r2);
-                }
-                if (act == PolicyEngine.ActionType.QUARANTINE) {
-                    return (Decision.HOLD, r2);
-                }
-                /* [AUDIT FIX 2026-09-18 R3-M7] 原只处理 BLOCK/QUARANTINE，
-                   FLAG_FOR_REVIEW/REQUIRE_KYC/REQUIRE_AML 被静默当 ALLOW →
-                   F-21 保守默认失效。三类审前动作统一按 HOLD 处理。 */
-                if (act == PolicyEngine.ActionType.FLAG_FOR_REVIEW
-                    || act == PolicyEngine.ActionType.REQUIRE_KYC
-                    || act == PolicyEngine.ActionType.REQUIRE_AML) {
-                    return (Decision.HOLD, r2);
-                }
-            } catch {
-                // fail-open：策略引擎不可用时不阻断主流程（需运维监控开启状态）
-            }
-        }
-
-        if (policy.cooldownPeriod > 0 && lastTransferTime[from] != 0
-            && block.timestamp - lastTransferTime[from] < policy.cooldownPeriod)
-        {
-            bytes32 qId = keccak256(abi.encodePacked(
-                block.timestamp, block.number, quarantineNonce++,
-                from, to, amount, token, msg.sender
-            ));
-            quarantinedTxs[qId] = QuarantineRecord({
-                from: from, to: to, amount: amount, token: token,
-                timestamp: block.timestamp, released: false, operator: msg.sender,
-                reason: "Cooldown"
-            });
-            quarantineList.push(qId);
-            quarantinedTransactions++;
-            // [L-5 FIX] HOLD（冷却期隔离）不再刷新 lastTransferTime：
-            // 原实现会在重试时顺延冷却计时，导致"越重试越锁"。
-            // 计时器仅在 ALLOW 路径刷新（见下方）。
-            emit TransactionQuarantined(from, to, amount, token, qId, block.timestamp, block.number);
-            return (Decision.HOLD, "Cooldown");
-        }
-
-        if (policy.dailyLimit > 0) {
-            dailySpent[from][block.timestamp / 1 days] += amount;
-        }
-        lastTransferTime[from] = block.timestamp;
-
-        return (Decision.ALLOW, "Transfer allowed");
+        return ComplianceViews.executeTransfer(
+            riskRegistry,
+            blockUnknownProfiles,
+            policyEngine,
+            policyEngineHooksEnabled,
+            issuerPolicies,
+            dailySpent,
+            lastTransferTime,
+            quarantinedTxs,
+            quarantineList,
+            _executionState(),
+            from,
+            to,
+            amount,
+            token
+        );
     }
 
     function quarantineTransaction(
         address from, address to, uint256 amount, address token, string memory reason
-    ) external onlyRole(OPERATOR_ROLE) whenNotPaused nonReentrant returns (bytes32 quarantineId) {
-        // [AUDIT FIX 2026-09-18 R3-L11] from=0 的记录会撞 releaseQuarantine 的
-        // r.from==address(0) 判定 → QuarantineNotFound 永久卡死。入口处拒绝。
+    ) external onlyRole(OPERATOR_ROLE) whenNotPaused nonReentrant returns (bytes32) {
         if (from == address(0)) revert InvalidAddress();
-        quarantineId = keccak256(abi.encodePacked(
-            block.timestamp, block.number, quarantineNonce++,
-            from, to, amount, token, msg.sender
-        ));
-        quarantinedTxs[quarantineId] = QuarantineRecord({
-            from: from, to: to, amount: amount, token: token,
-            timestamp: block.timestamp, released: false, operator: msg.sender, reason: reason
-        });
-        quarantineList.push(quarantineId);
-        quarantinedTransactions++;
-        emit TransactionQuarantined(from, to, amount, token, quarantineId, block.timestamp, block.number);
+        return ComplianceViews.createQuarantine(
+            _executionState(), quarantinedTxs, quarantineList, from, to, amount, token, reason
+        );
     }
 
     function releaseQuarantine(bytes32 quarantineId)
@@ -414,34 +302,15 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     }
 
     function getCheckHistoryPaginated(uint256 offset, uint256 limit)
-        external view returns (CheckRecord[] memory page)
+        external view returns (CheckRecord[] memory)
     {
-        uint256 total = checkHistory.length;
-        if (offset >= total) return new CheckRecord[](0);
-        uint256 end = offset + limit;
-        if (end > total) end = total;
-        page = new CheckRecord[](end - offset);
-        if (total < MAX_HISTORY_SIZE) {
-            for (uint256 i = 0; i < page.length; i++) page[i] = checkHistory[offset + i];
-        } else {
-            // [F-15 FIX R2] 环形缓冲已满：最旧记录位于 totalChecks % MAX_HISTORY_SIZE。
-            // 按时间顺序（最旧→最新）读取，原线性读取在覆盖后顺序错乱。
-            uint256 oldest = totalChecks % MAX_HISTORY_SIZE;
-            for (uint256 i = 0; i < page.length; i++) {
-                page[i] = checkHistory[(oldest + offset + i) % MAX_HISTORY_SIZE];
-            }
-        }
+        return ComplianceViews.getCheckHistoryPaginated(address(this), totalChecks, offset, limit);
     }
 
     function getQuarantineListPaginated(uint256 offset, uint256 limit)
-        external view returns (bytes32[] memory page)
+        external view returns (bytes32[] memory)
     {
-        uint256 total = quarantineList.length;
-        if (offset >= total) return new bytes32[](0);
-        uint256 end = offset + limit;
-        if (end > total) end = total;
-        page = new bytes32[](end - offset);
-        for (uint256 i = 0; i < page.length; i++) page[i] = quarantineList[offset + i];
+        return ComplianceViews.getQuarantineListPaginated(address(this), offset, limit);
     }
 
     function getCheckRecord(uint256 index) external view returns (CheckRecord memory) {
@@ -562,38 +431,33 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     function _validateTransferUnchecked(
         address from, address to, uint256 amount, address assetContract
     ) internal view returns (Decision decision, string memory reason) {
-        if (from == address(0) || to == address(0)) return (Decision.BLOCK, "Invalid address");
-        if (address(riskRegistry) == address(0)) return (Decision.BLOCK, "Registry not set");
+        (decision, reason, ) = _evaluateTransfer(from, to, amount, assetContract, false);
+    }
 
-        (bool b1, , string memory r1) = _checkRisk(from);
-        if (b1) return (Decision.BLOCK, r1);
-        (bool b2, , string memory r2) = _checkRisk(to);
-        if (b2) return (Decision.BLOCK, r2);
-
-        IssuerPolicy memory p = issuerPolicies[assetContract];
-        for (uint256 i = 0; i < p.blockedTokens.length; i++) {
-            if (p.blockedTokens[i] == to) return (Decision.BLOCK, "Dest blocked");
-        }
-        if (p.maxTxAmount > 0 && amount > p.maxTxAmount) return (Decision.BLOCK, "Max tx");
-        if (p.dailyLimit > 0) {
-            if (dailySpent[from][block.timestamp / 1 days] + amount > p.dailyLimit)
-                return (Decision.BLOCK, "Daily limit exceeded");
-        }
-        if (p.cooldownPeriod > 0 && lastTransferTime[from] != 0
-            && block.timestamp - lastTransferTime[from] < p.cooldownPeriod)
-        {
-            return (Decision.HOLD, "Cooldown");
-        }
-        return (Decision.ALLOW, "Transfer allowed");
+    function _evaluateTransfer(
+        address from,
+        address to,
+        uint256 amount,
+        address token,
+        bool includePolicyHooks
+    ) internal view returns (Decision, string memory, bool) {
+        return ComplianceViews.evaluateTransfer(
+            riskRegistry,
+            blockUnknownProfiles,
+            policyEngine,
+            includePolicyHooks && policyEngineHooksEnabled,
+            issuerPolicies[token],
+            dailySpent[from][block.timestamp / 1 days],
+            lastTransferTime[from],
+            from,
+            to,
+            amount,
+            token
+        );
     }
 
     function preTransferHook(address from, address to, uint256) external view {
-        if (from == address(0) || to == address(0)) revert InvalidAddress();
-        if (address(riskRegistry) == address(0)) revert RegistryNotSet();
-        (bool b1, , ) = _checkRisk(from);
-        if (b1) revert RiskBlocked();
-        (bool b2, , ) = _checkRisk(to);
-        if (b2) revert RiskBlocked();
+        ComplianceViews.preTransferHook(riskRegistry, blockUnknownProfiles, from, to);
     }
 
     function postTransferHook(address from, address to, uint256 amount, bool success)
@@ -606,24 +470,15 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     }
 
     function getAddressRisk(address account) external view returns (RiskProfile memory) {
-        if (address(riskRegistry) == address(0))
-            return RiskProfile(0, RiskTier.UNKNOWN, new bytes32[](0), 0, false);
-        (uint256 score, , uint32 lu, uint8 rt, , bool san, bool ex, bytes32[] memory tags) = riskRegistry.getProfile(account);
-        if (!ex) return RiskProfile(0, RiskTier.UNKNOWN, new bytes32[](0), 0, false);
-        return RiskProfile(uint8(score), RiskTier(rt), tags, lu, san);
+        return ComplianceViews.getAddressRisk(riskRegistry, account);
     }
 
     function getRiskTier(address account) external view returns (RiskTier) {
-        if (address(riskRegistry) == address(0)) return RiskTier.UNKNOWN;
-        (, , , uint8 tier, , , bool ex, ) = riskRegistry.getProfile(account);
-        if (!ex) return RiskTier.UNKNOWN;
-        return RiskTier(tier);
+        return ComplianceViews.getRiskTier(riskRegistry, account);
     }
 
     function isSanctioned(address account) external view returns (bool) {
-        if (address(riskRegistry) == address(0)) return false;
-        (, , , , , bool san, bool ex, ) = riskRegistry.getProfile(account);
-        return ex && san;
+        return ComplianceViews.isSanctioned(riskRegistry, account);
     }
 
     function getIssuerPolicy(address issuer) external view returns (IssuerPolicy memory) {
@@ -656,23 +511,16 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
 
     function validateOperation(
         address walletOwner, Operation calldata op, address walletContract
-    ) external view returns (Decision decision, string memory reason) {
-        (bool b, , string memory r) = _checkRisk(walletOwner);
-        if (b) return (Decision.BLOCK, r);
+    ) external view returns (Decision, string memory) {
+        (bool blocked, , string memory reason) = _checkRisk(walletOwner);
+        if (blocked) return (Decision.BLOCK, reason);
         if (op.opType == OperationType.TRANSFER)
-            // [H-3 FIX] 改用内部函数，不再 this.validateTransfer 外部自调用
-            // （原实现 msg.sender 变为引擎自身，恒 revert UnauthorizedCaller）
             return _validateTransferUnchecked(walletOwner, op.target, op.value, walletContract);
         return (Decision.ALLOW, "Op allowed");
     }
 
     function preExecutionHook(address walletOwner, Operation calldata op) external view {
-        if (op.target == address(0)) revert InvalidAddress();
-        if (address(riskRegistry) == address(0)) revert RegistryNotSet();
-        (bool b, , ) = _checkRisk(walletOwner);
-        if (b) revert RiskBlocked();
-        if (op.opType == OperationType.TRANSFER)
-            this.preTransferHook(walletOwner, op.target, op.value);
+        ComplianceViews.preExecutionHook(riskRegistry, blockUnknownProfiles, walletOwner, op);
     }
 
     function postExecutionHook(address walletOwner, Operation calldata op, bool success)
@@ -682,26 +530,19 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     }
 
     function validateBatch(address walletOwner, Operation[] calldata ops)
-        external view returns (Decision[] memory decisions)
+        external view returns (Decision[] memory)
     {
-        decisions = new Decision[](ops.length);
-        for (uint256 i = 0; i < ops.length; i++)
-            (decisions[i], ) = this.validateOperation(walletOwner, ops[i], address(0));
+        return ComplianceViews.validateBatch(address(this), walletOwner, ops);
     }
 
     function preBatchExecutionHook(address walletOwner, Operation[] calldata ops) external view {
-        for (uint256 i = 0; i < ops.length; i++)
-            this.preExecutionHook(walletOwner, ops[i]);
+        ComplianceViews.preBatchExecutionHook(address(this), walletOwner, ops);
     }
 
     function analyzeOperationRisk(Operation calldata op)
         external view returns (uint8 riskScore, RiskTier tier, string memory riskFactors)
     {
-        if (op.target == address(0)) return (100, RiskTier.CRITICAL, "Zero target");
-        (uint256 ts, , , uint8 tt, , bool tSan, bool tEx, ) = riskRegistry.getProfile(op.target);
-        if (!tEx) return (50, RiskTier.MEDIUM, "Unknown target");
-        if (tSan) return (100, RiskTier.CRITICAL, "Sanctioned target");
-        return (uint8(ts), RiskTier(tt), "Standard");
+        return ComplianceViews.analyzeOperationRisk(riskRegistry, op);
     }
 
     function getWalletPolicy(address) external pure returns (WalletPolicy memory) {
@@ -711,16 +552,13 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     function getContractRisk(address target)
         external view returns (bool isVerified, uint8 riskScore, string memory contractType)
     {
-        (uint256 score, , , , , , bool ex, ) = riskRegistry.getProfile(target);
-        if (!ex) return (false, 0, "Unknown");
-        return (true, uint8(score), "Contract");
+        return ComplianceViews.getContractRisk(riskRegistry, target);
     }
 
     function grantRoleWithReason(bytes32 role, address account, string calldata reason)
         external onlyRole(ADMIN_ROLE)
     {
         _grantRole(role, account);
-        // [L-2 FIX] 原实现丢弃 reason 且不发任何事件，审计追踪缺失
         emit RoleGrantedDetailed(role, account, msg.sender, block.timestamp, reason);
     }
 
@@ -728,36 +566,19 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
         external onlyRole(ADMIN_ROLE)
     {
         _revokeRole(role, account);
-        // [L-2 FIX] 同上
         emit RoleRevokedDetailed(role, account, msg.sender, block.timestamp, reason);
     }
 
-    // ============ P1-1: MerkleProof Verification ============
-
-    /**
-     * @notice 验证单个地址的 Merkle Proof
-     * @param addr 要验证的地址
-     * @param riskScore 风险分数
-     * @param riskTier 风险等级字符串
-     * @param proof Merkle Proof
-     * @param merkleRoot Merkle Root
-     * @return isValid Proof 是否有效
-     * @return isCompliant 地址是否合规（riskScore < 80）
-     */
     function verifyMerkleRisk(
         address addr,
         uint256 riskScore,
         uint8 riskTier,
         bytes32[] calldata proof,
         bytes32 merkleRoot
-    ) external pure returns (bool isValid, bool isCompliant) {
-        bytes32 leaf = keccak256(
-            bytes.concat(keccak256(abi.encode(addr, riskScore, riskTier)))
-        );
-        isValid = MerkleProof.verify(proof, merkleRoot, leaf);
-        isCompliant = isValid && riskScore < 80;
+    ) external view returns (bool isValid, bool isCompliant) {
+        return ComplianceViews.verifyMerkleRisk(addr, riskScore, riskTier, proof, merkleRoot);
     }
 
-    /// @dev Storage gap for future upgrade compatibility (H-09)
+    /// @dev Original storage reserve is unchanged; linked libraries hold no state.
     uint256[50] private __gap;
 }

@@ -1,5 +1,6 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const { ethers } = require('hardhat');
+const { ethers, upgrades, network } = require('hardhat');
 
 describe('DiamondComplianceEngine', function () {
   let diamond, diamondCutFacet, diamondLoupeFacet;
@@ -413,7 +414,7 @@ describe('DiamondComplianceEngine', function () {
     it('should revert when non-admin tries to pause', async function () {
       await expect(
         diamond.connect(addr1).pause()
-      ).to.be.reverted;
+      ).to.revert(ethers);
     });
 
     it('should allow admin to set risk registry', async function () {

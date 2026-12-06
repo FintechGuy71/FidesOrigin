@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+throw new Error('This deprecated contract script is disabled. Use scripts/deploy-full.js and the governance proposal flow.');
+
 /**
  * ============================================================================
  * [DEPRECATED] 历史遗留脚本（v2.x/v3.0.x 时代），仅作历史记录保留。
@@ -20,7 +22,7 @@
  *   ADMIN_PRIVATE_KEY=0x... npx hardhat run scripts/deploy-v3.0.4-sepolia.js --network sepolia
  */
 
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require('fs');
 const path = require('path');
 
@@ -116,6 +118,7 @@ const deploymentResults = {
 };
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [signer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
     

@@ -24,13 +24,13 @@ export class RiskPusher {
   constructor(private config: PusherConfig) {
     this.provider = new ethers.JsonRpcProvider(config.rpcUrl);
     this.signer = new Wallet(config.privateKey, this.provider);
-    
+
     this.guardContract = new Contract(
       config.guardAddress,
       ['function updateSanctionedCache(address,bool)'],
       this.signer
     );
-    
+
     this.riskRegistryContract = new Contract(
       config.riskRegistryAddress,
       ['function updateRiskProfile(address,uint8,uint8,bytes32[],bool)'],
@@ -50,7 +50,9 @@ export class RiskPusher {
   ): Promise<void> {
     // [R1-015③] 串行化：排队执行，避免并发 nonce 冲突
     const task = this.queue.then(() => this._push(address, riskScore, reason, allowSanction));
-    this.queue = task.catch(() => { /* 单个失败不阻断队列 */ });
+    this.queue = task.catch(() => {
+      /* 单个失败不阻断队列 */
+    });
     return task;
   }
 
@@ -72,7 +74,9 @@ export class RiskPusher {
       } else {
         if (riskScore >= 100 && !allowSanction) {
           // [R1-015②] 满分命中但未授权制裁（发送方）：进入待人工复核日志
-          console.warn(`⚠️ REVIEW REQUIRED: heuristic score=100 hit on sender ${address} — NOT auto-sanctioned (${reason})`);
+          console.warn(
+            `⚠️ REVIEW REQUIRED: heuristic score=100 hit on sender ${address} — NOT auto-sanctioned (${reason})`
+          );
         }
         // 高风险 → 更新 RiskRegistry
         const tx = await this.riskRegistryContract.updateRiskProfile(
@@ -96,10 +100,15 @@ export class RiskPusher {
     /* [AUDIT FIX 2026-09-17 R1-015①] 注释与实现对齐：当前为单私钥逐条直推
        （经串行队列），不是多签/时间锁执行——原注释是虚假声明。 */
     console.log(`📦 Batch push: ${risks.length} addresses`);
-    
+
     for (const risk of risks) {
       await this.pushHighRisk(risk.address, risk.score, risk.reason);
     }
+  }
+
+  /** Wait for accepted writes during graceful shutdown without exposing the queue. */
+  async drain(): Promise<void> {
+    await this.queue;
   }
 }
 
@@ -110,7 +119,7 @@ export async function startPusher(
 ): Promise<void> {
   watcher.on('transaction', (tx) => {
     const result = detector.evaluate(tx);
-    
+
     // [AUDIT FIX 2026-09-18 R3-W5] 原硬编码 80，配置的 highConfidenceThreshold 从未被读取
     if (result.matched && result.riskScore >= (pusher['config'].highConfidenceThreshold ?? 80)) {
       // 高置信度 → 立即推送
@@ -118,10 +127,14 @@ export async function startPusher(
          to（对手方）允许满分直写制裁缓存；from（发送方）只允许档案更新，
          满分命中转人工复核，不再一次启发式命中即永久标记制裁。 */
       if (tx.to) {
-        pusher.pushHighRisk(tx.to, result.riskScore, result.reason, true);
+        void pusher
+          .pushHighRisk(tx.to, result.riskScore, result.reason, true)
+          .catch((error) => console.error(`Failed to push counterparty risk for ${tx.to}:`, error));
       }
       if (tx.from) {
-        pusher.pushHighRisk(tx.from, result.riskScore, result.reason, false);
+        void pusher
+          .pushHighRisk(tx.from, result.riskScore, result.reason, false)
+          .catch((error) => console.error(`Failed to push sender risk for ${tx.from}:`, error));
       }
     }
   });

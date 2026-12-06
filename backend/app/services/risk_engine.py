@@ -2,11 +2,9 @@
 风险评分引擎
 实现地址和交易的风险评估算法
 """
-import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from decimal import Decimal
 
 import httpx
 from sqlalchemy import select, func
@@ -19,7 +17,6 @@ from app.models import (
     RiskEvent, 
     RiskLevel, 
     RiskRule, 
-    RiskStatus,
     Transaction
 )
 from app.schemas import RiskFactor

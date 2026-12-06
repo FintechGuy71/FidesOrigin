@@ -1,0 +1,17 @@
+node_modules
+npm-debug.log*
+.env
+.env.*
+.git
+.gitignore
+logs
+cache
+coverage
+*.log
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+prisma/data
+test

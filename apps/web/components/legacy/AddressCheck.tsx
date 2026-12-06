@@ -1,10 +1,11 @@
-"use client";
+'use client';
 
-import { useEffect, useState, useRef } from "react";
-import { useHydrationReady } from "@/lib/useHydrationReady";
-import type { Dict } from "@/i18n/dictionaries/en";
+import { useEffect, useState, useRef } from 'react';
+import { useHydrationReady } from '@/lib/useHydrationReady';
+import type { Dict } from '@/i18n/dictionaries/en';
 // [AUDIT FIX 2026-09-17 R1-019] 端点配置收口到共享模块（原三处口径不一）
-import { PUBLIC_RISK_CHECK_URL } from "@/lib/risk-check";
+import { PUBLIC_RISK_CHECK_URL } from '@/lib/risk-check';
+import { getRiskBadgeKind } from '@/lib/risk-presentation';
 
 /* ================================================================
    ADDRESS CHECK — real address risk check (all locales).
@@ -68,13 +69,12 @@ const AC_CSS = `
    （与 public/admin/admin.js 同源）。CSP connect-src 已允许 api.studio.thegraph.com。
    [AUDIT FIX R2-031] window as any → 具名可选属性的精确断言。 */
 const SUBGRAPH_URL =
-  (typeof window !== "undefined" &&
-    (window as unknown as { FIDESORIGIN_SUBGRAPH_URL?: string })
-      .FIDESORIGIN_SUBGRAPH_URL) ||
+  (typeof window !== 'undefined' &&
+    (window as unknown as { FIDESORIGIN_SUBGRAPH_URL?: string }).FIDESORIGIN_SUBGRAPH_URL) ||
   process.env.NEXT_PUBLIC_SUBGRAPH_URL ||
-  "https://api.studio.thegraph.com/query/1749664/fidesorigin-sepolia/version/latest";
+  'https://api.studio.thegraph.com/query/1749664/fidesorigin-sepolia/version/latest';
 
-type D = Dict["addressCheck"];
+type D = Dict['addressCheck'];
 
 /* [AUDIT FIX R2-031] 取代两处 any：
    · fetchBackendRisk 的返回（公开 risk-check 端点的 JSON 形状）
@@ -95,7 +95,7 @@ type SubgraphRiskProfile = {
 };
 
 type Result = {
-  badgeClass: "risk-black" | "risk-grey" | "risk-safe";
+  badgeClass: 'risk-black' | 'risk-grey' | 'risk-safe';
   badgeText: string;
   address: string;
   score: string;
@@ -107,22 +107,22 @@ type Result = {
 
 export default function AddressCheck({ dict }: { dict: D }) {
   const [stats, setStats] = useState<{ total: string; black: string; grey: string }>({
-    total: "--",
-    black: "--",
-    grey: "--",
+    total: '--',
+    black: '--',
+    grey: '--',
   });
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState('');
   const ready = useHydrationReady();
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: "error" | "info" } | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'error' | 'info' } | null>(null);
 
   /* [AUDIT FIX 2026-09-17 R1-016] toast 定时器句柄：原实现不保存句柄，
      连续两次 toast 时第一个定时器会提前清掉第二条；卸载后仍触发 setState。 */
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queryInFlight = useRef(false);
 
-  const showToast = (message: string, type: "error" | "info" = "error") => {
+  const showToast = (message: string, type: 'error' | 'info' = 'error') => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToast({ message, type });
     toastTimer.current = setTimeout(() => setToast(null), 5000);
@@ -139,16 +139,14 @@ export default function AddressCheck({ dict }: { dict: D }) {
     loadStatsFromSubgraph();
   }, []);
 
-  const fetchBackendRisk = async (
-    address: string
-  ): Promise<BackendRiskResponse | null> => {
+  const fetchBackendRisk = async (address: string): Promise<BackendRiskResponse | null> => {
     const url = `${PUBLIC_RISK_CHECK_URL}?address=${encodeURIComponent(address)}&chainId=11155111`;
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 8000);
       const res = await fetch(url, {
-        method: "GET",
-        headers: { Accept: "application/json" },
+        method: 'GET',
+        headers: { Accept: 'application/json' },
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
@@ -175,8 +173,8 @@ export default function AddressCheck({ dict }: { dict: D }) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 10000);
       const res = await fetch(SUBGRAPH_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query }),
         signal: controller.signal,
       });
@@ -198,9 +196,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
     }
   };
 
-  const fetchSubgraphRisk = async (
-    address: string
-  ): Promise<SubgraphRiskProfile | null> => {
+  const fetchSubgraphRisk = async (address: string): Promise<SubgraphRiskProfile | null> => {
     if (!SUBGRAPH_URL) return null;
     // [MEDIUM-4 FIX] GraphQL variables instead of string interpolation
     const query = `query GetRiskProfile($id: String!) {
@@ -210,15 +206,14 @@ export default function AddressCheck({ dict }: { dict: D }) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
       const res = await fetch(SUBGRAPH_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, variables: { id: address.toLowerCase() } }),
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
       const data = await res.json();
-      if (data.data && data.data.riskProfile)
-        return data.data.riskProfile as SubgraphRiskProfile;
+      if (data.data && data.data.riskProfile) return data.data.riskProfile as SubgraphRiskProfile;
     } catch {
       /* fall through */
     }
@@ -234,14 +229,14 @@ export default function AddressCheck({ dict }: { dict: D }) {
 
     if (!value || !value.match(/^0x[a-f0-9]{40}$/)) {
       setResult({
-        badgeClass: "risk-grey",
+        badgeClass: 'risk-grey',
         badgeText: dict.invalidAddress,
-        address: "-",
-        score: "-",
-        tier: "-",
-        source: "-",
-        tags: "-",
-        entity: "-",
+        address: '-',
+        score: '-',
+        tier: '-',
+        source: '-',
+        tags: '-',
+        entity: '-',
       });
       return;
     }
@@ -249,92 +244,105 @@ export default function AddressCheck({ dict }: { dict: D }) {
     queryInFlight.current = true;
     setLoading(true);
     setResult({
-      badgeClass: "risk-grey",
+      badgeClass: 'risk-grey',
       badgeText: dict.checking,
       address: value,
-      score: "-",
-      tier: "-",
-      source: "-",
-      tags: "-",
-      entity: "-",
+      score: '-',
+      tier: '-',
+      source: '-',
+      tags: '-',
+      entity: '-',
     });
 
-    const apiData = await fetchBackendRisk(value);
-    let subgraphData: SubgraphRiskProfile | null = null;
+    try {
+      const apiData = await fetchBackendRisk(value);
+      let subgraphData: SubgraphRiskProfile | null = null;
 
-    if (!apiData) {
-      subgraphData = await fetchSubgraphRisk(value);
-      if (!subgraphData) {
-        showToast(dict.backendUnavailable, "info");
+      if (!apiData) {
+        subgraphData = await fetchSubgraphRisk(value);
+        if (!subgraphData) showToast(dict.backendUnavailable, 'info');
       }
-    }
 
-    if (apiData) {
-      const score = apiData.risk_score ?? 0;
-      /* [AUDIT FIX 2026-09-18 R3] API 返回的 risk_level 为小写（文档示例
-         "risk_level": "low"），原实现与大写枚举比较 → HIGH 地址落进绿色
-         低风险徽章（合规判断静默反转）。统一大写归一（与 HeroScreen 同口径）。 */
-      const level = String(apiData.risk_level || dict.unknown).toUpperCase();
-      const factors = apiData.risk_factors || [];
-      const tags = apiData.tags || [];
-      // [FIX 2026-10-02] 分数兜底阈值对齐链上 RiskRegistry.RiskTier（HIGH≥80/MEDIUM≥50）。
-      // 原 70/30 与链上 tier 不一致；后端 level 字符串已随之对齐，此处兜底同步。
-      const isHigh = level === "HIGH" || level === "CRITICAL" || score >= 80;
-      const isMid = !isHigh && (level === "MEDIUM" || score >= 50);
+      if (apiData) {
+        const score = apiData.risk_score ?? 0;
+        const level = String(apiData.risk_level || dict.unknown).toUpperCase();
+        const kind = getRiskBadgeKind(level, score);
+        const factors = Array.isArray(apiData.risk_factors) ? apiData.risk_factors : [];
+        const tags = Array.isArray(apiData.tags) ? apiData.tags : [];
+        setResult({
+          badgeClass: kind === 'high' ? 'risk-black' : kind === 'low' ? 'risk-safe' : 'risk-grey',
+          badgeText:
+            kind === 'high'
+              ? `⚠️ ${dict.highRisk}`
+              : kind === 'medium'
+                ? `⚡ ${dict.mediumRisk}`
+                : kind === 'low'
+                  ? `✅ ${dict.lowRisk}`
+                  : dict.unavailable,
+          address: value,
+          score: String(score),
+          tier: level,
+          source: dict.backendSource,
+          tags: tags.join(', ') || '-',
+          entity: factors.map((f: RiskFactor) => f.name || f.type).join(', ') || '-',
+        });
+      } else if (subgraphData) {
+        const tier = subgraphData.tier;
+        const kind = getRiskBadgeKind(tier, subgraphData.riskScore, subgraphData.isSanctioned);
+        const tags = Array.isArray(subgraphData.tags) ? subgraphData.tags : [];
+        setResult({
+          badgeClass: kind === 'high' ? 'risk-black' : kind === 'low' ? 'risk-safe' : 'risk-grey',
+          badgeText:
+            kind === 'high'
+              ? `⚠️ ${dict.highRisk} - ${subgraphData.isSanctioned ? dict.sanctioned : tier}`
+              : kind === 'medium'
+                ? `⚡ ${dict.mediumRisk}`
+                : kind === 'low'
+                  ? `✅ ${dict.lowRisk}`
+                  : dict.unavailable,
+          address: value,
+          score: String(subgraphData.riskScore),
+          tier,
+          source: dict.subgraphSource,
+          tags: tags.join(', ') || '-',
+          entity: subgraphData.isSanctioned ? dict.sanctioned : '-',
+        });
+      } else {
+        setResult({
+          badgeClass: 'risk-grey',
+          badgeText: dict.unavailable,
+          address: value,
+          score: '-',
+          tier: dict.unknown,
+          source: '-',
+          tags: '-',
+          entity: '-',
+        });
+      }
+    } catch (error) {
+      console.error('Address risk query failed:', error);
       setResult({
-        badgeClass: isHigh ? "risk-black" : isMid ? "risk-grey" : "risk-safe",
-        badgeText: isHigh
-          ? `⚠️ ${dict.highRisk}`
-          : isMid
-            ? `⚡ ${dict.mediumRisk}`
-            : `✅ ${dict.lowRisk}`,
-        address: value,
-        score: String(score),
-        tier: level,
-        source: dict.backendSource,
-        tags: tags.join(", ") || "-",
-        entity: factors.map((f: RiskFactor) => f.name || f.type).join(", ") || "-",
-      });
-    } else if (subgraphData) {
-      const tier = subgraphData.tier;
-      const tags: string[] = subgraphData.tags || [];
-      const isHigh = tier === "HIGH" || subgraphData.isSanctioned;
-      const isMid = !isHigh && tier === "MEDIUM";
-      setResult({
-        badgeClass: isHigh ? "risk-black" : isMid ? "risk-grey" : "risk-safe",
-        badgeText: isHigh
-          ? `⚠️ ${dict.highRisk} - ${subgraphData.isSanctioned ? dict.sanctioned : tier}`
-          : isMid
-            ? `⚡ ${dict.mediumRisk}`
-            : `✅ ${dict.lowRisk}`,
-        address: value,
-        score: String(subgraphData.riskScore),
-        tier,
-        source: dict.subgraphSource,
-        tags: tags.join(", ") || "-",
-        entity: subgraphData.isSanctioned ? dict.sanctioned : "-",
-      });
-    } else {
-      // No verified response is an unknown state, never a green/low-risk result.
-      setResult({
-        badgeClass: "risk-grey",
+        badgeClass: 'risk-grey',
         badgeText: dict.unavailable,
         address: value,
-        score: "-",
+        score: '-',
         tier: dict.unknown,
-        source: "-",
-        tags: "-",
-        entity: "-",
+        source: '-',
+        tags: '-',
+        entity: '-',
       });
+    } finally {
+      queryInFlight.current = false;
+      setLoading(false);
     }
-
-    queryInFlight.current = false;
-    setLoading(false);
   };
 
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + AC_CSS + "}" }} />
+      <style
+        precedence="legacy-page"
+        dangerouslySetInnerHTML={{ __html: '@layer legacy{' + AC_CSS + '}' }}
+      />
       <section className="ac-hero fio-page-hero">
         <div className="container">
           <p className="micro">{dict.micro}</p>
@@ -343,8 +351,8 @@ export default function AddressCheck({ dict }: { dict: D }) {
         </div>
       </section>
 
-      <section className="section" style={{ paddingTop: "0" }}>
-        <div className="container" style={{ maxWidth: "800px" }}>
+      <section className="section" style={{ paddingTop: '0' }}>
+        <div className="container" style={{ maxWidth: '800px' }}>
           <div className="ac-stats">
             <div className="ac-stat-box">
               <div className="num">{stats.total}</div>
@@ -361,7 +369,9 @@ export default function AddressCheck({ dict }: { dict: D }) {
           </div>
 
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
-          <div className="ac-sources">DATA SOURCES · OFAC · UKSL · OPENSANCTIONS · SCAM SNIFFER</div>
+          <div className="ac-sources">
+            DATA SOURCES · OFAC · UKSL · OPENSANCTIONS · SCAM SNIFFER
+          </div>
 
           <div className="ac-search" aria-busy={!ready}>
             <input
@@ -369,7 +379,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") checkAddress();
+                if (e.key === 'Enter') checkAddress();
               }}
               placeholder={dict.placeholder}
               /* placeholder 不是可靠的可访问名称：聚焦即消失，读屏可能只播报
@@ -383,7 +393,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
             />
             <button type="button" onClick={checkAddress} disabled={!ready || loading}>
               <span>
-                {loading && <span className="spinner" aria-hidden="true"></span>}{" "}
+                {loading && <span className="spinner" aria-hidden="true"></span>}{' '}
                 {loading ? dict.checking : dict.checkBtn}
               </span>
             </button>
@@ -391,7 +401,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
 
           {result && (
             <div className="ac-result show">
-              <div style={{ textAlign: "center", marginBottom: "20px" }}>
+              <div style={{ textAlign: 'center', marginBottom: '20px' }}>
                 <div className={`risk-badge ${result.badgeClass}`}>{result.badgeText}</div>
               </div>
               <div className="detail-row">
@@ -436,15 +446,19 @@ export default function AddressCheck({ dict }: { dict: D }) {
             className="compliance-panel"
             id="compliance-panel"
             aria-live="polite"
-            style={{ flexDirection: "column", gap: "12px" }}
+            style={{ flexDirection: 'column', gap: '12px' }}
           >
             <h4>{dict.walletPanelTitle}</h4>
             {/* wallet-status：连接被拒/失败时的文案承载（setText 写入），
                 平时为空不占视觉空间 */}
-            <p id="wallet-status" role="status" style={{ fontSize: "0.85rem", color: "var(--danger)" }}></p>
-            <div className="compliance-result" id="compliance-result" style={{ display: "none" }}>
+            <p
+              id="wallet-status"
+              role="status"
+              style={{ fontSize: '0.85rem', color: 'var(--danger)' }}
+            ></p>
+            <div className="compliance-result" id="compliance-result" style={{ display: 'none' }}>
               <div id="compliance-status"></div>
-              <div id="compliance-details" style={{ marginTop: "12px" }}></div>
+              <div id="compliance-details" style={{ marginTop: '12px' }}></div>
             </div>
           </div>
         </div>

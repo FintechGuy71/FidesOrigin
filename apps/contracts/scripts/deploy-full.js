@@ -19,8 +19,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const hre = require('hardhat');
-const { upgrades } = require('hardhat');
+const hre = require('./lib/hardhat-runtime.cjs');
+const { ethers, upgrades } = hre;
 
 const VERSION = 'v3.1.0';
 
@@ -50,7 +50,8 @@ async function deployProxyWithInit(name, args) {
   });
   await proxy.waitForDeployment();
   const address = await proxy.getAddress();
-  const impl = await upgrades.erc1967.getImplementationAddress(address);
+  const { readImplementationAddress } = require('./lib/proxy.cjs');
+  const impl = await readImplementationAddress(ethers.provider, address);
   record(name, address, { type: 'UUPS proxy', implementation: impl, initArgs: args.length });
   return address;
 }
@@ -151,6 +152,7 @@ async function deployDiamondEngine(riskRegistry, policyEngine, signer) {
 }
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [signer] = await ethers.getSigners();
   const network = await ethers.provider.getNetwork();
   const networkName = network.name === 'unknown' && Number(network.chainId) === 31337
@@ -246,17 +248,38 @@ async function main() {
   const regView = await ethers.getContractAt('RiskRegistry', riskRegistry);
   const merkle = await ethers.getContractAt('MerkleRiskRegistry', merkleRiskRegistry);
 
-  const profile = await regView.getRiskProfile(signer.address);
-  console.log(`  RiskRegistry.getRiskProfile(deployer) → exists=${profile.exists} (fail-open 语义 ✓)`);
+  for (const [name, details] of Object.entries(deploymentResults.contracts)) {
+    if (await ethers.provider.getCode(details.address) === '0x') {
+      throw new Error(`${name} has no deployed code at ${details.address}`);
+    }
+  }
+  const profile = await regView.getProfile(signer.address);
+  if (profile.exists !== false || profile.sanctioned !== false) {
+    throw new Error('A new deployer must not have a pre-populated risk profile');
+  }
+  console.log('  RiskRegistry deployer profile: absent and not sanctioned');
   const root = await merkle.merkleRoot();
-  console.log(`  MerkleRiskRegistry.merkleRoot() → ${root} (占位 root，待 data-sync 推送)`);
-  const fcVersion = await fc.hasRole(await fc.DEFAULT_ADMIN_ROLE(), signer.address);
-  console.log(`  FidesCompliance deployer is admin → ${fcVersion}`);
-  // Diamond 冒烟：Loupe 应能返回已注册 facet
+  if (root !== PLACEHOLDER_MERKLE_ROOT) throw new Error('Unexpected initial Merkle root');
+  console.log('  MerkleRiskRegistry: reviewed placeholder root (not production risk data)');
+  const isAdmin = await fc.hasRole(await fc.DEFAULT_ADMIN_ROLE(), signer.address);
+  if (!isAdmin) throw new Error('FidesCompliance deployer lacks DEFAULT_ADMIN_ROLE');
+  if (await fc.complianceEngine() !== complianceEngine || await fc.riskRegistry() !== riskRegistry ||
+      await fc.policyEngine() !== policyEngine) {
+    throw new Error('FidesCompliance dependency wiring does not match the deployment');
+  }
+  if (!await registry.hasRole(ORACLE_ROLE, complianceEngine) ||
+      !await policy.hasRole(COMPLIANCE_ENGINE_ROLE, complianceEngine) ||
+      !await engine.hasRole(OPERATOR_ROLE, signer.address)) {
+    throw new Error('Deployment role wiring verification failed');
+  }
+  console.log('  FidesCompliance dependencies and deployment roles verified');
   const loupeArtifact = await hre.artifacts.readArtifact('DiamondLoupeFacet');
   const loupe = new ethers.Contract(complianceEngine, loupeArtifact.abi, signer);
   const facetList = await loupe.facetAddresses();
-  console.log(`  Diamond 已注册 facet 数 → ${facetList.length} (预期 6)`);
+  if (facetList.length !== 6 || new Set(facetList.map((address) => address.toLowerCase())).size !== 6) {
+    throw new Error(`Expected 6 unique Diamond facets, got ${facetList.length}`);
+  }
+  console.log('  Diamond: 6 unique facets verified');
 
   // ═══ Phase 6: 保存部署记录 ═══
   console.log('\n━━━ Phase 6: Save Deployment Record ━━━');

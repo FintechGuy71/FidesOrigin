@@ -33,6 +33,7 @@ contract PolicyEngineV2 is Initializable, AccessControlUpgradeable, UUPSUpgradea
     mapping(address => uint256[]) public txTimestamps;
 
     function initialize(address admin) public initializer {
+        require(admin != address(0), "Invalid admin");
         __AccessControl_init();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ADMIN_ROLE, admin);
@@ -42,6 +43,8 @@ contract PolicyEngineV2 is Initializable, AccessControlUpgradeable, UUPSUpgradea
     function addRule(bytes32 id, uint256 minScore, uint256 maxScore, ActionType action) 
         external onlyRole(RULE_MANAGER_ROLE) 
     {
+        require(!temporalRules[id].active, "Rule exists");
+        require(minScore <= maxScore && maxScore <= 100, "Invalid score range");
         temporalRules[id] = TemporalRule(minScore, maxScore, action, true, 0, 0, 0, 0);
         ruleIds.push(id);
     }

@@ -69,8 +69,6 @@ async def _check_account_lockout(username: str) -> Optional[str]:
     """
     _settings = get_settings()
     max_attempts = _settings.LOGIN_MAX_ATTEMPTS
-    lockout_minutes = _settings.LOGIN_LOCKOUT_MINUTES
-    lockout_seconds = lockout_minutes * 60
     now = time.time()
 
     redis = await _get_redis_client()
@@ -203,6 +201,82 @@ async def _record_login_success(username: str):
     _login_attempts_fallback.pop(username, None)
 
 
+async def _consume_login_attempt(username: str) -> tuple[bool, int]:
+    """Atomically reserve one login attempt before expensive password verification.
+
+    A separate lockout check followed by a later increment lets concurrent requests
+    all pass the pre-check. Reserving first closes that race; a successful login
+    clears the reservation and failure history.
+    """
+    settings = get_settings()
+    max_attempts = settings.LOGIN_MAX_ATTEMPTS
+    lockout_seconds = settings.LOGIN_LOCKOUT_MINUTES * 60
+    now = time.time()
+    redis = await _get_redis_client()
+    if redis and redis.is_connected:
+        script = """
+        local data = redis.call('HGETALL', KEYS[1])
+        local values = {}
+        for i = 1, #data, 2 do values[data[i]] = data[i + 1] end
+        local now = tonumber(ARGV[1])
+        local max_attempts = tonumber(ARGV[2])
+        local lockout_seconds = tonumber(ARGV[3])
+        local failed_count = tonumber(values.failed_count or '0')
+        local locked_until = tonumber(values.locked_until or '0')
+        if locked_until > 0 and now < locked_until then
+            return {0, math.ceil(locked_until - now)}
+        end
+        if locked_until > 0 and now >= locked_until then
+            failed_count = 0
+            locked_until = 0
+        end
+        failed_count = failed_count + 1
+        local first_failure_time = tonumber(values.first_failure_time or now)
+        if failed_count >= max_attempts then
+            locked_until = now + lockout_seconds
+        end
+        redis.call('HSET', KEYS[1],
+            'failed_count', failed_count,
+            'first_failure_time', first_failure_time,
+            'locked_until', locked_until)
+        redis.call('EXPIRE', KEYS[1], lockout_seconds * 2)
+        if failed_count > max_attempts then
+            return {0, lockout_seconds}
+        end
+        return {1, 0}
+        """
+        try:
+            allowed, retry_after = await redis.redis.eval(
+                script,
+                1,
+                _get_lockout_key(username),
+                now,
+                max_attempts,
+                lockout_seconds,
+            )
+            return bool(allowed), int(retry_after)
+        except Exception as exc:
+            logger.warning("login_attempt_redis_error", error_type=type(exc).__name__)
+
+    # No await occurs in this branch, so read-modify-write is atomic in one process.
+    record = _login_attempts_fallback.get(username)
+    if record:
+        failed_count, first_failure_time, locked_until = record
+        if locked_until and now < locked_until:
+            return False, max(1, int(locked_until - now))
+        if locked_until and now >= locked_until:
+            record = None
+    if not record:
+        failed_count, first_failure_time, locked_until = 0, now, None
+    else:
+        failed_count, first_failure_time, locked_until = record
+    failed_count += 1
+    if failed_count >= max_attempts:
+        locked_until = now + lockout_seconds
+    _login_attempts_fallback[username] = (failed_count, first_failure_time, locked_until)
+    return failed_count <= max_attempts, 0 if failed_count <= max_attempts else lockout_seconds
+
+
 def _get_admin_password_hash() -> bytes:
     """
     [CRITICAL Fix #3] 获取 Admin 密码的 bcrypt 哈希，带 TTL 缓存。
@@ -314,14 +388,16 @@ async def login(body: LoginRequest):
             detail="Server authentication not configured",
         )
 
-    # [HIGH-2 FIX] 检查账户是否被锁定（分布式 Redis）
-    lockout_msg = await _check_account_lockout(body.username)
-    if lockout_msg:
+    # Reserve the attempt before bcrypt so concurrent guesses cannot all pass
+    # a lockout pre-check and then increment the counter afterwards.
+    attempt_allowed, retry_after = await _consume_login_attempt(body.username)
+    if not attempt_allowed:
         logger.warning("login_rejected_locked", username=body.username[:16])
+        detail = f"Account locked due to too many failed attempts. Try again in {retry_after} seconds."
         raise HTTPException(
             status_code=status.HTTP_423_LOCKED,
-            detail=lockout_msg,
-            headers={"WWW-Authenticate": "Bearer", "Retry-After": "900"},
+            detail=detail,
+            headers={"WWW-Authenticate": "Bearer", "Retry-After": str(retry_after)},
         )
 
     # 常数时间比较用户名（防止时序攻击）
@@ -332,18 +408,15 @@ async def login(body: LoginRequest):
     password_ok = bcrypt.checkpw(password_bytes, admin_password_hash)
 
     if not (username_ok and password_ok):
-        # [HIGH-2 FIX] 记录失败（分布式）
-        await _record_login_failure(body.username)
 
         # 获取当前失败次数（仅用于服务端日志）
         failed_count = 0
         redis = await _get_redis_client()
         if redis and redis.is_connected:  # [AUDIT FIX 2026-09-24 B3] 同锁定助手
             try:
-                raw = await redis.get(_get_lockout_key(body.username))
-                if raw:
-                    data = json.loads(raw) if isinstance(raw, str) else json.loads(raw.decode())
-                    failed_count = data.get("failed_count", 0)
+                data = await redis.hgetall(_get_lockout_key(body.username))
+                if data:
+                    failed_count = int(data.get("failed_count", 0))
             except Exception as e:
                 # [AUDIT FIX 2026-09-22] 原静默 pass：失败计数读取失败仅影响服务端
                 # 日志中的 remaining_attempts 展示，降级为 debug 级记录即可。
@@ -409,7 +482,7 @@ async def refresh(body: RefreshRequest):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=e.message,
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from e
 
     # 旋转成功：以同一用户签发新的 access token
     access_token = create_access_token(username=refresh_token_data["username"], role="admin")

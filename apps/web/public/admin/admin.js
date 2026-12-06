@@ -1,5 +1,7 @@
 // ── DOM-Safe Helpers (SEC-003 Fix) ──────────────────────────────────
-function _el(id) { return document.getElementById(id); }
+function _el(id) {
+  return document.getElementById(id);
+}
 
 /** Create an element with optional properties */
 function _create(tag, opts) {
@@ -48,7 +50,7 @@ function _loading(id, message) {
   const tr = _create('tr');
   const td = _create('td', {
     className: 'table-loading',
-    attrs: { colspan: '8' }
+    attrs: { colspan: '8' },
   });
   const spinner = _create('div', { className: 'spinner' });
   const msg = _create('div', { text: message });
@@ -65,7 +67,7 @@ function _empty(id, message, colspan) {
   const tr = _create('tr');
   const td = _create('td', {
     text: message,
-    attrs: { colspan: String(colspan) }
+    attrs: { colspan: String(colspan) },
   });
   td.style.textAlign = 'center';
   td.style.color = 'var(--text-secondary)';
@@ -87,46 +89,48 @@ function _fmtTime(ts) {
 
 // Contract ABI (simplified)
 const CONTRACT_ABI = [
-  "function getContractInfo() view returns (string name, string symbol, uint8 decimals, uint256 totalSupply, uint256 vipCount, uint256 greyCount, uint256 blackCount, bool paused, uint256 timelockDelay, uint256 requiredSigs, uint256 signerCount)",
-  "function getRiskLevel(address account) view returns (uint8)",
-  "function getRiskLevelName(address account) view returns (string)",
-  "function getLimitInfo(address account) view returns (string levelName, uint256 dailyLimit, uint256 singleLimit, uint256 dailyUsed, uint256 remaining, bool limited)",
-  "function getVIPList() view returns (address[])",
-  "function getGreyList() view returns (address[])",
-  "function getBlackList() view returns (address[])",
-  "function tagAddress(address account, uint8 level, string reason)",
-  "function untagAddress(address account)",
-  "function mint(address to, uint256 amount)",
-  "function emergencyPause()",
-  "function emergencyUnpause()",
-  "function addSigner(address signer)",
-  "function removeSigner(address signer)",
-  "function updateRequiredSignatures(uint256 newRequired)",
-  "function getSigners() view returns (address[])",
-  "function isSigner(address account) view returns (bool)",
-  "function scheduleOperation(uint8 operationType, address target, uint256 value, bytes data) returns (bytes32)",
-  "function signOperation(bytes32 operationId)",
-  "function executeOperation(bytes32 operationId)",
-  "function getPendingOperations() view returns (bytes32[])",
-  "function getOperationDetails(bytes32 operationId) view returns (uint8 operationType, address target, uint256 value, bytes data, uint256 timestamp, bool executed, uint256 signatureCount, uint256 requiredSignatures)",
-  "function updateTimelockDelay(uint256 newDelay)",
-  "function hasRole(bytes32 role, address account) view returns (bool)",
-  "event AddressTagged(address indexed account, uint8 level, string reason, address indexed operator)",
-  "event TransferBlocked(address indexed from, address indexed to, uint256 amount, string reason)"
+  'function getContractInfo() view returns (string name, string symbol, uint8 decimals, uint256 totalSupply, uint256 vipCount, uint256 greyCount, uint256 blackCount, bool paused, uint256 timelockDelay, uint256 requiredSigs, uint256 signerCount)',
+  'function getRiskLevel(address account) view returns (uint8)',
+  'function getRiskLevelName(address account) view returns (string)',
+  'function getLimitInfo(address account) view returns (string levelName, uint256 dailyLimit, uint256 singleLimit, uint256 dailyUsed, uint256 remaining, bool limited)',
+  'function getVIPList() view returns (address[])',
+  'function getGreyList() view returns (address[])',
+  'function getBlackList() view returns (address[])',
+  'function tagAddress(address account, uint8 level, string reason)',
+  'function untagAddress(address account)',
+  'function mint(address to, uint256 amount)',
+  'function emergencyPause()',
+  'function emergencyUnpause()',
+  'function addSigner(address signer)',
+  'function removeSigner(address signer)',
+  'function updateRequiredSignatures(uint256 newRequired)',
+  'function getSigners() view returns (address[])',
+  'function isSigner(address account) view returns (bool)',
+  'function scheduleOperation(uint8 operationType, address target, uint256 value, bytes data) returns (bytes32)',
+  'function signOperation(bytes32 operationId)',
+  'function executeOperation(bytes32 operationId)',
+  'function getPendingOperations() view returns (bytes32[])',
+  'function getOperationDetails(bytes32 operationId) view returns (uint8 operationType, address target, uint256 value, bytes data, uint256 timestamp, bool executed, uint256 signatureCount, uint256 requiredSignatures)',
+  'function updateTimelockDelay(uint256 newDelay)',
+  'function hasRole(bytes32 role, address account) view returns (bool)',
+  'event AddressTagged(address indexed account, uint8 level, string reason, address indexed operator)',
+  'event TransferBlocked(address indexed from, address indexed to, uint256 amount, string reason)',
 ];
 
 // v3.1.0 权威地址（与 DEPLOYED.md 一致；fallback 仅在 admin-config.js 未加载时使用）
-const SEPOLIA_ADDRESSES = window.SEPOLIA_ADDRESSES || Object.freeze({
-  RiskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',
-  PolicyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA',
-  ComplianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E', // Diamond 引擎
-  CompliantStableCoin: '0x2245A8FCf6aca017327eA8950Ba510e9596595E9',
-  CompliantSmartWallet: 'PENDING', // v3.1.0 未部署
-  FidesCompliance: '0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5',
-  TestUSD: '0x34c76eE51f3A063365279f510dA9503dF809D374',
-  QuarantineVault: '0xa5Db586Fd93F49582405803eaB99C147267EfCbE',
-  MerkleRiskRegistry: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B'
-});
+const SEPOLIA_ADDRESSES =
+  window.SEPOLIA_ADDRESSES ||
+  Object.freeze({
+    RiskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',
+    PolicyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA',
+    ComplianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E', // Diamond 引擎
+    CompliantStableCoin: '0x2245A8FCf6aca017327eA8950Ba510e9596595E9',
+    CompliantSmartWallet: 'PENDING', // v3.1.0 未部署
+    FidesCompliance: '0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5',
+    TestUSD: '0x34c76eE51f3A063365279f510dA9503dF809D374',
+    QuarantineVault: '0xa5Db586Fd93F49582405803eaB99C147267EfCbE',
+    MerkleRiskRegistry: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B',
+  });
 
 /* [AUDIT FIX R2-010/R2-032] 原实现 fetch('/api/subgraph')：静态导出没有 API routes、
    vercel.json 也没有该 rewrite，请求恒 404 → Subgraph 统计卡与合规日志永久失效。
@@ -136,7 +140,8 @@ const SEPOLIA_ADDRESSES = window.SEPOLIA_ADDRESSES || Object.freeze({
 const SUBGRAPH_URL =
   (typeof window !== 'undefined' && window.FIDESORIGIN_SUBGRAPH_URL) ||
   'https://api.studio.thegraph.com/query/1749664/fidesorigin-sepolia/version/latest';
-const CONTRACT_ADDRESS = sessionStorage.getItem('contractAddress') || SEPOLIA_ADDRESSES.CompliantStableCoin;
+const CONTRACT_ADDRESS =
+  sessionStorage.getItem('contractAddress') || SEPOLIA_ADDRESSES.CompliantStableCoin;
 
 let provider, signer, contract, userAddress;
 /* [AUDIT FIX 2026-09-17 R1-008] 发行方策略读写发生在 ComplianceEngine
@@ -150,8 +155,8 @@ let policyContract = null;
    合约无 rollbackToVersion —— 链上不存在策略版本回滚，原 UI 的回滚按钮
    调用的是不存在的函数（必然失败），已移除。 */
 const POLICY_ABI = [
-  "function setIssuerPolicy(address token, tuple(uint256 maxTxAmount, uint256 dailyLimit, bool allowMediumRisk, bool allowHighRisk, bool blockMixer, bool requireDestinationKYC, uint256 cooldownPeriod, address[] blockedTokens) policy)",
-  "function getIssuerPolicy(address issuer) view returns (tuple(uint256 maxTxAmount, uint256 dailyLimit, bool allowMediumRisk, bool allowHighRisk, bool blockMixer, bool requireDestinationKYC, uint256 cooldownPeriod, address[] blockedTokens))"
+  'function setIssuerPolicy(address token, tuple(uint256 maxTxAmount, uint256 dailyLimit, bool allowMediumRisk, bool allowHighRisk, bool blockMixer, bool requireDestinationKYC, uint256 cooldownPeriod, address[] blockedTokens) policy)',
+  'function getIssuerPolicy(address issuer) view returns (tuple(uint256 maxTxAmount, uint256 dailyLimit, bool allowMediumRisk, bool allowHighRisk, bool blockMixer, bool requireDestinationKYC, uint256 cooldownPeriod, address[] blockedTokens))',
 ];
 let charts = {};
 
@@ -164,7 +169,7 @@ async function querySubgraph(query) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query }),
-      signal: controller.signal
+      signal: controller.signal,
     });
     clearTimeout(timeout);
     const data = await response.json();
@@ -215,7 +220,10 @@ async function loadSubgraphStats() {
       if (elBlocked) elBlocked.textContent = s.totalBlocked || '0';
       if (elSanctioned) elSanctioned.textContent = s.totalSanctioned || '0';
       // [R3-L2] totalFundsHeld 为 6 位 decimals 原始值，与隔离页口径一致格式化
-      if (elHeld) elHeld.textContent = s.totalFundsHeld ? Number(ethers.formatUnits(s.totalFundsHeld, 6)).toLocaleString() : '0';
+      if (elHeld)
+        elHeld.textContent = s.totalFundsHeld
+          ? Number(ethers.formatUnits(s.totalFundsHeld, 6)).toLocaleString()
+          : '0';
     }
   } catch (error) {
     console.error('加载统计失败:', error);
@@ -252,7 +260,7 @@ async function loadSubgraphRiskProfiles() {
       `);
       const lastCheckMap = {};
       if (checkData && checkData.complianceChecks) {
-        checkData.complianceChecks.forEach(c => {
+        checkData.complianceChecks.forEach((c) => {
           const addr = c.from;
           const key = addr.toLowerCase(); // [R3-L8] 与 profile.id（小写）对齐
           if (addr && !lastCheckMap[key]) {
@@ -263,9 +271,11 @@ async function loadSubgraphRiskProfiles() {
 
       const tierColors = { UNKNOWN: '#94a3b8', LOW: '#22c55e', MEDIUM: '#f59e0b', HIGH: '#ef4444' };
 
-      data.riskProfiles.forEach(profile => {
+      data.riskProfiles.forEach((profile) => {
         const tagTime = _fmtTime(profile.lastUpdated);
-        const lastTx = lastCheckMap[profile.id.toLowerCase()] ? _fmtTime(lastCheckMap[profile.id.toLowerCase()]) : '-';
+        const lastTx = lastCheckMap[profile.id.toLowerCase()]
+          ? _fmtTime(lastCheckMap[profile.id.toLowerCase()])
+          : '-';
         const tags = (profile.tags || []).join(', ') || '-';
 
         const tr = _create('tr');
@@ -275,7 +285,7 @@ async function loadSubgraphRiskProfiles() {
 
         const tdTier = _create('td');
         const tierSpan = _create('span', {
-          text: profile.tier + ' (' + profile.riskScore + ')'
+          text: profile.tier + ' (' + profile.riskScore + ')',
         });
         tierSpan.style.color = tierColors[profile.tier] || '#94a3b8';
         tdTier.appendChild(tierSpan);
@@ -288,7 +298,7 @@ async function loadSubgraphRiskProfiles() {
         const tdAction = _create('td');
         const btnView = _create('button', {
           text: '查看',
-          className: 'btn btn-sm btn-primary'
+          className: 'btn btn-sm btn-primary',
         });
         btnView.setAttribute('data-action', 'viewProfile');
         btnView.setAttribute('data-address', profile.id);
@@ -330,12 +340,17 @@ async function loadSubgraphComplianceChecks(decision) {
     `);
     if (data && data.complianceChecks) {
       const checks = data.complianceChecks;
-      const decisionColors = { ALLOW: 'var(--success)', BLOCK: 'var(--danger)', FLAG: 'var(--warning)', HOLD: 'var(--accent-cyan)' };
+      const decisionColors = {
+        ALLOW: 'var(--success)',
+        BLOCK: 'var(--danger)',
+        FLAG: 'var(--warning)',
+        HOLD: 'var(--accent-cyan)',
+      };
 
       // Update dashboard transactions table
       const tbody = _clear('transactionsTable');
       if (tbody) {
-        checks.slice(0, 20).forEach(check => {
+        checks.slice(0, 20).forEach((check) => {
           const date = new Date(check.timestamp * 1000).toLocaleString();
           const tr = _create('tr');
           tr.appendChild(_cell(_fmtAddr(check.from), 'address-cell'));
@@ -358,7 +373,7 @@ async function loadSubgraphComplianceChecks(decision) {
       // Update compliance logs page table
       const logsTbody = _clear('complianceLogsTable');
       if (logsTbody) {
-        checks.forEach(check => {
+        checks.forEach((check) => {
           const date = new Date(check.timestamp * 1000).toLocaleString();
           const tr = _create('tr');
           tr.appendChild(_cell(_fmtAddr(check.from), 'address-cell'));
@@ -417,10 +432,10 @@ async function loadSubgraphChartData() {
     `);
     if (riskData && riskData.riskProfiles && charts.risk) {
       const profiles = riskData.riskProfiles;
-      const vip = profiles.filter(p => p.tier === 'LOW').length;
-      const normal = profiles.filter(p => p.tier === 'UNKNOWN').length;
-      const grey = profiles.filter(p => p.tier === 'MEDIUM').length;
-      const black = profiles.filter(p => p.tier === 'HIGH' || p.isSanctioned).length;
+      const vip = profiles.filter((p) => p.tier === 'LOW').length;
+      const normal = profiles.filter((p) => p.tier === 'UNKNOWN').length;
+      const grey = profiles.filter((p) => p.tier === 'MEDIUM').length;
+      const black = profiles.filter((p) => p.tier === 'HIGH' || p.isSanctioned).length;
       charts.risk.data.datasets[0].data = [vip, normal, grey, black];
       charts.risk._subgraphLoaded = true; // [R3-L4] 标记数据归属，防合约版覆盖
       charts.risk.update();
@@ -449,9 +464,9 @@ async function loadSubgraphChartData() {
         { label: '08:00', allow: 0, block: 0 },
         { label: '12:00', allow: 0, block: 0 },
         { label: '16:00', allow: 0, block: 0 },
-        { label: '20:00', allow: 0, block: 0 }
+        { label: '20:00', allow: 0, block: 0 },
       ];
-      txData.complianceChecks.forEach(c => {
+      txData.complianceChecks.forEach((c) => {
         const h = new Date(c.timestamp * 1000).getUTCHours(); // [R3-L3] 与 UTC epoch 过滤口径一致
         const binIndex = Math.floor(h / 4);
         if (bins[binIndex]) {
@@ -459,9 +474,9 @@ async function loadSubgraphChartData() {
           else bins[binIndex].block++;
         }
       });
-      charts.tx.data.labels = bins.map(b => b.label);
-      charts.tx.data.datasets[0].data = bins.map(b => b.allow);
-      charts.tx.data.datasets[1].data = bins.map(b => b.block);
+      charts.tx.data.labels = bins.map((b) => b.label);
+      charts.tx.data.datasets[0].data = bins.map((b) => b.allow);
+      charts.tx.data.datasets[1].data = bins.map((b) => b.block);
       charts.tx.update();
     }
 
@@ -471,12 +486,15 @@ async function loadSubgraphChartData() {
       const OPERATOR_ROLE = ethers.keccak256(ethers.toUtf8Bytes('OPERATOR_ROLE'));
       const VIEWER_ROLE = ethers.keccak256(ethers.toUtf8Bytes('VIEWER_ROLE'));
 
-      let adminCount = 0, operatorCount = 0, viewerCount = 0, signerCount = 0;
+      let adminCount = 0,
+        operatorCount = 0,
+        viewerCount = 0,
+        signerCount = 0;
       for (const addr of signers) {
         const [isAdmin, isOperator, isViewer] = await Promise.all([
           contract.hasRole(ADMIN_ROLE, addr),
           contract.hasRole(OPERATOR_ROLE, addr),
-          contract.hasRole(VIEWER_ROLE, addr)
+          contract.hasRole(VIEWER_ROLE, addr),
         ]);
         if (isAdmin) adminCount++;
         else if (isOperator) operatorCount++;
@@ -510,7 +528,7 @@ async function checkNetwork() {
         networkBadge.style.color = '#000';
       }
     }
-  } catch(e) {
+  } catch (e) {
     console.error('Network check failed:', e);
   }
 }
@@ -520,7 +538,11 @@ async function checkNetwork() {
 document.addEventListener('DOMContentLoaded', () => {
   // [AUDIT FIX 2026-09-18 R3-L5] chart.min.js 加载失败时 new Chart 抛错会中止
   // 整个回调（事件委托与设置加载全部不注册 → 整页功能死亡）。隔离失败域。
-  try { initCharts(); } catch (e) { console.error('图表初始化失败:', e); }
+  try {
+    initCharts();
+  } catch (e) {
+    console.error('图表初始化失败:', e);
+  }
   loadSettings();
 
   // Change event listeners for filter selects (CSP compliance)
@@ -529,44 +551,103 @@ document.addEventListener('DOMContentLoaded', () => {
   const filterDecision = _el('filterDecision');
   if (filterDecision) filterDecision.addEventListener('change', filterComplianceLogs);
 
-  document.body.addEventListener('click', function(e) {
+  document.body.addEventListener('click', function (e) {
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const action = el.dataset.action;
     if (!action) return;
 
     switch (action) {
-      case 'showPage': showPage(el.dataset.page); break;
-      case 'closeModal': closeModal(el.dataset.modal); break;
-      case 'connectWallet': connectWallet(); break;
-      case 'connectMetaMask': connectMetaMask(); break;
+      case 'showPage':
+        showPage(el.dataset.page);
+        break;
+      case 'closeModal':
+        closeModal(el.dataset.modal);
+        break;
+      case 'connectWallet':
+        connectWallet();
+        break;
+      case 'connectMetaMask':
+        connectMetaMask();
+        break;
       // [AUDIT FIX 2026-09-18 R3] viewProfile 原无 dispatch 分支 → 死按钮
-      case 'viewProfile': viewProfile(el.dataset.address || ''); break;
-      case 'loadBlockedTransfers': loadBlockedTransfers(); break;
-      case 'refreshMonitor': refreshMonitor(); break;
-      case 'openTagModal': openTagModal(); break;
-      case 'openTimelockConfigModal': openTimelockConfigModal(); break;
-      case 'loadPendingOperations': loadPendingOperations(); break;
-      case 'openAddSignerModal': openAddSignerModal(); break;
-      case 'updateRequiredSigs': updateRequiredSigs(); break;
-      case 'loadSigners': loadSigners(); break;
-      case 'loadQuarantineRecords': loadQuarantineRecords(); break;
-      case 'loadIncomingBlocks': loadIncomingBlocks(); break;
-      case 'emergencyPause': emergencyPause(); break;
-      case 'emergencyUnpause': emergencyUnpause(); break;
-      case 'loadLogs': loadLogs(); break;
-      case 'loadPolicies': loadPolicies(); break;
-      case 'openPolicyModal': openPolicyModal(); break;
-      case 'loadSubgraphComplianceChecks': loadSubgraphComplianceChecks(); break;
-      case 'saveSettings': saveSettings(); break;
-      case 'submitTag': submitTag(); break;
-      case 'submitAddSigner': submitAddSigner(); break;
-      case 'submitTimelockConfig': submitTimelockConfig(); break;
-      case 'submitPolicy': submitPolicy(); break;
-      case 'toggleMobileSidebar': toggleMobileSidebar(); break;
-      case 'filterQuarantineRecords': filterQuarantineRecords(); break;
-      case 'filterComplianceLogs': filterComplianceLogs(); break;
-      default: console.warn('[Event] Unknown data-action:', action);
+      case 'viewProfile':
+        viewProfile(el.dataset.address || '');
+        break;
+      case 'loadBlockedTransfers':
+        loadBlockedTransfers();
+        break;
+      case 'refreshMonitor':
+        refreshMonitor();
+        break;
+      case 'openTagModal':
+        openTagModal();
+        break;
+      case 'openTimelockConfigModal':
+        openTimelockConfigModal();
+        break;
+      case 'loadPendingOperations':
+        loadPendingOperations();
+        break;
+      case 'openAddSignerModal':
+        openAddSignerModal();
+        break;
+      case 'updateRequiredSigs':
+        updateRequiredSigs();
+        break;
+      case 'loadSigners':
+        loadSigners();
+        break;
+      case 'loadQuarantineRecords':
+        loadQuarantineRecords();
+        break;
+      case 'loadIncomingBlocks':
+        loadIncomingBlocks();
+        break;
+      case 'emergencyPause':
+        emergencyPause();
+        break;
+      case 'emergencyUnpause':
+        emergencyUnpause();
+        break;
+      case 'loadLogs':
+        loadLogs();
+        break;
+      case 'loadPolicies':
+        loadPolicies();
+        break;
+      case 'openPolicyModal':
+        openPolicyModal();
+        break;
+      case 'loadSubgraphComplianceChecks':
+        loadSubgraphComplianceChecks();
+        break;
+      case 'saveSettings':
+        saveSettings();
+        break;
+      case 'submitTag':
+        submitTag();
+        break;
+      case 'submitAddSigner':
+        submitAddSigner();
+        break;
+      case 'submitTimelockConfig':
+        submitTimelockConfig();
+        break;
+      case 'submitPolicy':
+        submitPolicy();
+        break;
+      case 'toggleMobileSidebar':
+        toggleMobileSidebar();
+        break;
+      case 'filterQuarantineRecords':
+        filterQuarantineRecords();
+        break;
+      case 'filterComplianceLogs':
+        filterComplianceLogs();
+        break;
+      default:
+        console.warn('[Event] Unknown data-action:', action);
     }
   });
 });
@@ -577,47 +658,51 @@ function initCharts() {
     maintainAspectRatio: false,
     plugins: {
       legend: {
-        labels: { color: '#94a3b8' }
-      }
+        labels: { color: '#94a3b8' },
+      },
     },
     scales: {
       x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148, 163, 184, 0.1)' } },
-      y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148, 163, 184, 0.1)' } }
-    }
+      y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148, 163, 184, 0.1)' } },
+    },
   };
 
   charts.risk = new Chart(document.getElementById('riskChart'), {
     type: 'doughnut',
     data: {
       labels: ['VIP', '普通', '灰名单', '黑名单'],
-      datasets: [{
-        data: [0, 0, 0, 0],
-        backgroundColor: ['#f59e0b', '#22c55e', '#94a3b8', '#ef4444'],
-        borderWidth: 0
-      }]
+      datasets: [
+        {
+          data: [0, 0, 0, 0],
+          backgroundColor: ['#f59e0b', '#22c55e', '#94a3b8', '#ef4444'],
+          borderWidth: 0,
+        },
+      ],
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: '#94a3b8' } } }
-    }
+      plugins: { legend: { labels: { color: '#94a3b8' } } },
+    },
   });
 
   charts.role = new Chart(document.getElementById('roleChart'), {
     type: 'pie',
     data: {
       labels: ['Admin', 'Operator', 'Viewer', 'Signer'],
-      datasets: [{
-        data: [0, 0, 0, 0],
-        backgroundColor: ['#c9a96e', '#06b6d4', '#94a3b8', '#ec4899'],
-        borderWidth: 0
-      }]
+      datasets: [
+        {
+          data: [0, 0, 0, 0],
+          backgroundColor: ['#c9a96e', '#06b6d4', '#94a3b8', '#ec4899'],
+          borderWidth: 0,
+        },
+      ],
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: '#94a3b8' } } }
-    }
+      plugins: { legend: { labels: { color: '#94a3b8' } } },
+    },
   });
 
   charts.tx = new Chart(document.getElementById('txChart'), {
@@ -631,7 +716,7 @@ function initCharts() {
           borderColor: '#22c55e',
           backgroundColor: 'rgba(34, 197, 94, 0.1)',
           fill: true,
-          tension: 0.4
+          tension: 0.4,
         },
         {
           label: '拦截次数',
@@ -639,11 +724,11 @@ function initCharts() {
           borderColor: '#ef4444',
           backgroundColor: 'rgba(239, 68, 68, 0.1)',
           fill: true,
-          tension: 0.4
-        }
-      ]
+          tension: 0.4,
+        },
+      ],
     },
-    options: chartConfig
+    options: chartConfig,
   });
 
   /* [AUDIT FIX 2026-09-17 R1-006/B2-003] 「实时TPS」图表原由 Math.random()
@@ -669,12 +754,16 @@ async function connectMetaMask() {
     }
     const isMetaMask = eth.isMetaMask === true;
     const allowedProviders = window.ALLOWED_WEB3_PROVIDERS || ['MetaMask'];
-    if (!isMetaMask && !allowedProviders.some(name =>
-      (eth.isMetaMask && name === 'MetaMask') ||
-      (eth.isCoinbaseWallet && name === 'CoinbaseWallet') ||
-      (eth.isWalletConnect && name === 'WalletConnect') ||
-      (eth.isTrust && name === 'TrustWallet')
-    )) {
+    if (
+      !isMetaMask &&
+      !allowedProviders.some(
+        (name) =>
+          (eth.isMetaMask && name === 'MetaMask') ||
+          (eth.isCoinbaseWallet && name === 'CoinbaseWallet') ||
+          (eth.isWalletConnect && name === 'WalletConnect') ||
+          (eth.isTrust && name === 'TrustWallet')
+      )
+    ) {
       console.error('[Web3] Unknown provider detected:', eth);
       alert('不支持的 Web3 Provider。请使用 MetaMask 或联系管理员添加白名单。');
       return;
@@ -692,8 +781,12 @@ async function connectMetaMask() {
        切换网络后读写静默打到错误的链。切换后重新初始化连接。 */
     if (!window.ethereum._fidesListenersBound) {
       window.ethereum._fidesListenersBound = true;
-      window.ethereum.on('accountsChanged', function () { location.reload(); });
-      window.ethereum.on('chainChanged', function () { location.reload(); });
+      window.ethereum.on('accountsChanged', function () {
+        location.reload();
+      });
+      window.ethereum.on('chainChanged', function () {
+        location.reload();
+      });
     }
     // [R1-008] 策略读写走 ComplianceEngine（策略不在代币合约上）
     policyContract = new ethers.Contract(SEPOLIA_ADDRESSES.ComplianceEngine, POLICY_ABI, signer);
@@ -720,7 +813,6 @@ async function connectMetaMask() {
     await loadContractData();
     await loadUserRole();
     startDataPolling();
-
   } catch (error) {
     console.error('连接失败:', error);
     alert('连接失败: ' + error.message);
@@ -736,7 +828,10 @@ async function loadContractData() {
     /* [AUDIT FIX 2026-09-17 R1-012] 原硬编码 formatUnits(..., 18)，而
        CompliantStableCoin TOKEN_DECIMALS = 6 → 总供应量被放大 10^12 倍。
        改用 getContractInfo 返回的 decimals 字段动态格式化。 */
-    if (ts) ts.textContent = Number(ethers.formatUnits(info.totalSupply, Number(info.decimals ?? 6))).toLocaleString();
+    if (ts)
+      ts.textContent = Number(
+        ethers.formatUnits(info.totalSupply, Number(info.decimals ?? 6))
+      ).toLocaleString();
 
     const totalTagged = Number(info.vipCount) + Number(info.greyCount) + Number(info.blackCount);
     const tt = _el('totalTagged');
@@ -767,7 +862,10 @@ async function loadContractData() {
        subgraph 数据尚未到达时写入（互不覆盖）。 */
     if (charts.risk && !charts.risk._subgraphLoaded) {
       charts.risk.data.datasets[0].data = [
-        Number(info.vipCount), 0, Number(info.greyCount), Number(info.blackCount)
+        Number(info.vipCount),
+        0,
+        Number(info.greyCount),
+        Number(info.blackCount),
       ];
       charts.risk.update();
     }
@@ -777,7 +875,6 @@ async function loadContractData() {
     if (po) po.textContent = pending.length;
     const pc = _el('pendingCount');
     if (pc) pc.textContent = pending.length;
-
   } catch (error) {
     console.error('加载数据失败:', error);
   }
@@ -793,7 +890,7 @@ async function loadUserRole() {
     const [isAdmin, isOperator, isViewer] = await Promise.all([
       contract.hasRole(ADMIN_ROLE, userAddress),
       contract.hasRole(OPERATOR_ROLE, userAddress),
-      contract.hasRole(VIEWER_ROLE, userAddress)
+      contract.hasRole(VIEWER_ROLE, userAddress),
     ]);
 
     let role = '无权限';
@@ -803,7 +900,6 @@ async function loadUserRole() {
 
     const ur = _el('userRole');
     if (ur) ur.textContent = role;
-
   } catch (error) {
     console.error('加载角色失败:', error);
   }
@@ -841,13 +937,14 @@ async function loadQuarantineRecordsFromSubgraph(statusFilter = '') {
       let pendingCount = 0;
       let frozenCount = 0;
       // [R1-010] 应用状态下拉过滤
-      const records = statusFilter === 'active'
-        ? data.holdRecords.filter(r => !r.released)
-        : statusFilter === 'released'
-        ? data.holdRecords.filter(r => r.released)
-        : data.holdRecords;
+      const records =
+        statusFilter === 'active'
+          ? data.holdRecords.filter((r) => !r.released)
+          : statusFilter === 'released'
+            ? data.holdRecords.filter((r) => r.released)
+            : data.holdRecords;
 
-      records.forEach(record => {
+      records.forEach((record) => {
         const amount = BigInt(record.amount);
         const amountFormatted = ethers.formatUnits(amount, 6);
         totalHeld += amount;
@@ -862,12 +959,22 @@ async function loadQuarantineRecordsFromSubgraph(statusFilter = '') {
         tr.appendChild(_cell(_fmtTime(record.timestamp), ''));
         tr.appendChild(_cell(record.reason || '-', ''));
 
-        tr.appendChild(_badgeCell(record.released ? '已释放' : '待处理', record.released ? 'tag-success' : 'tag-warning'));
+        tr.appendChild(
+          _badgeCell(
+            record.released ? '已释放' : '待处理',
+            record.released ? 'tag-success' : 'tag-warning'
+          )
+        );
 
         const tdActions = _create('td');
         if (!record.released) {
-          const btnRelease = _create('button', { text: '释放', className: 'btn btn-sm btn-success' });
-          btnRelease.onclick = function() { releaseFunds(record.id); };
+          const btnRelease = _create('button', {
+            text: '释放',
+            className: 'btn btn-sm btn-success',
+          });
+          btnRelease.onclick = function () {
+            releaseFunds(record.id);
+          };
           tdActions.appendChild(btnRelease);
         } else {
           tdActions.appendChild(_cell('-', ''));
@@ -884,7 +991,7 @@ async function loadQuarantineRecordsFromSubgraph(statusFilter = '') {
       if (pr) pr.textContent = pendingCount;
       const pf = _el('permanentlyFrozen');
       // [AUDIT FIX 2026-09-18 R3-L1] 原硬编码 '0' 伪装成真实指标；subgraph 无此状态字段
-    if (pf) pf.textContent = '—';
+      if (pf) pf.textContent = '—';
     } else {
       _empty('quarantineTable', '暂无隔离记录', 8);
     }
@@ -900,7 +1007,11 @@ async function releaseFunds(recordId) {
      不产生任何链上交易——运营人员会得到虚假反馈。隔离资金释放在
      QuarantineVault 合约上，当前后台未接入该合约写路径；在接入前明确
      拒绝操作并说明，不再伪装成功。 */
-  alert('释放功能尚未接入链上执行路径（QuarantineVault 写操作未接通）。\n记录 ' + recordId + ' 未被修改，请通过合约多签流程处理。');
+  alert(
+    '释放功能尚未接入链上执行路径（QuarantineVault 写操作未接通）。\n记录 ' +
+      recordId +
+      ' 未被修改，请通过合约多签流程处理。'
+  );
 }
 
 /* [R1-011] freezePermanently 已删除：同样是无链上交易的演示桩，且全站
@@ -944,7 +1055,7 @@ async function loadIncomingBlocksFromSubgraph() {
 
     if (data && data.complianceChecks) {
       const tbody = _clear('incomingBlocksTable');
-      data.complianceChecks.forEach(check => {
+      data.complianceChecks.forEach((check) => {
         const date = _fmtTime(check.timestamp);
         const tr = _create('tr');
         tr.appendChild(_cell(date, ''));
@@ -993,7 +1104,7 @@ async function loadBlockedTransfers() {
 
     if (data && data.complianceChecks) {
       const tbody = _clear('blockedTable');
-      data.complianceChecks.forEach(check => {
+      data.complianceChecks.forEach((check) => {
         const date = _fmtTime(check.timestamp);
         const tagClass = check.decision === 'BLOCK' ? 'tag-black' : 'tag-grey';
         const tagLabel = check.decision === 'BLOCK' ? '黑名单' : '标记';
@@ -1040,17 +1151,27 @@ async function refreshMonitor() {
 
     if (data && data.complianceChecks) {
       const tbody = _clear('monitorTable');
-      const statusColors = { ALLOW: 'tag-success', BLOCK: 'tag-black', FLAG: 'tag-grey', HOLD: 'tag-warning' };
+      const statusColors = {
+        ALLOW: 'tag-success',
+        BLOCK: 'tag-black',
+        FLAG: 'tag-grey',
+        HOLD: 'tag-warning',
+      };
       const statusLabels = { ALLOW: '允许', BLOCK: '拦截', FLAG: '标记', HOLD: '冻结' };
 
-      data.complianceChecks.forEach(check => {
+      data.complianceChecks.forEach((check) => {
         const tr = _create('tr');
         tr.appendChild(_cell(_fmtAddr(check.id), ''));
         tr.appendChild(_cell(_fmtAddr(check.transactionHash), 'address-cell'));
         tr.appendChild(_cell(_fmtAddr(check.from), 'address-cell'));
         tr.appendChild(_cell(_fmtAddr(check.to), 'address-cell'));
         tr.appendChild(_cell(ethers.formatUnits(check.amount, 6), ''));
-        tr.appendChild(_badgeCell(statusLabels[check.decision] || check.decision, statusColors[check.decision] || 'tag-grey'));
+        tr.appendChild(
+          _badgeCell(
+            statusLabels[check.decision] || check.decision,
+            statusColors[check.decision] || 'tag-grey'
+          )
+        );
         tbody.appendChild(tr);
       });
     } else {
@@ -1071,13 +1192,13 @@ function toggleMobileSidebar() {
 }
 
 function showPage(pageId) {
-  document.querySelectorAll('.page-section').forEach(section => {
+  document.querySelectorAll('.page-section').forEach((section) => {
     section.classList.remove('active');
   });
   const page = _el(pageId);
   if (page) page.classList.add('active');
 
-  document.querySelectorAll('.nav-item').forEach(item => {
+  document.querySelectorAll('.nav-item').forEach((item) => {
     item.classList.remove('active');
   });
   const activeNav = document.querySelector('.nav-item[data-page="' + pageId + '"]');
@@ -1107,7 +1228,7 @@ async function loadTags() {
     const [vips, greys, blacks] = await Promise.all([
       contract.getVIPList(),
       contract.getGreyList(),
-      contract.getBlackList()
+      contract.getBlackList(),
     ]);
 
     const tbody = _clear('tagsTable');
@@ -1116,10 +1237,11 @@ async function loadTags() {
     const tagClassMap = ['', 'tag-vip', '', 'tag-grey', 'tag-black'];
     const tagNameMap = ['', 'VIP', '', '灰名单', '黑名单'];
 
-    [...vips.map(a => ({addr: a, level: 1, reason: 'VIP User'})),
-     ...greys.map(a => ({addr: a, level: 3, reason: 'Risk Observation'})),
-     ...blacks.map(a => ({addr: a, level: 4, reason: 'Known Risk'}))]
-    .forEach(item => {
+    [
+      ...vips.map((a) => ({ addr: a, level: 1, reason: 'VIP User' })),
+      ...greys.map((a) => ({ addr: a, level: 3, reason: 'Risk Observation' })),
+      ...blacks.map((a) => ({ addr: a, level: 4, reason: 'Known Risk' })),
+    ].forEach((item) => {
       const tr = _create('tr');
       tr.appendChild(_cell(item.addr, 'address-cell'));
       tr.appendChild(_badgeCell(tagNameMap[item.level] || '', tagClassMap[item.level] || ''));
@@ -1128,13 +1250,14 @@ async function loadTags() {
 
       const tdAction = _create('td');
       const btnRemove = _create('button', { text: '移除', className: 'btn btn-sm btn-secondary' });
-      btnRemove.onclick = function() { removeTag(item.addr); };
+      btnRemove.onclick = function () {
+        removeTag(item.addr);
+      };
       tdAction.appendChild(btnRemove);
       tr.appendChild(tdAction);
 
       tbody.appendChild(tr);
     });
-
   } catch (error) {
     console.error('加载标签失败:', error);
   }
@@ -1165,7 +1288,11 @@ async function submitTag() {
   }
 
   try {
-    const tx = await contract.tagAddress(addr, level ? level.value : '1', reason ? reason.value : '');
+    const tx = await contract.tagAddress(
+      addr,
+      level ? level.value : '1',
+      reason ? reason.value : ''
+    );
     await tx.wait();
     alert('标签添加成功!');
     closeModal('tagModal');
@@ -1187,7 +1314,7 @@ async function loadSigners() {
     const tbody = _clear('signersTable');
     if (!tbody) return;
 
-    signers.forEach(addr => {
+    signers.forEach((addr) => {
       const isCurrentUser = addr.toLowerCase() === (userAddress ? userAddress.toLowerCase() : '');
       const tr = _create('tr');
       tr.appendChild(_cell(addr + (isCurrentUser ? ' (你)' : ''), 'address-cell'));
@@ -1196,13 +1323,14 @@ async function loadSigners() {
 
       const tdAction = _create('td');
       const btnRemove = _create('button', { text: '移除', className: 'btn btn-sm btn-danger' });
-      btnRemove.onclick = function() { removeSigner(addr); };
+      btnRemove.onclick = function () {
+        removeSigner(addr);
+      };
       tdAction.appendChild(btnRemove);
       tr.appendChild(tdAction);
 
       tbody.appendChild(tr);
     });
-
   } catch (error) {
     console.error('加载签名者失败:', error);
   }
@@ -1264,7 +1392,17 @@ async function loadPendingOperations() {
     const tbody = _clear('pendingOpsTable');
     if (!tbody) return;
 
-    const opTypes = ['MINT', 'BURN', 'OWNERSHIP', 'LIMITS', 'TAG', 'UNTAG', 'TIMELOCK', 'PAUSE', 'UNPAUSE'];
+    const opTypes = [
+      'MINT',
+      'BURN',
+      'OWNERSHIP',
+      'LIMITS',
+      'TAG',
+      'UNTAG',
+      'TIMELOCK',
+      'PAUSE',
+      'UNPAUSE',
+    ];
 
     for (const opId of pending) {
       const details = await contract.getOperationDetails(opId);
@@ -1280,11 +1418,15 @@ async function loadPendingOperations() {
 
       const tdAction = _create('td');
       const btnSign = _create('button', { text: '签名', className: 'btn btn-sm btn-primary' });
-      btnSign.onclick = function() { signOperation(opId); };
+      btnSign.onclick = function () {
+        signOperation(opId);
+      };
       tdAction.appendChild(btnSign);
       tdAction.appendChild(document.createTextNode(' '));
       const btnExec = _create('button', { text: '执行', className: 'btn btn-sm btn-success' });
-      btnExec.onclick = function() { executeOperation(opId); };
+      btnExec.onclick = function () {
+        executeOperation(opId);
+      };
       tdAction.appendChild(btnExec);
       tr.appendChild(tdAction);
 
@@ -1294,7 +1436,6 @@ async function loadPendingOperations() {
     if (pending.length === 0) {
       _empty('pendingOpsTable', '暂无待执行操作', 6);
     }
-
   } catch (error) {
     console.error('加载待执行操作失败:', error);
   }
@@ -1425,10 +1566,10 @@ async function loadLogsFromSubgraph() {
         SIGN_OPERATION: '签名操作',
         EXECUTE_OPERATION: '执行操作',
         UNLOCK_FUNDS: '释放资金',
-        FREEZE_FUNDS: '冻结资金'
+        FREEZE_FUNDS: '冻结资金',
       };
 
-      data.operationLogs.forEach(log => {
+      data.operationLogs.forEach((log) => {
         const date = _fmtTime(log.timestamp);
         const typeLabel = typeLabels[log.operationType] || log.operationType;
 
@@ -1461,7 +1602,7 @@ async function loadLogsFromSubgraph() {
     } else {
       const empty = _create('div', {
         text: '暂无日志',
-        className: 'table-loading'
+        className: 'table-loading',
       });
       empty.style.textAlign = 'center';
       empty.style.color = 'var(--text-secondary)';
@@ -1502,16 +1643,23 @@ function saveSettings() {
 }
 
 function startDataPolling() {
-  setInterval(() => {
-    loadContractData();
-    loadSubgraphStats();
-    loadSubgraphChartData();
-    loadBlockedTransfers();
+  if (startDataPolling.active) return;
+  startDataPolling.active = true;
+  const poll = async () => {
+    if (!startDataPolling.active) return;
+    await Promise.allSettled([
+      loadContractData(),
+      loadSubgraphStats(),
+      loadSubgraphChartData(),
+      loadBlockedTransfers(),
+    ]);
     const monitor = _el('monitor');
     if (monitor && monitor.classList.contains('active')) {
-      refreshMonitor();
+      await Promise.resolve(refreshMonitor()).catch(() => undefined);
     }
-  }, 30000);
+    if (startDataPolling.active) setTimeout(poll, 30000);
+  };
+  void poll();
 }
 
 async function loadPolicies() {
@@ -1523,9 +1671,13 @@ async function loadPolicies() {
     const policy = await policyContract.getIssuerPolicy(CONTRACT_ADDRESS);
 
     const pmt = _el('policyMaxTx');
-    if (pmt) pmt.textContent = policy.maxTxAmount > 0n ? ethers.formatUnits(policy.maxTxAmount, 6) + ' fUSD' : '--';
+    if (pmt)
+      pmt.textContent =
+        policy.maxTxAmount > 0n ? ethers.formatUnits(policy.maxTxAmount, 6) + ' fUSD' : '--';
     const pdl = _el('policyDailyLimit');
-    if (pdl) pdl.textContent = policy.dailyLimit > 0n ? ethers.formatUnits(policy.dailyLimit, 6) + ' fUSD' : '--';
+    if (pdl)
+      pdl.textContent =
+        policy.dailyLimit > 0n ? ethers.formatUnits(policy.dailyLimit, 6) + ' fUSD' : '--';
     const pam = _el('policyAllowMedium');
     if (pam) pam.textContent = policy.allowMediumRisk ? '\u2705 允许' : '\u274c 禁止';
     const pah = _el('policyAllowHigh');
@@ -1539,8 +1691,12 @@ async function loadPolicies() {
     if (tbody) {
       const tr = _create('tr');
       tr.appendChild(_cell('当前策略', ''));
-      tr.appendChild(_cell(policy.maxTxAmount > 0n ? ethers.formatUnits(policy.maxTxAmount, 6) : '--', ''));
-      tr.appendChild(_cell(policy.dailyLimit > 0n ? ethers.formatUnits(policy.dailyLimit, 6) : '--', ''));
+      tr.appendChild(
+        _cell(policy.maxTxAmount > 0n ? ethers.formatUnits(policy.maxTxAmount, 6) : '--', '')
+      );
+      tr.appendChild(
+        _cell(policy.dailyLimit > 0n ? ethers.formatUnits(policy.dailyLimit, 6) : '--', '')
+      );
       tr.appendChild(_cell(policy.allowMediumRisk ? '是' : '否', ''));
       tr.appendChild(_cell(policy.allowHighRisk ? '是' : '否', ''));
       tr.appendChild(_cell('链上实时读取', ''));
@@ -1570,7 +1726,10 @@ async function submitPolicy() {
      ③ 参数签名错误——真实签名是 setIssuerPolicy(address token, IssuerPolicy
         struct)，原为 7 个散装位置参数且缺 cooldownPeriod/blockedTokens。
      现按合约源码（ComplianceEngine.sol:445 + PolicyEngine.sol:104 struct）对齐。 */
-  if (!policyContract) { alert('请先连接钱包'); return; }
+  if (!policyContract) {
+    alert('请先连接钱包');
+    return;
+  }
   try {
     const maxTx = _el('policyMaxTxInput');
     const dailyLimit = _el('policyDailyLimitInput');
@@ -1587,7 +1746,7 @@ async function submitPolicy() {
       blockMixer: blockMixer ? blockMixer.checked : false,
       requireDestinationKYC: requireKYC ? requireKYC.checked : false,
       cooldownPeriod: 0,
-      blockedTokens: []
+      blockedTokens: [],
     };
 
     const tx = await policyContract.setIssuerPolicy(CONTRACT_ADDRESS, policy);
@@ -1612,7 +1771,7 @@ function closeModal(modalId) {
   if (modal) modal.classList.remove('active');
 }
 
-document.querySelectorAll('.modal').forEach(modal => {
+document.querySelectorAll('.modal').forEach((modal) => {
   modal.addEventListener('click', (e) => {
     if (e.target === modal) {
       modal.classList.remove('active');
@@ -1621,19 +1780,35 @@ document.querySelectorAll('.modal').forEach(modal => {
 });
 
 function removeTag(addr) {
-  if (!contract) { alert('请先连接钱包'); return; }
+  if (!contract) {
+    alert('请先连接钱包');
+    return;
+  }
   if (!confirm('确定要移除地址 ' + addr + ' 的标签吗？')) return;
-  contract.untagAddress(addr).then(tx => tx.wait())
-    .then(() => { alert('标签已移除'); loadTags(); })
-    .catch(err => alert('移除失败: ' + err.message));
+  contract
+    .untagAddress(addr)
+    .then((tx) => tx.wait())
+    .then(() => {
+      alert('标签已移除');
+      loadTags();
+    })
+    .catch((err) => alert('移除失败: ' + err.message));
 }
 
 function removeSigner(addr) {
-  if (!contract) { alert('请先连接钱包'); return; }
+  if (!contract) {
+    alert('请先连接钱包');
+    return;
+  }
   if (!confirm('确定要移除签名者 ' + addr + ' 吗？')) return;
-  contract.removeSigner(addr).then(tx => tx.wait())
-    .then(() => { alert('签名者已移除'); loadSigners(); })
-    .catch(err => alert('移除失败: ' + err.message));
+  contract
+    .removeSigner(addr)
+    .then((tx) => tx.wait())
+    .then(() => {
+      alert('签名者已移除');
+      loadSigners();
+    })
+    .catch((err) => alert('移除失败: ' + err.message));
 }
 
 /* [AUDIT FIX 2026-09-17 B2-004] openAddCustomerModal / saveLimits / exportLogs

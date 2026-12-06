@@ -1,12 +1,13 @@
 // R3 补部署：QuarantineVault（含 D-M1 批量释放修复）+ FidesOriginTimelock（含 D-M2 executor 授权修复）
 // 两个都是不可升级合约，链上存量为零（已勘察：0 记录/0 ETH/0 TUSD），直接重部署。
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require("fs");
 const path = require("path");
 
 const ADMIN = "0x5F6Ae278e7a62E64F9F467a91B693f372b84a374";
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [signer] = await ethers.getSigners();
   if (signer.address.toLowerCase() !== ADMIN.toLowerCase()) throw new Error("signer != ADMIN");
   console.log("signer:", signer.address, "balance:", ethers.formatEther(await ethers.provider.getBalance(signer.address)), "ETH");

@@ -1,6 +1,7 @@
-# [HIGH Fix] Pin base image digest to prevent supply-chain attacks.
-# In CI, override with: --build-arg BASE_IMAGE=node:20-alpine@sha256:...
-ARG BASE_IMAGE=node:20-alpine
+# CI/production should pin an immutable digest explicitly, for example:
+# --build-arg BASE_IMAGE=node:22-alpine@sha256:<verified-digest>
+# The default keeps local builds convenient; release pipelines must supply the digest.
+ARG BASE_IMAGE=node:22-alpine
 
 # ── Build Stage ───────────────────────────────────────────────────────
 FROM ${BASE_IMAGE} AS builder

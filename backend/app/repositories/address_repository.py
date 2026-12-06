@@ -9,9 +9,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import DatabaseException, NotFoundException, ValidationException
+from app.core.exceptions import NotFoundException, ValidationException
 from app.core.logging import get_logger
-from app.models import Address, AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskStatus
+from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskStatus
 from app.schemas import RiskFactor
 
 logger = get_logger(__name__)
@@ -60,17 +60,25 @@ class AddressRepository:
         chain: str,
         risk_score: float,
         risk_level: RiskLevel,
-        risk_factors: List[RiskFactor],
-        status: RiskStatus = RiskStatus.PENDING
+        risk_factors: Optional[List[RiskFactor]] = None,
+        status: Optional[RiskStatus] = None
     ) -> AddressRisk:
-        """创建或更新地址风险记录"""
+        """Create or update analysis without erasing evidence on sync confirmations."""
         existing = await self.get_by_address(address, chain)
+        updated_factors = (
+            existing.risk_factors if existing is not None and risk_factors is None
+            else [f.model_dump() for f in (risk_factors or [])]
+        )
+        updated_status = (
+            existing.status if existing is not None and status is None
+            else status or RiskStatus.PENDING
+        )
         
         if existing:
             existing.risk_score = risk_score
             existing.risk_level = risk_level
-            existing.risk_factors = [f.model_dump() for f in risk_factors]
-            existing.status = status
+            existing.risk_factors = updated_factors
+            existing.status = updated_status
             await self.db.flush()
             await self.db.refresh(existing)
             logger.info(
@@ -86,8 +94,8 @@ class AddressRepository:
             chain=chain,
             risk_score=risk_score,
             risk_level=risk_level,
-            risk_factors=[f.model_dump() for f in risk_factors],
-            status=status,
+            risk_factors=updated_factors,
+            status=updated_status,
             report_count=0
         )
         self.db.add(new_record)
@@ -101,8 +109,8 @@ class AddressRepository:
             if existing:
                 existing.risk_score = risk_score
                 existing.risk_level = risk_level
-                existing.risk_factors = [f.model_dump() for f in risk_factors]
-                existing.status = status
+                existing.risk_factors = updated_factors
+                existing.status = updated_status
                 await self.db.flush()
                 await self.db.refresh(existing)
                 return existing
@@ -197,12 +205,12 @@ class AddressRepository:
             try:
                 level = RiskLevel(risk_level.upper())  # [AUDIT FIX 2026-09-18 R3-M2] 枚举值为大写
                 base_query = base_query.where(AddressRisk.risk_level == level)
-            except ValueError:
+            except ValueError as exc:
                 # [H-3 Fix] 无效的风险等级不再静默忽略，而是抛出验证异常
                 raise ValidationException(
                     message=f"Invalid risk_level: '{risk_level}'. "
                             f"Allowed values: {', '.join(l.value for l in RiskLevel)}"
-                )
+                ) from exc
         
         # 获取总数
         count_query = select(func.count()).select_from(base_query.subquery())
@@ -251,17 +259,22 @@ class AddressRepository:
     async def get_pending_report_by_wallet(
         self,
         address: str,
-        reporter_wallet: Optional[str] = None
+        reporter_wallet: Optional[str] = None,
+        chain: str = "ethereum",
     ) -> Optional[AddressReport]:
-        """获取待处理的举报记录"""
+        """Return one pending report by the same reporter on the same chain."""
         query = select(AddressReport).where(
             AddressReport.address == address,
-            AddressReport.status == "pending"
+            AddressReport.chain == chain,
+            AddressReport.status == "pending",
         )
         if reporter_wallet:
             query = query.where(AddressReport.reporter_wallet == reporter_wallet)
-        
-        result = await self.db.execute(query)
+        else:
+            # Anonymous reports must only deduplicate other anonymous reports;
+            # a report by an identified wallet must not block them.
+            query = query.where(AddressReport.reporter_wallet.is_(None))
+        result = await self.db.execute(query.limit(1))
         return result.scalar_one_or_none()
     
     # ==================== 风险事件 ====================
@@ -281,12 +294,12 @@ class AddressRepository:
             try:
                 level = RiskLevel(severity.upper())  # [R3-M2] 同上
                 query = query.where(RiskEvent.severity == level)
-            except ValueError:
+            except ValueError as exc:
                 # [H-3 Fix] 无效的严重程度不再静默忽略，而是抛出验证异常
                 raise ValidationException(
                     message=f"Invalid severity: '{severity}'. "
                             f"Allowed values: {', '.join(l.value for l in RiskLevel)}"
-                )
+                ) from exc
         
         result = await self.db.execute(query)
         return list(result.scalars().all())

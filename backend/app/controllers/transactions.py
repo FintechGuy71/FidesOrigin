@@ -5,11 +5,11 @@ API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.di import get_db, get_risk_engine, get_container
-from app.core.exceptions import FidesException, NotFoundException
+from app.core.exceptions import NotFoundException
 from app.core.logging import get_logger
 from app.schemas import (
     ErrorResponse,
@@ -17,9 +17,8 @@ from app.schemas import (
     TransactionResponse,
     TransactionRiskResponse,
 )
-from app.services.blockscout_service import BlockscoutService
 from app.services.risk_engine_service import RiskEngineService
-from app.validators import validate_tx_hash
+from app.validators import validate_chain, validate_tx_hash
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/transaction", tags=["交易监控"])
@@ -56,6 +55,7 @@ async def get_transaction_risk(
     - **chain**: 链类型，默认为 ethereum
     """
     tx_hash = validate_tx_hash(tx_hash)
+    chain = validate_chain(chain)
     
     # 分析交易
     analysis = await engine.analyze_transaction(tx_hash, chain)
@@ -121,6 +121,7 @@ async def get_transaction(
     - **chain**: 链类型
     """
     tx_hash = validate_tx_hash(tx_hash)
+    chain = validate_chain(chain)
     
     tx_repo = get_container().get_transaction_repository(db)
     tx = await tx_repo.get_by_tx_hash(tx_hash, chain)
@@ -221,6 +222,7 @@ async def list_transactions(
     - **address**: 过滤特定地址的交易
     - **min_risk_score/max_risk_score**: 风险评分范围过滤
     """
+    chain = validate_chain(chain)
     tx_repo = get_container().get_transaction_repository(db)
     
     total, transactions = await tx_repo.list(
