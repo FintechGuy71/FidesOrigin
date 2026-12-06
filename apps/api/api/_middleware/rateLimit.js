@@ -130,16 +130,16 @@ async function checkRateLimitRedis(ip, now, opts) {
   const { max, window, prefix } = opts;
   const windowStart = Math.floor(now / 1000 / window) * window;
   const key = `${prefix}:${ip}:${windowStart}`;
-  const pipeline = client.pipeline();
-  pipeline.incr(key);
-  pipeline.expire(key, window + 1); // +1s buffer for clock skew
+  const script = `
+    local count = redis.call('INCR', KEYS[1])
+    if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+    return count
+  `;
 
   try {
-    const results = await pipeline.exec();
-    // [AUDIT FIX 2026-09-18 R3] 命令级错误（如 key 类型冲突）原被忽略 →
-    // count=undefined → undefined > max 恒 false → 限流静默失效。转为整体失败走降级。
-    if (results[0][0]) throw results[0][0];
-    const count = results[0][1]; // result of incr
+    // INCR + EXPIRE is atomic: a crash or EXPIRE error cannot leave a
+    // permanently blocked key behind.
+    const count = await client.eval(script, 1, key, window + 1);
     if (count > max) {
       return { allowed: false, count };
     }

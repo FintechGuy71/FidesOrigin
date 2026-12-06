@@ -83,8 +83,8 @@ services:
       # Override DB/Redis host to use service names in Docker network
       DB_HOST: postgres
       REDIS_HOST: redis
-      # [K3-Audit Fix] Force SSL for database connections
-      DATABASE_URL: postgresql+asyncpg://${DB_USER:-fidesorigin}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-fidesorigin}?sslmode=require
+      # For external managed PostgreSQL, set DATABASE_URL explicitly with the
+      # provider's verified TLS parameters. The bundled server uses DB_HOST/DB_*.
     depends_on:
       postgres:
         condition: service_healthy

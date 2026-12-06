@@ -22,7 +22,7 @@
  *   OWNER_KEYS="0xA,0xB,0xC" SAFE_ADDRESS=0x... npx hardhat run scripts/test-safe-operations.js --network sepolia
  */
 
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require("fs");
 const path = require("path");
 
@@ -63,6 +63,7 @@ function loadSafeRecord(networkName) {
 // 主函数
 // ═══════════════════════════════════════════════════════════════════
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [deployer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
     const chainId = Number(network.chainId);

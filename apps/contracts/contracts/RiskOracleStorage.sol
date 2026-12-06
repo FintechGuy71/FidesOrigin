@@ -52,6 +52,20 @@ abstract contract RiskOracleStorage {
     /// @dev M-1: 限制 allRequestIds 数组大小
     uint256 public constant MAX_ALL_REQUEST_IDS = 10_000;
     uint256 internal allRequestIdsHead;
+    uint256 public requestCount;
+    uint256 public deferredCount;
+
+    struct RequestLedger {
+        bytes32[] ids;
+        uint256 head;
+        bytes32 last;
+        uint256 count;
+        uint256 deferred;
+    }
+
+    function _requestLedger() internal view returns (RequestLedger storage ledger) {
+        assembly { ledger.slot := allRequestIds.slot }
+    }
 
     // ============ Fulfillment Tracking ============
 
@@ -79,6 +93,13 @@ abstract contract RiskOracleStorage {
         bool isSanctioned;
         bytes32[] tags;
         uint256 queuedAt;
+    }
+
+    struct QueueState {
+        uint256 head;
+        uint256 count;
+        uint256 maxSize;
+        uint256 batchSize;
     }
 
     PendingRiskUpdate[] public pendingRiskQueue;
@@ -139,7 +160,6 @@ abstract contract RiskOracleStorage {
 
     RiskRegistry public riskRegistry;
     bytes public encryptedSecretsUrls;
-    uint256 public requestCount;
 
     // 更新冷却期
     uint256 public updateCooldown = 1 hours;
@@ -324,9 +344,6 @@ abstract contract RiskOracleStorage {
         return fulfillmentHistory.length;
     }
 
-    /**
-     * @notice 获取 allRequestIds 长度
-     */
     function getAllRequestIdsLength() external view returns (uint256) {
         return allRequestIds.length;
     }

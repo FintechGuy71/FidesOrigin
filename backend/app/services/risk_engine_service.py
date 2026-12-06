@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.core.exceptions import RiskCalculationException
 from app.core.logging import get_logger
-from app.models import Address, AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, RiskStatus, Transaction
+from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
 from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
@@ -71,9 +71,8 @@ class ReportedAddressStrategy(RiskRuleStrategy):
         report_count = result.scalar() or 0
         
         if report_count > 0:
-            condition = rule.condition or {}
             weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
-            impact = float(rule.risk_score_impact or 50)
+            impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 50)
             # 每增加一个举报，增加一定分数（上限 100）
             score = min(report_count * impact, 100) * weight
             return score, f"地址被举报 {report_count} 次"
@@ -120,7 +119,7 @@ class SanctionedListStrategy(RiskRuleStrategy):
                     hit = True
                     break
 
-        impact = float(rule.risk_score_impact or 100)
+        impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 100)
         weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
         score = min(min(impact, 100) * weight, 100)
 
@@ -203,6 +202,7 @@ class TransactionPatternStrategy(RiskRuleStrategy):
             select(func.count(Transaction.id))
             .where(
                 (Transaction.from_address == address) | (Transaction.to_address == address),
+                Transaction.chain == chain,
                 Transaction.block_timestamp >= day_ago
             )
         )
@@ -210,11 +210,14 @@ class TransactionPatternStrategy(RiskRuleStrategy):
         
         condition = rule.condition or {}
         max_tx_per_hour = condition.get("max_transactions_per_hour", 10)
+        if isinstance(max_tx_per_hour, bool) or not isinstance(max_tx_per_hour, (int, float)) or max_tx_per_hour <= 0:
+            logger.warning("transaction_pattern_invalid_threshold", rule_id=str(rule.id))
+            return 0, ""
         weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
         
         threshold = max_tx_per_hour * 24
         if tx_count_24h > threshold:
-            impact = float(rule.risk_score_impact or 40)
+            impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 40)
             score = min(tx_count_24h / threshold * impact, 100) * weight
             return score, f"24小时内交易 {tx_count_24h} 笔"
         
@@ -243,10 +246,14 @@ class AddressAgeStrategy(RiskRuleStrategy):
                     
                     condition = rule.condition or {}
                     min_days = condition.get("min_days", 7)
+                    if isinstance(min_days, bool) or not isinstance(min_days, (int, float)) or min_days <= 0:
+                        logger.warning("address_age_invalid_threshold", rule_id=str(rule.id))
+                        return 0, ""
                     weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
+                    age_days = max(age_days, 0)
                     
                     if age_days < min_days:
-                        impact = float(rule.risk_score_impact or 20)
+                        impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 20)
                         score = (1 - age_days / min_days) * impact * weight
                         return score, f"地址创建仅 {age_days} 天"
                 except (ValueError, TypeError):
@@ -269,8 +276,15 @@ class LargeTransferStrategy(RiskRuleStrategy):
         blockscout: BlockscoutService
     ) -> Tuple[float, str]:
         condition = rule.condition or {}
-        threshold_eth = condition.get("threshold_eth", 100)
-        threshold_wei = int(threshold_eth * 10**18)
+        from decimal import Decimal, InvalidOperation
+        try:
+            threshold_eth = Decimal(str(condition.get("threshold_eth", 100)))
+            if not threshold_eth.is_finite() or threshold_eth <= 0:
+                raise InvalidOperation("threshold_eth must be positive")
+        except (InvalidOperation, ValueError, TypeError):
+            logger.warning("large_transfer_invalid_threshold", rule_id=str(rule.id))
+            return 0, ""
+        threshold_wei = int(threshold_eth * Decimal(10**18))
         weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
         
         from sqlalchemy import cast, Numeric
@@ -284,6 +298,7 @@ class LargeTransferStrategy(RiskRuleStrategy):
                     Transaction.from_address == address,
                     Transaction.to_address == address
                 ),
+                Transaction.chain == chain,
                 cast(Transaction.value, Numeric) >= threshold_wei
             )
             .order_by(Transaction.block_timestamp.desc())
@@ -293,8 +308,8 @@ class LargeTransferStrategy(RiskRuleStrategy):
         
         if large_txs:
             max_value = max(int(tx.value) for tx in large_txs) / 10**18
-            impact = float(rule.risk_score_impact or 30)
-            score = min(max_value / threshold_eth * impact, 100) * weight
+            impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 30)
+            score = min(max_value / float(threshold_eth) * impact, 100) * weight
             return score, f"发现 {len(large_txs)} 笔大额交易，最大 {max_value:.2f} ETH"
         
         return 0, ""
@@ -380,7 +395,16 @@ class RiskEngineService:
         
         if strategy_class:
             strategy = strategy_class()
-            return await strategy.evaluate(address, chain, rule, self.db, self.blockscout)
+            score, description = await strategy.evaluate(address, chain, rule, self.db, self.blockscout)
+            import math
+            score = float(score)
+            if not math.isfinite(score):
+                raise RiskCalculationException(
+                    message=f"Rule produced a non-finite score: {rule.name}"
+                )
+            # Weights may exceed one; every strategy must still obey RiskFactor's
+            # 0..100 contract and can never overflow the final risk score.
+            return min(max(score, 0.0), 100.0), description
         
         # 自定义规则（无注册策略）：使用 risk_score_impact 累加
         # [FIX] 必须 float() 转换：risk_score_impact 是 Numeric 列，读出来是 Decimal，
@@ -400,9 +424,9 @@ class RiskEngineService:
                 hint="自定义规则无注册策略：设置 condition.always_apply=true 才会无条件加分"
             )
             return 0.0, rule.description or ""
-        impact = float(rule.risk_score_impact or 0)
+        impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 0)
         weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
-        score = min(impact * weight, 100)  # [R3-M1] 钳制上界
+        score = min(max(impact * weight, 0), 100)
         return score, rule.description or ""
     
     async def calculate_address_risk(

@@ -59,7 +59,7 @@ contract MockPreTransactionGuard is IPreTransactionGuard {
     function _addrToHex(address a) internal pure returns (string memory) {
         bytes memory hexChars = "0123456789abcdef";
         bytes memory s = new bytes(42);
-        s[0] = '0'; s[1] = 'x';
+        s[0] = "0"; s[1] = "x";
         for (uint256 i = 0; i < 20; i++) {
             uint8 b = uint8(uint160(a) >> (8 * (19 - i)));
             s[2 + i * 2] = hexChars[b >> 4];

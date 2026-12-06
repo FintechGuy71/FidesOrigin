@@ -155,7 +155,7 @@ export class FidesOriginSDK {
   ): Promise<TransferValidationResult> {
     const [decision, reason] = await this.complianceEngine.validateTransfer(from, to, amount, assetContract);
     return {
-      wouldSucceed: Number(decision) !== Decision.BLOCK,
+      wouldSucceed: [Decision.ALLOW, Decision.FLAG].includes(Number(decision)),
       decision: Number(decision) as Decision,
       reason,
     };
@@ -169,7 +169,7 @@ export class FidesOriginSDK {
     assetContract: string
   ): Promise<boolean> {
     const [decision] = await this.complianceEngine.validateTransfer(from, to, amount, assetContract);
-    return Number(decision) === Decision.ALLOW;
+    return [Decision.ALLOW, Decision.FLAG].includes(Number(decision));
   }
 
   // ============================================================================
@@ -190,7 +190,7 @@ export class FidesOriginSDK {
       wallet
     );
     return {
-      wouldSucceed: Number(decision) !== Decision.BLOCK,
+      wouldSucceed: [Decision.ALLOW, Decision.FLAG].includes(Number(decision)),
       decision: Number(decision) as Decision,
       reason,
       riskScore: 0,

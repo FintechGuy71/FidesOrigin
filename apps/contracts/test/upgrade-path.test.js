@@ -1,5 +1,7 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const { ethers, upgrades } = require('hardhat');
+const { ethers, upgrades, network } = require('hardhat');
+const { getComplianceEngineAt } = require('./shared/linkedFactories');
 
 describe('Upgrade Path Tests', function () {
   let owner, addr1, addr2, oracle;
@@ -14,6 +16,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistry = await upgrades.deployProxy(RiskRegistry, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistry.waitForDeployment();
 
@@ -26,6 +29,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistry = await upgrades.deployProxy(RiskRegistry, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistry.waitForDeployment();
 
@@ -53,6 +57,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistryV2 = await upgrades.deployProxy(RiskRegistryV2, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistryV2.waitForDeployment();
 
@@ -85,6 +90,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistryV2 = await upgrades.deployProxy(RiskRegistryV2, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistryV2.waitForDeployment();
       await riskRegistryV2.connect(owner).initializeV2();
@@ -107,6 +113,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistry = await upgrades.deployProxy(RiskRegistry, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistry.waitForDeployment();
 
@@ -114,6 +121,7 @@ describe('Upgrade Path Tests', function () {
       const policyEngine = await upgrades.deployProxy(PolicyEngine, [owner.address, await riskRegistry.getAddress()], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await policyEngine.waitForDeployment();
 
@@ -161,6 +169,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistry = await upgrades.deployProxy(RiskRegistry, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistry.waitForDeployment();
 
@@ -168,6 +177,7 @@ describe('Upgrade Path Tests', function () {
       const policyEngine = await upgrades.deployProxy(PolicyEngine, [owner.address, await riskRegistry.getAddress()], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await policyEngine.waitForDeployment();
 
@@ -212,6 +222,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistry = await upgrades.deployProxy(RiskRegistry, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistry.waitForDeployment();
 
@@ -219,16 +230,22 @@ describe('Upgrade Path Tests', function () {
       const policyEngine = await upgrades.deployProxy(PolicyEngine, [owner.address, await riskRegistry.getAddress()], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await policyEngine.waitForDeployment();
 
-      const ComplianceEngine = await ethers.getContractFactory('ComplianceEngine');
+      const ComplianceViews = await ethers.getContractFactory('ComplianceViews');
+      const complianceViews = await ComplianceViews.deploy();
+      const ComplianceEngine = await ethers.getContractFactory('ComplianceEngine', {
+        libraries: { ComplianceViews: await complianceViews.getAddress() },
+      });
       const complianceEngine = await upgrades.deployProxy(ComplianceEngine, [
         await riskRegistry.getAddress(),
         await policyEngine.getAddress(),
       ], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await complianceEngine.waitForDeployment();
 
@@ -238,10 +255,13 @@ describe('Upgrade Path Tests', function () {
 
       const historyLengthBefore = await complianceEngine.getCheckHistoryLength();
       const totalChecksBefore = await complianceEngine.totalChecks();
+      // Linked libraries do not add proxy storage or mutable helper configuration.
 
       // Upgrade
       // [FIX] Deploy new impl, propose upgrade, wait for timelock, then execute
-      const ComplianceEngineV2 = await ethers.getContractFactory('ComplianceEngine');
+      const ComplianceEngineV2 = await ethers.getContractFactory('ComplianceEngine', {
+        libraries: { ComplianceViews: await complianceViews.getAddress() },
+      });
       const newImpl = await ComplianceEngineV2.deploy();
       await newImpl.waitForDeployment();
 
@@ -255,13 +275,14 @@ describe('Upgrade Path Tests', function () {
       await network.provider.send('evm_mine');
 
       await complianceEngine.connect(owner).upgradeToAndCall(await newImpl.getAddress(), '0x');
-      const upgraded = await ethers.getContractAt('ComplianceEngine', await complianceEngine.getAddress());
+      const upgraded = await getComplianceEngineAt(await complianceEngine.getAddress(), owner);
 
       const historyLengthAfter = await upgraded.getCheckHistoryLength();
       const totalChecksAfter = await upgraded.totalChecks();
 
       expect(historyLengthAfter).to.equal(historyLengthBefore);
       expect(totalChecksAfter).to.equal(totalChecksBefore);
+      expect(await upgraded.getWalletPolicy(ethers.ZeroAddress)).to.not.be.null;
     });
 
     it('should preserve quarantine records after upgrade', async function () {
@@ -269,6 +290,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistry = await upgrades.deployProxy(RiskRegistry, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistry.waitForDeployment();
 
@@ -276,16 +298,22 @@ describe('Upgrade Path Tests', function () {
       const policyEngine = await upgrades.deployProxy(PolicyEngine, [owner.address, await riskRegistry.getAddress()], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await policyEngine.waitForDeployment();
 
-      const ComplianceEngine = await ethers.getContractFactory('ComplianceEngine');
+      const ComplianceViews = await ethers.getContractFactory('ComplianceViews');
+      const complianceViews = await ComplianceViews.deploy();
+      const ComplianceEngine = await ethers.getContractFactory('ComplianceEngine', {
+        libraries: { ComplianceViews: await complianceViews.getAddress() },
+      });
       const complianceEngine = await upgrades.deployProxy(ComplianceEngine, [
         await riskRegistry.getAddress(),
         await policyEngine.getAddress(),
       ], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await complianceEngine.waitForDeployment();
 
@@ -300,7 +328,9 @@ describe('Upgrade Path Tests', function () {
 
       // Upgrade
       // [FIX] Deploy new impl, propose upgrade, wait for timelock, then execute
-      const ComplianceEngineV2 = await ethers.getContractFactory('ComplianceEngine');
+      const ComplianceEngineV2 = await ethers.getContractFactory('ComplianceEngine', {
+        libraries: { ComplianceViews: await complianceViews.getAddress() },
+      });
       const newImpl = await ComplianceEngineV2.deploy();
       await newImpl.waitForDeployment();
 
@@ -310,7 +340,7 @@ describe('Upgrade Path Tests', function () {
       await network.provider.send('evm_mine');
 
       await complianceEngine.connect(owner).upgradeToAndCall(await newImpl.getAddress(), '0x');
-      const upgraded = await ethers.getContractAt('ComplianceEngine', await complianceEngine.getAddress());
+      const upgraded = await getComplianceEngineAt(await complianceEngine.getAddress(), owner);
 
       const quarantineListLengthAfter = await upgraded.getQuarantineListLength();
       expect(quarantineListLengthAfter).to.equal(quarantineListLengthBefore);
@@ -323,6 +353,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistry = await upgrades.deployProxy(RiskRegistry, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistry.waitForDeployment();
 
@@ -352,6 +383,7 @@ describe('Upgrade Path Tests', function () {
       const riskRegistry = await upgrades.deployProxy(RiskRegistry, [owner.address], {
         initializer: 'initialize',
         unsafeAllow: ['constructor'],
+        unsafeAllowLinkedLibraries: true,
       });
       await riskRegistry.waitForDeployment();
 

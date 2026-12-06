@@ -35,7 +35,7 @@ const envCandidates = [
   path.resolve(getDirname(), '../../.env'),
   path.resolve(process.cwd(), '.env'),
 ];
-const envPath = envCandidates.find(candidate => fs.existsSync(candidate));
+const envPath = envCandidates.find((candidate) => fs.existsSync(candidate));
 if (envPath) dotenv.config({ path: envPath });
 
 function getEnv(key: string, defaultValue?: string): string {
@@ -60,7 +60,11 @@ function getEnvInt(key: string, defaultValue: number): number {
   return parsed;
 }
 
-export const config: AppConfig & { fatf: FATFConfig; publisher: PublisherConfig; batchSync: { enabled: boolean } } = {
+export const config: AppConfig & {
+  fatf: FATFConfig;
+  publisher: PublisherConfig;
+  batchSync: { enabled: boolean };
+} = {
   env: (process.env.NODE_ENV as any) || 'development',
   logLevel: (process.env.LOG_LEVEL as any) || 'info',
 
@@ -150,18 +154,22 @@ export const config: AppConfig & { fatf: FATFConfig; publisher: PublisherConfig;
   publisher: {
     rpcUrl: getEnv('RPC_URL', 'https://ethereum-sepolia-rpc.publicnode.com'),
     rpcUrls: process.env.RPC_URLS
-      ? process.env.RPC_URLS.split(',').map(value => value.trim()).filter(Boolean)
+      ? process.env.RPC_URLS.split(',')
+          .map((value) => value.trim())
+          .filter(Boolean)
       : undefined,
     chainId: getEnvInt('CHAIN_ID', 11155111),
     riskRegistryAddress: getEnv('RISK_REGISTRY_ADDRESS'),
     /** RiskOracle address for deferred count monitoring (optional) */
     riskOracleAddress: process.env.RISK_ORACLE_ADDRESS,
     // Support both data-publisher (PUBLISHER_PRIVATE_KEY) and data-sync (PRIVATE_KEY / SYNC_PRIVATE_KEY) naming
-    privateKey: process.env.PUBLISHER_PRIVATE_KEY || process.env.PRIVATE_KEY || process.env.SYNC_PRIVATE_KEY,
+    privateKey:
+      process.env.PUBLISHER_PRIVATE_KEY || process.env.PRIVATE_KEY || process.env.SYNC_PRIVATE_KEY,
     // Support both data-publisher (KMS_PROVIDER + KMS_KEY_ID) and data-sync (AWS_KMS_KEY_ID) naming
-    kmsProvider: (process.env.KMS_PROVIDER as any) ||
-                 (process.env.AWS_KMS_KEY_ID ? 'aws' : undefined) ||
-                 (process.env.AZURE_KEY_VAULT_NAME ? 'azure' : undefined),
+    kmsProvider:
+      (process.env.KMS_PROVIDER as any) ||
+      (process.env.AWS_KMS_KEY_ID ? 'aws' : undefined) ||
+      (process.env.AZURE_KEY_VAULT_NAME ? 'azure' : undefined),
     kmsKeyId: process.env.KMS_KEY_ID || process.env.AWS_KMS_KEY_ID || undefined,
     // AWS region (data-sync style env var)
     awsRegion: process.env.AWS_REGION,
@@ -173,12 +181,17 @@ export const config: AppConfig & { fatf: FATFConfig; publisher: PublisherConfig;
     dryRun: getEnvBool('DRY_RUN', false),
 
     // HashiCorp Vault configuration — support both naming conventions
-    vault: process.env.VAULT_ADDR ? {
-      addr: getEnv('VAULT_ADDR'),
-      secretPath: getEnv('VAULT_SECRET_PATH', process.env.VAULT_KEY_PATH || 'secret/data/fidesorigin'),
-      keyName: getEnv('VAULT_KEY_NAME', 'privateKey'),
-      token: process.env.VAULT_TOKEN,
-    } : undefined,
+    vault: process.env.VAULT_ADDR
+      ? {
+          addr: getEnv('VAULT_ADDR'),
+          secretPath: getEnv(
+            'VAULT_SECRET_PATH',
+            process.env.VAULT_KEY_PATH || 'secret/data/fidesorigin'
+          ),
+          keyName: getEnv('VAULT_KEY_NAME', 'privateKey'),
+          token: process.env.VAULT_TOKEN,
+        }
+      : undefined,
   },
 
   monitor: {
@@ -220,8 +233,14 @@ export const config: AppConfig & { fatf: FATFConfig; publisher: PublisherConfig;
   fatf: {
     enabled: getEnvBool('FATF_ENABLED', true),
     cron: getEnv('FATF_CRON', '17 3 * * 1'),
-    blacklistUrl: getEnv('FATF_BLACKLIST_URL', 'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/Call-for-action-february-2026.html'),
-    greylistUrl: getEnv('FATF_GREYLIST_URL', 'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/increased-monitoring-february-2026.html'),
+    blacklistUrl: getEnv(
+      'FATF_BLACKLIST_URL',
+      'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/Call-for-action-february-2026.html'
+    ),
+    greylistUrl: getEnv(
+      'FATF_GREYLIST_URL',
+      'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/increased-monitoring-february-2026.html'
+    ),
     useFallback: getEnvBool('FATF_USE_FALLBACK', true),
     ofacTimeout: getEnvInt('OFAC_FETCH_TIMEOUT', 120000),
     riskRegistryAddress: getEnv('FATF_RISK_REGISTRY_ADDRESS'),
@@ -241,21 +260,19 @@ const hasPlainKey = config.publisher.privateKey;
 if (!hasPlainKey && !hasKMS && !hasVault) {
   throw new Error(
     'No key manager configured. Set one of:\n' +
-    '  - PUBLISHER_PRIVATE_KEY (dev only)\n' +
-    '  - KMS_PROVIDER=aws + KMS_KEY_ID\n' +
-    '  - KMS_PROVIDER=vault + VAULT_ADDR + VAULT_SECRET_PATH + VAULT_KEY_NAME'
+      '  - PUBLISHER_PRIVATE_KEY (dev only)\n' +
+      '  - KMS_PROVIDER=aws + KMS_KEY_ID\n' +
+      '  - KMS_PROVIDER=vault + VAULT_ADDR + VAULT_SECRET_PATH + VAULT_KEY_NAME'
   );
 }
 
 if (config.env === 'production') {
-  const hasPlainKeyAnywhere = config.publisher.privateKey ||
-                               config.fatf.oraclePrivateKey ||
-                               process.env.ORACLE_PRIVATE_KEY;
-  if (hasPlainKeyAnywhere && !hasKMS && !hasVault) {
+  const hasPlainKeyAnywhere =
+    config.publisher.privateKey || config.fatf.oraclePrivateKey || process.env.ORACLE_PRIVATE_KEY;
+  if (hasPlainKeyAnywhere) {
     throw new Error(
-      'SECURITY VIOLATION: Production environment detected with plaintext private key. ' +
-      'Plaintext keys are NOT allowed in production. ' +
-      'Configure AWS KMS (KMS_PROVIDER=aws + KMS_KEY_ID) or HashiCorp Vault (KMS_PROVIDER=vault).'
+      'SECURITY VIOLATION: Plaintext private keys are forbidden in production, even when KMS is also configured. ' +
+        'Remove PUBLISHER_PRIVATE_KEY/PRIVATE_KEY/SYNC_PRIVATE_KEY/FATF_ORACLE_PRIVATE_KEY and use KMS or Vault.'
     );
   }
 }

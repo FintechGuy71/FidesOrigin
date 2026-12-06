@@ -1,3 +1,5 @@
+throw new Error('This deprecated contract script is disabled. Use scripts/deploy-full.js and the governance proposal flow.');
+
 /**
  * ============================================================================
  * [DEPRECATED] 历史遗留脚本（v2.x/v3.0.x 时代），仅作历史记录保留。
@@ -6,9 +8,10 @@
  * ============================================================================
  */
 
-const hre = require("hardhat");
+const hre = require('./lib/hardhat-runtime.cjs');
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [deployer] = await hre.ethers.getSigners();
   console.log("Upgrading FidesCompliance with Guard support:", deployer.address);
 
@@ -41,4 +44,4 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => { console.error(error); process.exitCode = 1; });

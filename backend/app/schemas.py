@@ -3,10 +3,11 @@ FidesOrigin Pydantic 数据模型（用于 API 请求/响应）
 """
 
 from datetime import datetime, timezone
+import math
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # ==================== 基础响应模型 ====================
@@ -216,6 +217,30 @@ class RiskRuleBase(BaseModel):
     risk_weight: float = Field(default=1.0, ge=0, le=10, description="风险权重")
     risk_score_impact: float = Field(default=0.0, ge=-100, le=100, description="风险评分影响")
     priority: int = Field(default=100, ge=1, le=1000, description="优先级")
+
+    @field_validator("rule_type")
+    @classmethod
+    def validate_rule_type(cls, value: str) -> str:
+        normalized = value.upper()
+        allowed = {"PATTERN", "THRESHOLD", "ML_MODEL", "MANUAL"}
+        if normalized not in allowed:
+            raise ValueError(f"rule_type must be one of {sorted(allowed)}")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_strategy_thresholds(self):
+        checks = {
+            "high_frequency_transactions": "max_transactions_per_hour",
+            "new_address": "min_days",
+            "large_amount_transfer": "threshold_eth",
+        }
+        field = checks.get(self.name)
+        if field is None:
+            return self
+        value = self.condition.get(field, 10 if field == "max_transactions_per_hour" else 7 if field == "min_days" else 100)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"condition.{field} must be a finite positive number")
+        return self
 
 
 class RiskRuleCreate(RiskRuleBase):

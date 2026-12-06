@@ -39,6 +39,12 @@ class FakeWebSocket {
   }
 }
 
+function confirmConnected(socket: FakeWebSocket) {
+  socket.onmessage?.({
+    data: JSON.stringify({ type: 'system', data: { event: 'connected' }, timestamp: '' }),
+  });
+}
+
 describe('FidesOriginWebSocket loop and protocol contract', () => {
   beforeEach(() => {
     FakeWebSocket.instances = [];
@@ -61,9 +67,28 @@ describe('FidesOriginWebSocket loop and protocol contract', () => {
     const connecting = client.connect();
     const socket = FakeWebSocket.instances[0];
     socket.open();
+    confirmConnected(socket);
     await connecting;
 
     expect(JSON.parse(socket.sent[0])).toEqual({ type: 'auth', api_key: 'secret-key' });
+    client.disconnect();
+    socket.closeEvent();
+  });
+
+  it('does not resolve connect before the server confirms authentication', async () => {
+    const Client = await importClient();
+    const client = new Client({ url: 'wss://example.test/stream', apiKey: 'secret-key' });
+    const connecting = client.connect();
+    let resolved = false;
+    void connecting.then(() => { resolved = true; });
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+
+    confirmConnected(socket);
+    await connecting;
+    expect(resolved).toBe(true);
     client.disconnect();
     socket.closeEvent();
   });
@@ -78,6 +103,7 @@ describe('FidesOriginWebSocket loop and protocol contract', () => {
     client.on('risk_alert', first);
     client.on('risk_alert', second);
     socket.open();
+    confirmConnected(socket);
     await connecting;
 
     socket.onmessage?.({
@@ -106,6 +132,7 @@ describe('FidesOriginWebSocket loop and protocol contract', () => {
     const connecting = client.connect();
     const socket = FakeWebSocket.instances[0];
     socket.open();
+    confirmConnected(socket);
     await connecting;
     socket.send = () => { throw new Error('broken transport'); };
 
@@ -136,6 +163,7 @@ describe('FidesOriginWebSocket loop and protocol contract', () => {
     const connecting = client.connect();
     const first = FakeWebSocket.instances[0];
     first.open();
+    confirmConnected(first);
     await connecting;
     first.closeEvent();
     first.closeEvent();
@@ -174,14 +202,14 @@ describe('FidesOriginWebSocket retry bounds', () => {
     const firstConnect = client.connect();
     const first = FakeWebSocket.instances[0];
     first.open();
-    await firstConnect;
     first.closeEvent();
+    await expect(firstConnect).rejects.toThrow('closed before opening');
     await vi.advanceTimersByTimeAsync(100);
     const second = FakeWebSocket.instances[1];
     const secondConnect = client.connect();
     second.open();
-    await secondConnect;
     second.closeEvent();
+    await expect(secondConnect).rejects.toThrow('closed before opening');
     await vi.advanceTimersByTimeAsync(10000);
 
     expect(FakeWebSocket.instances).toHaveLength(2);
@@ -201,6 +229,7 @@ describe('FidesOriginWebSocket retry bounds', () => {
     const connecting = client.connect();
     const socket = FakeWebSocket.instances[0];
     socket.open();
+    confirmConnected(socket);
     await connecting;
     socket.onmessage?.({
       data: JSON.stringify({ type: 'system', data: { event: 'connected' }, timestamp: '' }),
@@ -239,6 +268,7 @@ describe('FidesOriginWebSocket subscription contract', () => {
     const connecting = client.connect();
     const socket = FakeWebSocket.instances[0];
     socket.open();
+    confirmConnected(socket);
     await connecting;
 
     client.subscribe(['risk_alert']);

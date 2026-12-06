@@ -35,8 +35,8 @@ export function handleGuardCheck(event: GuardCheck): void {
 }
 
 export function handleTransactionChecked(event: TransactionChecked): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let check = new FidesComplianceCheck(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const check = new FidesComplianceCheck(id);
   check.from = event.params.from.toHexString();
   check.to = event.params.to.toHexString();
   check.amount = event.params.amount;
@@ -55,8 +55,8 @@ export function handleTransactionChecked(event: TransactionChecked): void {
 }
 
 export function handleTransactionBlocked(event: TransactionBlocked): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let blocked = new FidesTransactionBlocked(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const blocked = new FidesTransactionBlocked(id);
   blocked.from = event.params.from.toHexString();
   blocked.to = event.params.to.toHexString();
   blocked.amount = event.params.amount;
@@ -75,8 +75,8 @@ export function handleTransactionBlocked(event: TransactionBlocked): void {
 }
 
 export function handleTransactionQuarantined(event: TransactionQuarantined): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let quarantined = new FidesTransactionQuarantined(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const quarantined = new FidesTransactionQuarantined(id);
   quarantined.from = event.params.from.toHexString();
   quarantined.to = event.params.to.toHexString();
   quarantined.amount = event.params.amount;
@@ -95,8 +95,8 @@ export function handleTransactionQuarantined(event: TransactionQuarantined): voi
 }
 
 export function handleEmergencyModeActivated(event: EmergencyModeActivated): void {
-  let id = 'emergency-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let logEntry = new FidesAuditLog(id);
+  const id = 'emergency-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const logEntry = new FidesAuditLog(id);
   logEntry.eventType = AUDIT_EMERGENCY_ACTIVATED;
   logEntry.actor = event.transaction.from.toHexString();
   logEntry.subject = '';
@@ -107,8 +107,8 @@ export function handleEmergencyModeActivated(event: EmergencyModeActivated): voi
 }
 
 export function handleEmergencyModeDeactivated(event: EmergencyModeDeactivated): void {
-  let id = 'emergency-off-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let logEntry = new FidesAuditLog(id);
+  const id = 'emergency-off-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const logEntry = new FidesAuditLog(id);
   logEntry.eventType = AUDIT_EMERGENCY_DEACTIVATED;
   logEntry.actor = event.transaction.from.toHexString();
   logEntry.subject = '';
@@ -119,8 +119,8 @@ export function handleEmergencyModeDeactivated(event: EmergencyModeDeactivated):
 }
 
 export function handleRoleGrantedDetailed(event: RoleGrantedDetailed): void {
-  let id = 'role-granted-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let logEntry = new FidesAuditLog(id);
+  const id = 'role-granted-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const logEntry = new FidesAuditLog(id);
   logEntry.eventType = AUDIT_ROLE_GRANTED;
   logEntry.actor = event.params.sender.toHexString();
   logEntry.subject = event.params.account.toHexString();
@@ -131,8 +131,8 @@ export function handleRoleGrantedDetailed(event: RoleGrantedDetailed): void {
 }
 
 export function handleRoleRevokedDetailed(event: RoleRevokedDetailed): void {
-  let id = 'role-revoked-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let logEntry = new FidesAuditLog(id);
+  const id = 'role-revoked-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const logEntry = new FidesAuditLog(id);
   logEntry.eventType = AUDIT_ROLE_REVOKED;
   logEntry.actor = event.params.sender.toHexString();
   logEntry.subject = event.params.account.toHexString();
@@ -143,8 +143,8 @@ export function handleRoleRevokedDetailed(event: RoleRevokedDetailed): void {
 }
 
 export function handleWhitelistUpdated(event: WhitelistUpdated): void {
-  let id = 'whitelist-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let logEntry = new FidesAuditLog(id);
+  const id = 'whitelist-' + event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const logEntry = new FidesAuditLog(id);
   logEntry.eventType = event.params.status ? AUDIT_WHITELIST_ADDED : AUDIT_WHITELIST_REMOVED;
   logEntry.actor = event.params.admin.toHexString();
   logEntry.subject = event.params.account.toHexString();

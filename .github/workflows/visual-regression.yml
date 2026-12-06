@@ -6,22 +6,22 @@ name: Visual Regression
 
 on:
   pull_request:
-    paths: ["apps/web/**", ".github/workflows/visual-regression.yml"]
+    paths: ['apps/web/**', '.github/workflows/visual-regression.yml']
   push:
     branches: [main]
-    paths: ["apps/web/**", ".github/workflows/visual-regression.yml"]
+    paths: ['apps/web/**', '.github/workflows/visual-regression.yml']
   # [v5] 有意视觉变更后手动刷新基线（避免有意变更被旧基线误判为回归）
   workflow_dispatch:
     inputs:
       update_snapshots:
-        description: "重生成基线并回提 main（[skip ci]）"
+        description: '重生成基线并回提 main（[skip ci]）'
         required: false
         type: boolean
         default: false
 
 permissions:
   contents: write
-  pull-requests: write  # [v5-fix] 手动基线刷新改走分支+PR（main 有分支保护，直推被拒 GH013）
+  pull-requests: write # [v5-fix] 手动基线刷新改走分支+PR（main 有分支保护，直推被拒 GH013）
 
 jobs:
   visual:
@@ -68,12 +68,13 @@ jobs:
           git push origin "$BRANCH"
           gh pr create --base main --head "$BRANCH"             --title "test(web): 视觉回归基线刷新（dispatch ${{ github.run_id }}）"             --body "workflow_dispatch 手动触发的基线重建。检查全绿后合并即可恢复对比模式。"
 
-
       - name: Bootstrap baselines (first run)
         id: bootstrap
+        env:
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           if [ ! -d apps/web/test/visual/visual.spec.ts-snapshots ]; then
-            if [ -z "${{ github.head_ref }}" ]; then
+            if [ -z "$HEAD_REF" ]; then
               echo "snapshots missing on main push — nothing to do (baselines land via PR)"
               echo "bootstrap=false" >> "$GITHUB_OUTPUT"
               exit 0
@@ -85,7 +86,7 @@ jobs:
             git config user.email "bot@fidesorigin.com"
             git add apps/web/test/visual/visual.spec.ts-snapshots/
             git commit -m "test(web): 视觉回归基线自举 [skip ci]"
-            BRANCH="${{ github.head_ref }}"
+            BRANCH="$HEAD_REF"
             git fetch origin "$BRANCH"
             # 构建可能改写已跟踪的自动生成文件（如 next-env.d.ts），rebase 前收拢
             git diff --quiet || git commit -am "chore: 收拢构建期生成文件 [skip ci]"

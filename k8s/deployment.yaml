@@ -27,9 +27,9 @@ spec:
         app: fidesorigin-data-publisher
         tier: backend
       annotations:
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "9090"
-        prometheus.io/path: "/metrics"
+        prometheus.io/scrape: 'true'
+        prometheus.io/port: '9090'
+        prometheus.io/path: '/metrics'
     spec:
       serviceAccountName: fidesorigin-publisher
       securityContext:
@@ -54,19 +54,8 @@ spec:
             - configMapRef:
                 name: fidesorigin-config
           env:
-            # [M-13 Fix] Split secrets by function to limit blast radius
-            - name: PUBLISHER_PRIVATE_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: fidesorigin-publisher-keys
-                  key: publisher-private-key
-                  optional: false
-            - name: FATF_ORACLE_PRIVATE_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: fidesorigin-publisher-keys
-                  key: fatf-oracle-private-key
-                  optional: false
+            # Production signing uses KMS/Vault only. Plaintext publisher keys must
+            # never be injected into pod environment variables.
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
@@ -87,12 +76,12 @@ spec:
                   optional: true
           resources:
             requests:
-              memory: "512Mi"
-              cpu: "250m"
+              memory: '512Mi'
+              cpu: '250m'
             limits:
               # D1-AUDIT1-092 fix: increased from 512Mi for large OFAC sync data
-              memory: "1Gi"
-              cpu: "500m"
+              memory: '1Gi'
+              cpu: '500m'
           livenessProbe:
             httpGet:
               path: /health

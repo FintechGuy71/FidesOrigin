@@ -12,19 +12,15 @@ P1-2 Fix: 引入消息队列
 - 消息确认机制确保 at-least-once delivery
 """
 import asyncio
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-import redis.asyncio as redis
-from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.exceptions import RiskCalculationException
 from app.core.lock_manager import DistributedLockManager, get_lock_manager
 from app.core.logging import get_logger
 from app.core.message_queue import MessageQueue, get_message_queue
-from app.models import AddressRisk, RiskLevel
+from app.models import RiskLevel
 from app.repositories.address_repository import AddressRepository
 from app.services.alert_service import AlertService
 from app.services.cache_service import CacheService
@@ -177,7 +173,7 @@ class RiskSyncService:
             # 发送告警通知
             await self.alert.send_alert(
                 alert_type="chain_write_skipped",
-                message=f"链上写入被跳过：publisher 正在写入",
+                message="链上写入被跳过：publisher 正在写入",
                 details={"address": address, "score": score, "tier": tier.value},
             )
             
@@ -338,14 +334,16 @@ class RiskSyncService:
         # 更新本地数据库状态
         # [AUDIT FIX 2026-09-22] 原调用漏传必需的 risk_factors，且把 str 直接当
         # RiskLevel 传入（create_or_update 期望枚举）→ 若被调用必 TypeError。
-        # 归一化 tier 为枚举并补齐 risk_factors。
+        # A delivery confirmation is not a new analysis: preserve the existing
+        # factors, tags and review status instead of replacing them with empty values.
         level = tier if isinstance(tier, RiskLevel) else RiskLevel(str(tier).upper())
         await self.address_repo.create_or_update(
             address=address,
             chain=chain,
             risk_score=score,
             risk_level=level,
-            risk_factors=[],
+            risk_factors=None,
+            status=None,
         )
         
         # 清除缓存

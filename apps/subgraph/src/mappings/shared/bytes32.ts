@@ -17,7 +17,7 @@ import { Bytes } from '@graphprotocol/graph-ts';
 export function bytes32ToString(bytes: Bytes): string {
   let result = '';
   for (let i = 0; i < bytes.length; i++) {
-    let byte = bytes[i];
+    const byte = bytes[i];
     if (byte == 0) break;
     result += String.fromCharCode(byte);
   }

@@ -15,7 +15,7 @@
  *   SAFE_OWNERS="0xA,0xB,0xC,0xD,0xE" npx hardhat run scripts/deploy-gnosis-safe.js --network sepolia
  */
 
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require("fs");
 const path = require("path");
 
@@ -119,6 +119,7 @@ async function predictSafeAddress(factory, singleton, initializer, saltNonce) {
 // 主函数
 // ═══════════════════════════════════════════════════════════════════
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [deployer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
     const chainId = Number(network.chainId);

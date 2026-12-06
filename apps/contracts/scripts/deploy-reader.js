@@ -1,4 +1,4 @@
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 const PROXY = process.env.PROXY_ADDRESS;
 if (!PROXY) {
@@ -8,6 +8,7 @@ if (!PROXY) {
 }
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [deployer] = await ethers.getSigners();
   console.log('Deploying Reader with:', deployer.address);
   console.log('Balance:', ethers.formatEther(await ethers.provider.getBalance(deployer.address)), 'ETH');

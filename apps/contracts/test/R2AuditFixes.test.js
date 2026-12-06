@@ -1,3 +1,4 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
 const { ethers, upgrades } = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
@@ -57,7 +58,7 @@ describe('R2 Audit Fixes Regression', function () {
       await vault.emergencyPause();
       // 暂停后 totalQuarantinedAmount 不变
       const before = await vault.totalQuarantinedAmount();
-      await expect(vault.batchReleaseFunds([recordId1])).to.not.be.reverted; // 暂停时逐条 emit failed 并 continue
+      await expect(vault.batchReleaseFunds([recordId1])).to.not.revert(ethers); // 暂停时逐条 emit failed 并 continue
       const after = await vault.totalQuarantinedAmount();
       expect(after).to.equal(before);
       const r1 = await vault.getRecord(recordId1);

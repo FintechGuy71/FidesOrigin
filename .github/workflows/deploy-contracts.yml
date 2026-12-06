@@ -8,53 +8,51 @@ on:
         required: true
         type: choice
         options:
+          # Other networks require separately reviewed RPC and signing roles.
           - sepolia
-          - base-sepolia
-          - mainnet
       confirm:
         description: 'Type DEPLOY to confirm'
         required: true
 
-# [High Fix #54] Explicit least-privilege permissions for CI/CD workflows.
 permissions:
   contents: read
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.network }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [INFO-4 FIX: pin]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [pin]
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
+        with:
+          version: 11.6.0
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 [INFO-4 FIX: pin]
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 [pin]
         with:
           node-version: '22'
+          cache: 'pnpm'
 
-      - name: Install dependencies
-        run: cd apps/contracts && npm ci
+      - name: Install workspace dependencies
+        run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
 
-      - name: Compile contracts
-        run: cd apps/contracts && npx hardhat compile
+      - name: Build contracts and enforce EIP-170
+        run: pnpm --dir apps/contracts build
 
       - name: Run tests
-        run: cd apps/contracts && npx hardhat test
+        run: pnpm --dir apps/contracts test
 
-      # [SECURITY] 密钥仅作用于 Deploy 单个步骤，绝不提升到 job 级 env。
-      # [CI-FIX-2026-08-23] 环境变量名与 hardhat.config.js 对齐：
-      #   配置读取 ADMIN_PRIVATE_KEY（经 HIGH-9 校验）与 SEPOLIA_RPC（缺省用公共 RPC），
-      #   原来的 PRIVATE_KEY/ALCHEMY_API_KEY 根本没被配置读取，部署必然失败。
+      # Only the explicitly confirmed deployment step receives the testnet signer.
       - name: Deploy
         if: github.event.inputs.confirm == 'DEPLOY'
         env:
           ADMIN_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
           SEPOLIA_RPC: ${{ secrets.SEPOLIA_RPC }}
-        run: |
-          cd apps/contracts
-          npx hardhat run scripts/deploy-full.js --network ${{ github.event.inputs.network }}
+        run: pnpm --dir apps/contracts exec hardhat run scripts/deploy-full.js --network ${{ github.event.inputs.network }}
 
-      # [CI-FIX-2026-08-24] 使用直接 API 验证脚本（verify_etherscan_direct.py，
-      # 绕过过时的 hardhat-verify 2.1.3——不支持 Etherscan V2 端点；
-      # 构造参数从链上创建交易提取，含 Diamond 复杂参数）；密钥未配置时跳过。
+      # Source verification is optional; deployment state is checked by the script
+      # and subsequent read-only acceptance checks, not inferred from this step.
       - name: Verify on Etherscan
         if: success()
         continue-on-error: true
@@ -65,11 +63,11 @@ jobs:
           if [ -n "$ETHERSCAN_API_KEY" ]; then
             python3 scripts/verify_etherscan_direct.py
           else
-            echo "ETHERSCAN_API_KEY 未配置，跳过源码验证"
+            echo "ETHERSCAN_API_KEY is not configured; skipping source verification"
           fi
 
       - name: Upload deployment artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 [INFO-4 FIX: pin]
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 [pin]
         with:
           name: deployment-${{ github.event.inputs.network }}
           path: apps/contracts/deployments/

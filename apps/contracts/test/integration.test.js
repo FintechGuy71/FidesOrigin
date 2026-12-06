@@ -1,5 +1,6 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const { ethers } = require('hardhat');
+const {ethers, network} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 
 /**
@@ -143,7 +144,7 @@ describe('Integration Tests', function () {
 
       await expect(
         quarantineVault.connect(user1).deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash)
-      ).to.not.be.reverted;
+      ).to.not.revert(ethers);
     });
   });
 

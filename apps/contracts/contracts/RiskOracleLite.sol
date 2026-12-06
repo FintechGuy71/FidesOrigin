@@ -213,6 +213,9 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable {
         uint64 subscription,
         uint32 gasLimitForRequest
     ) external onlyOperator checkCallerRateLimit returns (bytes32 requestId) {
+        // This deprecated implementation only supports sanctions address lists.
+        // Reject unsupported responses instead of reporting false fulfillment success.
+        if (reqType != RequestType.SANCTIONS_SYNC) revert InvalidRequestType();
         string memory jsSource;
         if (bytes(source).length > 0) {
             jsSource = source;

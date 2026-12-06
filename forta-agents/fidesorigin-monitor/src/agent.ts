@@ -6,7 +6,7 @@ import {
   TransactionEvent,
 } from 'forta-agent';
 // [High 修复] 正确导入 ethers 模块成员，避免 ReferenceError
-import { Interface, parseUnits, formatUnits } from 'ethers';
+import { Interface, parseUnits, formatUnits, decodeBytes32String } from 'ethers';
 
 // [P2 Fix] 移除了硬编码默认值，所有地址必须通过环境变量配置
 // 如未配置，Agent 拒绝启动并给出明确错误提示
@@ -71,7 +71,7 @@ function safeFormatUnits(amount: unknown): string {
 function bytes32ToString(bytes32: unknown): string {
   try {
     if (typeof bytes32 === 'string' && bytes32.length === 66) {
-      return bytes32;
+      return decodeBytes32String(bytes32);
     }
     return String(bytes32);
   } catch {

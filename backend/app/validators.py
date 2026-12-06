@@ -14,16 +14,14 @@ ETH_ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
 TX_HASH_RE = re.compile(r"^0x[a-fA-F0-9]{64}$")
 
 # 链类型白名单
-SUPPORTED_CHAINS = {"ethereum", "bsc", "polygon", "arbitrum", "optimism", "base"}
+SUPPORTED_CHAINS = {
+    "ethereum", "sepolia", "bsc", "polygon", "arbitrum", "optimism", "base",
+    "zksync", "linea",
+}
 
-# [LOW Fix #3] 各链地址格式正则
+# Every currently supported network uses the EVM address format.
 CHAIN_ADDRESS_PATTERNS = {
-    "ethereum": re.compile(r"^0x[a-fA-F0-9]{40}$"),
-    "bsc": re.compile(r"^0x[a-fA-F0-9]{40}$"),
-    "polygon": re.compile(r"^0x[a-fA-F0-9]{40}$"),
-    "arbitrum": re.compile(r"^0x[a-fA-F0-9]{40}$"),
-    "optimism": re.compile(r"^0x[a-fA-F0-9]{40}$"),
-    "base": re.compile(r"^0x[a-fA-F0-9]{40}$"),
+    chain: re.compile(r"^0x[a-fA-F0-9]{40}$") for chain in SUPPORTED_CHAINS
 }
 
 
@@ -132,8 +130,9 @@ def validate_risk_score(score: float) -> float:
     Raises:
         ValidationException: 评分超出范围
     """
-    if not isinstance(score, (int, float)):
-        raise ValidationException("Risk score must be a number", field="risk_score")
+    import math
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+        raise ValidationException("Risk score must be a finite number", field="risk_score")
     
     if score < 0 or score > 100:
         raise ValidationException(

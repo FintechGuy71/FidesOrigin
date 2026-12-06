@@ -39,12 +39,11 @@ class NonceManager {
    * 获取下一个可用 nonce（原子操作）
    */
   async getNextNonce() {
-    // 链式锁：确保每个 getNextNonce 调用串行执行
+    // initialize() 内部也会加锁，必须在进入本方法的临界区之前调用，
+    // 否则首次取号会在同一把 Promise 锁上自等待形成死锁。
+    if (!this._initialized) await this.initialize();
     const release = await this._acquireLock();
     try {
-      if (!this._initialized) {
-        await this.initialize();
-      }
       const nonce = this._nonce;
       this._nonce++;
       return nonce;
@@ -57,15 +56,12 @@ class NonceManager {
    * 预分配 nonce 用于批量交易
    */
   async allocateNonces(count) {
-    // [High Fix] Input validation: reject non-integers, negatives, zero, and unreasonably large values
     if (!Number.isSafeInteger(count) || count <= 0 || count > 1000) {
       throw new Error(`Invalid count for allocateNonces: ${count}. Must be a positive integer <= 1000`);
     }
+    if (!this._initialized) await this.initialize();
     const release = await this._acquireLock();
     try {
-      if (!this._initialized) {
-        await this.initialize();
-      }
       const startNonce = this._nonce;
       this._nonce += count;
       return Array.from({ length: count }, (_, i) => startNonce + i);

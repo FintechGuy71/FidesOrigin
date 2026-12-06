@@ -131,4 +131,56 @@ describe('FidesOriginClient contracts', () => {
     expect(result.rules[0].status).toBe('inactive');
     expect(result.limit).toBe(20);
   });
+
+  it('normalizes legacy rule type aliases on the actual request body', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ id: 7, is_active: true }, 201));
+    await client.createRule({
+      name: 'sanctioned_list', rule_type: 'sanctions', category: 'compliance', condition: {},
+    });
+    const [, options] = mockFetch.mock.calls[0];
+    expect(JSON.parse(options.body).rule_type).toBe('PATTERN');
+  });
+
+  it('retries an idempotent read after a network failure', async () => {
+    client = new FidesOriginClient({
+      baseUrl: 'https://api.fidesorigin.com', retryConfig: { maxRetries: 1, baseDelayMs: 0, maxDelayMs: 0 },
+    });
+    mockFetch.mockRejectedValueOnce(new TypeError('connection reset'));
+    mockFetch.mockResolvedValueOnce(jsonResponse({ address: ADDRESS, chain: 'sepolia', risk_level: 'unknown' }));
+    await client.checkRisk({ address: ADDRESS, chainId: 11155111 });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves the actual upstream HTTP status', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ error: 'unavailable' }, 503));
+    await expect(client.checkRisk({ address: ADDRESS, chainId: 11155111 }))
+      .rejects.toMatchObject({ status: 503 });
+  });
+
+  it('never retries a non-idempotent write after a server response', async () => {
+    client = new FidesOriginClient({
+      baseUrl: 'https://api.fidesorigin.com',
+      hmacSecret: 'audit-hmac-secret-at-least-32-characters',
+      retryConfig: { maxRetries: 3, baseDelayMs: 0, maxDelayMs: 0 },
+    });
+    mockFetch.mockResolvedValueOnce(jsonResponse({ error: 'committed, response lost' }, 503));
+    await expect(client.createRule({
+      name: 'sanctioned_list', rule_type: 'PATTERN', category: 'compliance', condition: {},
+    })).rejects.toMatchObject({ status: 503 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects invalid retry and timeout configuration', () => {
+    expect(() => new FidesOriginClient({ baseUrl: 'https://x', retryConfig: { maxRetries: -1 } }))
+      .toThrow('maxRetries');
+    expect(() => new FidesOriginClient({ baseUrl: 'https://x', timeoutMs: 0 }))
+      .toThrow('timeoutMs');
+  });
+
+  it('builds monitor WebSocket URLs with validated address subscriptions', () => {
+    const socket = client.createWebSocket({ addresses: [ADDRESS] });
+    const url = new URL((socket as any).options.url);
+    expect(url.searchParams.get('addresses')?.toLowerCase()).toBe(ADDRESS);
+    expect(() => client.createWebSocket()).toThrow('addresses are required');
+  });
 });

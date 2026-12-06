@@ -1,3 +1,4 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
 const { ethers } = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
@@ -59,7 +60,7 @@ describe('CompliantStableCoin', function () {
 
   describe('Transfers', function () {
     it('should ALLOW transfer between addresses', async function () {
-      await expect(stableCoin.connect(user1).transfer(user2.address, 1000 * 10 ** 6)).to.not.be.reverted;
+      await expect(stableCoin.connect(user1).transfer(user2.address, 1000 * 10 ** 6)).to.not.revert(ethers);
       expect(await stableCoin.balanceOf(user2.address)).to.equal(1000 * 10 ** 6);
     });
 
@@ -126,7 +127,7 @@ describe('CompliantStableCoin', function () {
       await stableCoin.connect(owner).toggleCompliance(false);
       const recipients = [user2.address, oracle.address];
       const amounts = [1000 * 10 ** 6, 2000 * 10 ** 6];
-      await expect(stableCoin.connect(user1).batchTransfer(recipients, amounts)).to.not.be.reverted;
+      await expect(stableCoin.connect(user1).batchTransfer(recipients, amounts)).to.not.revert(ethers);
       expect(await stableCoin.balanceOf(user2.address)).to.equal(1000 * 10 ** 6);
       // Re-enable compliance
       await stableCoin.connect(owner).toggleCompliance(true);
@@ -168,7 +169,7 @@ describe('CompliantStableCoin', function () {
       });
 
       await stableCoin.connect(owner).setKYCStatus(user2.address, true);
-      await expect(stableCoin.connect(user1).transfer(user2.address, 1000 * 10 ** 6)).to.not.be.reverted;
+      await expect(stableCoin.connect(user1).transfer(user2.address, 1000 * 10 ** 6)).to.not.revert(ethers);
     });
   });
 

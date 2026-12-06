@@ -1,3 +1,5 @@
+throw new Error('This deprecated contract script is disabled. Use scripts/deploy-full.js and the governance proposal flow.');
+
 /**
  * ============================================================================
  * [DEPRECATED] 历史遗留脚本（v2.x/v3.0.x 时代），仅作历史记录保留。
@@ -6,7 +8,7 @@
  * ============================================================================
  */
 
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 const PROXY = process.env.PROXY_ADDRESS;
 if (!PROXY) {
@@ -16,6 +18,7 @@ if (!PROXY) {
 }
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const v2 = new ethers.Contract(PROXY, [
     "function VERSION() view returns (string)",
     "function totalProfiles() view returns (uint256)",

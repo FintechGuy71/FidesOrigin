@@ -1,6 +1,6 @@
 // R3 升级：单独补提 proposeDiamondCut（主脚本 ethers Result 只读数组导致失败）
 // 复用已部署的 facet 地址，selectors 从 loupe 读出后复制为普通数组
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 const ADMIN = "0x5F6Ae278e7a62E64F9F467a91B693f372b84a374";
 const DIAMOND = "0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E";
@@ -19,6 +19,7 @@ const LOUPE_ABI = ["function facetFunctionSelectors(address facet) view returns 
 const CUT_ABI = ["function proposeDiamondCut(tuple(address facetAddress, uint8 action, bytes4[] functionSelectors)[] _diamondCut, address _init, bytes _calldata)"];
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [signer] = await ethers.getSigners();
   if (signer.address.toLowerCase() !== ADMIN.toLowerCase()) throw new Error("signer mismatch");
 

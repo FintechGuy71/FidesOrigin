@@ -4,6 +4,7 @@
   "description": "FidesOrigin Risk Data Synchronization System",
   "main": "scripts/daily-sync.js",
   "scripts": {
+    "start": "node src/index.js",
     "sanctions": "node sanctions-sync.js",
     "cl:save": "node chainlink-automation.js --save-source",
     "cl:sync": "node chainlink-automation.js --sanctions",
@@ -12,6 +13,7 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:prod": "prisma migrate deploy",
     "db:studio": "prisma studio",
+    "pretest": "prisma generate",
     "test": "node --test"
   },
   "dependencies": {

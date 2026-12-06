@@ -513,6 +513,10 @@ export interface WebSocketConfig {
   reconnectInterval?: number;
   /** Maximum reconnect attempts */
   maxReconnectAttempts?: number;
+  /** Address subscription required by the backend monitor stream (1-100 items). */
+  addresses?: string[];
+  /** Client heartbeat interval in milliseconds. */
+  heartbeatInterval?: number;
 }
 
 // ============================================================================

@@ -31,14 +31,13 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
 
-      - name: Install dependencies
-        working-directory: apps/contracts
-        # [CI-FIX] block-exotic-subdeps + ignore-scripts 避免 postinstall 构建卡住
-        run: pnpm install --ignore-scripts --no-frozen-lockfile --config.block-exotic-subdeps=false
+      - name: Install workspace dependencies
+        # A single root lockfile and the security overrides apply to all packages.
+        run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
 
-      - name: Compile contracts
+      - name: Build contracts and enforce EIP-170
         working-directory: apps/contracts
-        run: npx hardhat compile
+        run: pnpm build
 
       - name: Run contract tests
         id: tests

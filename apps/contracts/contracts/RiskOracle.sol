@@ -11,6 +11,7 @@ import "./RiskRegistry.sol";
 import "./RiskOracleStorage.sol";
 import "./RiskOracleQueue.sol";
 import "./RiskOracleConsensus.sol";
+import "./RiskOracleResponse.sol";
 
 /**
  * @title RiskOracle
@@ -26,11 +27,10 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
     // [HIGH-7 FIX] 可配置的 Chainlink Functions JavaScript 源码映射
     mapping(RequestType => string) public functionsSources;
 
-    /// @notice [G-05 FIX R2] 当前 deferred 队列深度（供链下监控/告警读取）
-    uint256 public deferredCount;
-
     // [HIGH-7 FIX] Functions 源码更新事件
     event FunctionsSourceUpdated(RequestType indexed reqType, string source);
+
+    // Linked response libraries hold no state and need no privileged configuration.
 
     // ============ Constructor ============
 
@@ -210,20 +210,8 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
      */
     function _getFunctionsSource(RequestType reqType) internal view returns (string memory) {
         string memory source = functionsSources[reqType];
-        if (bytes(source).length > 0) {
-            return source;
-        }
-        // Fallback: 保留向后兼容的硬编码默认值（仅对已知类型）
-        if (reqType == RequestType.SANCTIONS_SYNC) {
-            return "const apiResponse = await Functions.makeHttpRequest({url: args[0]});"
-                   "if (apiResponse.error) return Functions.encodeString('error');"
-                   "return Functions.encodeString(JSON.stringify(apiResponse.data));";
-        } else if (reqType == RequestType.RISK_SCORING) {
-            return "const riskScore = args[0];"
-                   "return Functions.encodeUint256(parseInt(riskScore));";
-        }
-        // M-4: 未知类型返回空字符串，调用方需检查
-        return "";
+        if (bytes(source).length > 0) return source;
+        return RiskOracleResponse.defaultSource(uint8(reqType));
     }
 
     /**
@@ -268,30 +256,13 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
             donId
         );
 
-        // M-1: 环形缓冲限制 allRequestIds 大小
-        if (allRequestIds.length < MAX_ALL_REQUEST_IDS) {
-            allRequestIds.push(assignedReqId);
-        } else {
-            uint256 idx = allRequestIdsHead % MAX_ALL_REQUEST_IDS;
-            allRequestIds[idx] = assignedReqId;
-            allRequestIdsHead++;
-        }
-
-        requestInfo[assignedReqId] = RequestInfo({
-            requestId: assignedReqId,
-            requestType: reqType,
-            requester: msg.sender,
-            timestamp: block.timestamp,
-            fulfilled: false,
-            success: false,
-            deferred: false,
-            result: "",
-            error: ""
-        });
-        lastRequestId = assignedReqId;
-        requestCount++;
-
-        // [Fix] 回写命名返回变量，确保调用者能获取正确 requestId
+        RiskOracleResponse.recordRequest(
+            requestInfo,
+            _requestLedger(),
+            assignedReqId,
+            reqType,
+            msg.sender
+        );
         requestId = assignedReqId;
 
         emit RiskUpdateRequested(assignedReqId, reqType, msg.sender, source);
@@ -306,33 +277,21 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
         bytes memory response,
         bytes memory err
     ) internal override {
-        // L-3: 使用 requester != address(0) 作为存在性检查
-        RequestInfo storage info = requestInfo[requestId];
-        if (info.requester == address(0)) revert RequestNotFound();
-        if (info.fulfilled) revert AlreadyFulfilled();
-
-        // M-05 FIX: 暂停期间仍标记 fulfilled=true，使用 deferred 标记供后续手动处理
-        // Chainlink 不会对同一 requestId 重发回调，fulfilled=false 会导致请求永久丢失
-        if (!paused() && err.length == 0 && response.length > 0) {
-            info.fulfilled = true;
-            info.success = true;
-            info.result = response;
-            info.error = err;
+        RiskOracleResponse.Fulfillment action = RiskOracleResponse.fulfill(
+            requestInfo,
+            _requestLedger(),
+            requestId,
+            paused(),
+            response,
+            err
+        );
+        if (action == RiskOracleResponse.Fulfillment.PROCESS) {
+            RequestInfo storage info = requestInfo[requestId];
             _processRiskResponse(info.requestType, response, info.requester);
             emit RiskUpdateFulfilled(requestId, true, block.timestamp);
-        } else if (paused()) {
-            // Mark as fulfilled but deferred — result stored for later processing
-            info.fulfilled = true;
-            info.deferred = true;
-            deferredCount++; // [G-05 FIX R2]
-            info.result = response;
-            info.error = err;
+        } else if (action == RiskOracleResponse.Fulfillment.DEFER) {
             emit FulfillmentDeferred(requestId);
         } else {
-            info.fulfilled = true;
-            info.success = err.length == 0;
-            info.result = response;
-            info.error = err;
             emit RiskUpdateFulfilled(requestId, false, block.timestamp);
         }
     }
@@ -347,90 +306,33 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
         bytes memory response,
         address /*requester*/
     ) internal {
-        // 根据 reqType 解析响应
-        if (reqType == RequestType.RISK_SCORING && response.length >= 32) {
-            uint256 score = abi.decode(response, (uint256));
-            if (score > type(uint8).max) score = type(uint8).max;
-
-            // M-1: 限制 fulfillmentHistory 大小
-            if (fulfillmentHistory.length < MAX_FULFILLMENT_HISTORY) {
-                fulfillmentHistory.push(FulfillmentRecord({
-                    requestId: bytes32(0),
-                    targetAddress: address(0),
-                    riskScore: score,
-                    tier: 0,
-                    isSanctioned: false,
-                    fulfilledAt: block.timestamp
-                }));
-            }
-        } else if (reqType == RequestType.SANCTIONS_SYNC) {
-            // P2-C: 制裁名单同步 — 解析返回的地址列表并入队
-            // 响应格式: abi-encoded (address[] sanctionedAddresses)
-            // 修复: 使用 tryDecodeAddresses 防止 abi.decode 失败导致 revert
-            (bool decodeOk, address[] memory sanctionedAddrs) = tryDecodeAddresses(response);
-            if (decodeOk) {
-                for (uint256 i = 0; i < sanctionedAddrs.length; i++) {
-                    if (queueCount < maxQueueSize) {
-                        _enqueueRiskUpdate(PendingRiskUpdate({
-                            account: sanctionedAddrs[i],
-                            score: 100,
-                            tier: uint8(RiskRegistry.RiskTier.CRITICAL),
-                            isSanctioned: true,
-                            tags: new bytes32[](0),
-                            queuedAt: block.timestamp
-                        }));
-                    } else {
-                        // L-08 FIX: Emit event when address is dropped due to full queue
-                        emit QueueDropped(sanctionedAddrs[i], block.timestamp);
-                    }
-                }
-            }
-        } else if (reqType == RequestType.TRANSACTION_CHECK) {
-            // P2-C: 交易检查 — 解析返回的风险评估结果
-            // 响应格式: abi-encoded (uint256 riskScore, bool isSanctioned)
-            if (response.length >= 64) {
-                (uint256 score, bool sanctioned) = abi.decode(response, (uint256, bool));
-                if (score > type(uint8).max) score = type(uint8).max;
-
-                if (fulfillmentHistory.length < MAX_FULFILLMENT_HISTORY) {
-                    fulfillmentHistory.push(FulfillmentRecord({
-                        requestId: bytes32(0),
-                        targetAddress: address(0),
-                        riskScore: score,
-                        tier: 0,
-                        isSanctioned: sanctioned,
-                        fulfilledAt: block.timestamp
+        RiskOracleResponse.Result memory decoded = RiskOracleResponse.process(uint8(reqType), response);
+        if (decoded.kind == 2) {
+            for (uint256 i = 0; i < decoded.accounts.length; i++) {
+                if (queueCount < maxQueueSize) {
+                    _enqueueRiskUpdate(PendingRiskUpdate({
+                        account: decoded.accounts[i],
+                        score: 100,
+                        tier: uint8(RiskRegistry.RiskTier.CRITICAL),
+                        isSanctioned: true,
+                        tags: new bytes32[](0),
+                        queuedAt: block.timestamp
                     }));
+                } else {
+                    emit QueueDropped(decoded.accounts[i], block.timestamp);
                 }
             }
-        } else if (reqType == RequestType.CUSTOM_QUERY) {
-            // 自定义查询 — 仅记录 fulfilled，不做特定处理
+            return;
         }
-        // UNKNOWN 类型：不做处理（初始化时 fulfilled=true 已在 fulfillRequest 中设置）
-    }
-    
-    /**
-     * @notice 安全解码 address[] 响应数据
-     * @dev 修复: 防止 abi.decode 在响应格式错误时 revert，返回 (false, empty) 替代
-     */
-    function tryDecodeAddresses(bytes memory data) internal view returns (bool, address[] memory) {
-        if (data.length < 64) return (false, new address[](0));
-        // 基本 ABI 格式检查: 前 32 bytes 应为 offset (0x20), 接下来 32 bytes 为 length
-        uint256 offset;
-        uint256 length;
-        assembly {
-            offset := mload(add(data, 0x20))
-            length := mload(add(data, 0x40))
-        }
-        if (offset != 0x20) return (false, new address[](0));
-        if (length > 10000) return (false, new address[](0)); // 防止巨大数组导致 OOG
-        uint256 expectedLen = 64 + length * 32;
-        if (data.length < expectedLen) return (false, new address[](0));
-        
-        try this._decodeAddressesExternal(data) returns (address[] memory addrs) {
-            return (true, addrs);
-        } catch {
-            return (false, new address[](0));
+        if ((decoded.kind == 1 || decoded.kind == 3) && fulfillmentHistory.length < MAX_FULFILLMENT_HISTORY) {
+            fulfillmentHistory.push(FulfillmentRecord({
+                requestId: bytes32(0),
+                targetAddress: address(0),
+                riskScore: decoded.score,
+                tier: 0,
+                isSanctioned: decoded.sanctioned,
+                fulfilledAt: block.timestamp
+            }));
         }
     }
     
@@ -450,14 +352,16 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
     function processDeferredRequests(bytes32[] calldata requestIds) external onlyRole(OPERATOR_ROLE) {
         for (uint256 i = 0; i < requestIds.length; i++) {
             bytes32 requestId = requestIds[i];
-            RequestInfo storage info = requestInfo[requestId];
-            if (!info.fulfilled) revert RequestNotFound();
-            if (!info.deferred) continue;
-
-            info.deferred = false;
-            if (deferredCount > 0) deferredCount--; // [G-05 FIX R2]
-            if (info.error.length == 0 && info.result.length > 0) {
-                _processRiskResponse(info.requestType, info.result, info.requester);
+            (
+                bool consumed,
+                RequestType reqType,
+                address requester,
+                bytes memory result,
+                bytes memory error
+            ) = RiskOracleResponse.consumeDeferred(requestInfo, _requestLedger(), requestId);
+            if (!consumed) continue;
+            if (error.length == 0 && result.length > 0) {
+                _processRiskResponse(reqType, result, requester);
                 emit RiskUpdateFulfilled(requestId, true, block.timestamp);
             } else {
                 emit RiskUpdateFulfilled(requestId, false, block.timestamp);
@@ -477,51 +381,14 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
         string calldata apiEndpoint,
         uint256 weight
     ) external onlyRole(ADMIN_ROLE) {
-        if (activeSourceIds.length >= MAX_DATA_SOURCES) revert MaxDataSourcesExceeded();
-        if (dataSources[sourceId].isActive) return;
-
-        dataSources[sourceId] = DataSource({
-            name: name,
-            apiEndpoint: apiEndpoint,
-            isActive: true,
-            weight: weight,
-            secretsSlot: bytes32(0),
-            secretsVersion: 0
-        });
-        activeSourceIds.push(sourceId);
-
-        emit DataSourceAdded(sourceId, name);
+        RiskOracleResponse.addDataSource(dataSources, activeSourceIds, sourceId, name, apiEndpoint, weight);
     }
 
     /**
      * @notice 更新数据源状态
      */
     function updateDataSource(bytes32 sourceId, bool isActive) external onlyRole(ADMIN_ROLE) {
-        if (!dataSources[sourceId].isActive && isActive) {
-            // 激活
-            dataSources[sourceId].isActive = true;
-            // 如果尚未在 activeSourceIds 中
-            bool found = false;
-            for (uint256 i = 0; i < activeSourceIds.length; i++) {
-                if (activeSourceIds[i] == sourceId) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found && activeSourceIds.length < MAX_DATA_SOURCES) {
-                activeSourceIds.push(sourceId);
-            }
-        } else if (dataSources[sourceId].isActive && !isActive) {
-            dataSources[sourceId].isActive = false;
-            for (uint256 i = 0; i < activeSourceIds.length; i++) {
-                if (activeSourceIds[i] == sourceId) {
-                    activeSourceIds[i] = activeSourceIds[activeSourceIds.length - 1];
-                    activeSourceIds.pop();
-                    break;
-                }
-            }
-        }
-
-        emit DataSourceUpdated(sourceId, isActive);
+        RiskOracleResponse.updateDataSource(dataSources, activeSourceIds, sourceId, isActive);
     }
+
 }

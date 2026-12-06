@@ -1,3 +1,5 @@
+throw new Error('This deprecated contract script is disabled. Use scripts/deploy-full.js and the governance proposal flow.');
+
 /**
  * ============================================================================
  * [DEPRECATED] 历史遗留脚本（v2.x/v3.0.x 时代），仅作历史记录保留。
@@ -6,7 +8,7 @@
  * ============================================================================
  */
 
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 const PROXY = process.env.PROXY_ADDRESS;
 if (!PROXY) {
@@ -30,6 +32,7 @@ const _network = hre ? (hre.network ? hre.network.name : 'unknown') : 'unknown';
 const BYPASS_TIMELOCK = process.env.BYPASS_TIMELOCK === 'true' && _network === 'hardhat';
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   if (!BYPASS_TIMELOCK) {
     console.error("❌  SECURITY HALT: Direct upgrade bypasses Timelock protection.");
     console.error("   Production: Use TimelockController.schedule() + execute()");

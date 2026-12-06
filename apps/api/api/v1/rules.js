@@ -1,10 +1,5 @@
 const { proxyToBackend } = require('../_lib/proxy');
-const {
-  withMiddleware,
-  sendError,
-  checkApiKey,
-  SCOPE,
-} = require('../_lib/utils');
+const { withMiddleware, sendError, checkApiKey, SCOPE } = require('../_lib/utils');
 
 // [H-4/H-5 FIX R2-FULL] 重构说明：
 //   1. 鉴权：写操作要求 RULES_ADMIN_API_KEY（作用域强制），读操作接受只读或管理 Key
@@ -26,13 +21,19 @@ const EXECUTABLE_STRATEGIES = new Set([
 ]);
 
 function validateExecutableRule(body, requireName = true) {
-  if (requireName && (typeof body.name !== 'string' || body.name.length < 3 || body.name.length > 100)) {
+  if (
+    requireName &&
+    (typeof body.name !== 'string' || body.name.length < 3 || body.name.length > 100)
+  ) {
     return 'name must be a string between 3 and 100 characters';
   }
   if (body.conditions !== undefined || body.actions !== undefined) {
     return 'Legacy conditions/actions are not executable; use condition with a registered strategy';
   }
-  if (body.condition !== undefined && (typeof body.condition !== 'object' || body.condition === null || Array.isArray(body.condition))) {
+  if (
+    body.condition !== undefined &&
+    (typeof body.condition !== 'object' || body.condition === null || Array.isArray(body.condition))
+  ) {
     return 'condition must be an object';
   }
   const name = body.name;
@@ -71,7 +72,16 @@ async function handler(req, res) {
   }
 
   if (req.method === 'POST') {
-    const body = req.body || {};
+    const body = { ...(req.body || {}) };
+    const aliases = {
+      custom: 'PATTERN',
+      sanctions: 'PATTERN',
+      threat_intelligence: 'PATTERN',
+      transaction_monitoring: 'THRESHOLD',
+    };
+    if (typeof body.rule_type === 'string') {
+      body.rule_type = aliases[body.rule_type.toLowerCase()] || body.rule_type.toUpperCase();
+    }
     const validationError = validateExecutableRule(body);
     if (validationError) return sendError(res, 400, 'NON_EXECUTABLE_RULE', validationError);
     const path = '/api/v1/rules/';

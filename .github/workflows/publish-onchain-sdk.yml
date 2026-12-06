@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write   # GitHub Packages 发布（CI 自动 GITHUB_TOKEN，零用户凭据）
+      packages: write # GitHub Packages 发布（CI 自动 GITHUB_TOKEN，零用户凭据）
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [pin]
@@ -29,6 +29,17 @@ jobs:
           fi
           echo "✅ Verified signed/annotated tag: $TAG_NAME"
 
+      - name: Verify cryptographic tag signature
+        env:
+          RELEASE_GPG_PUBLIC_KEY: ${{ secrets.RELEASE_GPG_PUBLIC_KEY }}
+        run: |
+          if [ -z "$RELEASE_GPG_PUBLIC_KEY" ]; then
+            echo "RELEASE_GPG_PUBLIC_KEY is required for release publishing"
+            exit 1
+          fi
+          printf '%s' "$RELEASE_GPG_PUBLIC_KEY" | gpg --batch --import
+          git verify-tag "$TAG_NAME"
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 [pin]
         with:
@@ -40,7 +51,7 @@ jobs:
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
 
       - name: Install dependencies
-        run: pnpm install --ignore-scripts --no-frozen-lockfile --config.blockExoticSubdeps=false
+        run: pnpm install --ignore-scripts --frozen-lockfile --config.blockExoticSubdeps=false
 
       - name: Build On-Chain SDK (tsup)
         run: pnpm --filter @fintechguy71/on-chain-sdk run build

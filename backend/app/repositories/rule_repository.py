@@ -5,9 +5,10 @@ FidesOrigin 规则 Repository（重构版）
 from typing import List, Optional, Tuple
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictException, DatabaseException, NotFoundException
+from app.core.exceptions import ConflictException, NotFoundException
 from app.core.logging import get_logger
 from app.models import RiskRule
 
@@ -77,7 +78,11 @@ class RuleRepository:
             created_by=created_by
         )
         self.db.add(rule)
-        await self.db.flush()
+        try:
+            await self.db.flush()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise ConflictException(f"Rule name already exists: {name}") from exc
         await self.db.refresh(rule)
         logger.info("rule_created", rule_id=str(rule.id), name=name, created_by=created_by)
         return rule
@@ -123,7 +128,11 @@ class RuleRepository:
             rule.tags = tags
         
         rule.updated_by = updated_by
-        await self.db.flush()
+        try:
+            await self.db.flush()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise ConflictException(f"Rule name already exists: {name}") from exc
         await self.db.refresh(rule)
         logger.info("rule_updated", rule_id=str(rule_id), name=rule.name, updated_by=updated_by)
         return rule

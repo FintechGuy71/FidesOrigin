@@ -1,4 +1,4 @@
-import { WebSocketProvider, TransactionResponse, ethers } from 'ethers';
+import { WebSocketProvider } from 'ethers';
 import { EventEmitter } from 'events';
 
 export interface MempoolTx {
@@ -25,6 +25,7 @@ export interface DetectionResult {
 export class MempoolWatcher extends EventEmitter {
   private providers: WebSocketProvider[] = [];
   private isRunning = false;
+  private reconnectTimers = new Map<WebSocketProvider, NodeJS.Timeout>();
   // [L-22 FIX] 去重缓存改为 Map（保持插入序）实现 FIFO 淘汰：
   // 原实现 Set 达 10 万上限时整体 clear() —— 近期去重记忆全部丢失，
   // 已见交易会重复处理。Map 逐条淘汰最旧条目，保留近期记忆。
@@ -74,12 +75,12 @@ export class MempoolWatcher extends EventEmitter {
               data: tx.data,
               nonce: tx.nonce,
               chainId: Number(tx.chainId),
-              timestamp: Date.now()
+              timestamp: Date.now(),
             };
 
             this.emit('transaction', mempoolTx);
-          } catch (err) {
-            // 忽略无法获取的交易
+          } catch {
+            // Do not mark unavailable transactions; a later hash event can retry.
           }
         });
 
@@ -90,20 +91,25 @@ export class MempoolWatcher extends EventEmitter {
 
         /* [AUDIT FIX 2026-09-18 R3-W2] 原无断线重连：WS 断开后仅 emit error，
            断线期间 mempool 全丢。底层 websocket close 后延迟重建 provider。 */
-        const ws = provider.websocket as { onclose?: unknown } | undefined;
+        type CloseHandler = (this: unknown, event: unknown) => void;
+        const ws = provider.websocket as unknown as {
+          onclose?: CloseHandler | null;
+        };
         if (ws && typeof ws === 'object') {
-          const prev = (ws as any).onclose;
-          (ws as any).onclose = (ev: unknown) => {
-            if (typeof prev === 'function') (prev as any)(ev);
-            if (!this.isRunning) return;
+          const prev = ws.onclose;
+          ws.onclose = (ev: unknown) => {
+            prev?.call(ws, ev);
+            if (!this.isRunning || this.reconnectTimers.has(provider)) return;
             console.warn(`WebSocket closed on ${url}, reconnecting in 5s...`);
-            setTimeout(() => {
-              // 移除已死 provider 再按 URL 重建
+            const timer = setTimeout(() => {
+              this.reconnectTimers.delete(provider);
+              if (!this.isRunning) return;
               const idx = this.providers.indexOf(provider);
               if (idx >= 0) this.providers.splice(idx, 1);
-              provider.destroy().catch(() => {});
+              void provider.destroy().catch(() => {});
               this.connectProvider(url);
             }, 5000);
+            this.reconnectTimers.set(provider, timer);
           };
         }
 
@@ -128,8 +134,10 @@ export class MempoolWatcher extends EventEmitter {
 
   stop(): void {
     this.isRunning = false;
+    for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
+    this.reconnectTimers.clear();
     for (const provider of this.providers) {
-      provider.destroy();
+      void provider.destroy().catch(() => {});
     }
     this.providers = [];
     this.emit('stopped');
@@ -139,7 +147,7 @@ export class MempoolWatcher extends EventEmitter {
     return {
       providers: this.providers.length,
       cachedTxs: this.processedTxs.size,
-      running: this.isRunning
+      running: this.isRunning,
     };
   }
 }

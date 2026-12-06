@@ -95,12 +95,14 @@ export class FidesOriginError extends Error {
       requestId?: string;
       context?: Partial<ErrorContext>;
       cause?: Error;
+      /** Preserve the actual upstream status instead of collapsing 502/503/504 to 500. */
+      status?: number;
     }
   ) {
     super(message);
     this.name = 'FidesOriginError';
     this.code = code;
-    this.status = ERROR_STATUS_MAP[code] || 500;
+    this.status = options?.status ?? ERROR_STATUS_MAP[code] ?? 500;
     this.requestId = options?.requestId;
     this.cause = options?.cause;
     this.context = options?.context

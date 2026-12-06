@@ -31,6 +31,7 @@ contract RiskRegistryV3 is Initializable, AccessControlUpgradeable, UUPSUpgradea
     mapping(address => uint256) public dailyReset;
 
     function initialize(address admin) public initializer {
+        require(admin != address(0), "Invalid admin");
         __AccessControl_init();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ADMIN_ROLE, admin);
@@ -40,6 +41,9 @@ contract RiskRegistryV3 is Initializable, AccessControlUpgradeable, UUPSUpgradea
     function setHotProfile(address addr, uint256 score, uint8 tier, bool sanctioned) 
         external onlyRole(OPERATOR_ROLE) 
     {
+        require(addr != address(0), "Invalid address");
+        require(score <= 100, "Invalid score");
+        require(tier <= 4, "Invalid tier");
         if (!hotProfiles[addr].exists) {
             require(hotCount < maxHotProfiles, "Full");
             hotCount++;

@@ -3,19 +3,17 @@ FidesOrigin 规则 Controller（重构版）
 API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
 from typing import List, Optional
-from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.di import get_db, get_container
-from app.core.exceptions import ConflictException, FidesException, NotFoundException
+from app.core.exceptions import NotFoundException
 from app.core.logging import get_logger
 from app.schemas import (
     ErrorResponse,
     PaginatedResponse,
     RiskRuleCreate,
-    RiskRuleListResponse,
     RiskRuleResponse,
     RiskRuleUpdate,
 )

@@ -3,11 +3,12 @@
 //   npx hardhat run scripts/upgrade-riskregistry-p0-2.js --network sepolia
 // 步骤 2/2（48h 后，时间锁到期）执行升级：
 //   UPGRADE_EXECUTE_IMPL=0x8C8717A933e31cF216E3a726ee9940c46742ea5D npx hardhat run scripts/upgrade-riskregistry-p0-2.js --network sepolia
-const hre = require('hardhat');
+const hre = require('./lib/hardhat-runtime.cjs');
 
 const PROXY = '0x953f985f38f94d6159c0600d1f15D543895cE896';
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [deployer] = await hre.ethers.getSigners();
   console.log('Deployer:', deployer.address);
 

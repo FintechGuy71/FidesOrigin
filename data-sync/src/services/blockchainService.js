@@ -50,7 +50,8 @@ const CONTRACT_ABI = [
       // Risk scores are 0-100, which fits in uint8. The smart contract expects uint8[].
       { "name": "riskScores", "type": "uint8[]" },
       { "name": "tiers", "type": "uint8[]" },
-      { "name": "isSanctioned", "type": "bool[]" }
+      { "name": "isSanctioned", "type": "bool[]" },
+      { "name": "tags", "type": "bytes32[][]" }
     ],
     "name": "batchUpdateRiskProfiles",
     "outputs": [],
@@ -343,7 +344,7 @@ class BlockchainSyncService {
     if (buf[offset++] !== 0x30) {
       throw new Error('Invalid SPKI: expected SEQUENCE');
     }
-    offset += this._readAsn1Length(buf, offset);
+    offset += this._asn1LengthSize(buf, offset);
 
     // Parse AlgorithmIdentifier SEQUENCE
     if (buf[offset++] !== 0x30) {
@@ -514,37 +515,38 @@ class BlockchainSyncService {
     const riskScores = [];
     const tiers = [];
     const isSanctionedList = [];
+    const tags = [];
     const syncedAddresses = [];
 
     for (const addr of addresses) {
-      // 验证地址格式
       if (!ethers.isAddress(addr.address)) {
         logger.warn(`   ⚠️ Invalid address skipped: ${addr.address}`);
         continue;
       }
       accounts.push(addr.address);
       syncedAddresses.push(addr);
+      tags.push([]);
 
-      // 分类映射
+      // RiskRegistry.RiskTier = UNKNOWN(0), LOW(1), MEDIUM(2), HIGH(3), CRITICAL(4).
       switch (addr.category) {
         case 'BLACKLIST':
           riskScores.push(100);
-          tiers.push(3); // HIGH
+          tiers.push(4);
           isSanctionedList.push(true);
           break;
         case 'GRAYLIST':
           riskScores.push(50);
-          tiers.push(2); // MEDIUM
+          tiers.push(2);
           isSanctionedList.push(false);
           break;
         case 'WHITELIST':
           riskScores.push(0);
-          tiers.push(0); // LOW
+          tiers.push(1);
           isSanctionedList.push(false);
           break;
         default:
           riskScores.push(30);
-          tiers.push(1); // UNKNOWN
+          tiers.push(0);
           isSanctionedList.push(false);
       }
     }
@@ -553,15 +555,13 @@ class BlockchainSyncService {
       throw new Error('No valid addresses in batch');
     }
 
-    // [H] Fix: 估算Gas并检查硬上限 - 使用 BigInt 统一运算
     const estimatedGas = await this._safeRpcCall(
       contract.batchUpdateRiskProfiles.estimateGas(
-        accounts, riskScores, tiers, isSanctionedList
+        accounts, riskScores, tiers, isSanctionedList, tags
       )
     );
 
     const maxGasLimitBig = BigInt(GAS_CONFIG.maxGasLimit);
-
     if (estimatedGas > maxGasLimitBig) {
       throw new Error(
         `Gas估算超出硬上限: ${estimatedGas} > ${maxGasLimitBig}. ` +
@@ -569,14 +569,11 @@ class BlockchainSyncService {
       );
     }
 
-    // [H] Fix: 增加 20% 缓冲 - 使用 BigInt 运算 (estimatedGas * 120n / 100n)
     const bufferedGas = (estimatedGas * 120n) / 100n;
     const finalGasLimit = bufferedGas > maxGasLimitBig ? maxGasLimitBig : bufferedGas;
-
-    // 发送交易（带Gas硬上限）
     const tx = await this._safeRpcCall(
       contract.batchUpdateRiskProfiles(
-        accounts, riskScores, tiers, isSanctionedList,
+        accounts, riskScores, tiers, isSanctionedList, tags,
         {
           gasLimit: finalGasLimit,
           maxFeePerGas: GAS_CONFIG.maxFeePerGas,
@@ -592,8 +589,8 @@ class BlockchainSyncService {
     const receipt = await this._safeRpcCall(tx.wait(1));
 
     // [High] Fix: 必须检查交易回执状态，防止链上 Revert 被误认为成功
-    if (receipt.status === 0) {
-      throw new Error(`交易在链上执行失败: ${tx.hash}`);
+    if (!receipt || receipt.status !== 1) {
+      throw new Error(`交易在链上执行失败或丢失: ${tx.hash}`);
     }
 
     logger.info(`   ✅ 交易已确认: ${tx.hash}`);

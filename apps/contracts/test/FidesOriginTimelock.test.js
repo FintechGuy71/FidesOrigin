@@ -1,5 +1,6 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const { ethers } = require('hardhat');
+const {ethers, network} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 
 describe('FidesOriginTimelock', function () {
@@ -47,8 +48,10 @@ describe('FidesOriginTimelock', function () {
       await network.provider.send('evm_increaseTime', [minDelay + 1]);
       await network.provider.send('evm_mine');
 
-      await expect(timelock.executeEmergencyModeChange())
-        .to.emit(timelock, 'EmergencyModeChangeAffected');
+      await expect(timelock.executeEmergencyModeChange()).to.emit(
+        timelock,
+        'EmergencyModeChangeAffected'
+      );
 
       expect(await timelock.emergencyMode()).to.be.true;
     });
@@ -67,8 +70,10 @@ describe('FidesOriginTimelock', function () {
       await network.provider.send('evm_increaseTime', [minDelay + 1]);
       await network.provider.send('evm_mine');
 
-      await expect(timelock.executeEmergencyModeChange())
-        .to.emit(timelock, 'EmergencyModeChangeAffected');
+      await expect(timelock.executeEmergencyModeChange()).to.emit(
+        timelock,
+        'EmergencyModeChangeAffected'
+      );
 
       expect(await timelock.emergencyMode()).to.be.false;
     });
@@ -128,8 +133,9 @@ describe('FidesOriginTimelock', function () {
     });
 
     it('should reject operator management without admin role', async function () {
-      await expect(timelock.connect(user).addEmergencyOperator(proposer1.address))
-        .to.be.revertedWithCustomError(timelock, 'AccessControlUnauthorizedAccount');
+      await expect(
+        timelock.connect(user).addEmergencyOperator(proposer1.address)
+      ).to.be.revertedWithCustomError(timelock, 'AccessControlUnauthorizedAccount');
     });
   });
 
@@ -242,6 +248,25 @@ describe('FidesOriginTimelock', function () {
         timelock.scheduleEmergency(target, value, data, predecessor, salt)
       ).to.be.revertedWithCustomError(timelock, 'EmergencyModeAlreadySet');
     });
+
+    it('cancels scheduled emergency operations when leaving emergency mode', async function () {
+      await timelock.scheduleEmergency(target, value, data, predecessor, salt);
+      const operationId = await timelock.hashOperation(target, value, data, predecessor, salt);
+      expect(await timelock.isOperationPending(operationId)).to.be.true;
+
+      await timelock.proposeDisableEmergencyMode();
+      await network.provider.send('evm_increaseTime', [emergencyDelay + 1]);
+      await network.provider.send('evm_mine');
+      await expect(timelock.executeEmergencyModeChange())
+        .to.emit(timelock, 'EmergencyModeChangeAffected')
+        .withArgs(owner.address, 1);
+
+      expect(await timelock.emergencyMode()).to.be.false;
+      expect(await timelock.isOperationPending(operationId)).to.be.false;
+      await expect(
+        timelock.execute(target, value, data, predecessor, salt)
+      ).to.be.revertedWithCustomError(timelock, 'TimelockUnexpectedOperationState');
+    });
   });
 
   // [L-11 FIX 回归测试] 重复提议不再重置计时
@@ -252,16 +277,17 @@ describe('FidesOriginTimelock', function () {
 
     it('should reject re-proposing while a pending change exists', async function () {
       await timelock.proposeEnableEmergencyMode();
-      await expect(timelock.proposeEnableEmergencyMode())
-        .to.be.revertedWithCustomError(timelock, 'PendingModeChangeActive');
+      await expect(timelock.proposeEnableEmergencyMode()).to.be.revertedWithCustomError(
+        timelock,
+        'PendingModeChangeActive'
+      );
     });
 
     it('should allow canceling a pending mode change then re-proposing', async function () {
       await timelock.proposeEnableEmergencyMode();
       await timelock.cancelEmergencyModeChange();
       // 取消后可重新提议
-      await expect(timelock.proposeEnableEmergencyMode())
-        .to.emit(timelock, 'EmergencyModeEnabled');
+      await expect(timelock.proposeEnableEmergencyMode()).to.emit(timelock, 'EmergencyModeEnabled');
     });
   });
 });

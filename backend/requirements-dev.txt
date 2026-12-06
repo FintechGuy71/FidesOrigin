@@ -1,0 +1,10 @@
+# Test and development-only dependencies; production installs requirements.txt only.
+-r requirements.txt
+pytest==9.2.0
+pytest-asyncio==1.4.0
+black==26.10.1
+isort==5.13.2
+mypy==1.8.0
+aiosqlite==0.20.0
+asgi-lifespan==2.1.0
+fakeredis[lua]==2.21.3

@@ -23,19 +23,18 @@ function getDecision(isCompliant: boolean): string {
 }
 
 function toUtcDateString(timestamp: BigInt): string {
-  let ts = timestamp.toI64();
-  let daysSinceEpoch = ts / 86400;
+  const ts = timestamp.toI64();
+  const daysSinceEpoch = ts / 86400;
   let year = 1970;
   let month = 1;
-  let day = 1;
   let remainingDays = daysSinceEpoch;
   while (true) {
-    let daysInYear = ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) ? 366 : 365;
+    const daysInYear = ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) ? 366 : 365;
     if (remainingDays < daysInYear) break;
     remainingDays -= daysInYear;
     year += 1;
   }
-  let daysInMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const daysInMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   if ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) {
     daysInMonth[1] = 29;
   }
@@ -44,17 +43,17 @@ function toUtcDateString(timestamp: BigInt): string {
     remainingDays -= daysInMonth[i];
     month += 1;
   }
-  day = 1 + remainingDays as i32;
-  let monthStr = month < 10 ? '0' + month.toString() : month.toString();
-  let dayStr = day < 10 ? '0' + day.toString() : day.toString();
+  const day = 1 + remainingDays as i32;
+  const monthStr = month < 10 ? '0' + month.toString() : month.toString();
+  const dayStr = day < 10 ? '0' + day.toString() : day.toString();
   return year.toString() + '-' + monthStr + '-' + dayStr;
 }
 
 function toUtcHourString(timestamp: BigInt): string {
-  let dateStr = toUtcDateString(timestamp);
-  let ts = timestamp.toI64();
-  let hour = (ts % 86400) / 3600;
-  let hourStr = hour < 10 ? '0' + hour.toString() : hour.toString();
+  const dateStr = toUtcDateString(timestamp);
+  const ts = timestamp.toI64();
+  const hour = (ts % 86400) / 3600;
+  const hourStr = hour < 10 ? '0' + hour.toString() : hour.toString();
   return dateStr + '-' + hourStr;
 }
 
@@ -75,7 +74,7 @@ function getOrCreateStats(): ProtocolStats {
 }
 
 function getOrCreateDailyStats(timestamp: BigInt): DailyStats {
-  let dateStr = toUtcDateString(timestamp);
+  const dateStr = toUtcDateString(timestamp);
   let stats = DailyStats.load(dateStr);
   if (!stats) {
     stats = new DailyStats(dateStr);
@@ -91,7 +90,7 @@ function getOrCreateDailyStats(timestamp: BigInt): DailyStats {
 }
 
 function getOrCreateHourlyStats(timestamp: BigInt): HourlyStats {
-  let hourStr = toUtcHourString(timestamp);
+  const hourStr = toUtcHourString(timestamp);
   let stats = HourlyStats.load(hourStr);
   if (!stats) {
     stats = new HourlyStats(hourStr);
@@ -106,7 +105,7 @@ function getOrCreateHourlyStats(timestamp: BigInt): HourlyStats {
 }
 
 function trackUniqueAddress(dateStr: string, addr: string, timestamp: BigInt): void {
-  let id = dateStr + '-' + addr;
+  const id = dateStr + '-' + addr;
   let record = DailyStatsAddress.load(id);
   if (!record) {
     record = new DailyStatsAddress(id);
@@ -115,7 +114,7 @@ function trackUniqueAddress(dateStr: string, addr: string, timestamp: BigInt): v
     record.firstSeen = timestamp;
     record.save();
 
-    let daily = DailyStats.load(dateStr);
+    const daily = DailyStats.load(dateStr);
     if (daily) {
       daily.uniqueAddresses += 1;
       daily.save();
@@ -124,7 +123,7 @@ function trackUniqueAddress(dateStr: string, addr: string, timestamp: BigInt): v
 }
 
 function updateStatsForDecision(decision: string, timestamp: BigInt): void {
-  let stats = getOrCreateStats();
+  const stats = getOrCreateStats();
   stats.totalComplianceChecks = stats.totalComplianceChecks.plus(BigInt.fromI32(1));
   if (decision == 'BLOCK') {
     stats.totalBlocked = stats.totalBlocked.plus(BigInt.fromI32(1));
@@ -138,7 +137,7 @@ function updateStatsForDecision(decision: string, timestamp: BigInt): void {
   stats.lastUpdated = timestamp;
   stats.save();
 
-  let daily = getOrCreateDailyStats(timestamp);
+  const daily = getOrCreateDailyStats(timestamp);
   daily.totalChecks = daily.totalChecks.plus(BigInt.fromI32(1));
   if (decision == 'BLOCK') {
     daily.totalBlocked = daily.totalBlocked.plus(BigInt.fromI32(1));
@@ -149,7 +148,7 @@ function updateStatsForDecision(decision: string, timestamp: BigInt): void {
   }
   daily.save();
 
-  let hourly = getOrCreateHourlyStats(timestamp);
+  const hourly = getOrCreateHourlyStats(timestamp);
   hourly.totalChecks = hourly.totalChecks.plus(BigInt.fromI32(1));
   hourly.txCount = hourly.txCount.plus(BigInt.fromI32(1));
   if (decision == 'BLOCK') {
@@ -163,9 +162,9 @@ function updateStatsForDecision(decision: string, timestamp: BigInt): void {
 }
 
 export function handleComplianceCheckPerformed(event: ComplianceCheckPerformed): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let decision = getDecision(event.params.isCompliant);
-  let check = new ComplianceCheck(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const decision = getDecision(event.params.isCompliant);
+  const check = new ComplianceCheck(id);
   check.operator = event.transaction.from.toHexString();
   check.from = event.params.addr.toHexString();
   check.to = '';
@@ -181,7 +180,7 @@ export function handleComplianceCheckPerformed(event: ComplianceCheckPerformed):
 
   updateStatsForDecision(decision, event.block.timestamp);
 
-  let dateStr = toUtcDateString(event.block.timestamp);
+  const dateStr = toUtcDateString(event.block.timestamp);
   trackUniqueAddress(dateStr, event.params.addr.toHexString(), event.block.timestamp);
 
   log.info(
@@ -202,9 +201,9 @@ export function handleComplianceCheckPerformed(event: ComplianceCheckPerformed):
 // New name: handleTransactionBlocked → clearly describes the event being handled.
 // Note: The subgraph.yaml still references the old handler name for backward compatibility.
 export function handleTransactionBlocked(event: TransactionBlocked): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let decision = 'BLOCK';
-  let check = new ComplianceCheck(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const decision = 'BLOCK';
+  const check = new ComplianceCheck(id);
   check.operator = '';
   check.from = event.params.from.toHexString();
   check.to = event.params.to.toHexString();
@@ -219,7 +218,7 @@ export function handleTransactionBlocked(event: TransactionBlocked): void {
 
   updateStatsForDecision(decision, event.block.timestamp);
 
-  let dateStr = toUtcDateString(event.block.timestamp);
+  const dateStr = toUtcDateString(event.block.timestamp);
   trackUniqueAddress(dateStr, event.params.from.toHexString(), event.block.timestamp);
   trackUniqueAddress(dateStr, event.params.to.toHexString(), event.block.timestamp);
 
@@ -239,7 +238,7 @@ export function handleTransactionBlocked(event: TransactionBlocked): void {
 }
 
 export function handleTransactionQuarantined(event: TransactionQuarantined): void {
-  let hold = new HoldRecord(event.params.quarantineId.toHexString());
+  const hold = new HoldRecord(event.params.quarantineId.toHexString());
   hold.owner = event.params.from.toHexString();
   hold.asset = event.params.token.toHexString();
   hold.amount = event.params.amount;
@@ -248,14 +247,14 @@ export function handleTransactionQuarantined(event: TransactionQuarantined): voi
   hold.released = false;
   hold.save();
 
-  let stats = getOrCreateStats();
+  const stats = getOrCreateStats();
   stats.totalFundsHeld = stats.totalFundsHeld.plus(event.params.amount);
   stats.lastUpdated = event.block.timestamp;
   stats.save();
 
   updateStatsForDecision('HOLD', event.block.timestamp);
 
-  let dateStr = toUtcDateString(event.block.timestamp);
+  const dateStr = toUtcDateString(event.block.timestamp);
   trackUniqueAddress(dateStr, event.params.from.toHexString(), event.block.timestamp);
   trackUniqueAddress(dateStr, event.params.to.toHexString(), event.block.timestamp);
 
@@ -272,15 +271,15 @@ export function handleTransactionQuarantined(event: TransactionQuarantined): voi
 }
 
 export function handleQuarantineReleased(event: QuarantineReleased): void {
-  let hold = HoldRecord.load(event.params.quarantineId.toHexString());
+  const hold = HoldRecord.load(event.params.quarantineId.toHexString());
   if (hold) {
-    let amountBefore = hold.amount;
+    const amountBefore = hold.amount;
     hold.released = true;
     hold.releasedAt = event.block.timestamp;
     hold.releasedBy = event.params.operator.toHexString();
     hold.save();
 
-    let stats = getOrCreateStats();
+    const stats = getOrCreateStats();
     if (stats.totalFundsHeld.ge(hold.amount)) {
       stats.totalFundsHeld = stats.totalFundsHeld.minus(hold.amount);
     } else {
@@ -310,8 +309,8 @@ export function handleQuarantineReleased(event: QuarantineReleased): void {
 }
 
 export function handleRulePaused(event: RulePaused): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let logEntry = new OperationLog(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const logEntry = new OperationLog(id);
   logEntry.timestamp = event.block.timestamp;
   logEntry.operator = event.transaction.from.toHexString();
   logEntry.operationType = 'RULE_PAUSE';
@@ -323,8 +322,8 @@ export function handleRulePaused(event: RulePaused): void {
 }
 
 export function handleRuleUnpaused(event: RuleUnpaused): void {
-  let id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
-  let logEntry = new OperationLog(id);
+  const id = event.transaction.hash.toHexString() + '-' + event.logIndex.toString();
+  const logEntry = new OperationLog(id);
   logEntry.timestamp = event.block.timestamp;
   logEntry.operator = event.transaction.from.toHexString();
   logEntry.operationType = 'RULE_UNPAUSE';

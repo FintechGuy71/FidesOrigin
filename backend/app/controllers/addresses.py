@@ -4,15 +4,13 @@ API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
 from datetime import datetime, timezone
 from typing import List, Optional
-from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.di import get_db, get_risk_engine, get_container
 from app.core.exceptions import (
     ConflictException,
-    FidesException,
     NotFoundException,
     ValidationException,
 )
@@ -232,8 +230,10 @@ async def report_address(
     repo = get_container().get_address_repository(db)
     
     # 检查是否已存在相同的上报
+    if report.chain not in _CHAIN_ID_TO_NAME.values():
+        raise ValidationException(f"Unsupported chain: {report.chain}")
     existing = await repo.get_pending_report_by_wallet(
-        address, report.reporter_wallet
+        address, report.reporter_wallet, report.chain
     )
     
     if existing:

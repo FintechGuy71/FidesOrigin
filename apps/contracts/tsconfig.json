@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
     "target": "es2020",
-    "module": "commonjs",
-    "moduleResolution": "node",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
@@ -10,6 +10,6 @@
     "noEmit": true,
     "resolveJsonModule": true
   },
-  "include": ["scripts/**/*.ts", "test/**/*.ts"],
+  "include": ["hardhat.config.ts", "scripts/**/*.ts", "test/**/*.ts"],
   "exclude": ["node_modules", "artifacts", "cache", "typechain-types"]
 }

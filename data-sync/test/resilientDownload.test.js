@@ -90,8 +90,8 @@ test('download: 哈希不匹配时拒绝替换正式缓存', async () => {
   try {
     const port = server.address().port;
     await assert.rejects(
-      downloadWithResume(`http://127.0.0.1:${port}/source`, destination, { allowHttp: true, attempts: 1, expectedSha256: '000000' }),
-      /SHA-256 mismatch/
+      downloadWithResume(`http://127.0.0.1:${port}/source`, destination, { allowHttp: true, attempts: 1, expectedSha256: '0'.repeat(64) }),
+      /(SHA-256 mismatch|Digest changed)/
     );
     assert.strictEqual(fs.existsSync(destination), false);
   } finally {

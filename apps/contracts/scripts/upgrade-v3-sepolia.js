@@ -26,7 +26,9 @@
  *   ADMIN_PRIVATE_KEY=0x... npx hardhat run scripts/upgrade-v3-sepolia.js --network sepolia
  */
 
-const { ethers } = require("hardhat");
+throw new Error('This deprecated upgrade script cannot run. Use scripts/deploy-full.js and the governance proposal flow.');
+
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 // Existing proxy addresses on Sepolia (from deployments/sepolia-latest.json)
 const PROXIES = {
@@ -36,6 +38,7 @@ const PROXIES = {
 };
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [signer] = await ethers.getSigners();
     console.log('═══════════════════════════════════════');
     console.log('  V3.0.2 Upgrade — Sepolia');

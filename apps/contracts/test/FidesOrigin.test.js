@@ -1,5 +1,6 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const { ethers } = require('hardhat');
+const {ethers, network} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 
 describe('FidesOrigin Contract Suite', function () {
@@ -190,14 +191,14 @@ describe('FidesOrigin Contract Suite', function () {
             await testUSD.connect(owner).tagAddress(user1.address, 4, 'Test blacklist');
             await expect(
                 testUSD.connect(user1).transfer(user2.address, ethers.parseEther('100'))
-            ).to.be.reverted;
+            ).to.revert(ethers);
         });
 
         it('should enforce daily limits', async function () {
             const largeAmount = ethers.parseEther('1000001');
             await expect(
                 testUSD.connect(user1).transfer(user2.address, largeAmount)
-            ).to.be.reverted;
+            ).to.revert(ethers);
         });
 
         it('should allow minting by admin', async function () {

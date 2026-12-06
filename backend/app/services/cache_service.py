@@ -4,8 +4,10 @@ Redis 连接池管理 + 多级缓存策略 + 缓存穿透保护
 """
 import json
 import json as _json_compat  # [LOW Fix #25] 使用 JSON 替代 pickle
+import secrets
+from collections import OrderedDict
 from datetime import datetime, timezone
-from typing import Any, List, Optional, TypeVar, Union
+from typing import Any, List, Optional, TypeVar
 
 import redis.asyncio as redis
 from redis.asyncio import Redis
@@ -32,35 +34,45 @@ class CacheService:
 
     def __init__(self):
         self._redis: Optional[Redis] = None
-        self._local_cache: dict = {}  # L1 内存缓存
-        self._local_ttl: dict = {}    # L1 TTL 记录
+        self._local_cache: OrderedDict[str, Any] = OrderedDict()
+        self._local_ttl: dict[str, float] = {}
+        self._local_max_entries = 10_000
 
     async def connect(self) -> None:
-        """建立 Redis 连接"""
-        if self._redis is None:
-            _settings = get_settings()
-            # [LOW Fix #2] 启用 SSL 证书验证（如果配置了 SSL）
-            # [Deploy Fix] 必须同时传 ssl=True——只设 ssl_cert_reqs 不会启用 TLS，
-            # 明文直连 Upstash TLS 端口会在 AUTH 阶段被服务端断开（SERVER_CLOSED_CONNECTION_ERROR）
-            ssl_kwargs = {}
-            if _settings.REDIS_SSL:
-                ssl_kwargs["ssl"] = True
-                ssl_kwargs["ssl_cert_reqs"] = "required"
-            
-            # Redis 8.0+ 直接使用 Redis 类创建连接
+        """建立并验证 Redis 连接；失败时不得留下“已连接”的假象。"""
+        if self._redis is not None:
+            return
+        _settings = get_settings()
+        ssl_kwargs = {}
+        if _settings.REDIS_SSL:
+            ssl_kwargs["ssl"] = True
+            ssl_kwargs["ssl_cert_reqs"] = "required"
+        common = {
+            "max_connections": _settings.REDIS_POOL_SIZE,
+            "socket_connect_timeout": _settings.REDIS_POOL_TIMEOUT,
+            "socket_timeout": _settings.REDIS_POOL_TIMEOUT,
+            "socket_keepalive": True,
+            "health_check_interval": 30,
+            "decode_responses": True,
+            **ssl_kwargs,
+        }
+        if _settings.REDIS_URL:
+            self._redis = redis.from_url(_settings.REDIS_URL, **common)
+        else:
             self._redis = redis.Redis(
                 host=_settings.REDIS_HOST,
                 port=_settings.REDIS_PORT,
                 password=_settings.REDIS_PASSWORD,
                 db=_settings.REDIS_DB,
-                max_connections=_settings.REDIS_POOL_SIZE,
-                socket_connect_timeout=_settings.REDIS_POOL_TIMEOUT,
-                socket_keepalive=True,
-                health_check_interval=30,
-                decode_responses=True,
-                **ssl_kwargs
+                **common,
             )
-            logger.info("cache_service_connected", host=_settings.REDIS_HOST, port=_settings.REDIS_PORT)
+        try:
+            await self._redis.ping()
+        except Exception:
+            await self._redis.aclose()
+            self._redis = None
+            raise
+        logger.info("cache_service_connected", host=_settings.REDIS_HOST, port=_settings.REDIS_PORT)
 
     async def close(self) -> None:
         """关闭 Redis 连接"""
@@ -97,9 +109,18 @@ class CacheService:
         return datetime.now(timezone.utc).timestamp() > expire_at
 
     def _set_local(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
-        """写入 L1 内存缓存"""
+        """Write a bounded LRU entry; expired entries cannot accumulate forever."""
+        now = datetime.now(timezone.utc).timestamp()
+        for old_key in list(self._local_cache):
+            if self._is_local_expired(old_key):
+                self._local_cache.pop(old_key, None)
+                self._local_ttl.pop(old_key, None)
         self._local_cache[key] = value
-        self._local_ttl[key] = datetime.now(timezone.utc).timestamp() + (ttl or self.L1_DEFAULT_TTL)
+        self._local_cache.move_to_end(key)
+        self._local_ttl[key] = now + (ttl if ttl is not None else self.L1_DEFAULT_TTL)
+        while len(self._local_cache) > self._local_max_entries:
+            oldest, _ = self._local_cache.popitem(last=False)
+            self._local_ttl.pop(oldest, None)
 
     def _get_local(self, key: str) -> Any:
         """读取 L1 内存缓存,过期返回 None"""
@@ -107,7 +128,10 @@ class CacheService:
             self._local_cache.pop(key, None)
             self._local_ttl.pop(key, None)
             return None
-        return self._local_cache.get(key)
+        value = self._local_cache.get(key)
+        if value is not None:
+            self._local_cache.move_to_end(key)
+        return value
 
     def _delete_local(self, key: str) -> None:
         """删除 L1 内存缓存"""
@@ -161,14 +185,17 @@ class CacheService:
         expire: Optional[int] = None,
         nx: bool = False
     ) -> bool:
-        """设置字符串缓存(L1 + L2)"""
-        # 写入 L1
-        self._set_local(key, value, ttl=expire)
-
-        # 写入 Redis
+        """设置字符串缓存(L1 + L2)，NX 失败不得污染本地副本。"""
         if self._redis is None:
+            if nx and self._get_local(key) is not None:
+                return False
+            self._set_local(key, value, ttl=expire)
+            # Preserve the legacy soft-failure result for unavailable Redis.
             return False
-        return await self._redis.set(key, value, ex=expire, nx=nx)
+        result = await self._redis.set(key, value, ex=expire, nx=nx)
+        if result:
+            self._set_local(key, value, ttl=expire)
+        return bool(result)
 
     async def delete(self, key: str) -> int:
         """删除缓存(L1 + L2)"""
@@ -283,26 +310,29 @@ class CacheService:
 
     # ==================== 分布式锁 ====================
 
-    async def acquire_lock(self, key: str, timeout: int = 30) -> bool:
-        """获取分布式锁"""
+    async def acquire_lock(self, key: str, timeout: int = 30) -> Optional[str | bool]:
+        """Acquire a lock with an unguessable ownership token."""
         if self._redis is None:
             return False
+        token = secrets.token_urlsafe(32)
         try:
-            return await self.redis.set(
-                f"lock:{key}",
-                "1",
-                nx=True,
-                ex=timeout
-            )
+            acquired = await self.redis.set(f"lock:{key}", token, nx=True, ex=timeout)
+            return token if acquired else None
         except Exception:
-            return False
+            return None
 
-    async def release_lock(self, key: str) -> int:
-        """释放分布式锁"""
-        if self._redis is None:
+    async def release_lock(self, key: str, token: Optional[str] = None) -> int:
+        """Release only the lock still owned by this exact token."""
+        if self._redis is None or not token:
             return 0
+        script = """
+        if redis.call('GET', KEYS[1]) == ARGV[1] then
+            return redis.call('DEL', KEYS[1])
+        end
+        return 0
+        """
         try:
-            return await self.redis.delete(f"lock:{key}")
+            return int(await self.redis.eval(script, 1, f"lock:{key}", token))
         except Exception:
             return 0
 
@@ -315,72 +345,40 @@ class CacheService:
         expire: int = 300,
         null_expire: int = 60
     ) -> Any:
-        """
-        缓存穿透保护模式
-
-        1. 先查缓存
-        2. 缓存未命中,获取分布式锁
-        3. 再次检查缓存(防止缓存击穿)
-        4. 执行 factory 获取数据
-        5. 数据为空时缓存空值(防止缓存穿透)
-        """
-        # 1. 先查缓存(L1 + L2)
+        """Execute a cache factory with bounded, ownership-safe single-flight."""
         cached = await self.get_json(key)
         if cached is not None:
-            if cached == "__NULL__":
-                return None
-            return cached
+            return None if cached == "__NULL__" else cached
 
-        # 2. 获取分布式锁
         lock_key = f"lock:{key}"
         locked = await self.acquire_lock(lock_key, timeout=10)
-
         if not locked:
-            # [MEDIUM Fix #19] 改为 while 循环 + 最大重试次数,避免递归栈溢出
             import asyncio
-            max_retries = 3
-            for attempt in range(max_retries):
+            for attempt in range(3):
                 await asyncio.sleep(0.1 * (attempt + 1))
-                # 检查缓存是否已被其他进程填充
                 cached = await self.get_json(key)
                 if cached is not None:
                     return None if cached == "__NULL__" else cached
-                # 再次尝试获取锁
-                if await self.acquire_lock(lock_key, timeout=10):
+                locked = await self.acquire_lock(lock_key, timeout=10)
+                if locked:
                     break
             else:
-                # 重试次数耗尽,最后尝试读缓存
                 cached = await self.get_json(key)
                 if cached is not None:
                     return None if cached == "__NULL__" else cached
-                # 仍然获取不到锁,直接执行 factory
                 value = await factory()
-                if value is None:
-                    await self.set_json(key, "__NULL__", expire=null_expire)
-                else:
-                    await self.set_json(key, value, expire=expire)
+                await self.set_json(key, "__NULL__" if value is None else value, expire=null_expire if value is None else expire)
                 return value
 
         try:
-            # 3. 再次检查缓存
             cached = await self.get_json(key)
             if cached is not None:
-                if cached == "__NULL__":
-                    return None
-                return cached
-
-            # 4. 执行 factory
+                return None if cached == "__NULL__" else cached
             value = await factory()
-
-            # 5. 缓存结果(空值也缓存)
-            if value is None:
-                await self.set_json(key, "__NULL__", expire=null_expire)
-            else:
-                await self.set_json(key, value, expire=expire)
-
+            await self.set_json(key, "__NULL__" if value is None else value, expire=null_expire if value is None else expire)
             return value
         finally:
-            await self.release_lock(lock_key)
+            await self.release_lock(lock_key, locked)
 
     # ==================== 批量操作 ====================
 

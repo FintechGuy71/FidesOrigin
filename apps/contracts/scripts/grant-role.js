@@ -1,4 +1,4 @@
-const { ethers } = require('hardhat');
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 /**
  * Grant ORACLE_ROLE to a data publisher address on RiskRegistry
@@ -13,6 +13,7 @@ const { ethers } = require('hardhat');
  */
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const riskRegistryAddress = process.env.RISK_REGISTRY;
 
   if (!riskRegistryAddress) {

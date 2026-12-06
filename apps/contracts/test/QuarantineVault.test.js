@@ -1,3 +1,4 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
 const { ethers } = require('hardhat');
 const { time } = require('@nomicfoundation/hardhat-network-helpers');

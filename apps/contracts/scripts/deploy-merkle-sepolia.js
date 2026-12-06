@@ -8,7 +8,7 @@
  *   npx hardhat run scripts/deploy-merkle-sepolia.js --network hardhat
  */
 
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 const fs = require("fs");
 
 // ─── Config ──────────────────────────────────────────────────────────
@@ -35,6 +35,7 @@ function getSelectors(artifact) {
 // ─── main ────────────────────────────────────────────────────────────
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [signer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
     const isLocal = network.chainId === 31337n;

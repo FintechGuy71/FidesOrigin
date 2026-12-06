@@ -1,4 +1,4 @@
-const { ethers } = require("hardhat");
+const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 const PROXIES = {
   RiskRegistry: "0x7a41abE5B170085fDe9d4e0a3BaD47A70bAC52bc",
@@ -11,6 +11,7 @@ const NEW_IMPLS = {
 };
 
 async function main() {
+  await require('./lib/hardhat-runtime.cjs').initializeHardhat();
   const [signer] = await ethers.getSigners();
   console.log('Signer:', signer.address);
   

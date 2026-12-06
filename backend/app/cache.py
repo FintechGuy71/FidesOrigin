@@ -5,7 +5,7 @@ FidesOrigin Redis 连接配置
 
 import os
 import uuid as _uuid
-from typing import Optional, Any
+from typing import Optional
 
 import redis.asyncio as redis
 from redis.asyncio import Redis

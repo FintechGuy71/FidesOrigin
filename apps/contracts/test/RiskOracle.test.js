@@ -1,6 +1,8 @@
+require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const { ethers, upgrades } = require('hardhat');
+const {ethers, upgrades, network} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
+const { getRiskOracleFactory } = require('./shared/linkedFactories');
 
 describe('RiskOracle', function () {
   let riskOracle, riskRegistry, mockRouter, owner, admin, operator, oracle, user1, user2;
@@ -22,9 +24,18 @@ describe('RiskOracle', function () {
     mockRouter = await MockRouter.deploy();
 
     // Deploy RiskOracle
-    const RiskOracle = await ethers.getContractFactory('RiskOracle');
-    riskOracle = await RiskOracle.deploy(mockRouter.target, donId, subscriptionId, riskRegistry.target);
-    
+    const RiskOracleResponse = await ethers.getContractFactory('RiskOracleResponse');
+    const responseHandler = await RiskOracleResponse.deploy();
+    const RiskOracle = await ethers.getContractFactory('RiskOracle', {
+      libraries: { RiskOracleResponse: responseHandler.target },
+    });
+    riskOracle = await RiskOracle.deploy(
+      mockRouter.target,
+      donId,
+      subscriptionId,
+      riskRegistry.target
+    );
+
     // Grant RiskOracle ORACLE_ROLE on RiskRegistry so it can call updateRiskProfile
     const RR_ORACLE_ROLE = await riskRegistry.ORACLE_ROLE();
     await riskRegistry.connect(owner).grantRole(RR_ORACLE_ROLE, riskOracle.target);
@@ -46,21 +57,28 @@ describe('RiskOracle', function () {
     });
 
     it('should grant roles to deployer', async function () {
-      expect(await riskOracle.hasRole(await riskOracle.DEFAULT_ADMIN_ROLE(), owner.address)).to.be.true;
+      expect(await riskOracle.hasRole(await riskOracle.DEFAULT_ADMIN_ROLE(), owner.address)).to.be
+        .true;
       expect(await riskOracle.hasRole(adminRole, owner.address)).to.be.true;
       expect(await riskOracle.hasRole(operatorRole, owner.address)).to.be.true;
       expect(await riskOracle.hasRole(oracleRole, owner.address)).to.be.true;
     });
 
+    it('has a linked request handler with no mutable configuration', async function () {
+      expect(await riskOracle.requestCount()).to.equal(0);
+      expect(await riskOracle.deferredCount()).to.equal(0);
+      expect(await riskOracle.getAllRequestIdsLength()).to.equal(0);
+    });
+
     it('should reject zero address router', async function () {
-      const RiskOracle = await ethers.getContractFactory('RiskOracle');
+      const RiskOracle = await getRiskOracleFactory();
       await expect(
         RiskOracle.deploy(ethers.ZeroAddress, donId, subscriptionId, riskRegistry.target)
       ).to.be.revertedWithCustomError(riskOracle, 'InvalidRouter');
     });
 
     it('should reject zero address risk registry', async function () {
-      const RiskOracle = await ethers.getContractFactory('RiskOracle');
+      const RiskOracle = await getRiskOracleFactory();
       await expect(
         RiskOracle.deploy(mockRouter.target, donId, subscriptionId, ethers.ZeroAddress)
       ).to.be.revertedWithCustomError(riskOracle, 'InvalidAddress');
@@ -87,8 +105,9 @@ describe('RiskOracle', function () {
     });
 
     it('should reject adding zero address oracle', async function () {
-      await expect(riskOracle.addAuthorizedOracle(ethers.ZeroAddress))
-        .to.be.revertedWithCustomError(riskOracle, 'InvalidAddress');
+      await expect(
+        riskOracle.addAuthorizedOracle(ethers.ZeroAddress)
+      ).to.be.revertedWithCustomError(riskOracle, 'InvalidAddress');
     });
 
     it('should set required confirmations', async function () {
@@ -98,8 +117,19 @@ describe('RiskOracle', function () {
     });
 
     it('should reject invalid confirmation count', async function () {
-      await expect(riskOracle.setRequiredConfirmations(0))
-        .to.be.revertedWith('Invalid confirmation count');
+      await expect(riskOracle.setRequiredConfirmations(0)).to.be.revertedWith(
+        'Invalid confirmation count'
+      );
+    });
+
+    it('keeps the confirmation threshold non-zero after all oracles are replaced', async function () {
+      await riskOracle.addAuthorizedOracle(user1.address);
+      await riskOracle.removeAuthorizedOracle(owner.address);
+      await riskOracle.removeAuthorizedOracle(user1.address);
+      expect(await riskOracle.requiredOracleConfirmations()).to.equal(1);
+
+      await riskOracle.addAuthorizedOracle(user1.address);
+      expect(await riskOracle.requiredOracleConfirmations()).to.equal(1);
     });
   });
 
@@ -126,7 +156,9 @@ describe('RiskOracle', function () {
       );
 
       await expect(
-        riskOracle.connect(user1).submitOracleResponse(user2.address, score, tier, isSanctioned, deadline)
+        riskOracle
+          .connect(user1)
+          .submitOracleResponse(user2.address, score, tier, isSanctioned, deadline)
       )
         .to.emit(riskOracle, 'OracleResponseReceived')
         .withArgs(user1.address, user2.address, responseHash, 1)
@@ -138,7 +170,15 @@ describe('RiskOracle', function () {
 
     it('should reject response from unauthorized oracle', async function () {
       await expect(
-        riskOracle.connect(user2).submitOracleResponse(user1.address, 50, 1, false, (await ethers.provider.getBlock('latest')).timestamp + 3600)
+        riskOracle
+          .connect(user2)
+          .submitOracleResponse(
+            user1.address,
+            50,
+            1,
+            false,
+            (await ethers.provider.getBlock('latest')).timestamp + 3600
+          )
       ).to.be.revertedWithCustomError(riskOracle, 'OracleNotAuthorized');
     });
 
@@ -149,7 +189,7 @@ describe('RiskOracle', function () {
       ).to.be.revertedWithCustomError(riskOracle, 'DeadlineExpired');
     });
 
-        // [High Fix #37] TODO: ComplianceEngine needs IWalletCompliance implementation. Re-enable after mock for multi-oracle confirmation.
+    // [High Fix #37] TODO: ComplianceEngine needs IWalletCompliance implementation. Re-enable after mock for multi-oracle confirmation.
     it('should require multiple confirmations when configured', async function () {
       await riskOracle.addAuthorizedOracle(operator.address);
       await riskOracle.setRequiredConfirmations(2);
@@ -165,7 +205,9 @@ describe('RiskOracle', function () {
       );
 
       // First confirmation
-      await riskOracle.connect(user1).submitOracleResponse(user2.address, 50, 1, false, futureDeadline);
+      await riskOracle
+        .connect(user1)
+        .submitOracleResponse(user2.address, 50, 1, false, futureDeadline);
       expect(await riskOracle.getConfirmationCount(user2.address, responseHash)).to.equal(1);
       expect(await riskOracle.confirmedUpdates(user2.address)).to.be.false;
 
@@ -173,11 +215,30 @@ describe('RiskOracle', function () {
       await network.provider.send('evm_mine');
 
       // Second confirmation
-      await riskOracle.connect(operator).submitOracleResponse(user2.address, 50, 1, false, futureDeadline);
+      await riskOracle
+        .connect(operator)
+        .submitOracleResponse(user2.address, 50, 1, false, futureDeadline);
       expect(await riskOracle.confirmedUpdates(user2.address)).to.be.true;
     });
-  });
 
+    it('does not count votes from removed oracles toward consensus', async function () {
+      await riskOracle.addAuthorizedOracle(operator.address);
+      await riskOracle.setRequiredConfirmations(2);
+      await riskOracle.connect(operator).stake({ value: ethers.parseEther('2') });
+      await network.provider.send('evm_increaseTime', [86401]);
+      await network.provider.send('evm_mine');
+      const deadline = (await ethers.provider.getBlock('latest')).timestamp + 3600;
+
+      await riskOracle.connect(user1).submitOracleResponse(user2.address, 75, 2, false, deadline);
+      expect(await riskOracle.confirmedUpdates(user2.address)).to.be.false;
+
+      await riskOracle.removeAuthorizedOracle(user1.address);
+      await riskOracle
+        .connect(operator)
+        .submitOracleResponse(user2.address, 75, 2, false, deadline);
+      expect(await riskOracle.confirmedUpdates(user2.address)).to.be.false;
+    });
+  });
 
   describe('Admin Functions', function () {
     it('should set subscription id', async function () {
@@ -196,7 +257,15 @@ describe('RiskOracle', function () {
       expect(await riskOracle.paused()).to.be.true;
 
       await expect(
-        riskOracle.connect(user1).submitOracleResponse(user2.address, 50, 1, false, (await ethers.provider.getBlock('latest')).timestamp + 3600)
+        riskOracle
+          .connect(user1)
+          .submitOracleResponse(
+            user2.address,
+            50,
+            1,
+            false,
+            (await ethers.provider.getBlock('latest')).timestamp + 3600
+          )
       ).to.be.revertedWithCustomError(riskOracle, 'EnforcedPause');
 
       await riskOracle.unpause();
