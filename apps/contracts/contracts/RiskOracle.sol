@@ -144,7 +144,7 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
         uint8 tier,
         bool isSanctioned,
         uint256 deadline
-    ) external onlyAuthorizedOracle whenNotPaused {
+    ) external onlyAuthorizedOracle whenNotPaused nonReentrant {
         _submitOracleResponse(account, score, tier, isSanctioned, deadline);
     }
 
@@ -196,7 +196,7 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
     /**
      * @notice 批量处理队列中的待更新项
      */
-    function processPendingQueue() external onlyRole(OPERATOR_ROLE) {
+    function processPendingQueue() external onlyRole(OPERATOR_ROLE) nonReentrant {
         _processPendingQueue();
     }
 
@@ -276,7 +276,7 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
         bytes32 requestId,
         bytes memory response,
         bytes memory err
-    ) internal override {
+    ) internal override nonReentrant {
         RiskOracleResponse.Fulfillment action = RiskOracleResponse.fulfill(
             requestInfo,
             _requestLedger(),

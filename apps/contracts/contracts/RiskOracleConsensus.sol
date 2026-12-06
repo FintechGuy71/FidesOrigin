@@ -268,6 +268,7 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
                 revert UpdateCooldownActive(account);
             }
             confirmedUpdates[account] = true;
+            lastUpdateTime[account] = block.timestamp;
 
             bytes32[] memory emptyTags = new bytes32[](0);
             // H-1: 不再截断，直接使用 uint8
@@ -284,8 +285,6 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
                 isSanctioned,
                 confidence
             );
-
-            lastUpdateTime[account] = block.timestamp;
 
             emit MultiOracleUpdateConfirmed(account, responseHash, currentConfirmations);
             emit RiskProfileUpdated(bytes32(0), account, score, tier, isSanctioned);

@@ -7,7 +7,7 @@ import "./RiskOracleResponse.sol";
 /** @notice Queue operations delegate to linked libraries with explicit storage references. */
 abstract contract RiskOracleQueue is RiskOracleStorage {
     function _queueState() internal view returns (QueueState storage state) {
-        assembly { state.slot := pendingRiskQueue.slot }
+        assembly { state.slot := queueHead.slot }
     }
 
     function _enqueueRiskUpdate(PendingRiskUpdate memory upd) internal {

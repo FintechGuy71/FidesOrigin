@@ -38,7 +38,7 @@
 | H-19 | `apps/web/components/legacy/AddressCheck.tsx:8` | UNKNOWN/查询失败显示绿色安全，可能误导放行。 | 未把未知状态与低风险状态分离。 | 共享风险展示模型对未知、错误和服务降级使用非安全语义。 **已修复**。 |
 | H-20 | `backend/app/services/risk_engine_service.py:205` | 跨链交易历史可错误抬高或稀释风险评分。 | 频率与大额策略漏掉 chain 过滤。 | 策略查询限定链；阈值转 Decimal 并校验。 **已修复**。 |
 | H-21 | `packages/sdk/src/utils.ts:258` | 不可信配置合并可触发原型污染。 | 深合并未过滤危险对象键。 | 拒绝 __proto__/constructor/prototype，并补充嵌套对象回归测试。 **已修复**。 |
-| U-01 | `apps/contracts/contracts/ComplianceEngine.sol:217`、`RiskOracle.sol:259`、`scripts/check-bytecode-size.js:6` | 原 ComplianceEngine=27162、RiskOracle=27506 字节，超过 EIP-170，真实网络部署会失败。 | 继承与函数集中在单一 runtime，本地允许超大合约掩盖了限制。 | 拆分为无状态链接库并保留原代理存储槽、权限和返回语义。最终 CE=23804、RO=24391 字节；34 个部署产物均 ≤24576，构建强制门禁和升级回归通过。 **已修复**。 |
+| U-01 | `apps/contracts/contracts/ComplianceEngine.sol:217`、`RiskOracle.sol:259`、`scripts/check-bytecode-size.js:6` | 原 ComplianceEngine=27162、RiskOracle=27506 字节，超过 EIP-170，真实网络部署会失败。 | 继承与函数集中在单一 runtime，本地允许超大合约掩盖了限制。 | 拆分为无状态链接库并保留原代理存储槽、权限和返回语义。最终 CE=23804、RO=24500 字节；34 个部署产物均 ≤24576，构建强制门禁和升级回归通过。 **已修复**。 |
 | M-01 | `backend/app/services/cache_service.py:39` | 长期运行内存增长、NX 失败污染缓存。 | L1 无容量限制，失败写入也更新本地值。 | 有界 LRU、TTL 清理，只有 Redis NX 成功才更新本地。 **已修复**。 |
 | M-02 | `backend/app/repositories/address_repository.py:259` | 匿名或跨链举报被错误去重，多结果查询还可能报错。 | 查询缺链和匿名身份边界。 | 按地址、链、举报人（含 NULL）去重并 limit 1。 **已修复**。 |
 | M-03 | `backend/app/repositories/transaction_repository.py:85` | 非法、负数、NaN 或小数额被当成零或错误入账。 | 金额异常统一吞掉并归零。 | 要求有限、非负、整数 wei，验证失败保留异常链。 **已修复**。 |
@@ -85,6 +85,9 @@
 | `apps/contracts/contracts/RiskOracleResponse.sol:218-236` | 地址数组首项读取了数组长度，可能把 `0x…02` 当作真实账户进入制裁更新队列；这是拆分响应解码时引入的偏移错误。 | 首个元素偏移修正为 `0x60`；精确地址、空响应、截断、非法偏移、超长数组和非规范高位地址测试全部通过。 |
 | `apps/contracts/contracts/ComplianceViews.sol:374-403` | 体积拆分时低风险返回原因的条件写反，可能破坏历史记录与调用方语义。 | 恢复低风险 `Low risk` 和原始高风险原因；计数、事件、历史记录及 UUPS 升级回归通过。 |
 | `apps/contracts/contracts/RiskOracleResponse.sol:177-216` | 辅助库外部函数直接使用命名枚举时，ethers 无法可靠解析 ABI。 | `process`、`defaultSource` 对外采用明确的 uint8 表示，内部显式转换；响应解码、上限及未知类型测试通过。 |
+| `apps/contracts/contracts/RiskOracleQueue.sol:9` | 队列库别名误从动态数组长度槽开始，导致 `maxSize=0`，任何入队都可能 `QueueFull`，队列无法处理。 | 别名改为实际 `queueHead` 槽，保持存储布局不变；公开字段与库字段同值断言、入队和逐条消费测试通过。 |
+| `apps/contracts/contracts/RiskOracle.sol:141`、`RiskOracleConsensus.sol:265`、`RiskOracleLite.sol:256` | 预言机提交、队列及回调入口存在外部调用后的状态写入与潜在重入边界。 | 复用已有重入状态变量补齐入口，时间戳在外部调用前更新；恶意 Registry 回调测试确认只执行一次。批量释放已有 `nonReentrant`，恶意接收方测试确认不存在重复释放。 |
+| `apps/contracts/contracts/RiskOracleStorage.sol:107` | 云端 Slither 首轮检出 1 个 High：`queueCount` 未显式初始化。 | 显式初始化为零，语义不变；下一轮以实际 CI 结果确认。其余 Medium 项逐项复核，未将已有保护、无用返回值或预期哨兵比较误报为漏洞。 |
 | `apps/contracts/scripts/lib/hardhat-runtime.cjs:1`、`deploy-full.js:44`、`scripts/lib/proxy.cjs:1` | Hardhat 2 全局对象、错误绑定构造函数及旧哈希 Buffer 接口会阻断部署或误报成功。 | 显式网络连接和升级工厂，保留 Wallet 静态方法；用 ethers 原生 ERC-1967 槽位读取验证代理实现。本地完整部署与角色、代码、facet 冒烟断言通过。 |
 | `apps/contracts/scripts/deploy-riskoracle-lite-sepolia.js:14`、其余标记 DEPRECATED 的旧脚本 | 废弃脚本仍可误操作旧地址；历史 Lite 的不支持请求可能形成虚假成功。 | 不支持的请求类型直接 `InvalidRequestType`；旧部署、升级入口启动即失败。现役预言机脚本要求真实非零订阅 ID、链 ID 和合约代码检查。 |
 | `data-sync/package.json:16` | `--ignore-scripts` 干净安装后直接测试会因 Prisma client 未生成而失败。 | 增加 `pretest=prisma generate`，从零依赖安装后 116 项测试通过。 |
@@ -105,7 +108,7 @@
 | 范围 | 当前实测结果 |
 |---|---|
 | 后端（隔离的真实 PostgreSQL 19，测试后已停止） | 160 passed；生产代码 Ruff F/B/E9（排除 FastAPI `Depends` 惯用的 B008）通过；pip-audit 无已知漏洞。原工作区与远端整合分支均通过。 |
-| 智能合约 | 465 passing；34 个部署产物全部 ≤24576 字节；CE=23804、RO=24391；Hardhat 3 编译、类型检查、升级和本地完整部署通过。 |
+| 智能合约 | 468 passing（含恶意接收方与 Registry 重入攻击）；34 个部署产物全部 ≤24576 字节；CE=23804、RO=24500；Hardhat 3 编译、类型检查、升级和本地完整部署通过。 |
 | data-sync | 116 passed；Prisma client 生成通过；JavaScript 直接运行，无独立编译脚本；npm 安装审计无已知漏洞。 |
 | data-publisher | 77 passed；TypeScript/Jest 构建通过；发布分支独立安装后复验通过。 |
 | API | 15 passed。 |

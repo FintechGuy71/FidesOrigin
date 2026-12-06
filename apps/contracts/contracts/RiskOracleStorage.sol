@@ -104,7 +104,7 @@ abstract contract RiskOracleStorage {
 
     PendingRiskUpdate[] public pendingRiskQueue;
     uint256 public queueHead;
-    uint256 public queueCount;
+    uint256 public queueCount = 0;
     uint256 public maxQueueSize = 100;
     uint256 public batchSize = 10;
 

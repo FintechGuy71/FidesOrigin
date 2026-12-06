@@ -9,6 +9,7 @@ import "@chainlink/contracts/src/v0.8/functions/v1_0_0/FunctionsClient.sol";
 import "@chainlink/contracts/src/v0.8/functions/v1_0_0/libraries/FunctionsRequest.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/Pausable.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "./RiskRegistry.sol";
 
 /**
@@ -20,7 +21,7 @@ import "./RiskRegistry.sol";
  * @dev 预留：未来可通过 Diamond 模式扩展为多预言机
  * @dev VERSION: 2.1.0-lite
  */
-contract RiskOracleLite is FunctionsClient, Ownable, Pausable {
+contract RiskOracleLite is FunctionsClient, Ownable, Pausable, ReentrancyGuard {
     using FunctionsRequest for FunctionsRequest.Request;
 
     string public constant VERSION = "2.1.0-lite";
@@ -256,7 +257,7 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable {
         bytes32 requestId,
         bytes memory response,
         bytes memory err
-    ) internal override {
+    ) internal override nonReentrant {
         RequestInfo storage info = requestInfo[requestId];
         if (info.requester == address(0)) revert RequestNotFound();
         if (info.fulfilled) revert AlreadyFulfilled();
@@ -339,7 +340,7 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable {
         emit QueuedRiskUpdate(upd.account, upd.score);
     }
 
-    function processPendingQueue() external onlyOperator returns (uint256 count, uint256 gasUsed) {
+    function processPendingQueue() external onlyOperator nonReentrant returns (uint256 count, uint256 gasUsed) {
         count = queueCount < batchSize ? queueCount : batchSize;
         if (count == 0) return (0, 0);
 
