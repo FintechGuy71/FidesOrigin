@@ -9,7 +9,7 @@
 ## 结论
 
 原报告登记 **62 项**：严重 2、高 22、中 30、低 8。当前 **61 项已修复并通过回归验证，1 项历史 Lite 合约已明确禁用**；合约 EIP-170 超限和 elliptic 依赖路径两项剩余问题均已解决。修复过程中新增的解码偏移、部署兼容性与干净环境测试问题也已补充回归。
-远端发布分支已完成本地和完整工作区验证，**预览与生产发布状态将在实际部署后另行记录**。本地测试、本地模拟链部署和既有生产 READY 均不代表本次变更已上线。
+代码修复已通过 PR #182、#183 合并并完成本地、完整工作区及云端检查，主网站、备用网站和 API 的生产部署均绑定代码提交 `a8c40dbc` 且已验收。**真实链上、Python 后端的提交级发布、Kubernetes 和 SDK 签名发布并未完成**，线上证据和具体阻塞条件见文末，不能以本地模拟链、上游健康检查或 Vercel READY 替代这些发布边界。
 
 ## 逐项发现（按严重程度排序）
 
@@ -87,16 +87,19 @@
 | `apps/contracts/contracts/RiskOracleResponse.sol:177-216` | 辅助库外部函数直接使用命名枚举时，ethers 无法可靠解析 ABI。 | `process`、`defaultSource` 对外采用明确的 uint8 表示，内部显式转换；响应解码、上限及未知类型测试通过。 |
 | `apps/contracts/contracts/RiskOracleQueue.sol:9` | 队列库别名误从动态数组长度槽开始，导致 `maxSize=0`，任何入队都可能 `QueueFull`，队列无法处理。 | 别名改为实际 `queueHead` 槽，保持存储布局不变；公开字段与库字段同值断言、入队和逐条消费测试通过。 |
 | `apps/contracts/contracts/RiskOracle.sol:141`、`RiskOracleConsensus.sol:265`、`RiskOracleLite.sol:256` | 预言机提交、队列及回调入口存在外部调用后的状态写入与潜在重入边界。 | 复用已有重入状态变量补齐入口，时间戳在外部调用前更新；恶意 Registry 回调测试确认只执行一次。批量释放已有 `nonReentrant`，恶意接收方测试确认不存在重复释放。 |
-| `apps/contracts/contracts/RiskOracleStorage.sol:107` | 云端 Slither 首轮检出 1 个 High：`queueCount` 未显式初始化。 | 显式初始化为零，语义不变；下一轮以实际 CI 结果确认。其余 Medium 项逐项复核，未将已有保护、无用返回值或预期哨兵比较误报为漏洞。 |
+| `apps/contracts/contracts/RiskOracleStorage.sol:107` | 云端 Slither 首轮检出 1 个 High：`queueCount` 未显式初始化。 | 显式初始化为零，语义不变；云端 Slither 已确认 Critical=0、High=0。其余 Medium 项逐项复核，未将已有保护、无用返回值或预期哨兵比较误报为漏洞。 |
 | `apps/contracts/scripts/lib/hardhat-runtime.cjs:1`、`deploy-full.js:44`、`scripts/lib/proxy.cjs:1` | Hardhat 2 全局对象、错误绑定构造函数及旧哈希 Buffer 接口会阻断部署或误报成功。 | 显式网络连接和升级工厂，保留 Wallet 静态方法；用 ethers 原生 ERC-1967 槽位读取验证代理实现。本地完整部署与角色、代码、facet 冒烟断言通过。 |
 | `apps/contracts/scripts/deploy-riskoracle-lite-sepolia.js:14`、其余标记 DEPRECATED 的旧脚本 | 废弃脚本仍可误操作旧地址；历史 Lite 的不支持请求可能形成虚假成功。 | 不支持的请求类型直接 `InvalidRequestType`；旧部署、升级入口启动即失败。现役预言机脚本要求真实非零订阅 ID、链 ID 和合约代码检查。 |
 | `data-sync/package.json:16` | `--ignore-scripts` 干净安装后直接测试会因 Prisma client 未生成而失败。 | 增加 `pretest=prisma generate`，从零依赖安装后 116 项测试通过。 |
+| `apps/api/api/_lib/utils.js:46` | 备用生产域名的统计请求经重写到 API 后被 CORS 白名单拒绝，页面只能显示缓存快照。 | 仅加入已确认的 `https://repo-opal-mu.vercel.app`，不放开任意预览或伪造域名；增加允许、预览拒绝和伪造域名拒绝回归。 |
 
 ## 新增或扩充的回归验证
 
 - `backend/tests/test_full_audit_regressions.py`：限流、CIDR、缓存锁、L1/NX、登录并发、规则阈值、非法金额、同步证据保留、显式数据库 URL、刷新令牌撤销/旋转竞态。
 - `apps/contracts/test/FidesOriginTimelock.test.js`、`RiskOracle.test.js`：退出紧急模式取消操作、撤权票与零阈值防护。
 - `apps/contracts/test/DeploymentRefactor.test.js`、`DeploymentScriptSafety.test.js`、`RiskOracleLite.test.js`：链接库存储与语义、响应边界、ERC-1967 实现读取、真实订阅边界、废弃脚本退出及隔离链完整部署。
+- `apps/contracts/test/ReentrancyBoundaries.test.js`：恶意接收方与 Registry 回调，验证批量释放只执行一次、预言机响应与队列只消费一次。
+- `apps/api/test/remediation.test.js`：备用生产域名允许、预览域名和伪造域名拒绝。
 - `data-sync/test/nonce-manager.test.js`、`resilientDownload.security.test.js`：首次/并发 nonce、超大下载、目标互斥、跨域凭据。
 - `packages/sdk/src/client.test.ts`、`websocket.test.ts`、`utils.test.ts`：幂等重试、握手、危险参数。
 - `apps/web/lib/authed-fetch.test.ts`、`risk-presentation.test.ts`：401 单航班、未知风险非安全展示。
@@ -111,7 +114,7 @@
 | 智能合约 | 468 passing（含恶意接收方与 Registry 重入攻击）；34 个部署产物全部 ≤24576 字节；CE=23804、RO=24500；Hardhat 3 编译、类型检查、升级和本地完整部署通过。 |
 | data-sync | 116 passed；Prisma client 生成通过；JavaScript 直接运行，无独立编译脚本；npm 安装审计无已知漏洞。 |
 | data-publisher | 77 passed；TypeScript/Jest 构建通过；发布分支独立安装后复验通过。 |
-| API | 15 passed。 |
+| API | 16 passed。 |
 | SDK | 24 passed；tsup 与声明文件构建通过。 |
 | shared / on-chain SDK | 各 24 / 4 passed。 |
 | 管理台专项 | 4 passed（401 单航班、UNKNOWN 风险展示）。 |
@@ -123,16 +126,27 @@
 
 ## 部署状态与真实阻塞条件
 
-**代码修复与本地验证已完成；远端预览和生产状态需以实际部署结果为准。** 当前已确认 GitHub、Vercel、Cloudflare 的读取权限，主分支受保护，使用独立分支整合，未直接覆盖主分支。Cloudflare 根域名为代理 A 记录 `76.76.21.21`，`www` 为代理 CNAME 到根域名，无需改动 DNS。
+**主网站、备用网站和 API 已完成生产发布并验证；真实链上、Python 后端的提交级发布、Kubernetes 及 SDK 签名发布未完成。** 代码修复通过 PR [#182](https://github.com/FintechGuy71/FidesOrigin/pull/182)、[#183](https://github.com/FintechGuy71/FidesOrigin/pull/183) 合并，验证时的代码提交为 `a8c40dbcde80a4a0f250069f91b51c6b22e37dd1`；本报告后续文档合并不改变运行逻辑。
 
-1. Vercel 网站/API 发布需等待新提交的预览 READY 和路径级健康检查；受保护预览使用授权访问，不关闭 SSO。
-2. **未发送任何真实链上交易。** 本地 Hardhat 完整部署不等于 Sepolia 或主网上线。真实链上发布仍需受控 RPC、KMS/Vault 签名权限、角色、余额、Chainlink 有效订阅及多签/时间锁审批；`subscriptionId=0` 已被禁止。主网发布不在当前授权范围内。
-3. SDK 公开发布需要 `RELEASE_GPG_PUBLIC_KEY` 及受控签名标签，不能用普通 annotated tag 替代密码学验签。
-4. Kubernetes/容器发布需要受控 context、镜像仓库权限和已验证镜像 digest；当前本机没有 Docker，未宣称容器或集群已上线。
+| 目标 | 已观测的生产结果 |
+|---|---|
+| 主网站 `https://fidesorigin.com` | Vercel 部署 `dpl_52kd4Aa7c5xHddNtR57BxgJwwSMi` 为 READY，绑定 `a8c40dbc`；`/`、`/docs`、`/verification` 均返回 200。真实浏览器同时获得 API、Subgraph 的 200 响应并显示 `Live verified`，无请求失败或 JavaScript 错误。 |
+| 备用网站 `https://repo-opal-mu.vercel.app` | 部署 `dpl_6Ua1X1m54MPbYSiHjT1DtANjHydX` 为 READY，绑定 `a8c40dbc`；完成与主站相同的页面和实时数据验收。PR #183 仅补充此唯一备用生产域名的 CORS 许可，预览和伪造域名仍拒绝。 |
+| API `https://fidesorigin-api.vercel.app` | 部署 `dpl_CKhGV14LjLtJPiHHp5phFqF5sUns` 为 READY，绑定 `a8c40dbc`；`/api/v1/public/stats` 返回 200 和实时 JSON。验收时风险地址总数 5348、高风险 264、监控交易和今日拦截均为 0；实时数值可能随后续数据变化。 |
+| `www.fidesorigin.com` | 首页、文档可访问，使用主站规范地址。Cloudflare 根域名保持代理 A 记录 `76.76.21.21`，`www` 保持到根域名的代理 CNAME，未修改 DNS。 |
+| 运行时可观测性 | 上线检查时三个 Vercel 项目最近 15 分钟的运行时错误扫描均未发现错误；未配置 log drains，长期日志留存与告警仍是可观测性缺口。 |
+| Python 上游 | `https://fidesorigin-backend.onrender.com/health` 返回 `healthy`、`version=2.0.0`；GitHub 外部部署记录连续两次查询遇到网络失败，因此只能证明上游健康，**不能独立证明对应提交已在 Render 发布**。 |
+
+仍未完成的发布及所需条件如下：
+
+1. **真实链上未发布，未发送任何真实链上交易。** 本地 Hardhat 完整部署不等于 Sepolia 或主网上线。仍需受控 RPC、KMS/Vault 签名能力、签名角色与余额、有效 Chainlink 订阅及多签/时间锁治理审批；`subscriptionId=0` 已被禁止。当前环境没有 KMS/Vault 配置，明文密钥路径不得冒充生产签名方案；主网发布不在当前授权范围内。
+2. **SDK 未做签名公开发布。** 需要配置 `RELEASE_GPG_PUBLIC_KEY` 和受控签名标签，不能用普通 annotated tag 替代密码学验签。
+3. **Docker/Kubernetes 未上线。** 当前本机没有 Docker，也没有受控集群 context、镜像仓库权限和已验证镜像 digest，未宣称容器或集群已上线。
+4. 受保护预览中的缓存快照来自来源访问控制；未为验证关闭 SSO。生产主站与备用站已独立验证实时 API 和 Subgraph 状态，不用受保护预览的快照代替生产验收。
 
 ## 验证边界与后续建议
 
-- 本机未安装 Docker/Slither，因此未执行本地容器扫描或 Slither。CI 保留 Slither High/Critical 门禁，但其实际云端结果需单独确认，不能提前记为通过。
+- 云端 Slither 已通过，确认 Critical=0、High=0；本机未直接运行该工具。本机未安装 Docker，因此未执行本地容器构建或镜像扫描。
 - 未执行真实 Redis Cluster、云 KMS、托管 PostgreSQL TLS、Kubernetes 或 Chainlink 的端到端演练。上述环境不能由 mock、本地 PostgreSQL 或模拟链结果替代。
 - 历史 Python 测试文件风格债务未全仓机械重排；生产代码执行关键静态检查，未把 FastAPI `Depends` 的 B008 惯用法误报为业务漏洞。
 - Solhint 为 0 errors；global import、gas/style、assembly/low-level/reentrancy 模式告警保留供后续审计，不机械等同于独立漏洞。
