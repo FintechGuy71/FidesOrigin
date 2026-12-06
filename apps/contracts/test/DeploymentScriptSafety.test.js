@@ -16,6 +16,23 @@ describe('Deployment script safety', function () {
     expect(parseSubscriptionId('18446744073709551615')).to.equal('18446744073709551615');
   });
 
+  it('keeps read-only acceptance independent of ignored deployment files', function () {
+    const script = path.join(root, 'scripts', 'verify-onchain-readonly.js');
+    const source = fs.readFileSync(script, 'utf8');
+    expect(source).not.to.include("require('../deployments/sepolia-latest.json')");
+
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      env: { ...process.env, TESTNET_ADMIN_ADDRESS: '', SEPOLIA_RPC: 'http://127.0.0.1:1' },
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    const output = `${result.stdout}\n${result.stderr}`;
+    expect(result.status, output).to.equal(2);
+    expect(output).to.include('TESTNET_ADMIN_ADDRESS must be explicitly set');
+    expect(output).not.to.include('sepolia-latest.json');
+  });
+
   it('fails closed before historical scripts can touch old addresses', function () {
     for (const name of ['deploy-minimal-riskoracle-sepolia.js', 'upgrade-proxy.js']) {
       const result = spawnSync(process.execPath, [path.join(root, 'scripts', name)], {
