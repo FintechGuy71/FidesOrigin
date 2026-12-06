@@ -1,4 +1,4 @@
-import { RawRiskData, RiskProfile, RiskTier, TxResult, SyncJob } from './types';
+import { RawRiskData, RiskProfile, RiskTier } from './types';
 // [FIX 2026-10-02] 分级阈值单一事实源（别名导入，避免与本类同名方法混淆）
 import { scoreToTier as chainScoreToTier } from './riskTier';
 import logger from './logger';

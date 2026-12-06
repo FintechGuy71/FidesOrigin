@@ -20,6 +20,7 @@
     "dotenv": "^17.4.2",
     "ethers": "^6.10.0",
     "follow-redirects": "1.16.2",
+    "node-cron": "^4.6.0",
     "pg": "^8.23.0",
     "redis": "^4.6.0",
     "winston": "^3.19.0",
@@ -29,8 +30,11 @@
   "devDependencies": {
     "prisma": "^5.0.0"
   },
+  "overrides": {
+    "ws": "8.23.0"
+  },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   },
   "keywords": [
     "sanctions",

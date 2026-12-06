@@ -89,15 +89,27 @@ async function main(): Promise<void> {
       if (shuttingDown) return;
       shuttingDown = true;
       logger.info(`Received ${signal}, shutting down gracefully...`);
-      scheduler.stop();
-      batchScheduler?.stop();
-      if (fatfScheduler) fatfScheduler.stop();
-      monitor.stop();
+      const stops = [
+        scheduler.stop(),
+        batchScheduler?.stop(),
+        fatfScheduler?.stop(),
+      ].filter((task): task is Promise<void> => Boolean(task));
+      const stopResults = await Promise.allSettled(stops);
+      for (const result of stopResults) {
+        if (result.status === 'rejected') {
+          logger.error('Scheduler cleanup failed', { error: String(result.reason) });
+        }
+      }
+      await monitor.stop().catch(err => {
+        logger.error('Monitor cleanup failed', { error: (err as Error).message });
+      });
       await publisher.close().catch(err => {
         logger.error('Publisher cleanup failed', { error: (err as Error).message });
       });
       if (cluster) {
-        await cluster.disconnect();
+        await cluster.disconnect().catch(err => {
+          logger.error('Cluster cleanup failed', { error: (err as Error).message });
+        });
       }
       logger.info('Shutdown complete');
       process.exit(exitCode);

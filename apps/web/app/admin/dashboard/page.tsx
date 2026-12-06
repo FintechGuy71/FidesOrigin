@@ -494,21 +494,19 @@ export default function DashboardPage() {
     }
   };
 
-  // 初始加载数据
+  // 初始加载 + 串行刷新；卸载/登出后不再更新状态或安排下一轮。
   useEffect(() => {
-    /* [AUDIT FIX R2-065] 仅在已登录（authed === true）时拉取数据：
-       此前 effect 无前置条件，未登录用户每次打开页面都会发出 2 个必 401 的
-       /dashboard/stats|events 请求 + 1 次必失败的 WS 构造，网关侧看是匿名扫射，
-       可能触发风控/限流。authed 进入依赖数组：登录成功后自动开始拉取。 */
     if (authed !== true) return;
+    let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
     const loadData = async () => {
+      if (!active) return;
       setLoading(true);
       try {
         const data = await fetchDashboardData();
+        if (!active) return;
         if (data?.unauthorized) {
-          // [D1 Fix] token 失效且 refresh 失败：cookie 由网关过期机制管理，
-          // 前端无需清 sessionStorage，直接回登录页
           setAuthed(false);
           return;
         }
@@ -520,18 +518,25 @@ export default function DashboardPage() {
           setDataUnavailable(true);
         }
       } catch (error) {
-        console.error("加载数据失败:", error);
-        setDataUnavailable(true);
+        if (active) {
+          console.error("加载数据失败:", error);
+          setDataUnavailable(true);
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
-    loadData();
+    const run = async () => {
+      await loadData();
+      if (active) refreshTimer = setTimeout(run, DASHBOARD_REFRESH_INTERVAL);
+    };
+    void run();
 
-    // 定期刷新数据（每 30 秒）
-    const interval = setInterval(loadData, DASHBOARD_REFRESH_INTERVAL);
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
   }, [authed]);
 
   // WebSocket 数据更新处理

@@ -689,21 +689,31 @@ class QuarantineKeeper {
         
         setInterval(() => {
             if (walletList.length > 0) {
-                this.runBatchScan(walletList, tokenList);
+                void this.runBatchScan(walletList, tokenList).catch(e => {
+                    console.error('❌ Batch scan failed:', e.message);
+                });
             }
-            this.printStats();
-            this.state.save();
+            try {
+                this.printStats();
+                this.state.save();
+            } catch (e) {
+                console.error('❌ Keeper state save failed:', e.message);
+            }
         }, CONFIG.batchInterval);
-        
+
         // 初始扫描
         if (walletList.length > 0) {
             await this.runBatchScan(walletList, tokenList);
         }
-        
+
         // 定期保存状态
         setInterval(() => {
-            this.state.save();
-            console.log('💾 State saved');
+            try {
+                this.state.save();
+                console.log('💾 State saved');
+            } catch (e) {
+                console.error('❌ Keeper state save failed:', e.message);
+            }
         }, 60000);
         
         console.log('🤖 Keeper running. Press Ctrl+C to stop.\n');

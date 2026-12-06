@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const https = require('https');
 const { spawn, execFile } = require('child_process');
 
 function redactText(value, maxLength = 1000) {
@@ -110,6 +111,7 @@ function main() {
   let restartDelay = 1000;
   let restartCount = 0;
   let lastStartedAt = 0;
+  let healthInFlight = false;
 
   function log(message) {
     fs.appendFileSync(logFile, `${new Date().toISOString()} ${redactText(message)}\n`);
@@ -173,11 +175,20 @@ function main() {
     });
     child.stdout.on('data', data => fs.appendFileSync(outputLog, redactText(data.toString(), 100000)));
     child.stderr.on('data', data => fs.appendFileSync(outputLog, redactText(data.toString(), 100000)));
-    child.on('error', error => log(`${service} spawn error: ${error.message}`));
-    child.on('exit', (code, signal) => {
-      log(`${service} exited code=${code} signal=${signal}`);
+    let terminal = false;
+    const stopAndRestart = () => {
+      if (terminal) return;
+      terminal = true;
       writeState('stopped');
       scheduleRestart();
+    };
+    child.on('error', error => {
+      log(`${service} spawn error: ${error.message}`);
+      stopAndRestart();
+    });
+    child.on('exit', (code, signal) => {
+      log(`${service} exited code=${code} signal=${signal}`);
+      stopAndRestart();
     });
     writeState('running');
   }
@@ -224,38 +235,71 @@ function main() {
   }
 
   function checkHealth() {
+    if (healthInFlight || (!healthUrl && !redisCli)) return;
+    healthInFlight = true;
+    let settled = false;
+    let totalTimeout;
+    const finish = () => {
+      if (settled) return false;
+      settled = true;
+      healthInFlight = false;
+      if (totalTimeout) clearTimeout(totalTimeout);
+      return true;
+    };
+    const fail = error => { if (finish()) unhealthy(String(error)); };
+    const succeed = body => { if (finish()) healthy(body); };
+
     if (healthUrl) {
-      const target = new URL(healthUrl);
-      const request = http.get({
+      let target;
+      try {
+        target = new URL(healthUrl);
+        if (!['http:', 'https:'].includes(target.protocol)) throw new Error('Unsupported health URL protocol');
+      } catch (error) {
+        fail(error.message);
+        return;
+      }
+      const transport = target.protocol === 'https:' ? https : http;
+      const request = transport.get({
         hostname: target.hostname,
         port: target.port,
         path: `${target.pathname}${target.search}`,
         timeout: 10000,
       }, response => {
         let body = '';
-        response.on('data', chunk => { body += chunk; });
+        response.on('data', chunk => {
+          if (settled) return;
+          body += chunk;
+          if (Buffer.byteLength(body) > 65536) {
+            fail('Health response exceeds 64 KiB');
+            response.destroy();
+          }
+        });
+        response.on('error', error => fail(error.message));
         response.on('end', () => {
+          if (settled) return;
           if (response.statusCode !== 200) {
-            unhealthy(`HTTP ${response.statusCode}: ${body}`);
+            fail(`HTTP ${response.statusCode}: ${body}`);
             return;
           }
           if (!healthPidMatches(body, process.env.SERVICE_HEALTH_PID_FIELD || '', child?.pid)) {
-            unhealthy('Health endpoint PID does not match the supervised child');
+            fail('Health endpoint PID does not match the supervised child');
             return;
           }
-          healthy(body);
+          succeed(body);
         });
       });
-      request.on('timeout', () => request.destroy(new Error('health check timeout')));
-      request.on('error', error => unhealthy(error.message));
+      totalTimeout = setTimeout(() => request.destroy(new Error('Health check total timeout')), 15000);
+      totalTimeout.unref();
+      request.on('timeout', () => request.destroy(new Error('Health check inactivity timeout')));
+      request.on('error', error => fail(error.message));
       return;
     }
-    if (redisCli) {
-      execFile(redisCli, ['-h', '127.0.0.1', '-p', '6379', 'ping'], { timeout: 8000, windowsHide: true }, (error, stdout, stderr) => {
-        if (!error && stdout.trim() === 'PONG') healthy('PONG');
-        else unhealthy(error ? error.message : stderr || stdout);
-      });
-    }
+
+    execFile(redisCli, ['-h', '127.0.0.1', '-p', '6379', 'ping'], { timeout: 8000, windowsHide: true }, (error, stdout, stderr) => {
+      if (!finish()) return;
+      if (!error && stdout.trim() === 'PONG') healthy('PONG');
+      else unhealthy(error ? error.message : stderr || stdout);
+    });
   }
 
   process.on('SIGTERM', () => { stopping = true; if (child) child.kill(); process.exit(0); });

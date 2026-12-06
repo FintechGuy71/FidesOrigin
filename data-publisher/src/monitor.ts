@@ -28,6 +28,7 @@ export class MonitorServer {
   private app = express();
   private server?: ReturnType<typeof express.application.listen>;
   private backgroundTimers: NodeJS.Timeout[] = [];
+  private backgroundTaskInFlight = new Map<string, Promise<void>>();
   private publisher: BlockchainPublisher;
   private registry: Registry;
   private provider: ethers.JsonRpcProvider;
@@ -131,7 +132,6 @@ export class MonitorServer {
     });
 
     this.setupRoutes();
-    this.startBackgroundTasks();
   }
 
   // ── Routes ──────────────────────────────────────────────────────────
@@ -200,11 +200,31 @@ export class MonitorServer {
 
   // ── Background Tasks ────────────────────────────────────────────────
 
+  private runBackgroundTask(name: string, task: () => Promise<void>): Promise<void> {
+    const existing = this.backgroundTaskInFlight.get(name);
+    if (existing) return existing;
+    const operation = Promise.resolve()
+      .then(task)
+      .catch(error => {
+        logger.error('Background task failed', { task: name, error: (error as Error).message });
+      })
+      .finally(() => {
+        if (this.backgroundTaskInFlight.get(name) === operation) {
+          this.backgroundTaskInFlight.delete(name);
+        }
+      });
+    this.backgroundTaskInFlight.set(name, operation);
+    return operation;
+  }
+
   private startBackgroundTasks(): void {
-    // Update oracle balance every 60s
-    this.backgroundTimers.push(setInterval(() => this.updateOracleBalance(), 60000));
-    // Check alert rules every 30s
-    this.backgroundTimers.push(setInterval(() => this.evaluateAlertRules(), 30000));
+    if (this.backgroundTimers.length > 0) return;
+    this.backgroundTimers.push(setInterval(() => {
+      void this.runBackgroundTask('oracle-balance', () => this.updateOracleBalance());
+    }, 60000));
+    this.backgroundTimers.push(setInterval(() => {
+      void this.runBackgroundTask('alert-rules', () => this.evaluateAlertRules());
+    }, 30000));
   }
 
   private async updateOracleBalance(): Promise<void> {
@@ -312,24 +332,21 @@ export class MonitorServer {
     let lastError: Error | undefined;
 
     for (let attempt = 0; attempt < this.webhookMaxRetries; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
       try {
-        // D1-AUDIT1-068 fix: add 10s timeout via AbortController
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000);
         const resp = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
           signal: controller.signal,
         });
-        clearTimeout(timeout);
-
-        if (resp.ok) {
-          return; // success
-        }
+        if (resp.ok) return;
         lastError = new Error(`Webhook returned ${resp.status} ${resp.statusText}`);
       } catch (error) {
         lastError = error as Error;
+      } finally {
+        clearTimeout(timeout);
       }
 
       if (attempt < this.webhookMaxRetries - 1) {
@@ -442,6 +459,8 @@ export class MonitorServer {
       logger.info('Monitoring disabled');
       return;
     }
+    if (this.server) return;
+    this.startBackgroundTasks();
     this.server = this.app.listen(config.monitor.port, () => {
       logger.info(`Monitor server listening on port ${config.monitor.port}`, {
         metricsPath: config.monitor.metricsPath,
@@ -450,12 +469,30 @@ export class MonitorServer {
     });
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     for (const timer of this.backgroundTimers) clearInterval(timer);
     this.backgroundTimers = [];
-    if (this.server) {
-      this.server.close(() => {
-        logger.info('Monitor server stopped');
+    await Promise.all([...this.backgroundTaskInFlight.values()]);
+
+    const server = this.server;
+    this.server = undefined;
+    if (server) {
+      await new Promise<void>(resolve => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(forceClose);
+          logger.info('Monitor server stopped');
+          resolve();
+        };
+        const forceClose = setTimeout(() => {
+          logger.warn('Monitor server close timed out; terminating remaining connections');
+          server.closeAllConnections();
+          finish();
+        }, 5000);
+        server.close(finish);
+        server.closeIdleConnections();
       });
     }
   }

@@ -1,4 +1,4 @@
-import { AppConfig, PublisherConfig, DataSourceConfig, ClusterConfig, VaultConfig } from './types';
+import { AppConfig, PublisherConfig } from './types';
 
 /** FATF-specific configuration */
 export interface FATFConfig {

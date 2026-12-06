@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { ethers, JsonRpcProvider, AbstractSigner, Contract } from 'ethers';
+import { ethers, AbstractSigner, Contract } from 'ethers';
 import fs from 'fs';
 import path from 'path';
 import logger from './logger';
@@ -708,7 +708,7 @@ async function publishBatches(
             } else {
               contractSkipped.push(addr);
             }
-          } catch (verifyErr) {
+          } catch {
             // If verification call fails, conservatively assume success (tx was mined)
             verifiedSuccess.push(addr);
           }

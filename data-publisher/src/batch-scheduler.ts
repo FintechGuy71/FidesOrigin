@@ -50,9 +50,12 @@ export class BatchScheduler {
     logger.info(`BatchScheduler started: ${this.cronExpression}`, { cron: this.cronExpression });
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.task?.stop();
     this.task = undefined;
+    while (this.isRunning) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     logger.info('BatchScheduler stopped');
   }
 

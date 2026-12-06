@@ -39,33 +39,72 @@ const prisma = new PrismaClient({
 
 // ==================== 审计日志（轻量级，供模块共享）====================
 class AuditLogger {
-  constructor() {
+  constructor(database = prisma) {
+    this.database = database;
     this.logs = [];
     this.maxBufferSize = 1000;
     this.flushInterval = 60000;
-    this.isFlushing = false;
     this.fallbackLogPath = path.join(process.cwd(), 'audit.log');
     this._timer = null;
+    this._activeFlush = null;
     this.startFlushTimer();
   }
+
+  writeFallback(batch) {
+    if (batch.length === 0) return;
+    fs.appendFileSync(
+      this.fallbackLogPath,
+      batch.map(item => JSON.stringify(item)).join('\n') + '\n',
+      { mode: 0o600 },
+    );
+  }
+
   log(action, details = {}) {
     this.logs.push({ timestamp: new Date().toISOString(), action, details, pid: process.pid, hostname: os.hostname() });
-    if (['SYNC_STARTED', 'SYNC_COMPLETED', 'SYNC_FAILED', 'MERKLE_ROOT_UPDATED'].includes(action)) this.flush();
-    if (this.logs.length >= this.maxBufferSize) this.flush();
+    if (['SYNC_STARTED', 'SYNC_COMPLETED', 'SYNC_FAILED', 'MERKLE_ROOT_UPDATED'].includes(action)) void this.flush();
+    if (this.logs.length >= this.maxBufferSize) void this.flush();
+    // 数据库长期不可用且已有 flush 在途时，旧记录持久化到兜底文件后出队，
+    // 保证内存有硬上限；绝不同时回灌已落盘的批次。
+    if (this.logs.length > this.maxBufferSize * 2) {
+      const overflow = this.logs.splice(0, this.logs.length - this.maxBufferSize);
+      try { this.writeFallback(overflow); } catch (error) { secureLog.error('[Audit] 兜底写入失败:', error.message); }
+    }
   }
+
   async flush() {
-    if (this.logs.length === 0 || this.isFlushing) return;
-    this.isFlushing = true;
+    if (this._activeFlush) return this._activeFlush;
+    if (this.logs.length === 0) return;
     const batch = this.logs.splice(0, this.logs.length);
+    const operation = (async () => {
+      try {
+        await this.database.auditLog.createMany({ data: batch, skipDuplicates: true });
+      } catch (error) {
+        try {
+          this.writeFallback(batch);
+        } catch (fallbackError) {
+          secureLog.error('[Audit] 数据库与文件写入均失败:', fallbackError.message);
+          this.logs = [...batch, ...this.logs].slice(-this.maxBufferSize);
+        }
+      }
+    })();
+    this._activeFlush = operation;
     try {
-      await prisma.auditLog.createMany({ data: batch, skipDuplicates: true });
-    } catch (e) {
-      this.logs.unshift(...batch);
-      try { fs.appendFileSync(this.fallbackLogPath, batch.map(b => JSON.stringify(b)).join('\n') + '\n', { mode: 0o600 }); } catch {}
-    } finally { this.isFlushing = false; }
+      await operation;
+    } finally {
+      if (this._activeFlush === operation) this._activeFlush = null;
+    }
   }
-  startFlushTimer() { this._timer = setInterval(() => this.flush(), this.flushInterval); this._timer.unref(); }
-  destroy() { if (this._timer) { clearInterval(this._timer); this._timer = null; } }
+
+  startFlushTimer() {
+    if (this._timer) return;
+    this._timer = setInterval(() => { void this.flush(); }, this.flushInterval);
+    this._timer.unref();
+  }
+
+  destroy() {
+    if (this._timer) clearInterval(this._timer);
+    this._timer = null;
+  }
 }
 
 const auditLogger = new AuditLogger();
@@ -157,6 +196,7 @@ async function main() {
 // ==================== 导出（向后兼容）====================
 module.exports = {
   prisma,
+  AuditLogger,
   runSyncCycle: () => require('./scheduler').runSyncCycle(prisma, auditLogger),
   gracefulShutdown,
 };

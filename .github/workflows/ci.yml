@@ -32,8 +32,8 @@ jobs:
       - run: cd apps/contracts && pnpm install --frozen-lockfile --config.block-exotic-subdeps=false  # [B2-014] frozen
       # [CI-FIX] 只有 web 和 config 有 eslint 配置，其他包 lint 会失败
       - run: pnpm turbo run lint --filter=@fidesorigin/web --filter=@fidesorigin/config
-      # [CI-FIX] subgraph 是 AssemblyScript，与 TypeScript 不兼容，跳过 typecheck
-      - run: pnpm turbo run typecheck --filter=!@fidesorigin/subgraph
+      # subgraph 的 typecheck 使用 graph build 编译 AssemblyScript/WASM。
+      - run: pnpm turbo run typecheck
 
   test:
     runs-on: ubuntu-latest

@@ -249,10 +249,15 @@ export class DataCollector {
 
     const results: RawRiskData[] = [];
     const pageSize = 1000;
+    const maxPages = 1000; // 硬上限，防止上游忽略 offset 时无限请求/累积内存
     let offset = 0;
     let hasMore = true;
+    let previousPageSignature = '';
+    let pageCount = 0;
 
     while (hasMore) {
+      pageCount += 1;
+      if (pageCount > maxPages) throw new Error('OpenSanctions pagination exceeded safety bound');
       const url = `${config.endpoint}entities/?schema=Person&limit=${pageSize}&offset=${offset}`;
       const data = await safeAxiosGet(url, {
         headers,
@@ -261,11 +266,17 @@ export class DataCollector {
         validateStatus: (status: number) => status === 200,
       });
 
-      const pageResults = data?.results || [];
+      const pageResults = data?.results;
+      if (!Array.isArray(pageResults)) throw new Error('Invalid OpenSanctions page payload');
       if (pageResults.length === 0) {
         hasMore = false;
         break;
       }
+      const pageSignature = JSON.stringify(pageResults.map((entity: any) => entity?.id ?? entity?.caption ?? null));
+      if (pageSignature === previousPageSignature) {
+        throw new Error('OpenSanctions pagination returned a duplicate page');
+      }
+      previousPageSignature = pageSignature;
 
       for (const entity of pageResults) {
         // Extract Ethereum addresses from properties

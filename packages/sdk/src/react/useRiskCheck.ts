@@ -129,15 +129,21 @@ export function useRiskCheck(
     };
   }, [address, enabled, fetchRisk]);
 
-  // Setup polling
+  // 串行轮询：上一轮结束后才安排下一轮，避免慢请求在 setInterval 中叠加。
   useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      await fetchRisk();
+      if (active) pollTimerRef.current = setTimeout(poll, pollInterval);
+    };
     if (pollInterval > 0 && enabled && address) {
-      pollTimerRef.current = setInterval(fetchRisk, pollInterval);
+      pollTimerRef.current = setTimeout(poll, pollInterval);
     }
 
     return () => {
+      active = false;
       if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
+        clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
     };

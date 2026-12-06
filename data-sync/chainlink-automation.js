@@ -489,15 +489,19 @@ class ChainlinkFunctionsAutomation {
    * 轮询等待请求完成
    */
   async waitForFulfillment(requestId, timeoutMs = 300000, pollIntervalMs = 10000) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new Error('timeoutMs must be non-negative');
+    if (!Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) throw new Error('pollIntervalMs must be positive');
+    const startedAt = performance.now();
+    while (performance.now() - startedAt < timeoutMs) {
       try {
         const fulfilled = await this.isRequestFulfilled(requestId);
         if (fulfilled) return true;
       } catch (err) {
         console.warn(`Poll error for ${requestId}: ${err.message}`);
       }
-      await new Promise((r) => setTimeout(r, pollIntervalMs));
+      const remaining = timeoutMs - (performance.now() - startedAt);
+      if (remaining <= 0) break;
+      await new Promise(resolve => setTimeout(resolve, Math.min(pollIntervalMs, remaining)));
     }
     throw new Error(`Request ${requestId} did not fulfill within ${timeoutMs}ms`);
   }
@@ -522,16 +526,29 @@ class ChainlinkFunctionsAutomation {
    * 启动周期性自动化任务（间隔秒数）
    */
   async startCron(intervalMs = 3600 * 1000) {
+    if (!Number.isFinite(intervalMs) || intervalMs <= 0) throw new Error('intervalMs must be positive');
+    if (this.cronTimer) return this.cronTimer;
     console.log(`🚀 Starting Chainlink automation with interval ${intervalMs}ms`);
+    let ticking = false;
     const tick = async () => {
+      if (ticking) return;
+      ticking = true;
       try {
         await this.requestSanctionsUpdate();
       } catch (err) {
-        console.error(`Cron tick failed: ${err.message}`, err);
+        console.error(`Cron tick failed: ${err.message}`);
+      } finally {
+        ticking = false;
       }
     };
     await tick();
-    return setInterval(tick, intervalMs);
+    this.cronTimer = setInterval(tick, intervalMs);
+    return this.cronTimer;
+  }
+
+  stopCron() {
+    if (this.cronTimer) clearInterval(this.cronTimer);
+    this.cronTimer = null;
   }
 }
 
