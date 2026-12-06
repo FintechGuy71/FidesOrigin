@@ -91,6 +91,58 @@
     --z-toast: 300;
     --z-skip: 400;
     --z-modal: 500;
+
+    /* ── 统一尺度：8pt 间距阶梯 ─────────────────────────────────── */
+    --space-1: .25rem;
+    --space-2: .5rem;
+    --space-3: .75rem;
+    --space-4: 1rem;
+    --space-5: 1.5rem;
+    --space-6: 2rem;
+    --space-7: 2.5rem;
+    --space-8: 3rem;
+    --space-9: 4rem;
+    --space-10: 5rem;
+    --space-11: 6.5rem;
+    --space-12: 8rem;
+
+    /* ── 统一圆角 / 阴影 / 动效 ─────────────────────────────────── */
+    --radius-xs: 4px;
+    --radius-xl: 20px;
+    --radius-2xl: 28px;
+    --radius-pill: 999px;
+    --shadow-1: 0 1px 2px rgba(12, 24, 34, .06);
+    --shadow-2: 0 6px 18px rgba(12, 24, 34, .08);
+    --shadow-3: 0 18px 48px rgba(12, 24, 34, .14);
+    --shadow-ink: 0 24px 64px rgba(4, 10, 18, .55);
+    --ease-standard: cubic-bezier(.2, .8, .2, 1);
+    --ease-emphasized: cubic-bezier(.16, 1, .3, 1);
+    --dur-fast: 120ms;
+    --dur-base: 200ms;
+    --dur-slow: 320ms;
+
+    /* ── 语义表面：ink（深色区块）/ paper（浅色区块） ───────────────
+       全站只有两种表面。营销型区块（页头 Hero、导航、页脚、代码块、
+       数据面板）走 ink；长文与表单走 paper。强调色在两种表面上
+       分别取 --accent-ink / --accent-paper，保证对比度恒达 AA。 */
+    --surface-ink: var(--p-night);
+    --surface-ink-2: var(--p-night-2);
+    --surface-ink-3: var(--p-night-3);
+    --surface-paper: var(--p-white);
+    --surface-paper-2: var(--p-sage);
+    --surface-paper-3: var(--p-sky);
+    --on-ink: var(--p-on-dark);
+    --on-ink-muted: var(--p-on-dark-muted);
+    --on-paper: var(--p-night);
+    --on-paper-muted: var(--p-muted);
+    --accent-ink: var(--p-sun);
+    --accent-paper: var(--p-cyan-dark);
+    --hairline-ink: var(--p-night-3);
+    --hairline-paper: var(--fio-border);
+    --focus-ring: var(--p-cyan-dark);
+    --focus-ring-ink: var(--p-sun);
+    --measure: 65ch;
+    --measure-tight: 42ch;
   }
 
   html[lang="zh-CN"], html[lang="zh-Hans"] { --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif; --font-serif: var(--font-sans); --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace; }
@@ -413,6 +465,70 @@
   }
   @media (max-width: 37.5rem) {
     .blog-card .art-picture { width: 100%; }
+  }
+}
+
+@layer legacy {
+  /* ── 导航下拉（Disclosure 模式） ────────────────────────────────
+     只用 aria-expanded + aria-controls，不使用 aria-haspopup：
+     全站必须只有语言按钮带 aria-haspopup="menu"（keyboard-a11y
+     用非 .first() 的严格定位器）。面板按需渲染，关闭时不在 DOM 中。 */
+  .site-nav-group { position: relative; }
+  .site-nav-trigger { gap: .35rem; background: transparent; border: 0; cursor: pointer; }
+  .site-nav-trigger svg { display: block !important; width: .65rem; height: .5rem; flex: none; transition: transform var(--dur-base) var(--ease-standard); }
+  .site-nav-trigger[aria-expanded="true"] { color: var(--p-on-dark); }
+  .site-nav-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .site-nav-menu {
+    position: absolute;
+    top: calc(100% + .5rem);
+    left: 50%;
+    z-index: var(--z-dropdown);
+    display: grid;
+    min-width: 13rem;
+    padding: .5rem;
+    border: 1px solid var(--p-night-3);
+    border-radius: var(--radius-md);
+    background: var(--p-night-2);
+    box-shadow: var(--fio-shadow-pop);
+    transform: translateX(-50%);
+  }
+  .site-nav-menu-link {
+    display: flex;
+    min-height: 2.75rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .5rem .75rem;
+    border-radius: var(--radius-sm);
+    color: var(--p-on-dark-muted);
+    font-size: .8125rem;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color var(--dur-base) var(--ease-standard), color var(--dur-base) var(--ease-standard);
+  }
+  .site-nav-menu-link:hover, .site-nav-menu-link.active { background: var(--p-sun); color: var(--p-night); }
+  .site-nav-menu-link svg { width: 1rem; height: 1rem; flex: none; }
+
+  /* ── 移动端分组 ───────────────────────────────────────────────── */
+  .site-mobile-group { padding-top: .75rem; }
+  .site-mobile-group-title {
+    margin: 0;
+    padding: .75rem 0 .25rem;
+    color: var(--p-on-dark-muted);
+    font-family: var(--font-mono);
+    font-size: .6875rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .site-mobile-group-title {
+    font-family: var(--font-sans);
+    letter-spacing: .08em;
+    text-transform: none;
+  }
+  .site-mobile-sublink { min-height: 3.25rem; font-size: 1.125rem; font-weight: 400; letter-spacing: -.01em; }
+
+  @media (min-width: 64rem) {
+    .site-footer-grid { grid-template-columns: 1.6fr repeat(4, minmax(0, 1fr)); gap: 3rem; }
   }
 }
 
