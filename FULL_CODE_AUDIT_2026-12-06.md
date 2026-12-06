@@ -152,3 +152,43 @@
 - Solhint 为 0 errors；global import、gas/style、assembly/low-level/reentrancy 模式告警保留供后续审计，不机械等同于独立漏洞。
 - Subgraph 编译提示可对适合的历史实体使用 immutable 优化；属于后续性能优化，不影响本次构建正确性。
 - 保留用户原有未跟踪项 `apps/web/package-lock.json`、`apps/web/test-results/`，未将其纳入修复或发布提交。
+
+## Sepolia 受控发布补充复核（2026-12-06）
+
+### 结论与边界
+
+本轮应要求继续尝试 KMS/Vault、Chainlink Functions 和多签治理前置条件核查及受控发布。实际仅完成**只读预检、验收入口修复和阻塞证据留存**；未发送任何链上交易，未修改链上合约，也未创建 KMS 密钥、Chainlink 订阅或 Safe 审批。以下属于部署运行态复核，不改写原 62 项代码问题的统计。
+
+既有 Sepolia 部署的只读回读为 **22 passed / 0 failed**，覆盖链 ID、合约代码存在性、3 个 ERC-1967 实现地址、非零 Merkle 根及更新时间、角色接线、6 个 Diamond facet 和 79 个唯一选择器。**这些结果只证明既有部署与当前地址注册表一致，不证明本轮审计修复代码已经上链，也不代表受控发布完成。**
+
+### 本轮确认并修复的验收问题
+
+| 文件与行号 | 影响与根因 | 修复与验证 |
+|---|---|---|
+| `apps/contracts/scripts/verify-onchain-readonly.js:19-25、50-56` | 干净检出中，只读脚本在完成部分 RPC 请求后读取未纳入版本库的 `apps/contracts/deployments/sepolia-latest.json`，导致无法完成角色检查和生成报告。 | 改为显式接收公开的 `TESTNET_ADMIN_ADDRESS`，在发起网络请求前校验；不再依赖另一次部署留下的本地文件。 |
+| `apps/contracts/test/DeploymentScriptSafety.test.js:19-35` | 缺少对上述干净环境依赖和非法管理员地址的回归覆盖。 | 新增缺参快速失败测试及禁止重新引入忽略文件依赖的检查；专项 4 passing，PR 全部 13 项检查和 3 个预览部署通过。 |
+
+修复通过 PR [#185](https://github.com/FintechGuy71/FidesOrigin/pull/185) 合并，主分支提交为 `589a37ae79dacd33fad1a4b3851cda4e4dd0e903`；合并后的网站和 API 生产部署保持 READY。
+
+### 运行态发现与真实阻塞条件
+
+| 领域 | 已确认事实与影响 | 继续发布所需条件 |
+|---|---|---|
+| 受控签名 | 当前进程没有 AWS KMS、Vault 或部署签名角色配置。当前可调用的 Vercel KMS 创建接口算法枚举不含以太坊交易所需的 secp256k1，未创建不兼容密钥。每日同步曾成功不代表拥有部署权限；[最近一次失败运行](https://github.com/FintechGuy71/FidesOrigin/actions/runs/47650531160)在测试阶段终止，实际 KMS 同步步骤被跳过。 | 独立 AWS KMS `ECC_SECG_P256K1` 部署密钥，最小化 `GetPublicKey`/`Sign` 权限、公开部署地址及 Sepolia ETH。不得把每日预言机同步权限直接当作合约部署或治理授权。 |
+| Chainlink Functions | 历史 `RiskOracle`（`0x33B843aEd03B2907236cD379e3B1ac2e4DE7E4dd`）的 `subscriptionId=0`，所有者为旧 EOA；当前注册表的 `RiskOracle` 仍为未部署。没有可复用的有效订阅。 | 真实非零 Functions 订阅 ID、订阅所有者授权及 LINK 余额。新合约部署后，还必须由订阅所有者将其添加为 consumer，不能只填写订阅 ID 就声称已激活。 |
+| 多签与时间锁治理 | `0x5F6Ae278e7a62E64F9F467a91B693f372b84a374` 的链上代码长度为 0，属于 EOA；只读调用确认其仍持有 `RiskRegistry`、`MerkleRiskRegistry`、`PolicyEngine`、`ComplianceEngine` 和 `FidesOriginTimelock` 的 `DEFAULT_ADMIN_ROLE`。这是高优先级的运行态治理风险。 | 已验证 Safe 地址、至少 3 个独立所有者地址、阈值不低于 2，以及真实多签/时间锁审批与旧权限撤销。不得自行生成所有者并冒充独立审批。 |
+| GitHub 部署保护 | 预检时 GitHub environments API 未列出 `sepolia` 环境；`.github/workflows/deploy-contracts.yml:46-52` 仍将明文 `DEPLOYER_PRIVATE_KEY` 映射为 `ADMIN_PRIVATE_KEY`，并只执行 `deploy-full.js`。该工作流没有成功运行记录，也不包含 RiskOracle consumer 激活。 | 在受控 `sepolia` 环境配置云凭据和审批，接入 secp256k1 KMS signer；补齐订阅验证、consumer 授权、治理提案、地址注册表更新及发布后回读。不得直接以现有明文密钥步骤冒充本次受控发布。 |
+
+### 脱敏证据
+
+- [既有 Sepolia 只读回读结果](docs/audit-evidence/2026-12-06/sepolia-readonly.json)：22 项通过，包含实际 RPC 读取结果和报告时间。
+- [Sepolia 治理预检结果](docs/audit-evidence/2026-12-06/sepolia-governance-preflight.json)：明确 `status=blocked`、`transactionSubmitted=false`、Safe 缺失及旧 EOA 各角色未撤销情况。
+- 证据只含公开链上地址、公开配置和只读结果，不含私钥、AWS 凭据、Vault token 或其他云秘密。
+
+### 恢复执行的安全顺序
+
+1. 云管理员在受控环境配置独立 secp256k1 部署密钥及最小权限，提供公开部署地址并准备 Sepolia ETH；不得在对话或仓库中粘贴私钥。
+2. 提供 Safe 地址、所有者白名单、阈值及治理审批证据，同时提供真实 Functions 订阅 ID 和订阅所有者授权。
+3. 先完成 KMS 部署工作流改造、隔离链测试和只读预检，再执行 Sepolia 签名部署；不得用本地模拟链结果替代真实签名发布。
+4. 部署后完成 consumer 授权、治理提案/时间锁执行、旧 EOA 权限撤销和注册表更新，再运行只读回读并保存交易哈希、地址、角色及实现槽证据。
+5. 主网仍不在当前授权范围内；上述步骤仅适用于 Sepolia。
