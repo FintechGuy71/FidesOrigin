@@ -599,7 +599,10 @@
   /* .fio-page-hero .display span 同时设了 color 与 -webkit-text-fill-color，
      字形按 text-fill-color 绘制 —— 只改 color 无效，前半句仍渲染成青色。
      三处一起覆盖，并把前半句恢复成正体：整条标题只留一个短语是青色斜体，
-     与 /pricing、/contact、/demo、/changelog 的规则一致。 */
+     与 /pricing、/contact、/demo、/changelog 的规则一致。
+     .security-title-main 同理：日语版把前半句包进 span 只为加 white-space:
+     nowrap，却因此命中了上面那条强调色规则，必须同样三处一起覆盖，
+     否则 /jp/security 的前半句会与 en/cn/tw 三个版本不一致。 */
   .verification-title-main {
     color: inherit !important;
     -webkit-text-fill-color: currentColor !important;
@@ -607,7 +610,11 @@
     font-style: normal !important;
   }
   [lang="ja"] .verification-title-main, [lang="ja"] .security-title-main { white-space: nowrap; }
-  [lang="ja"] .security-title-main { color: inherit !important; }
+  [lang="ja"] .security-title-main {
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+    text-fill-color: currentColor !important;
+  }
   .jp-title-mobile-break { display: none; }
   @media (max-width: 63.99rem) {
     [lang="ja"] .fio-page-hero .display, [lang="ja"] .fio-art-hero .display { font-size: clamp(2rem, 6.5vw, 3rem) !important; }
