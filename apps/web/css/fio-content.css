@@ -62,12 +62,16 @@
     letter-spacing: -0.018em;
   }
   /* .blog-hero .display span 原本是金色渐变文字（-webkit-text-fill-color:
-     transparent）。展示衬线配渐变会糊掉字形，改成单色强调。 */
+     transparent）。展示衬线配渐变会糊掉字形，改成单色强调。
+     强调色取 --accent-ink 而不是 --p-cyan-dark：.blog-hero 带 fio-page-hero，
+     是墨面 Hero；--p-cyan-dark 是纸面令牌（L=50%），放在墨底上比其余
+     fio-page-hero 暗一档。三个属性一起写，理由同 fio-editorial-system.css
+     的 .fio-page-hero .display span。 */
   .blog-hero .display span {
     background: none;
-    color: var(--p-cyan-dark);
-    -webkit-text-fill-color: currentColor;
-    text-fill-color: currentColor;
+    color: var(--accent-ink);
+    -webkit-text-fill-color: var(--accent-ink);
+    text-fill-color: var(--accent-ink);
     font-style: italic;
   }
   :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .blog-hero .display span {
