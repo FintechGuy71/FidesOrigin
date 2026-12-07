@@ -99,6 +99,7 @@ const tw: Dict = {
   addressCheck: {
     micro: "合規工具",
     title: "地址風險查詢",
+    titleAccent: "風險查詢",
     lead: `按需查詢 ${siteMetrics.riskAddresses} 條風險情報記錄，覆蓋 OFAC、UKSL、OpenSanctions 與 Scam Sniffer。`,
     totalLabel: "累計篩查",
     blackLabel: "攔截 / 制裁",
