@@ -35,6 +35,20 @@ for (const viewport of viewports) {
     test.setTimeout(120_000);
     const context = await browser.newContext({ baseURL: "http://127.0.0.1:8310", viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: viewport.dpr, reducedMotion: "reduce" });
     const page = await context.newPage();
+    /* 与 visual.spec.ts 同一约定：公开指标响应本地化。CI 的静态服务器未设
+       VISUAL_AUDIT_MODE，/api/v1/public/stats 会返回 404 并被下面的 response
+       监听记成错误 —— 那是测试环境缺口，不是站点缺陷。 */
+    await page.route("**/api/v1/public/stats*", route => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        risk_addresses_total: 5348,
+        risk_addresses_high: 132,
+        monitored_transactions: 0,
+        blocked_today: 0,
+        generated_at: "2026-11-23T22:45:08+00:00",
+      }),
+    }));
     await page.goto("/", { waitUntil: "networkidle" });
     const errors: string[] = [];
     const bitmapRequests: string[] = [];
