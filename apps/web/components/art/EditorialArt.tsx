@@ -84,8 +84,10 @@ function AboutTrust() {
               <Label x={216} y={y + 36} className="fio-art-text">{block.hash}</Label>
               <Label x={584} y={y + 36} anchor="end" className="fio-art-text-ok">{block.state}</Label>
               {/* 对勾原先在 x=560，正落在 VERIFIED 的字框（502–584）里，
-                  渲染出来像「VERIF✓ED」。移到字框左缘外侧。 */}
-              <Check x={486} y={y + 30} s={6} className="fio-art-ok" />
+                  渲染出来像「VERIF✓ED」。移到字框左缘外侧。窄屏标注放大到
+                  24 单位后字框左缘外扩到 463，由 .fio-art-ledger-check 在
+                  fio-art.css 里同步左移，避免又压回 V 上。 */}
+              <Check x={486} y={y + 30} s={6} className="fio-art-ok fio-art-ledger-check" />
             </g>
           );
         })}
@@ -228,8 +230,11 @@ function UseCaseSmartWallet() {
             <Check x={x} y={y} s={5} className="fio-art-ok" />
           </g>
         ))}
-        {/* 钱包本体 */}
-        <path className="fio-art-surface-line" d={"M" + (c - 130) + " " + (cy - 100) + "h220a18 18 0 0 1 18 18v164a18 18 0 0 1-18 18h-220a18 18 0 0 1-18-18v-164a18 18 0 0 1 18-18z"} />
+        {/* 钱包本体：256×200 直角矩形。全站只剩方与圆两种形状，圆角矩形
+            是第三种，改为直角后与页面上的仪器面板同族。包围盒与原圆角
+            版本一致（x c-148…c+108，y cy-100…cy+100），右侧卡口与内部
+            线条的落点都不用动。 */}
+        <path className="fio-art-surface-line" d={"M" + (c - 148) + " " + (cy - 100) + "h256v200h-256z"} />
         <Path d={"M" + (c + 108) + " " + (cy - 24) + "h58v48h-58"} className="fio-art-accent" />
         <Node x={c + 136} y={cy} r={5} tone="accent" />
         <Path d={"M" + (c - 96) + " " + (cy - 44) + "h120M" + (c - 96) + " " + (cy - 16) + "h76M" + (c - 96) + " " + (cy + 12) + "h96"} className="fio-art-line-soft" />
@@ -237,11 +242,13 @@ function UseCaseSmartWallet() {
         <Node x={c - 60} y={cy + 54} r={3} tone="accent" />
 
         {/* 隔离通道：通道线终止于隔离箱左缘（原先伸到 660，横穿
-            QUARANTINE 的前三个字母）；箱宽 110→130，字框两侧各留 14 单位。 */}
-        <Path d={"M" + c + " " + (cy + 118) + "V" + (cy + 200) + "H610"} className="fio-art-warn" />
-        <Packet d={"M" + c + " " + (cy + 118) + "V" + (cy + 200) + "H610"} speed="slow" />
-        <Bar x={610} y={cy + 176} width={130} height={48} rx={3} className="fio-art-wash-warn" />
-        <Path d={"M610 " + (cy + 176) + "h130v48h-130z"} className="fio-art-warn" />
+            QUARANTINE 的前三个字母）。箱宽 110→130→168：桌面 15 单位字框
+            约 101 单位，窄屏 24 单位字框约 139 单位，两种字号下两侧都留
+            14 单位左右；箱体中心保持 675，标注锚点不动。 */}
+        <Path d={"M" + c + " " + (cy + 118) + "V" + (cy + 200) + "H591"} className="fio-art-warn" />
+        <Packet d={"M" + c + " " + (cy + 118) + "V" + (cy + 200) + "H591"} speed="slow" />
+        <Bar x={591} y={cy + 176} width={168} height={48} rx={3} className="fio-art-wash-warn" />
+        <Path d={"M591 " + (cy + 176) + "h168v48h-168z"} className="fio-art-warn" />
         <Label x={675} y={cy + 205} anchor="middle" className="fio-art-text-warn">QUARANTINE</Label>
         <Label x={42} y={PH - 42} className="fio-art-text-dim">PRE-EXECUTION SCREENING · DETERMINISTIC BOUNDS</Label>
       </Frame>
@@ -257,9 +264,10 @@ function TravelRule() {
   return (
     <Scene viewBox={LANDSCAPE} tone="ink" className="editorial-art">
       <Frame width={LW} height={LH} title="TRAVEL RULE" meta="ON-CHAIN MESSAGING">
-        {/* 两端钱包 */}
-        <path className="fio-art-surface-line" d={"M80 " + (cy - 55) + "h130a10 10 0 0 1 10 10v90a10 10 0 0 1-10 10h-130a10 10 0 0 1-10-10v-90a10 10 0 0 1 10-10z"} />
-        <path className="fio-art-surface-line" d={"M590 " + (cy - 55) + "h130a10 10 0 0 1 10 10v90a10 10 0 0 1-10 10h-130a10 10 0 0 1-10-10v-90a10 10 0 0 1 10-10z"} />
+        {/* 两端钱包：150×110 直角矩形（原先是 10 单位圆角）。包围盒不变
+            （x 70…220 / 580…730），节点与连线落点都不用动。 */}
+        <path className="fio-art-surface-line" d={"M70 " + (cy - 55) + "h150v110h-150z"} />
+        <path className="fio-art-surface-line" d={"M580 " + (cy - 55) + "h150v110h-150z"} />
         <Node x={145} y={cy} r={4} tone="node" />
         <Node x={655} y={cy} r={4} tone="node" />
         <Label x={145} y={cy + 84} anchor="middle" className="fio-art-text-dim">ORIGINATOR</Label>

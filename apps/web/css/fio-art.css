@@ -158,12 +158,24 @@
   }
   @keyframes fio-art-draw { to { stroke-dashoffset: 0; } }
 
-  /* 窄视口下 SVG 内的等宽标注会缩到 3–5px：不可读且像噪点，直接不渲染。
-     几何结构本身在小尺寸下依然成立。 */
+  /* 窄视口：缩放随容器宽度变化，标注必须按场景分别补偿。
+     竖版内页 Hero（800 单位 / 实测 333px → 0.42）是唯一还装得下标注的
+     场景：24 单位回到 10px 可读，标注恢复。其余场景仍只靠几何结构传达 ——
+     横版案例插画只有 197px 高、缩略图 0.30、印章与徽标更小，标注会缩成噪点。 */
   @media (max-width: 47.99rem) {
-    /* 原先只列了 4 个类，-ok / -warn / -risk 漏掉，于是窄屏上 EXECUTE、
-       QUARANTINE 这类标注仍会渲染出来。直接隐藏全部 <text>。 */
     .fio-art text { display: none; }
+    .editorial-hero-art > .fio-art text { display: block; }
+    .editorial-hero-art > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 24px; letter-spacing: .03em; }
+    /* -dim 走 21 单位：SECURITY REVIEW 的页脚「30 CHECKS · 2 FINDINGS ·
+       0 CRITICAL」在 24 单位下右缘伸到 528，撞上印章左缘（508）。 */
+    .editorial-hero-art > .fio-art .fio-art-text-dim { font-size: 21px; letter-spacing: .03em; }
+    /* 台账对勾在 15 单位下位于 VERIFIED 字框左缘外侧（x=486，字框 503–584）。
+       24 单位下字框左缘外扩到 463，对勾必须同步左移，否则又压回 V 上。 */
+    .fio-art-ledger-check { transform: translateX(-36px); }
+    /* 首页底纹用 fit="slice" 把 1600×900 的 viewBox 铺进容器：1440 下五列
+       准星落在 x=292/720/1148，正好落在正文两侧的空档；375 下只剩 x=176–199
+       一列，落在导语段落中央（实测 y=421–444）。窄屏去掉准星，只留网格。 */
+    .hero-backdrop .fio-art-accent-soft { display: none; }
   }
 
   /* ── ArtImage 的 SVG 分支 ───────────────────────────────────────
