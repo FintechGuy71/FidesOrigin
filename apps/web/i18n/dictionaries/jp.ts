@@ -99,6 +99,7 @@ const jp: Dict = {
   addressCheck: {
     micro: "コンプライアンスツール",
     title: "アドレスリスクチェック",
+    titleAccent: "リスクチェック",
     lead: `OFAC、UKSL、OpenSanctions、Scam Sniffer を対象に、${siteMetrics.riskAddresses} 件の情報レコードをオンデマンドで照会。`,
     totalLabel: "累計スクリーニング",
     blackLabel: "ブロック / 制裁",

@@ -99,6 +99,7 @@ const cn: Dict = {
   addressCheck: {
     micro: "合规工具",
     title: "地址风险查询",
+    titleAccent: "风险查询",
     lead: `按需查询 ${siteMetrics.riskAddresses} 条风险情报记录，覆盖 OFAC、UKSL、OpenSanctions 与 Scam Sniffer。`,
     totalLabel: "累计筛查",
     blackLabel: "拦截 / 制裁",

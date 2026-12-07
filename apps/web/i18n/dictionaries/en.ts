@@ -98,6 +98,7 @@ const en = {
   addressCheck: {
     micro: "Compliance Tool",
     title: "Address Risk Check",
+    titleAccent: "Risk Check",
     lead: `Query ${siteMetrics.riskAddresses} intelligence records on demand across OFAC, UKSL, OpenSanctions, and Scam Sniffer.`,
     totalLabel: "Total Screenings",
     blackLabel: "Blocked / Sanctioned",

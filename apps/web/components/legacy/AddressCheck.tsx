@@ -346,7 +346,10 @@ export default function AddressCheck({ dict }: { dict: D }) {
       <section className="ac-hero fio-page-hero">
         <div className="container">
           <p className="micro">{dict.micro}</p>
-          <h1 className="display">{dict.title}</h1>
+          {/* 强调词取 title 的结尾一段，与 RWA / Smart Wallet 等页「领域 + 能力」的
+              重音规则一致。用后缀定位而不是另设 titleMain：拉丁语种需要在强调词
+              前保留一个空格、CJK 不需要，而手写的尾随空格太容易在编辑中丢失。 */}
+          <h1 className="display">{dict.title.slice(0, dict.title.length - dict.titleAccent.length)}<span>{dict.titleAccent}</span></h1>
           <p className="lead">{dict.lead}</p>
         </div>
       </section>
