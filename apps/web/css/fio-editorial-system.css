@@ -17,7 +17,7 @@
    ────────────────────────────────────────────
    ① z-index 一律走 var(--z-*) 令牌，禁止裸数字。
    ② 本文件不产生页面内联 <style>；页面内联样式必须包在 @layer legacy 内。
-   ③ @keyframes 名称跨文件唯一，统一使用 fio-* 前缀。
+   ③ `@keyframes` 名称跨文件唯一，统一使用 fio-* 前缀。
 
    品牌资产红线
    ───────────
@@ -110,10 +110,11 @@
     max-width: 15ch;
     margin: var(--space-5) 0 0 !important;
     color: var(--on-ink);
-    font-size: clamp(2.5rem, 5.2vw, 4.5rem) !important;
-    font-weight: 600;
-    line-height: 1.04 !important;
-    letter-spacing: -.05em !important;
+    font-family: var(--font-display);
+    font-size: clamp(2.75rem, 5.6vw, 5rem) !important;
+    font-weight: 400;
+    line-height: 1.02 !important;
+    letter-spacing: -.022em !important;
     text-wrap: balance;
   }
   /* legacy-world.css 用 -webkit-text-fill-color 覆盖了 color（只改 color 无效，
@@ -122,6 +123,7 @@
     color: var(--accent-ink);
     -webkit-text-fill-color: var(--accent-ink);
     text-fill-color: var(--accent-ink);
+    font-style: italic;
   }
   .fio-page-hero .lead {
     max-width: 58ch !important;
@@ -131,8 +133,19 @@
     line-height: 1.75;
   }
   :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .fio-page-hero .display {
-    line-height: 1.18 !important;
-    letter-spacing: -.03em !important;
+    font-family: var(--font-sans);
+    font-size: clamp(2.25rem, 4.4vw, 3.75rem) !important;
+    font-weight: 500;
+    line-height: 1.24 !important;
+    letter-spacing: -.015em !important;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .fio-page-hero .display span {
+    font-style: normal;
+  }
+  [lang="ja"] .fio-page-hero .display {
+    word-break: keep-all;
+    line-break: strict;
+    overflow-wrap: break-word;
   }
   /* Hero 内的面板 / 统计块统一走 ink-2，避免浅色卡片浮在深色 Hero 上。 */
   .fio-page-hero :is(.audit-stats, .stat-item, .ac-stat-box, .brand-panel, .compliance-panel) {
@@ -147,17 +160,28 @@
   .fio-art-hero .container > .reveal { order: 1; min-width: 0; }
   .fio-art-hero .art-picture { order: 2; width: 100%; min-width: 0; }
   .fio-art-hero .audit-stats { order: 3; }
+  /* 插画面板跟着 Hero 的墨色表面走：面板底 = Hero 底 + 一层极淡的青色光，
+     线条与色块由 .fio-art 的 ink 令牌绘制，因此比面板底亮一档。
+     纸色底（--editorial-art-bg）只留给纸色表面上的 .blog-thumb / .scenario-art。 */
   .fio-art-hero .editorial-hero-art {
     width: 100%;
     height: auto;
     max-height: none;
     aspect-ratio: 2048 / 1900;
     border: 1px solid var(--hairline-ink);
-    border-radius: var(--radius-md);
-    background: var(--editorial-art-bg);
+    border-radius: 0;
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(60, 210, 225, .07), transparent 62%),
+      var(--p-night);
     object-fit: cover;
   }
-  .fio-art-hero .display { font-size: clamp(2.4rem, 4.4vw, 4rem) !important; }
+  /* 面板底是 --p-night，而 .fio-art 的 ink 色块默认只有 --p-night-2（差 4% 亮度），
+     在深色面板上几乎读不出形状。Hero 里的插画整体提一档。 */
+  .fio-art-hero .editorial-hero-art .fio-art {
+    --art-surface: var(--p-night-3);
+    --art-line-soft: var(--p-night-4);
+  }
+  .fio-art-hero .display { font-size: clamp(2.75rem, 5vw, 4.5rem) !important; }
   .blog-hero + .hr-fade { display: none; }
 
   /* ── 3. 区块标题节奏 ───────────────────────────────────────────── */
@@ -234,8 +258,8 @@
 
   /* ── 5. 卡片：统一描边 / 圆角 / 悬停 ───────────────────────────── */
   :is(.uc-feature, .value-card, .stat-item, .pricing-card, .feature-card, .docs-card,
-      .case-study-card, .brand-panel, .contact-form, .workflow-steps > li, .segment-index article,
-      .trust-proof dl > div, .reg-card, .audit-card, .security-item, .demo-card, .ac-stat-box) {
+      .case-study-card, .brand-panel, .contact-form,
+      .reg-card, .audit-card, .security-item, .demo-card, .ac-stat-box) {
     border-color: var(--editorial-rule);
     border-radius: var(--radius-md);
     box-shadow: none;
@@ -383,7 +407,7 @@
   .blog-card:hover h2 { color: var(--accent-paper); }
   .blog-card .blog-thumb {
     border-color: var(--editorial-art-line);
-    border-radius: var(--radius-md);
+    border-radius: 0;
     background: var(--editorial-art-bg);
   }
   .blog-card .tag {
@@ -440,13 +464,9 @@
   .docs-sidebar { border-right: 1px solid var(--editorial-rule); }
   .docs-card { border-radius: var(--radius-md); }
 
-  /* ── 13. 能力 / 旅程 / 信任（首页） ────────────────────────────── */
-  .capability-row, .capability-visual { border-radius: var(--radius-md); }
-  .capability-visual { border-color: var(--editorial-art-line); background: var(--editorial-art-bg); }
-  .capability-visual::after { background: none; }
-  .capability-art-caption { color: var(--p-muted); }
-  .capability-copy li { border-radius: var(--radius-sm); }
-  .journey-track > li, .journey-quote, .workflow-ledger, .verify-index { border-radius: var(--radius-md); }
+  /* 首页三个区块（能力 / 旅程 / 信任）已整体迁到 css/fio-home.css，
+     本层不再持有它们的任何规则 —— 迁移前这里给它们加圆角与浅色底，
+     与新的发丝线版式直接冲突。 */
 
   /* ── 14. 其它页面专属 ──────────────────────────────────────────── */
   .verification-hero .lead { margin-inline: 0 !important; }
@@ -459,7 +479,7 @@
     height: auto;
     aspect-ratio: 1536 / 900;
     border: 1px solid var(--editorial-art-line);
-    border-radius: var(--radius-md);
+    border-radius: 0;
     background: var(--editorial-art-bg);
     object-fit: contain;
   }
@@ -522,7 +542,10 @@
     .fio-art-hero .container { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(2.5rem, 5vw, 5rem); }
     .fio-art-hero .container > .reveal { grid-column: 1 / 7; }
     .fio-art-hero .art-picture { grid-column: 7 / 13; }
-    .fio-art-hero .audit-stats { grid-column: 1 / -1; }
+    /* .audit-stats 同时带 .reveal，而 .fio-art-hero .container > .reveal 的
+       grid-column: 1 / 7 特异性更高，会把统计带压进左半栏、标签折成三行。
+       这里用同样高的特异性把统计带放回整行。 */
+    .fio-art-hero .container > .audit-stats { grid-column: 1 / -1; order: 3; }
     .fio-art-hero .editorial-hero-art { max-height: none; object-fit: contain; }
 
     .fio-page-hero:not(.fio-art-hero) .container {
@@ -573,7 +596,16 @@
     letter-spacing: -.035em !important;
   }
   [lang="ja"] .fio-jp-blog-title, [lang="ja"] .uc-hero .display { word-break: keep-all; overflow-wrap: normal; }
-  .verification-title-main { color: inherit !important; }
+  /* .fio-page-hero .display span 同时设了 color 与 -webkit-text-fill-color，
+     字形按 text-fill-color 绘制 —— 只改 color 无效，前半句仍渲染成青色。
+     三处一起覆盖，并把前半句恢复成正体：整条标题只留一个短语是青色斜体，
+     与 /pricing、/contact、/demo、/changelog 的规则一致。 */
+  .verification-title-main {
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+    text-fill-color: currentColor !important;
+    font-style: normal !important;
+  }
   [lang="ja"] .verification-title-main, [lang="ja"] .security-title-main { white-space: nowrap; }
   [lang="ja"] .security-title-main { color: inherit !important; }
   .jp-title-mobile-break { display: none; }

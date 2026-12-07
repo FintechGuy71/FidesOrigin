@@ -14,8 +14,8 @@ function ScenarioStats({ items }: { items: string[][] }) {
 function ScenarioFigure({ slug, alt, caption }: { slug: string; alt: string; caption: string }) {
   return (
     <figure className="scenario-figure">
-      <Image src={`/art/${slug}.webp`} className="scenario-art" alt={alt} width={1536} height={900} sizes="(min-width: 901px) 34rem, calc(100vw - 4rem)" />
-      <figcaption><span>{caption}</span><a href={`/art/v2/${slug}-1536.webp`} target="_blank" rel="noopener noreferrer">View full size ↗</a></figcaption>
+      <Image src={`/art/${slug}.webp`} className="scenario-art" alt={alt} />
+      <figcaption><span>{caption}</span></figcaption>
     </figure>
   );
 }

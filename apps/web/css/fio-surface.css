@@ -1,0 +1,494 @@
+/* ═══════════════════════════════════════════════════════════════════
+   FidesOrigin — 表面与排版系统 v2（surface）
+   ═══════════════════════════════════════════════════════════════════
+   v1 的三个根因（为什么整站「不够精细」）：
+   ① 全站只有一个色相。墨色、纸色、强调色全部落在 220–240 的青灰上，
+      没有冷暖对位，--fio-gold* 之类命名也早已名不副实。
+   ② 排版只有 Inter 一种声音，--font-serif 被别名成 sans，
+      大标题与正文没有质感落差。
+   ③ 表面是纯色 + 1px 描边，没有光、没有颗粒、没有层次。
+
+   v2 的三条规矩：
+   ① 墨色加深并带蓝绿底调，纸色转暖；强调色只保留一个（青），
+      暖色（琥珀 / 珊瑚）只用于风险与警示语义。
+   ② 展示衬线只服务拉丁大标题；CJK 走 sans，不下载任何 CJK 衬线字体。
+   ③ 每个墨色表面都有「光 + 颗粒 + 发丝线」三层，深色才立得住。
+
+   本文件在 @layer refinement 内重写 :root —— 级联层规则是「后层胜前层，
+   与选择器特异性无关」，因此这里覆盖 @layer base 的原始令牌后，
+   全站（含 64 个 legacy 页面）自动跟随，不需要改任何一个页面文件。
+
+   硬约束（_verify.py / _crosscheck.py）：
+   ① z-index 一律走 var(--z-*)；② 不产生页面内联 <style>；
+   ③ `@keyframes` 跨文件唯一，统一 fio-* 前缀。
+   ═══════════════════════════════════════════════════════════════════ */
+
+@layer refinement {
+  :root {
+    /* ── 1. 原色调色板重绘 ──────────────────────────────────────── */
+    --p-night: oklch(16.5% 0.022 248);
+    --p-night-2: oklch(20.5% 0.024 248);
+    --p-night-3: oklch(27% 0.026 248);
+    --p-night-4: oklch(34% 0.028 248);
+    --p-on-dark: oklch(97.5% 0.006 225);
+    --p-on-dark-muted: oklch(78% 0.016 235);
+    --p-white: oklch(99% 0.004 88);
+    --p-sage: oklch(96.6% 0.007 88);
+    --p-sky: oklch(94.2% 0.022 215);
+    /* --p-sun 保持 v1 取值：后台登录按钮的品牌色被 layout-integrity.spec.ts
+       以 rgb(53, 197, 220) 断言，改动它会连带改掉后台。强调色的「提亮」改由
+       墨色加深与纸色转暖来达成，而不是换一个青色。 */
+    --p-sun: oklch(80% 0.14 220);
+    --p-cyan-dark: oklch(50% 0.108 212);
+    --p-cream: oklch(94% 0.02 80);
+    --p-muted: oklch(45% 0.018 248);
+    --p-green: oklch(45% 0.11 163);
+    --p-red: oklch(51% 0.19 25);
+    --p-amber: oklch(48% 0.11 80);
+
+    /* ── 2. 语义色：两种表面各自取一套，保证对比度恒达 AA ───────── */
+    --fx-ok-ink: oklch(80% 0.13 165);
+    --fx-ok-paper: oklch(45% 0.11 163);
+    --fx-warn-ink: oklch(82% 0.14 76);
+    --fx-warn-paper: oklch(48% 0.11 80);
+    --fx-risk-ink: oklch(70% 0.18 25);
+    --fx-risk-paper: oklch(51% 0.19 25);
+
+    /* ── 3. 展示字体 ──────────────────────────────────────────────
+       Instrument Serif 只含拉丁字形；CJK 落到 --font-sans（PingFang /
+       Noto Sans CJK），因此 /cn /tw /jp 不会多下载任何字体。
+       拉丁字符嵌在 CJK 标题里时按拉丁字形渲染 —— 这是双语排版的
+       常见处理，不算混排事故。 */
+    --font-display: var(--font-display-nf, Georgia), Georgia, "Times New Roman", var(--font-sans);
+
+    /* ── 4. 流体字号阶梯 ──────────────────────────────────────────
+       每一级都是 clamp(最小, 基准 + 视口比例, 最大)，在 320px 与
+       1920px 之间连续变化，没有断点跳变。 */
+    --step--2: clamp(0.6875rem, 0.672rem + 0.08vw, 0.75rem);
+    --step--1: clamp(0.8125rem, 0.79rem + 0.11vw, 0.875rem);
+    --step-0: clamp(0.9375rem, 0.905rem + 0.16vw, 1.0625rem);
+    --step-1: clamp(1.0625rem, 1.01rem + 0.26vw, 1.25rem);
+    --step-2: clamp(1.25rem, 1.14rem + 0.55vw, 1.6875rem);
+    --step-3: clamp(1.625rem, 1.4rem + 1.13vw, 2.5rem);
+    --step-4: clamp(2.125rem, 1.7rem + 2.13vw, 3.75rem);
+    --step-5: clamp(2.75rem, 2.05rem + 3.5vw, 5.25rem);
+    --step-6: clamp(3.25rem, 2.3rem + 4.75vw, 6.5rem);
+
+    /* ── 5. 颗粒与光 ──────────────────────────────────────────────
+       颗粒是内联 SVG 噪声（feTurbulence），以 background-blend-mode:
+       overlay 叠在渐变之上 —— 中灰噪声在 overlay 下对底色不做平均偏移，
+       只产生明暗抖动，因此不需要额外的透明度层，也不会压住内容。 */
+    --fx-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.34 0.33 0.33 0 0 0.34 0.33 0.33 0 0 0.34 0.33 0.33 0 0 0 0 0 0 1'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='2.4' intercept='-0.7'/%3E%3CfeFuncG type='linear' slope='2.4' intercept='-0.7'/%3E%3CfeFuncB type='linear' slope='2.4' intercept='-0.7'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
+    --fx-grain-size: 220px;
+
+    --fx-light-top: radial-gradient(120% 88% at 50% -12%, rgba(60, 210, 225, .13), transparent 62%);
+    --fx-light-corner: radial-gradient(90% 78% at 100% 108%, rgba(60, 210, 225, .07), transparent 60%);
+    --fx-light-soft: radial-gradient(100% 100% at 50% 50%, rgba(60, 210, 225, .09), transparent 68%);
+
+    /* ── 6. 发丝线与刻度 ────────────────────────────────────────── */
+    --fx-hairline-ink: var(--p-night-3);
+    --fx-hairline-ink-soft: var(--p-night-4);
+    --fx-hairline-paper: var(--fio-border);
+    --fx-hairline-paper-soft: var(--fio-border-hairline);
+    --fx-tick-ink: repeating-linear-gradient(90deg, var(--p-night-4) 0 1px, transparent 1px 8px);
+    --fx-tick-paper: repeating-linear-gradient(90deg, var(--fio-border) 0 1px, transparent 1px 8px);
+
+    /* ── 7. 版心 ────────────────────────────────────────────────── */
+    --fx-max: 88rem;
+    --fx-gutter: clamp(1.25rem, 3.2vw, 3.5rem);
+  }
+
+  /* ── 墨色表面 ───────────────────────────────────────────────────
+     三层：光（顶部与角落的径向渐变）+ 颗粒 + 底色渐变。
+     全部走 background 多层叠加，不引入伪元素，因此不会与子元素抢
+     z-index，也不需要给每个子元素加 position。 */
+  .fx-ink {
+    position: relative;
+    isolation: isolate;
+    background-color: var(--p-night);
+    background-image:
+      var(--fx-grain),
+      var(--fx-light-top),
+      var(--fx-light-corner),
+      linear-gradient(180deg, var(--p-night-2), var(--p-night) 46%);
+    background-size: var(--fx-grain-size) var(--fx-grain-size), auto, auto, auto;
+    background-blend-mode: overlay, normal, normal, normal;
+    color: var(--p-on-dark);
+  }
+
+  /* 纸色表面：只有一层极淡的暖色渐变，保持干净。 */
+  .fx-paper {
+    position: relative;
+    isolation: isolate;
+    background-color: var(--p-white);
+    background-image: linear-gradient(180deg, var(--p-white), var(--p-sage) 140%);
+    color: var(--fio-text);
+  }
+  .fx-paper-2 { background-color: var(--p-sage); background-image: none; }
+
+  /* ── 站点头：实色底 ─────────────────────────────────────────────
+     原先靠 rgba(...,0.97) + backdrop-filter 做毛玻璃。backdrop-filter 在
+     「减弱动效」偏好下会被全站 !important 关掉，滚动时正文就会从半透明
+     底里透出来。改成实色后不再依赖任何滤镜，任何滚动位置都不透底。 */
+  .site-header.nav {
+    background-color: var(--p-night);
+    background-image: none;
+    border-bottom-color: var(--fx-hairline-ink);
+  }
+
+  /* ── 站脚：与墨色表面同一材质 ─────────────────────────────────
+     首页 CTA 是 .fx-ink（底色 + 颗粒 + 顶部光），页脚紧接其下却是纯色 ——
+     两种材质在发丝线处硬撞。页脚补上同一层颗粒（不补顶部光，因为它在页面
+     末尾），CTA 与页脚就成了一整块被发丝线分开的暗面。
+     颗粒走已有的 --fx-grain / --fx-grain-size，不新增任何位图或 data URI。 */
+  .site-footer.footer {
+    background-color: var(--p-night);
+    background-image: var(--fx-grain);
+    background-size: var(--fx-grain-size) var(--fx-grain-size);
+    background-blend-mode: overlay;
+  }
+
+  /* ── 排版基元 ─────────────────────────────────────────────────── */
+  .fx-display {
+    margin: 0;
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: var(--step-6);
+    line-height: 0.96;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+    font-feature-settings: "kern" 1, "liga" 1, "onum" 0;
+  }
+  .fx-display em {
+    font-style: italic;
+    color: var(--accent, var(--p-sun));
+    -webkit-text-fill-color: var(--accent, var(--p-sun));
+    text-fill-color: var(--accent, var(--p-sun));
+  }
+  /* CJK 没有对应衬线字形：整段回落到 sans，并按 CJK 的字面框重排
+     行高与字距（拉丁的 0.96 行高对 CJK 会上下切边）。 */
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .fx-display {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    font-size: clamp(2.25rem, 1.9rem + 2.6vw, 4.25rem);
+    line-height: 1.22;
+    letter-spacing: -0.015em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .fx-display em {
+    font-style: normal;
+    font-weight: 500;
+  }
+  /* 日文没有词间空格，默认可以在任意假名之间断行，「ブロックスピ／ード」
+     这种把片假名单词劈成两半的断法很难看。keep-all 只在标点与空格处断行，
+     overflow-wrap: anywhere 兜住「整行放不下任何一个断点」的极端情况。 */
+  [lang="ja"] :is(.fx-display, .fx-h2) {
+    word-break: keep-all;
+    line-break: strict;
+    overflow-wrap: break-word;
+  }
+  /* 日文标题的假名比中文密，同字号下每行能容纳的词更少。首页 Hero 的日文
+     标题按 14ch 的栏宽换算，需要降一档字号才能让「ブロックスピードで実行」
+     整词落在同一行，而不是被劈成两半。 */
+  [lang="ja"] .fx-display {
+    font-size: clamp(1.875rem, 1.55rem + 1.9vw, 3rem);
+  }
+  /* 14ch / 15ch 是按拉丁字形量的栏宽；日文按 0.55em 的 "0" 折算后只有
+     400px 左右，会把「コンプライアンスを、」挤成两行并在行首留下一个顿号。
+     日文标题改由栅格栏宽约束。 */
+  [lang="ja"] :is(.origin-title, .fio-page-hero .display) { max-width: none; }
+
+  .fx-h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: var(--step-5);
+    line-height: 1.02;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .fx-h2 {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    font-size: var(--step-4);
+    line-height: 1.24;
+    letter-spacing: -0.02em;
+  }
+
+  .fx-lead {
+    margin: 0;
+    max-width: 58ch;
+    font-size: var(--step-1);
+    line-height: 1.72;
+    color: var(--fx-muted, var(--p-muted));
+  }
+
+  /* 眉标：等宽 + 大写 + 宽字距，前面带一段短横线，全站统一的「标签」声线。 */
+  .fx-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--fx-accent, var(--p-cyan-dark));
+  }
+  .fx-eyebrow::before {
+    content: "";
+    width: 1.75rem;
+    height: 1px;
+    flex: none;
+    background: currentColor;
+    opacity: 0.55;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .fx-eyebrow {
+    font-family: var(--font-sans);
+    letter-spacing: 0.1em;
+    text-transform: none;
+  }
+
+  /* 编号：等宽、tabular，充当版式里的「刻度」。 */
+  .fx-index {
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.12em;
+    color: var(--fx-accent, var(--p-cyan-dark));
+  }
+
+  /* ── 发丝线系统 ───────────────────────────────────────────────── */
+  .fx-rule {
+    height: 1px;
+    border: 0;
+    margin: 0;
+    background: var(--fx-hairline, var(--fio-border));
+  }
+  .fx-ticks {
+    height: 7px;
+    background-image: var(--fx-tick, var(--fx-tick-paper));
+    opacity: 0.8;
+  }
+
+  /* 四角定位标记：给面板一个「仪器」边框，而不是又一个圆角卡片。 */
+  .fx-frame {
+    position: relative;
+    border: 1px solid var(--fx-hairline, var(--fio-border));
+    background: var(--fx-panel, transparent);
+  }
+  .fx-frame::before,
+  .fx-frame::after {
+    content: "";
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    pointer-events: none;
+    border: 1px solid var(--fx-accent, var(--p-cyan-dark));
+    opacity: 0.85;
+  }
+  .fx-frame::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+  .fx-frame::after { right: -1px; bottom: -1px; border-top: 0; border-left: 0; }
+
+  /* ── 滚动进入动效 ───────────────────────────────────────────────
+     v1 把 .fio-reveal 恒定设为 opacity:1，等于关掉了整套动效。
+     这里恢复它：初始不可见由 CSS 承担，IntersectionObserver 加 .is-in；
+     html 无 .js 类时（脚本未执行）直接显示终态，内容永不丢失。 */
+  .fio-reveal {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+    transition:
+      opacity 900ms var(--ease-emphasized),
+      transform 900ms var(--ease-emphasized);
+    transition-delay: var(--fio-reveal-delay, 0s);
+    will-change: opacity, transform;
+  }
+  .fio-reveal.is-in { opacity: 1; transform: none; }
+  html:not(.js) .fio-reveal { opacity: 1; transform: none; }
+
+  /* 首屏元素不等待观察器，直接按 --fx-delay 错峰升起。 */
+  .fx-rise {
+    animation: fio-rise 1100ms var(--ease-emphasized) both;
+    animation-delay: var(--fx-delay, 0ms);
+  }
+  @keyframes fio-rise {
+    from { opacity: 0; transform: translate3d(0, 26px, 0); }
+    to { opacity: 1; transform: none; }
+  }
+
+  /* 实时指示点：状态色 + 呼吸。 */
+  .fx-live {
+    position: relative;
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    flex: none;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  /* 光环用伪元素 + opacity 做，不依赖 color-mix（Safari 16.0/16.1 不支持）。 */
+  .fx-live::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: 50%;
+    border: 1px solid currentColor;
+    animation: fio-live 2.6s var(--ease-standard) infinite;
+  }
+  @keyframes fio-live {
+    0% { opacity: 0.75; transform: scale(0.45); }
+    70%, 100% { opacity: 0; transform: scale(1.15); }
+  }
+
+  /* ── 打印与降级 ───────────────────────────────────────────────── */
+  @media print {
+    .fx-ink { background: #fff !important; color: #000 !important; }
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     内页版式统一：统计块 / 小节标题 / 标签
+     ═══════════════════════════════════════════════════════════════
+     legacy 页面（about / security / use-cases / blog …）在 @layer legacy
+     里把统计块画成「圆角 + 浅底 + 居中 + 渐变数字」的卡片 —— 与首页的
+     发丝线版式不是同一套语言。这里统一改成「顶部发丝线 + 左侧分栏线」，
+     数字用展示衬线，标签用等宽大写。 */
+
+  :is(.stats-grid, .audit-stats) { gap: 0; margin-top: clamp(2.5rem, 4vw, 3.5rem); }
+  :is(.stats-grid, .audit-stats) > :is(.stat-item, .audit-stat) {
+    padding: 1.5rem 1.5rem 0 0;
+    border: 0;
+    border-top: 1px solid var(--editorial-rule);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    text-align: left;
+  }
+  :is(.stats-grid, .audit-stats) > :is(.stat-item, .audit-stat) + :is(.stat-item, .audit-stat) {
+    padding-left: 1.5rem;
+    border-left: 1px solid var(--editorial-rule);
+  }
+  /* 单列时左侧分栏线会变成一条错位的缩进线，去掉。 */
+  @media (max-width: 30rem) {
+    :is(.stats-grid, .audit-stats) > :is(.stat-item, .audit-stat) + :is(.stat-item, .audit-stat) {
+      padding-left: 0;
+      border-left: 0;
+    }
+  }
+  :is(.stat-item, .audit-stat) .num {
+    font-family: var(--font-display);
+    font-size: clamp(2.5rem, 3.6vw, 3.75rem);
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    background: none;
+    color: var(--accent-paper);
+    -webkit-text-fill-color: currentColor;
+    text-fill-color: currentColor;
+  }
+  :is(.stat-item, .audit-stat) .label {
+    margin-top: 0.75rem;
+    color: var(--p-muted);
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    line-height: 1.5;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  /* 墨色 Hero 里的统计块：线与文字跟着 Hero 的 ink 令牌翻转。 */
+  .fio-page-hero :is(.stat-item, .audit-stat) .num { color: var(--accent-ink); }
+  .fio-page-hero :is(.stat-item, .audit-stat) .label { color: var(--on-ink-muted); }
+
+  /* 小节标题：与首页的 .fx-h2 同一套展示衬线。 */
+  :is(.section-intro .h2, .uc-grid .h2) {
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: clamp(2rem, 3.6vw, 3.25rem);
+    line-height: 1.04;
+    letter-spacing: -0.02em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) :is(.section-intro .h2, .uc-grid .h2) {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.26;
+    letter-spacing: -0.02em;
+  }
+
+  /* about 的「Our Mission」原本是居中的小标题，与全站左对齐的编辑版式冲突。 */
+  .about-mission { max-width: none; margin-inline: 0; text-align: left; }
+  .about-mission h2 {
+    font-family: var(--font-display);
+    font-size: clamp(2rem, 3.6vw, 3.25rem);
+    font-weight: 400;
+    line-height: 1.04;
+    letter-spacing: -0.02em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .about-mission h2 {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.26;
+  }
+  .about-mission p { max-width: 62ch; }
+
+  /* 博客标签：从圆角描边胶囊改成等宽大写标签，与日期同一行时靠字距区分。 */
+  .blog-card .tag {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--accent-paper);
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  /* ── 案例卡：与首页同一套发丝线版式 ───────────────────────────────
+     legacy 层把 .case-study-card 画成「圆角 + 浅底 + 48px 内边距」的大卡片，
+     标签是浅蓝圆角胶囊。这里统一改成「顶部一条发丝线 + 无底 + 无圆角」。 */
+  .case-study-card {
+    padding: clamp(2.5rem, 4vw, 3.5rem) 0;
+    border: 0;
+    border-top: 1px solid var(--editorial-rule);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .case-study-card h2 {
+    font-family: var(--font-display);
+    font-size: clamp(1.75rem, 2.8vw, 2.5rem);
+    font-weight: 400;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .case-study-card h2 {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.28;
+  }
+  .case-study-tag {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--accent-paper);
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .case-study-stat .num {
+    font-family: var(--font-display);
+    font-weight: 400;
+    color: var(--accent-paper);
+  }
+
+  /* 其余 legacy 卡片：只去掉圆角，保留各自的底色与描边 —— 底色在
+     .bg-secondary 这类反色区块上仍然承担分隔作用。 */
+  :is(.uc-feature, .value-card, .pricing-card, .feature-card, .docs-card,
+      .brand-panel, .contact-form, .reg-card, .audit-card, .security-item,
+      .demo-card, .ac-stat-box) {
+    border-radius: 0;
+    box-shadow: none;
+  }
+}

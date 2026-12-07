@@ -84,19 +84,18 @@ test("hero remains fully readable with reduced motion on mobile", async ({ page 
 });
 
 
-test("capability artwork is deferred until it approaches the viewport", async ({ page }) => {
+test("capability artwork ships inline with no bitmap request", async ({ page }) => {
   await mockMetrics(page);
   const artworkRequests: string[] = [];
   page.on("request", request => {
     const pathname = new URL(request.url()).pathname;
-    if (pathname.startsWith("/art/") && !pathname.includes("hero-network")) artworkRequests.push(pathname);
+    if (pathname.startsWith("/art/")) artworkRequests.push(pathname);
   });
   await page.goto("/", { waitUntil: "networkidle" });
-  await expect(page.locator(".capability-art")).toHaveCount(0);
-  expect(artworkRequests).toEqual([]);
-  await page.locator("#features").scrollIntoViewIfNeeded();
-  const artwork = page.locator(".capability-art").first();
+  const frames = page.locator(".capability-art-frame");
+  await expect(frames).toHaveCount(3);
+  const artwork = frames.first().locator("svg");
   await expect(artwork).toBeVisible();
-  await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  expect(await artwork.evaluate((image: HTMLImageElement) => new URL(image.currentSrc).pathname)).toMatch(/^\/art\/v2\/risk-intelligence-960\.(avif|webp)$/);
+  await expect.poll(() => artwork.evaluate((node: SVGSVGElement) => node.children.length)).toBeGreaterThan(0);
+  expect(artworkRequests).toEqual([]);
 });

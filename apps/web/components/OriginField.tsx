@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "@/components/ArtImage";
+import { HeroFieldArt } from "@/components/art/HeroFieldArt";
 import { useEffect, useRef } from "react";
 
 type Point3 = { x: number; y: number; z: number };
@@ -39,7 +39,19 @@ function routePoint(route: Route, progress: number): Point3 {
 }
 
 // The route geometry never changes; only its shared rotation changes per frame.
-const ROUTE_PATHS = ROUTES.map(route => Array.from({ length: 73 }, (_, step) => routePoint(route, step / 72)));
+const ROUTE_PATHS = ROUTES.map((route) => Array.from({ length: 73 }, (_, step) => routePoint(route, step / 72)));
+
+/* ================================================================
+   ORIGIN FIELD — 粒子地球 + 仪器场
+   ================================================================
+   v1 在这里叠了一张 1200px 的位图底图（/art/hero-network-1200.webp）
+   并 <link rel=preload> 预加载它。位图与 canvas 的透视、旋转都不联动，
+   地球一转底图就「脱节」；而且 2048px 的 AVIF 要占掉首屏预算。
+
+   v2：位图与 preload 全部删除，改由 HeroFieldArt（SVG 仪器层）承担
+   刻度环、轨道与定位标记。SVG 与 canvas 共用同一个正方形容器、同一个
+   圆心与同一条半径（容器边长 × 0.39），因此两者严格同心。
+   ================================================================ */
 
 export default function OriginField({ label, detail }: { label: string; detail: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -86,11 +98,11 @@ export default function OriginField({ label, detail }: { label: string; detail: 
       const dpr = Math.min(window.devicePixelRatio || 1, 1.6);
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
-      projectionRadius = Math.min(width, height) * (width < 640 ? 0.37 : 0.39);
+      projectionRadius = Math.min(width, height) * 0.39;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
+      canvas.style.width = width + "px";
+      canvas.style.height = height + "px";
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
@@ -98,7 +110,7 @@ export default function OriginField({ label, detail }: { label: string; detail: 
       const perspective = 2.8 / (3.25 - point.z);
       return {
         x: width * 0.5 + point.x * projectionRadius * perspective,
-        y: height * 0.49 - point.y * projectionRadius * perspective,
+        y: height * 0.5 - point.y * projectionRadius * perspective,
         z: point.z,
         scale: perspective,
       };
@@ -110,11 +122,11 @@ export default function OriginField({ label, detail }: { label: string; detail: 
       const currentAngle = initialAngle + elapsed * 0.055 + pointerX * 0.16;
       const tilt = -0.18 + pointerY * 0.08;
       const rotation = { cosAngle: Math.cos(currentAngle), sinAngle: Math.sin(currentAngle), cosTilt: Math.cos(tilt), sinTilt: Math.sin(tilt) };
-      const rotated = points.map(point => project(rotate(point, rotation)));
+      const rotated = points.map((point) => project(rotate(point, rotation)));
 
       for (const point of rotated) {
         const front = point.z > 0;
-        ctx.globalAlpha = front ? 0.24 + point.z * 0.6 : 0.055 + (point.z + 1) * 0.045;
+        ctx.globalAlpha = front ? 0.26 + point.z * 0.6 : 0.06 + (point.z + 1) * 0.045;
         ctx.fillStyle = white;
         const size = (front ? 0.65 + point.z * 0.65 : 0.5) * point.scale;
         ctx.beginPath();
@@ -136,7 +148,7 @@ export default function OriginField({ label, detail }: { label: string; detail: 
           else ctx.lineTo(point.x, point.y);
           drawing = true;
         }
-        ctx.globalAlpha = 0.82;
+        ctx.globalAlpha = 0.85;
         ctx.strokeStyle = route.color === "sun" ? sun : sky;
         ctx.lineWidth = 1.15;
         ctx.stroke();
@@ -182,15 +194,26 @@ export default function OriginField({ label, detail }: { label: string; detail: 
       if (reduced) draw(performance.now());
       else raf = requestAnimationFrame(loop);
     };
-    const onMotionChange = () => { reduced = motionQuery.matches; startAnimation(); };
+    const onMotionChange = () => {
+      reduced = motionQuery.matches;
+      startAnimation();
+    };
     const onPointer = (event: PointerEvent) => {
       const rect = frame.getBoundingClientRect();
       pointerX = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
       pointerY = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
     };
-    const onLeave = () => { pointerX = 0; pointerY = 0; };
-    const observer = new IntersectionObserver(entries => { inView = entries[0].isIntersecting; });
-    const resizeObserver = new ResizeObserver(() => { resize(); draw(performance.now()); });
+    const onLeave = () => {
+      pointerX = 0;
+      pointerY = 0;
+    };
+    const observer = new IntersectionObserver((entries) => {
+      inView = entries[0].isIntersecting;
+    });
+    const resizeObserver = new ResizeObserver(() => {
+      resize();
+      draw(performance.now());
+    });
 
     resize();
     observer.observe(frame);
@@ -212,29 +235,12 @@ export default function OriginField({ label, detail }: { label: string; detail: 
 
   return (
     <div ref={frameRef} className="origin-field">
-      <link
-        rel="preload"
-        as="image"
-        href="/art/v2/hero-network-1280.avif"
-        type="image/avif"
-        imageSrcSet="/art/v2/hero-network-960.avif 960w, /art/v2/hero-network-1280.avif 1280w, /art/v2/hero-network-1600.avif 1600w, /art/v2/hero-network-2048.avif 2048w"
-        imageSizes="(min-width: 1360px) 610px, (min-width: 960px) 54vw, 100vw"
-      />
-      <Image
-        src="/art/hero-network-1200.webp"
-        alt=""
-        fill
-        priority
-        sizes="(min-width: 1360px) 610px, (min-width: 960px) 54vw, 100vw"
-        className="origin-field-art"
-      />
+      <HeroFieldArt />
       <canvas ref={canvasRef} aria-hidden="true" className="origin-field-canvas" />
       <div className="origin-field-top">
         <span>{label}</span>
         <span className="origin-field-cross" aria-hidden="true">+</span>
       </div>
-      <div className="origin-field-axis origin-field-axis-x" aria-hidden="true" />
-      <div className="origin-field-axis origin-field-axis-y" aria-hidden="true" />
       <div className="origin-field-bottom">
         <span>{detail}</span>
         <span>11155111</span>
