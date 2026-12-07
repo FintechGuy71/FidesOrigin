@@ -1,0 +1,382 @@
+/* ═══════════════════════════════════════════════════════════════════
+   FidesOrigin — legacy 内容页版式统一（content）
+   ═══════════════════════════════════════════════════════════════════
+   覆盖对象：博客文章（.blog-article / .article）、文档（.docs-*）、
+   法务页（.legal-page），以及仍带 v1「圆角描边卡片」的其余 legacy 页面。
+
+   为什么需要这个文件
+   ────────────────────
+   上一轮重绘只覆盖了首页与 12 个带 .fio-page-hero 的编辑页。全站审计
+   （.verify/audit-pages.json，94 页 / 0 页面错误）显示仍有 365 个 h2 与
+   195 个 h3 停在 v1 的 Inter 600，20 类 v1 圆角卡片未清零，博客文章 /
+   文档 / 法务三族共 44 页连页面 Hero 都没有。
+
+   这些页面各自用 <style precedence="legacy-page">@layer legacy{…}</style>
+   注入自己的标题与卡片样式，legacy-world.css:27 又在 legacy 层把
+   .display / .h1 / .h2 / .docs-content h1 统一成 Inter 600。
+   层叠层规则是「后层胜前层，与选择器特异性无关」，因此本文件不改任何
+   一个页面文件，即可一次性收敛全部 44 页。
+
+   本文件在 style.css 的 import 顺序里排在 fio-editorial-system.css 与
+   fio-home.css 之后 —— 同层内后写的规则胜出，因此可以覆盖它们。
+
+   硬约束（_verify.py / _crosscheck.py）：
+   ① z-index 走 var(--z-*)；② 不产生页面内联 <style>；
+   ③ @keyframes 跨文件唯一，统一 fio-* 前缀。
+   ═══════════════════════════════════════════════════════════════════ */
+
+@layer refinement {
+  /* ── 1. 展示级标题（.h1 / .h2）─────────────────────────────────
+     legacy-world.css:27 把 .display / .h1 / .h2 / .docs-content h1 统一成
+     Inter 600 + letter-spacing -.045em。上一轮只覆盖了 .fio-page-hero
+     .display 与 .section-intro / .uc-grid 里的 .h2，剩下 17 个页面级 .h1
+     与 8 个 .h2 仍是 v1 粗黑 sans。
+     Instrument Serif 的 x-height 明显小于 Inter，同字号下会显得偏小，
+     因此换字体时同步放大一档。 */
+  :is(.h1, .h2) {
+    font-family: var(--font-display);
+    font-weight: 400;
+    line-height: 1.06;
+    letter-spacing: -0.022em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) :is(.h1, .h2) {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.24;
+    letter-spacing: -0.02em;
+  }
+
+  /* ── 2. 页面 H1：博客文章 / 法务 / 文档 ───────────────────────────
+     这三族的 H1 没有 .display 类，尺寸由 fio-editorial-system.css 用
+     !important 锁定（4rem / 4.25rem / 3.75rem），本文件只改字体族与字重，
+     不动尺寸，避免与 !important 打架。 */
+  :is(.blog-article h1, .legal-page .container > h1, .docs-content > h1, .blog-hero .display) {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: -0.024em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"])
+    :is(.blog-article h1, .legal-page .container > h1, .docs-content > h1, .blog-hero .display) {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    letter-spacing: -0.018em;
+  }
+  /* .blog-hero .display span 原本是金色渐变文字（-webkit-text-fill-color:
+     transparent）。展示衬线配渐变会糊掉字形，改成单色强调。 */
+  .blog-hero .display span {
+    background: none;
+    color: var(--p-cyan-dark);
+    -webkit-text-fill-color: currentColor;
+    text-fill-color: currentColor;
+    font-style: italic;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .blog-hero .display span {
+    font-style: normal;
+  }
+
+  /* ── 3. 内容区小节标题 h2 → 展示衬线 ────────────────────────────
+     只取直接子元素：.docs-content 里还有 a.docs-card > h2 这种卡片标题，
+     它们属于「卡片标题」声线，不该用展示衬线。 */
+  :is(.blog-content, .legal-section, .docs-content, .article) > h2 {
+    font-family: var(--font-display);
+    font-weight: 400;
+    line-height: 1.14;
+    letter-spacing: -0.018em;
+    color: var(--fio-text);
+  }
+  .blog-content > h2 { font-size: clamp(1.75rem, 2.6vw, 2.375rem); }
+  .article > h2 { font-size: clamp(1.625rem, 2.4vw, 2.125rem); }
+  .legal-section > h2 { font-size: clamp(1.5rem, 2.1vw, 1.875rem); }
+  .docs-content > h2 { font-size: clamp(1.625rem, 2.3vw, 2.125rem); }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"])
+    :is(.blog-content, .legal-section, .docs-content, .article) > h2 {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+  }
+
+  /* 博客索引卡标题与 changelog 时间线标题：同样是「小节级」标题。 */
+  :is(.blog-card h2, .timeline-item h2) {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: -0.018em;
+  }
+  .blog-card h2 { font-size: clamp(1.375rem, 1.9vw, 1.75rem); line-height: 1.16; }
+  .timeline-item h2 { font-size: clamp(1.25rem, 1.7vw, 1.5rem); line-height: 1.2; }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) :is(.blog-card h2, .timeline-item h2) {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.3;
+  }
+
+  /* 联系页右栏的小节标题：同样是「小节级」标题，但选择器是
+     .contact-context h2（fio-editorial-system.css:507），不在上面两组名单里，
+     于是停在 Inter 400 40px —— 实测是全站唯一一条无衬线的同级 h2（其余全是
+     Instrument Serif 50.4–51.84px）。字号保持 40px：它在 18ch 的窄栏里，
+     放大会折成三行。 */
+  .contact-context h2 {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: -0.022em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .contact-context h2 {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+
+  /* ── 4. 卡片标题 h3 → 统一到 sans 500 ────────────────────────────
+     卡片标题不是展示级标题，用展示衬线会与正文抢注意力；v1 的 600 又过重。
+     统一降到 500 并收紧字距，全站卡片标题因此只有一个声线。 */
+  :is(.docs-content, .docs-concept, .docs-arch-item, .docs-card, .feature-card,
+      .security-item, .uc-feature, .value-card, .step, .demo-card, .audit-card-header) h3 {
+    font-weight: 500;
+    letter-spacing: -0.012em;
+  }
+  /* 文档卡与 demo 卡的标题是 h2 而不是 h3，但同属卡片标题声线。 */
+  :is(.docs-card, .demo-card) h2 {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    letter-spacing: -0.012em;
+  }
+  /* /verification 的合约卡标题用 Tailwind 的 text-lg font-semibold 写成，
+     没有语义类名。utilities 层恒输 refinement 层，这里按「main 里的 h3 一律
+     不用 600」收口。 */
+  main h3.font-semibold { font-weight: 500; }
+  /* 首页的旅程 / 流程 / 客群 / 能力标题：字号在 26–39px，属于小节级，
+     用展示衬线才与全站的排版阶梯一致。 */
+  :is(.journey-track, .workflow-steps, .segment-index) h3,
+  .capability-copy h3 {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: -0.018em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"])
+    :is(.journey-track, .workflow-steps, .segment-index) h3,
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .capability-copy h3 {
+    font-family: var(--font-sans);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+
+  /* ── 5. v1 圆角卡片清零 ─────────────────────────────────────────
+     v1 的语言是「圆角 + 1px 描边 + 卡片」，同一个形状在 20 个类上重复。
+     v2 只保留两种结构：发丝线分栏与墨色仪器面板 —— 圆角一律归零。
+     .step-number（圆形序号徽章）与 .fx-live（状态点）不在此列：
+     它们是圆点，不是卡片。 */
+  :is(.cta-section, .docs-code-block, .docs-table-wrap, .uc-code, .blog-code-block,
+      .ac-search, .callout, .swatch, .motif-demo, .docs-base-url, .docs-endpoint,
+      .pricing-note, .compare-table-wrap, .step, .form-input, .docs-card,
+      .feature-card, .testimonial, .compliance-panel, .compliance-result,
+      .blog-content code, .docs-content code, .article code) {
+    border-radius: 0;
+  }
+  /* fio-editorial-system.css:322 用 :is(.docs-code-block, .uc-code,
+     .article .blog-code-block) 设了 --radius-md —— :is() 取参数里最高的特异性，
+     因此那条规则是 (0,2,0)，会压过上面这条 (0,1,0)。这里用同样的选择器形状
+     在后写的文件里再声明一次，同层同特异性时后写者胜。 */
+  :is(.docs-code-block, .uc-code, .article .blog-code-block) { border-radius: 0; }
+  :is(.cta-section, .docs-code-block, .docs-table-wrap, .uc-code, .blog-code-block,
+      .ac-search, .callout, .docs-base-url, .docs-endpoint, .pricing-note,
+      .compare-table-wrap, .step, .docs-card, .feature-card, .testimonial,
+      .compliance-panel, .compliance-result) {
+    box-shadow: none;
+  }
+
+  /* 残留的三类小标题：文档端点的参数标签、use-case 的注册卡、地址核查面板。
+     它们是标签而不是标题，600 过重，统一降到 500。 */
+  :is(.docs-endpoint h4, .reg-card h3, .compliance-panel h4) { font-weight: 500; }
+
+  /* ── 5b. 按钮与输入框：圆角归零 ─────────────────────────────────
+     到这里卡片、面板、代码块、表格、标签、缩略图都已归零，只剩按钮与
+     输入框还带着 v1 的 6–8px 圆角 —— 那是全站最后一处「圆角卡片」语言。
+     归零后整站只剩两种形状：方（面板 / 按钮 / 输入）与圆（.step-number
+     序号徽章、.fx-live 状态点、SVG 节点）。 */
+  :is(.btn, .fio-btn, .docs-code-copy, .demo-btn, .demo-tab, .docs-method,
+      .fio-input, .form-input, .form-select, .demo-input,
+      .ac-search input, .ac-search button, .docs-nav-tree a, .brand-download a,
+      .blog-content pre, .docs-content pre, .article pre) {
+    border-radius: 0;
+  }
+  /* fio-home.css 的 .origin-screen-form .fio-input / .fio-btn 是 (0,2,0)，
+     压过上面这条 (0,1,0)。用同样的特异性在后写的文件里再声明一次。 */
+  .origin-screen-form :is(.fio-input, .fio-btn) { border-radius: 0; }
+
+  /* ── 5c. 仍带 v1 外观的零散元素 ─────────────────────────────────
+     这几类不在「卡片 / 按钮 / 输入框」名单里，但同样停在 v1：
+     博客 meta 的胶囊标签、文档版本芯片、定价卡的「Most Popular」角标。 */
+  .blog-meta .tag {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--accent-paper);
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .docs-version { border-radius: 0; }
+  /* :is() 不接受伪元素，角标必须单独声明。 */
+  .pricing-card.featured::before { border-radius: 0; }
+
+  /* ── 5b-2. 导航 / 徽标 / 抽屉 / 表格：圆角归零 ───────────────────
+     5b 只清了「卡片 / 按钮 / 输入框」名单，漏掉了 24 类元素。双视口全站
+     审计（96 路由 × 1440/390，.verify/audit-radius2.mjs）实测它们共 1,108
+     处仍是 4–100px 圆角：
+       全站导航   .site-language > button（语言切换器，94）、.site-dashboard
+                  （Dashboard CTA，94）、.skip-link（180）、.scroll-top（180）、
+                  .site-mobile-toggle（移动端 94）
+       移动抽屉   .site-mobile-close / .site-mobile-dashboard /
+                  .site-mobile-languages a
+       下拉菜单   .site-nav-menu / .site-nav-menu-link / .site-language-menu /
+                  .site-language-menu a
+       /docs      .docs-sidebar-toggle（移动折叠按钮）、.docs-sidebar（抽屉）、
+                  .docs-arch-item、.docs-arch-icon、.docs-contract-table tbody tr
+       /security  .severity（四档共 120）、.audit-badge、.security-icon
+       /changelog .timeline-badge（三档共 48）
+       钱包族     .wallet-btn / .wallet-disconnect / .wallet-info /
+                  .wallet-network-badge
+       条件渲染   .risk-badge / .toast / .ac-result / .demo-result
+     圆形不在此列：.step-number / .fx-live / .timeline-dot /
+     .workflow-ledger-head i 是节点与状态点；.brand-mark 是设计师单独交付的
+     资产，永久不动；.glow 在全部 96 个路由上都是 display:none。
+     来源规则全部在 legacy 层或更早，refinement 层按层序胜出，无需改页面文件。 */
+  :is(.site-language > button, .site-dashboard, .skip-link, .scroll-top,
+      .site-mobile-toggle, .site-mobile-close, .site-mobile-dashboard,
+      .site-mobile-languages a, .site-nav-menu, .site-nav-menu-link,
+      .site-language-menu, .site-language-menu a,
+      .docs-sidebar-toggle, .docs-sidebar, .docs-arch-item, .docs-arch-icon,
+      .docs-contract-table tbody tr,
+      .severity, .audit-badge, .security-icon, .timeline-badge,
+      .wallet-btn, .wallet-disconnect, .wallet-info, .wallet-network-badge,
+      .risk-badge, .toast, .ac-result, .demo-result) {
+    border-radius: 0;
+  }
+
+  /* ── 5b-3. 地址核查页主按钮并入统一按钮系统 ─────────────────────
+     AddressCheck.tsx 的 AC_CSS 把 .ac-search button 停在 v1：56px 高、1px 深色
+     描边、1rem/600。全站主按钮（.btn / .fio-btn / .demo-btn）是 46–48px、
+     无描边、.875rem/650 —— fio-editorial-system.css:212 的 :is() 名单漏了它。
+     AC_CSS 经 <style precedence="legacy-page"> 注入 legacy 层，这里按层序覆盖。 */
+  .ac-search button {
+    min-height: 46px;
+    padding: 11px 20px;
+    border: 1px solid transparent;
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    font-weight: 650;
+    line-height: 1.2;
+    gap: 10px;
+  }
+  .ac-search button:hover:not(:disabled) {
+    border-color: var(--p-on-dark);
+    background: var(--p-on-dark);
+    color: var(--p-night);
+  }
+
+  /* ── 5b-4. 地址核查页统计卡与 Hero 的零间隙 ──────────────────────
+     AddressCheck.tsx:354 用内联 paddingTop:0 把 .section 的上内边距清零，
+     结果三个 .ac-stat-box 的顶边（y=379）与 .ac-hero 的底边（y=379）完全
+     重合 —— 卡片上描边被墨色 Hero 吃掉，读起来像被裁切。加 3rem（1440 下
+     48px）后，标题底到卡片顶是 121px，与 /pricing 的 120px 一致。margin 穿过
+     padding-top:0 的 section 折叠到 Hero 与 section 之间，露出的正是纸色底。 */
+  .ac-stats { margin-top: clamp(2rem, 4vw, 3rem); }
+
+  /* ── 5d. 定价卡与实时指标的大数字 ──────────────────────────────
+     .pricing-name / .pricing-price / .fio-num 是 div，不是标题，所以标题审计
+     抓不到它们 —— 但 3rem 的 800 字重数字正是 v1 最刺眼的地方。 */
+  .pricing-name { font-weight: 500; letter-spacing: -0.012em; }
+  .pricing-price {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+  }
+  .pricing-price span { font-family: var(--font-sans); font-weight: 400; letter-spacing: 0; }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .pricing-price {
+    font-family: var(--font-sans);
+    font-weight: 500;
+  }
+  main .fio-num.font-semibold {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+  }
+  /* 地址核查页的三个实时计数：与 .stat-item / .audit-stat / .case-study-stat
+     同一套展示衬线数字。24px 的 700 字重 sans 是 v1 的痕迹。 */
+  .ac-stat-box .num {
+    font-family: var(--font-display);
+    font-size: clamp(1.75rem, 2.4vw, 2.25rem);
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .ac-stat-box .num {
+    font-family: var(--font-sans);
+    font-weight: 500;
+  }
+  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) main .fio-num.font-semibold {
+    font-family: var(--font-sans);
+    font-weight: 500;
+  }
+
+  /* ── 6. 博客文章封面带 ──────────────────────────────────────────
+     5 幅文章插画（travel-rule / ofac / hong-kong / mica / why-on-chain）
+     早已画好，但只在博客索引页当缩略图用 —— 文章页本身没有图。
+     ArticleCover 在 i18n/legacy-route.tsx 里按 slug 注入，20 个页面文件
+     一行未改。墨色带 + 纸色正文，与全站的「墨 → 纸」节奏一致。 */
+  .article-cover {
+    position: relative;
+    isolation: isolate;
+    padding: calc(var(--header-h) + 2.25rem) 0 2.25rem;
+    background-color: var(--p-night);
+    background-image:
+      var(--fx-grain),
+      var(--fx-light-top),
+      var(--fx-light-corner),
+      linear-gradient(180deg, var(--p-night-2), var(--p-night) 46%);
+    background-size: var(--fx-grain-size) var(--fx-grain-size), auto, auto, auto;
+    background-blend-mode: overlay, normal, normal, normal;
+    color: var(--p-on-dark);
+  }
+  .article-cover-frame {
+    position: relative;
+    /* 56rem → 896×525px。72rem 时插画高达 675px，会把文章标题整个挤出首屏；
+       56rem 仍然完整容纳 1536×900 的场景（meet 等比缩放，不裁切标注）。 */
+    max-width: 56rem;
+    margin-inline: auto;
+    aspect-ratio: 1536 / 900;
+    border: 1px solid var(--fx-hairline-ink);
+    overflow: hidden;
+  }
+  /* why-on-chain-compliance 是唯一自带 .fio-page-hero 的文章页：封面带与它的
+     墨色 Hero 会叠成两条深带。把 Hero 的底改成与封面带同一套「颗粒 + 光 + 底色」，
+     两条带融合成一整块墨色区域，封面图版成为 Hero 的上半部。 */
+  .article-cover ~ .fio-page-hero {
+    background-color: var(--p-night);
+    background-image:
+      var(--fx-grain),
+      var(--fx-light-corner),
+      linear-gradient(180deg, var(--p-night), var(--p-night-2));
+    background-size: var(--fx-grain-size) var(--fx-grain-size), auto, auto;
+    background-blend-mode: overlay, normal, normal;
+  }
+  .article-cover-frame > .fio-art {
+    position: absolute;
+    inset: 0;
+    --art-surface: var(--p-night-3);
+    --art-line-soft: var(--p-night-4);
+  }
+  /* 封面带已经让开了固定表头，紧跟其后的文章 / Hero 不需要再留一次。
+     用 ~ 而不是 +：这些页面组件把 <style precedence="legacy-page"> 放在
+     <article> / <section> 之前，DOM 里两者之间夹着一个 <style> 元素，
+     相邻兄弟选择器匹配不上（实测会让文章顶部多留 124px 空白）。 */
+  :is(.article-cover ~ .blog-article, .article-cover ~ .blog-hero, .article-cover ~ .fio-page-hero) {
+    padding-top: 3rem;
+  }
+  /* why-on-chain 的 .glow 是 400px 的青色模糊圆，叠在融合后的墨色 Hero 上
+     会把整块底色提亮成一条浅带 —— 封面图版已经提供了视觉重心，去掉它。 */
+  .article-cover ~ .fio-page-hero .glow { display: none; }
+}

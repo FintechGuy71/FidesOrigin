@@ -175,7 +175,7 @@ export default function ContentDocsTW() {
       </div>
 
       <h2>架構概覽</h2>
-      <div style={{ "background": "var(--bg-card)", "border": "1px solid var(--border)", "borderRadius": "var(--radius-md)", "padding": "8px" }}>
+      <div style={{ "background": "var(--bg-card)", "border": "1px solid var(--border)", "borderRadius": "0", "padding": "8px" }}>
         <div className="docs-arch-item">
           <div className="docs-arch-icon">&#128279;</div>
           <div>

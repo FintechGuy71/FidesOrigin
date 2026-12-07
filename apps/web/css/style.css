@@ -36,6 +36,10 @@
 @import 'tailwindcss';
 @import './fio-design-system.css';
 @import './fio-editorial-system.css';
+@import './fio-surface.css';
+@import './fio-art.css';
+@import './fio-home.css';
+@import './fio-content.css';
 
 /* AOS 已移除（v4 重设计后零消费）。历史教训保留备查：任何 @import 的
    第三方 CSS 必须显式指定层，否则以 unlayered 形式压制全部工具类。 */

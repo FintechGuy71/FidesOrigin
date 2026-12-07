@@ -53,10 +53,10 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
     level === "CRITICAL" || level === "HIGH" ? "var(--fio-danger)" : level === "MEDIUM" ? "var(--fio-warn)" : "var(--fio-success)";
 
   return (
-    <div className="origin-screen">
+    <div className="origin-screen fx-frame">
       <div className="origin-screen-heading">
         <span>{d.label}</span>
-        <span aria-hidden="true">⌁</span>
+        <span className="fx-live" aria-hidden="true" />
       </div>
       <form onSubmit={submit} noValidate className="origin-screen-form" aria-busy={!ready}>
         <label htmlFor="hero-address" className="sr-only">{d.label}</label>

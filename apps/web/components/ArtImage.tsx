@@ -1,3 +1,24 @@
+import { EDITORIAL_SLUGS, EditorialArt } from "@/components/art/EditorialArt";
+
+/* ================================================================
+   ART IMAGE — 全站插画的统一入口
+   ================================================================
+   v1：按 slug 生成 AVIF/WebP srcSet，指向 public/art/v2/ 下的 17 幅位图，
+       并按竖版 / 横版两套比例推导固有尺寸。
+
+   v2：17 幅位图全部由 components/art/ 下的代码绘制 SVG 取代（首页 4 幅
+       在 HeroFieldArt / CapabilityArt，内页 13 幅在 EditorialArt）。
+       调用方仍然传 "/art/<slug>.webp" —— 25 个 legacy 调用点一行未改 ——
+       本组件按 slug 分流到对应的 SVG 场景。
+
+       未知 slug 渲染为空：位图已从 public/art/ 删除，这样不会再出现
+       指向 404 的 <img>，也不会有 alt 文本挂在一个坏图上。
+
+   外层 div 承担原 <img> 的尺寸、圆角与背景（legacy CSS 仍按 .art-picture /
+   .editorial-hero-art / .blog-thumb / .scenario-art 命中），
+   内层 .fio-art 绝对定位铺满 —— 见 css/fio-art.css。
+   ================================================================ */
+
 type ArtImageProps = {
   src: string;
   alt?: string;
@@ -10,47 +31,16 @@ type ArtImageProps = {
   fill?: boolean;
 };
 
-const LANDSCAPE_IMAGES = new Set([
-  "travel-rule-on-chain",
-  "ofac-sanctions-screening-blockchain",
-  "hong-kong-stablecoin-license",
-  "mica-stablecoin-compliance",
-  "why-on-chain-compliance",
-  "scenario-stablecoin-controls",
-  "scenario-rwa-controls",
-  "scenario-wallet-controls",
-]);
-
-export default function ArtImage({ src, alt = "", width, height, priority = false, loading, className, sizes, fill = false }: ArtImageProps) {
+export default function ArtImage({ src, alt = "", className, fill = false }: ArtImageProps) {
   const fileName = src.split("/").pop() || src;
   const slug = fileName.replace(/\.webp$/, "").replace(/-1200$/, "");
-  const isLandscape = LANDSCAPE_IMAGES.has(slug);
-  const widths = isLandscape ? [480, 768, 1024, 1536] : [960, 1280, 1600, 2048];
-  const largest = widths[widths.length - 1];
-  const intrinsicHeight = Math.round(largest * (isLandscape ? 900 / 1536 : 1900 / 2048));
-  const defaultSizes = isLandscape
-    ? "(min-width: 601px) 280px, calc(100vw - 40px)"
-    : slug === "hero-network"
-      ? "(min-width: 1360px) 610px, (min-width: 960px) 54vw, 100vw"
-      : "(min-width: 1360px) 540px, (min-width: 1024px) 42vw, 100vw";
-  const srcSet = (extension: "avif" | "webp") => widths.map(size => `/art/v2/${slug}-${size}.${extension} ${size}w`).join(", ");
+  if (!EDITORIAL_SLUGS.includes(slug)) return null;
 
   return (
-    <picture className={fill ? "art-picture-fill" : "art-picture"}>
-      <source type="image/avif" srcSet={srcSet("avif")} sizes={sizes ?? defaultSizes} />
-      <source type="image/webp" srcSet={srcSet("webp")} sizes={sizes ?? defaultSizes} />
-      <img
-        src={`/art/v2/${slug}-${largest}.webp`}
-        srcSet={srcSet("webp")}
-        sizes={sizes ?? defaultSizes}
-        width={width ?? largest}
-        height={height ?? intrinsicHeight}
-        className={className}
-        alt={alt}
-        loading={loading ?? (priority ? "eager" : "lazy")}
-        fetchPriority={priority ? "high" : "auto"}
-        decoding="async"
-      />
-    </picture>
+    <div className={fill ? "art-picture-fill" : "art-picture"}>
+      <div className={className} {...(alt ? { role: "img", "aria-label": alt } : { "aria-hidden": true })}>
+        <EditorialArt slug={slug} />
+      </div>
+    </div>
   );
 }

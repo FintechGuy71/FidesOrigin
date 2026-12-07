@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import LegacyShell from "@/components/legacy/LegacyShell";
+import ArticleCover from "@/components/legacy/ArticleCover";
 import { ogImageFor } from "@/app/_lib/site";
 import { pageDefs, pageContent } from "./registry";
 import { canonicalUrl, hreflangAlternates, type Locale } from "./locales";
@@ -13,8 +14,11 @@ export function legacyStaticParams(locale: Locale): { slug: string[] }[] {
     .map(([slug]) => ({ slug: slug.split("/") }));
 }
 
-/* 博客文章专属 OG 封面（scripts/generate-blog-covers.py 生成） */
-const OG_COVER: Record<string, string> = {
+/* 博客文章专属插画 slug。两个用途：
+   ① legacyMetadata 里的 OG 封面（scripts/generate-blog-covers.py 生成的位图，
+      社交平台抓取用，与站内视觉无关）；
+   ② renderLegacyPage 里的 ArticleCover —— 站内用同一 slug 的代码绘制 SVG。 */
+const ARTICLE_ART: Record<string, string> = {
   "blog/travel-rule-on-chain": "travel-rule-on-chain",
   "blog/ofac-sanctions-screening-blockchain": "ofac-sanctions-screening-blockchain",
   "blog/hong-kong-stablecoin-license": "hong-kong-stablecoin-license",
@@ -28,8 +32,8 @@ export function legacyMetadata(locale: Locale, slugParts: string[]): Metadata {
   if (!def || !def.available.includes(locale)) return {};
   const m = def.meta[locale] ?? def.meta.en ?? { title: "FidesOrigin", description: "" };
   const url = canonicalUrl(`/${slug}`, locale);
-  const ogImage = OG_COVER[slug]
-    ? `https://fidesorigin.com/brand/covers/${OG_COVER[slug]}.png`
+  const ogImage = ARTICLE_ART[slug]
+    ? `https://fidesorigin.com/brand/covers/${ARTICLE_ART[slug]}.png`
     : ogImageFor(locale);
   return {
     title: m.title,
@@ -59,6 +63,7 @@ export function renderLegacyPage(locale: Locale, slugParts: string[]) {
   const Content = def && def.available.includes(locale) ? pageContent[slug]?.[locale] : undefined;
   if (!def || !Content) notFound();
   const isDocs = slug === "docs" || slug.startsWith("docs/");
+  const coverArt = ARTICLE_ART[slug];
   return (
     <LegacyShell
       lang={locale}
@@ -67,6 +72,7 @@ export function renderLegacyPage(locale: Locale, slugParts: string[]) {
       wallet={def.wallet}
       docsFx={isDocs}
     >
+      {coverArt && <ArticleCover slug={coverArt} />}
       <Content />
     </LegacyShell>
   );

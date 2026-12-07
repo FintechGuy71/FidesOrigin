@@ -1,7 +1,16 @@
 import { test, expect } from "@playwright/test";
 
+/* ================================================================
+   ART PRECISION — 矢量插画版
+   ================================================================
+   v1 断言的是 public/art/v2/ 下的 17 幅位图：协商格式、固有宽度、像素密度。
+   v2 起全部插画改为代码绘制的 SVG（components/art/*），没有位图请求、没有
+   固有尺寸、也没有格式协商。这里改成断言真正成立的东西：
+   ① 每条路由仍然带插画；② 每幅插画都渲染出内容并铺满自己的容器；
+   ③ 页面不再请求任何 /art/ 位图；④ 没有横向溢出与 4xx。
+   ================================================================ */
+
 const routes = ["/", "/use-cases/stablecoin-compliance", "/use-cases/rwa-tokenization", "/use-cases/smart-wallet", "/blog", "/case-studies", "/about", "/security"];
-const editorial = new Set(["hero-network", "risk-intelligence", "policy-engine", "audit-ledger", "use-case-stablecoin", "use-case-rwa", "use-case-smart-wallet", "about-trust", "security-review"]);
 const viewports = [
   { name: "desktop", width: 1440, height: 1000, dpr: 2 },
   { name: "landscape", width: 1024, height: 768, dpr: 2 },
@@ -22,67 +31,53 @@ async function revealArtwork(page: import("@playwright/test").Page) {
 }
 
 for (const viewport of viewports) {
-  test(`art precision: ${viewport.name} loads sharp AVIF without layout overflow`, async ({ browser }) => {
+  test("art precision: " + viewport.name + " renders vector artwork without layout overflow", async ({ browser }) => {
     test.setTimeout(120_000);
     const context = await browser.newContext({ baseURL: "http://127.0.0.1:8310", viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: viewport.dpr, reducedMotion: "reduce" });
     const page = await context.newPage();
     await page.goto("/", { waitUntil: "networkidle" });
-    const expectedFormat = await page.evaluate(async () => {
-      const picture = document.createElement("picture");
-      const source = document.createElement("source");
-      const image = new Image();
-      source.type = "image/avif";
-      source.srcset = "/art/v2/hero-network-960.avif";
-      image.src = "/art/v2/hero-network-960.webp";
-      picture.append(source, image);
-      picture.hidden = true;
-      document.body.append(picture);
-      await image.decode();
-      const format = image.currentSrc.endsWith(".avif") ? "avif" : "webp";
-      picture.remove();
-      return format;
-    });
     const errors: string[] = [];
+    const bitmapRequests: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
+    page.on("request", request => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith("/art/")) bitmapRequests.push(pathname);
+    });
     page.on("response", response => {
-      if (new URL(response.url()).pathname.startsWith("/art/") && response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+      if (response.status() >= 400 && response.url().startsWith("http://127.0.0.1:8310")) errors.push(response.status() + " " + response.url());
     });
     try {
       for (const route of routes) {
         await page.goto(route, { waitUntil: "networkidle" });
         await revealArtwork(page);
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-        expect(overflow, `${route} horizontal overflow`).toBeLessThanOrEqual(1);
-        const images = page.locator('img[src^="/art/"]');
-        expect(await images.count(), `${route} must retain its artwork`).toBeGreaterThan(0);
-        for (const image of await images.all()) {
-          await expect(image).toBeVisible();
-          await image.scrollIntoViewIfNeeded();
-          await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0), { timeout: 15_000 }, `${route} image must finish loading`).toBe(true);
-          await image.evaluate((element: HTMLImageElement) => element.decode());
-          const measurement = await image.evaluate((element: HTMLImageElement, dpr) => {
-            const rect = element.getBoundingClientRect();
-            const wrapper = element.parentElement!.getBoundingClientRect();
-            const match = element.currentSrc.match(/-(\d+)\.(avif|webp)(?:\?|$)/);
-            const slug = element.currentSrc.split("/").pop()!.replace(/-\d+\.(avif|webp)(?:\?.*)?$/, "");
-            return { currentSrc: element.currentSrc, fileWidth: Number(match?.[1]), format: match?.[2], slug, width: rect.width, height: rect.height, wrapperWidth: wrapper.width, wrapperHeight: wrapper.height, dpr, objectFit: getComputedStyle(element).objectFit };
-          }, viewport.dpr);
-          expect(measurement.format, `${route} ${measurement.slug} negotiated format`).toBe(expectedFormat);
-          expect(measurement.fileWidth, `${route} ${measurement.slug} intrinsic file width`).toBeGreaterThan(0);
-          expect(Math.abs(measurement.width - measurement.wrapperWidth), `${route} ${measurement.slug} wrapper width`).toBeLessThanOrEqual(2);
-          expect(Math.abs(measurement.height - measurement.wrapperHeight), `${route} ${measurement.slug} wrapper height`).toBeLessThanOrEqual(2);
-          const ratio = editorial.has(measurement.slug) ? 1900 / 2048 : 900 / 1536;
-          const scaleX = measurement.fileWidth / measurement.width;
-          const scaleY = measurement.fileWidth * ratio / measurement.height;
-          const effectiveScale = ["cover", "contain"].includes(measurement.objectFit) ? Math.min(scaleX, scaleY) : scaleX;
-          expect(effectiveScale, `${route} ${measurement.slug} effective pixel density (${measurement.currentSrc})`).toBeGreaterThanOrEqual(Math.min(viewport.dpr, 2) - 0.1);
-          if (route === "/" && measurement.slug === "hero-network") {
-            const frame = await page.locator(".origin-field").boundingBox();
-            expect(Math.abs(measurement.width - frame!.width)).toBeLessThanOrEqual(2);
-            expect(Math.abs(measurement.height - frame!.height)).toBeLessThanOrEqual(2);
-          }
+        expect(overflow, route + " horizontal overflow").toBeLessThanOrEqual(1);
+
+        const artwork = page.locator(".fio-art > svg");
+        expect(await artwork.count(), route + " must retain its artwork").toBeGreaterThan(0);
+        for (const svg of await artwork.all()) {
+          await expect(svg, route + " artwork must be visible").toBeVisible();
+          const measurement = await svg.evaluate((node: SVGSVGElement) => {
+            const frame = node.parentElement!.getBoundingClientRect();
+            const rect = node.getBoundingClientRect();
+            return {
+              viewBox: node.getAttribute("viewBox"),
+              tone: node.parentElement!.getAttribute("data-tone"),
+              children: node.children.length,
+              width: rect.width,
+              height: rect.height,
+              frameWidth: frame.width,
+              frameHeight: frame.height,
+            };
+          });
+          expect(measurement.viewBox, route + " artwork must declare a viewBox").toBeTruthy();
+          expect(measurement.tone, route + " artwork must declare a surface tone").toMatch(/^(ink|paper)$/);
+          expect(measurement.children, route + " artwork must render content").toBeGreaterThan(0);
+          expect(Math.abs(measurement.width - measurement.frameWidth), route + " artwork must fill its frame width").toBeLessThanOrEqual(2);
+          expect(Math.abs(measurement.height - measurement.frameHeight), route + " artwork must fill its frame height").toBeLessThanOrEqual(2);
         }
       }
+      expect(bitmapRequests, "no bitmap artwork may be requested").toEqual([]);
       expect(errors).toEqual([]);
     } finally {
       await context.close();
@@ -90,16 +85,17 @@ for (const viewport of viewports) {
   });
 }
 
-test("art precision: capability artwork stays deferred until near the viewport", async ({ page }) => {
-  const requests: string[] = [];
+test("art precision: capability artwork ships inline with no bitmap request", async ({ page }) => {
+  const bitmapRequests: string[] = [];
   page.on("request", request => {
-    if (new URL(request.url()).pathname.startsWith("/art/v2/")) requests.push(new URL(request.url()).pathname);
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith("/art/")) bitmapRequests.push(pathname);
   });
   await page.goto("/", { waitUntil: "networkidle" });
-  await expect(page.locator(".capability-art")).toHaveCount(0);
-  expect(requests.filter(path => path.includes("risk-intelligence"))).toEqual([]);
-  await page.locator(".capability-visual").first().scrollIntoViewIfNeeded();
-  await page.locator(".capability-art").first().waitFor({ state: "attached" });
-  await expect.poll(() => page.locator(".capability-art").first().evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
-  expect(requests.filter(path => path.includes("risk-intelligence") && /\.(avif|webp)$/.test(path)).length).toBe(1);
+  const frames = page.locator(".capability-art-frame");
+  await expect(frames).toHaveCount(3);
+  for (const frame of await frames.all()) {
+    await expect(frame.locator("svg")).toBeVisible();
+  }
+  expect(bitmapRequests, "capability artwork must not cost a bitmap request").toEqual([]);
 });

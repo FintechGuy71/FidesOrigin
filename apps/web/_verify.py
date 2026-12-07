@@ -36,11 +36,23 @@ for f in css_files:
         break
 
 # 1.1 未分层 CSS（这是全站样式混乱的头号根因，必须为零）
+# [例外] next/font 自己生成的 CSS 块（@font-face + .__className_* / .__variable_*
+# 声明）在应用 CSS 变大后会被 Next 单独拆成一个 chunk，它本来就不含 @layer。
+# @font-face 不是样式规则、不参与层叠；那两条变量声明是 --font-sans-nf /
+# --font-display-nf 的唯一定义处（分层 CSS 只消费它们，从不重定义）。
+# 因此内容完全由这两种形式构成的 chunk 不属于本检查要防的 aos.css 回归；
+# 其余任何未分层内容照常判定。
+def next_font_only(c):
+    rest = re.sub(r"@font-face\s*\{[^}]*\}", "", c)
+    rest = re.sub(r"\.__(?:className|variable)_[\w-]+\s*\{[^}]*\}", "", rest)
+    return rest.strip() == ""
+
+
 unlayered = []
 for f in css_files:
     c = read(f)
     n = c.count("@layer")
-    if n == 0 and len(c) > 2000:
+    if n == 0 and len(c) > 2000 and not next_font_only(c):
         unlayered.append("%s (%d B)" % (os.path.basename(f), len(c.encode("utf-8"))))
 check("无「未分层」的大块第三方 CSS（aos.css 回归检查）", not unlayered,
       "全部已入层" if not unlayered else "仍存在: " + ", ".join(unlayered))
