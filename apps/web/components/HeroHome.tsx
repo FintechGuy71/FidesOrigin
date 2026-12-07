@@ -41,13 +41,13 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
           </h1>
           <p className="fx-lead origin-lead fx-rise fx-rise-2">{d.sub}</p>
           <div className="origin-actions fx-rise fx-rise-3">
-            <Link href="/contact" className="fio-btn fio-btn-primary">
+            <Link href="/contact" prefetch={false} className="fio-btn fio-btn-primary">
               {d.ctaPrimary}
               <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                 <path d="M4 10h11M11 5l5 5-5 5" stroke="currentColor" strokeWidth="1.5" />
               </svg>
             </Link>
-            <Link href="/admin/dashboard" className="origin-text-link">
+            <Link href="/admin/dashboard" prefetch={false} className="origin-text-link">
               {d.ctaGhost}
               <span aria-hidden="true">↗</span>
             </Link>

@@ -12,7 +12,7 @@
 
    硬约束（_verify.py / _crosscheck.py）：
    ① z-index 一律走 var(--z-*)；② 不产生页面内联 <style>；
-   ③ @keyframes 跨文件唯一，统一 fio-art-* 前缀。
+   ③ `@keyframes` 跨文件唯一，统一 fio-art-* 前缀。
    ═══════════════════════════════════════════════════════════════════ */
 
 @layer refinement {

@@ -23,13 +23,13 @@ export default function HomeContact({ d, lang }: { d: Dict["home"]["contact"]; l
         <div className="home-contact-action">
           <p className="fx-lead">{d.body}</p>
           <div>
-            <Link href="/contact" className="fio-btn fio-btn-primary">
+            <Link href="/contact" prefetch={false} className="fio-btn fio-btn-primary">
               {d.ctaPrimary}
               <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                 <path d="M4 10h11M11 5l5 5-5 5" stroke="currentColor" strokeWidth="1.5" />
               </svg>
             </Link>
-            <Link href={localize("/docs", lang)} className="origin-text-link">
+            <Link href={localize("/docs", lang)} prefetch={false} className="origin-text-link">
               {d.ctaDocs}
               <span aria-hidden="true">↗</span>
             </Link>
