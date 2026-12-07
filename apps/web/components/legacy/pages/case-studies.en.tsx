@@ -29,7 +29,7 @@ export default function ContentCaseStudiesEN() {
             <p className="micro">Integration scenarios</p>
             <h1 className="display" style={{ fontSize: "clamp(2rem, 4.5vw, 3.2rem)" }}>Compliance <span>by design</span></h1>
             <p className="lead" style={{ maxWidth: "650px", margin: "20px auto 0" }}>Explore how deterministic on-chain controls can be incorporated into stablecoin, RWA, and smart-wallet architectures.</p>
-            <p style={{ fontSize: "0.875rem", color: "var(--text-muted)", marginTop: "16px", fontStyle: "normal" }}>Illustrative scenarios based on typical deployment patterns. They are anonymized composites, not customer deployments, measured outcomes, or endorsements.</p>
+            <p style={{ fontSize: "0.875rem", color: "var(--on-ink-muted)", marginTop: "16px", fontStyle: "normal" }}>Illustrative scenarios based on typical deployment patterns. They are anonymized composites, not customer deployments, measured outcomes, or endorsements.</p>
           </div>
         </div>
       </section>

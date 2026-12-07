@@ -289,6 +289,19 @@
      padding-top:0 的 section 折叠到 Hero 与 section 之间，露出的正是纸色底。 */
   .ac-stats { margin-top: clamp(2rem, 4vw, 3rem); }
 
+  /* ── 5b-5. 文档移动端折叠按钮回到纸面表面 ────────────────────────
+     legacy-world.css:70 把 .docs-sidebar-toggle 填成 --p-sun —— 那是墨面强调
+     色，而 /docs 正文是纸面。375 下它是一整条 343×44 的饱和青色实心块，
+     是该页视觉重量最大的元素，重量压过 h1（y=204）与下面三张卡片；折叠
+     按钮是导航披露，不是主行动。legacy.css:1127 的原始意图本就是卡片式
+     描边按钮。改用纸面表面令牌后与同页 .docs-card 同族。桌面端该按钮
+     display:none，不受影响。 */
+  .docs-sidebar-toggle {
+    border-color: var(--hairline-paper);
+    background: var(--surface-paper);
+    color: var(--on-paper);
+  }
+
   /* ── 5d. 定价卡与实时指标的大数字 ──────────────────────────────
      .pricing-name / .pricing-price / .fio-num 是 div，不是标题，所以标题审计
      抓不到它们 —— 但 3rem 的 800 字重数字正是 v1 最刺眼的地方。 */
