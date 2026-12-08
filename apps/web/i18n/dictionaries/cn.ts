@@ -201,6 +201,7 @@ const cn: Dict = {
         error: "服务暂不可用——请使用完整演示",
         scoreLabel: "风险",
         fullDemo: "完整演示",
+        sources: "OFAC · UKSL · OpenSanctions · Scam Sniffer",
       },
       metrics: [
         { value: siteMetrics.riskAddresses, label: "风险情报记录" },
