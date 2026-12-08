@@ -11,8 +11,9 @@ import { EDITORIAL_SLUGS, EditorialArt } from "@/components/art/EditorialArt";
        调用方仍然传 "/art/<slug>.webp" —— 25 个 legacy 调用点一行未改 ——
        本组件按 slug 分流到对应的 SVG 场景。
 
-       未知 slug 渲染为空：位图已从 public/art/ 删除，这样不会再出现
-       指向 404 的 <img>，也不会有 alt 文本挂在一个坏图上。
+       未知 slug 渲染为空：这样不会再出现指向 404 的 <img>，也不会有 alt
+       文本挂在一个坏图上。（public/art/ 下的位图仍在仓库与部署产物里，但已
+       没有任何页面请求它们 —— art-precision.spec.ts 断言 /art/ 请求数为 0。）
 
    外层 div 承担原 <img> 的尺寸、圆角与背景（legacy CSS 仍按 .art-picture /
    .editorial-hero-art / .blog-thumb / .scenario-art 命中），
