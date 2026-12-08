@@ -356,20 +356,28 @@ export default function AddressCheck({ dict }: { dict: D }) {
 
       <section className="section" style={{ paddingTop: '0' }}>
         <div className="container" style={{ maxWidth: '800px' }}>
-          <div className="ac-stats">
-            <div className="ac-stat-box">
-              <div className="num">{stats.total}</div>
-              <div className="label">{dict.totalLabel}</div>
+          {/* 统计卡只在 subgraph 真的返回数据时才渲染。Graph Studio 托管端点对本
+              项目长期返回 429（实测间隔 6s 连续 5 次全部 429），此时三张卡会永远
+              停在 "--"，读起来像页面坏了 —— 宁可少一块，也不摆空壳。
+              不加重试：向已被限流的第三方多发请求只会让所有访问者更慢。
+              也不拿 /api/v1/public/stats 顶替：那是风险库记录数（5,348），与
+              「筛查次数 / 拦截 / 标记」语义不同，混用就是虚假陈述。 */}
+          {stats.total !== '--' && (
+            <div className="ac-stats">
+              <div className="ac-stat-box">
+                <div className="num">{stats.total}</div>
+                <div className="label">{dict.totalLabel}</div>
+              </div>
+              <div className="ac-stat-box">
+                <div className="num">{stats.black}</div>
+                <div className="label">{dict.blackLabel}</div>
+              </div>
+              <div className="ac-stat-box">
+                <div className="num">{stats.grey}</div>
+                <div className="label">{dict.greyLabel}</div>
+              </div>
             </div>
-            <div className="ac-stat-box">
-              <div className="num">{stats.black}</div>
-              <div className="label">{dict.blackLabel}</div>
-            </div>
-            <div className="ac-stat-box">
-              <div className="num">{stats.grey}</div>
-              <div className="label">{dict.greyLabel}</div>
-            </div>
-          </div>
+          )}
 
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
           <div className="ac-sources">
