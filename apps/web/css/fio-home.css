@@ -315,10 +315,12 @@
        「RISK REGISTRY · FINAL-STATE READBACK」+ 数值需要 367px —— 「READBACK」
        被挤成孤行（实测 vh=600 的 1366–2560 宽 6 组、vh=604 的 1536–2560 宽 4 组）。
        字号改为随仪器场宽度收放；vh=660 时 (100vh - 12rem) × 0.0275 = 12.87px 仍大于
-       var(--step--2)，因此 660px 与 661px 逐像素连续。 */
+       var(--step--2)，因此 660px 与 661px 逐像素连续。0.6875rem 下限只在一并压到
+       极矮（vh < 592px，仪器场不足 400px）时生效 —— 那里宁可读数带折行，也不让
+       装饰性标注缩到 5–6px 的不可读字号。 */
     .origin-field-top,
     .origin-field-bottom {
-      font-size: min(var(--step--2), calc((100vh - 12rem) * 0.0275));
+      font-size: max(0.6875rem, min(var(--step--2), calc((100vh - 12rem) * 0.0275)));
     }
   }
   /* 窄 + 极矮：cn / tw 的标题首行「合规，以区块速度」是 8 个全角字，57px 字号下需要
