@@ -316,6 +316,14 @@
     from { opacity: 0; transform: translate3d(0, 26px, 0); }
     to { opacity: 1; transform: none; }
   }
+  /* 全局 reduced-motion 块（fio-design-system.css）只压 animation-duration 与
+     animation-iteration-count，没有压 animation-delay —— .fx-rise 的 --fx-delay
+     （110 / 220 / 330ms）仍然生效，弱化动效的用户会看到 220–330ms 的空白首屏。
+     这里把延迟归零。全站只有 .fx-rise 与 .fio-art-* 用 animation-delay，后者是
+     负延迟的无限动画（相位偏移，不是等待），不能归零。 */
+  @media (prefers-reduced-motion: reduce) {
+    .fx-rise { animation-delay: 0s; }
+  }
 
   /* 实时指示点：状态色 + 呼吸。 */
   .fx-live {
