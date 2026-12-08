@@ -310,6 +310,18 @@
     .origin-hero .origin-screen-heading { padding-bottom: 0.375rem; }
     .origin-hero .origin-screen-form { margin-top: 0.5rem; }
     .origin-hero .origin-screen-result { margin-top: 0.375rem; }
+    /* 读数带随仪器场收放：仪器场在 ≤820px 档被压到 calc(100vh - 12rem)，读数字号
+       却仍随视口宽度涨到 12px。vh=600 时方框只有 408px、读数行 364px，而
+       「RISK REGISTRY · FINAL-STATE READBACK」+ 数值需要 367px —— 「READBACK」
+       被挤成孤行（实测 vh=600 的 1366–2560 宽 6 组、vh=604 的 1536–2560 宽 4 组）。
+       字号改为随仪器场宽度收放；vh=660 时 (100vh - 12rem) × 0.0275 = 12.87px 仍大于
+       var(--step--2)，因此 660px 与 661px 逐像素连续。0.6875rem 下限只在一并压到
+       极矮（vh < 592px，仪器场不足 400px）时生效 —— 那里宁可读数带折行，也不让
+       装饰性标注缩到 5–6px 的不可读字号。 */
+    .origin-field-top,
+    .origin-field-bottom {
+      font-size: max(0.6875rem, min(var(--step--2), calc((100vh - 12rem) * 0.0275)));
+    }
   }
   /* 窄 + 极矮：cn / tw 的标题首行「合规，以区块速度」是 8 个全角字，57px 字号下需要
      456px，而 ≤1180px 宽时左栏只有 445–521px —— 1024 宽下折成三行（209px 高），
