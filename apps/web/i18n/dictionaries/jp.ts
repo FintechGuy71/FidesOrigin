@@ -201,6 +201,7 @@ const jp: Dict = {
         error: "サービス利用不可——フルデモをお試しください",
         scoreLabel: "リスク",
         fullDemo: "フルデモ",
+        sources: "OFAC · UKSL · OpenSanctions · Scam Sniffer",
       },
       metrics: [
         { value: siteMetrics.riskAddresses, label: "リスク情報レコード" },
