@@ -262,22 +262,25 @@ export function Hex({ cx, cy, r, className = "fio-art-surface-line" }: { cx: num
   return <path className={className} d={`M${points}Z`} />;
 }
 
+/* 插画里的矩形一律方角：全站只有「方」与「圆」两种形状。圆角矩形会让
+   发丝线围合的仪器面板看起来像被磨过。Bar 原先带 rx，11 处调用传了
+   2–3 单位 —— 实测在首页与案例页渲染成 2.1–2.3px 的可见圆角（其余页面
+   因缩放只有 0.6–0.9px，但同一批资产不该有两种行为）。这里直接去掉 rx：
+   让「画不出圆角矩形」成为结构约束，而不是靠调用方自觉。 */
 export function Bar({
   x,
   y,
   width,
   height,
-  rx = 0,
   className = "fio-art-surface-line",
 }: {
   x: number;
   y: number;
   width: number;
   height: number;
-  rx?: number;
   className?: string;
 }) {
-  return <rect className={className} x={x} y={y} width={width} height={height} rx={rx} />;
+  return <rect className={className} x={x} y={y} width={width} height={height} />;
 }
 
 export function Path({ d, className = "fio-art-line" }: { d: string; className?: string }) {
