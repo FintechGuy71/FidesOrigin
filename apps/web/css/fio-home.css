@@ -358,6 +358,10 @@
     letter-spacing: 0.1em;
     text-transform: uppercase;
   }
+  /* 日文标签不需要 0.1em 的拉丁式字距：390 宽下「検証済み稼働ネットワーク」
+     12 个假名要 157px，栏宽只有 155px，于是被断成「…ネットワー／ク」并留下
+     单字孤行。收到 0.04em 后 12 字落在 149px，整词回到一行。 */
+  [lang="ja"] .origin-metric dt { letter-spacing: 0.04em; }
   .origin-metric dd { order: 1; margin: 0; }
   .origin-metric strong {
     display: block;
@@ -721,6 +725,14 @@
     font-size: var(--step--2);
     line-height: 1.5;
     letter-spacing: 0.06em;
+  }
+  /* 日文旅程标题「リアルタイムリスクスキャン」13 个片假名在 26px 下要 333px，
+     而四栏布局里中间两栏只有 264px（960 宽时更窄到 160px）。词典里在
+     「リアルタイム」后放了一个零宽空格给出短语断点，标题因此断成 6+7 两行；
+     60–61rem 是唯一放不下 7 字短语的区间（161px > 160px），按 0.97 收敛字号
+     即可回到两行，1024 及以上完全不受影响。 */
+  @media (min-width: 60rem) and (max-width: 61rem) {
+    [lang="ja"] .journey-track h3 { font-size: calc(var(--step-2) * 0.97); }
   }
   @media (min-width: 60rem) {
     .journey-track { grid-template-columns: repeat(4, minmax(0, 1fr)); }
