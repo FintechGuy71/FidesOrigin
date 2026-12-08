@@ -206,39 +206,33 @@
   .bg-secondary .origin-result-error { color: var(--fx-risk-paper); }
 
   /* 仪器场：正方形，SVG 与 canvas 共用圆心。
-     角标读数放在方框之外的上下两条带里 —— 环线、刻度环与旋转扫描弧
-     全部画在方框内，读数带永远碰不到它们。读数原先放在方框内（inset
-     5.6%），实测外环与刻度环静态就穿过文字，扫描弧在约 11% 的相位里
-     还会扫过文字；把读数移出方框后，任何视口、任何语言都不会再相交的。 */
+     角标读数带贴在方框上下边缘的外侧（bottom / top: 100%）—— 环线、刻度环
+     与旋转扫描弧全部画在方框内，读数带永远碰不到它们。读数原先放在方框
+     内部（inset 5.6%），实测外环与刻度环静态就穿过文字，扫描弧在约 11% 的
+     相位里还会扫过文字。
+     读数带放在外侧不占布局高度：.origin-field 的外框与仪器场尺寸都不变，
+     四语种首屏的栅格行高因此不变（若让读数带参与布局，cn / tw / jp 的左栏
+     会被迫重新居中、整体下移 18px）。overflow 因此必须放开。 */
   .origin-visual { display: flex; justify-content: center; min-width: 0; }
   .origin-field {
     position: relative;
-    display: flex;
-    flex-direction: column;
     width: 100%;
     max-width: min(100%, 44rem);
-    overflow: hidden;
+    aspect-ratio: 1 / 1;
     isolation: isolate;
+    background: radial-gradient(circle at 50% 50%, rgba(60, 210, 225, 0.11), transparent 62%);
     color: var(--p-on-dark);
   }
-  .origin-field-instrument {
-    position: relative;
-    flex: none;
-    width: 100%;
-    aspect-ratio: 1 / 1;
-    background: radial-gradient(circle at 50% 50%, rgba(60, 210, 225, 0.11), transparent 62%);
-  }
-  .origin-field-instrument > .hero-field-art { position: absolute; inset: 0; z-index: var(--z-decor); }
+  .origin-field > .hero-field-art { position: absolute; inset: 0; z-index: var(--z-decor); }
   .origin-field-canvas { position: absolute; inset: 0; z-index: var(--z-content); display: block; pointer-events: none; }
   .origin-field-top,
   .origin-field-bottom {
-    position: relative;
+    position: absolute;
+    inset: auto 5.4% 100%;
     z-index: var(--z-content);
-    flex: none;
     display: flex;
     justify-content: space-between;
     gap: 1rem;
-    padding-inline: 5.4%;
     color: var(--p-on-dark-muted);
     font-family: var(--font-mono);
     font-size: var(--step--2);
@@ -246,7 +240,7 @@
     letter-spacing: 0.12em;
     text-transform: uppercase;
   }
-  .origin-field-bottom { color: var(--p-sun); }
+  .origin-field-bottom { inset: 100% 5.4% auto; color: var(--p-sun); }
   .origin-field-cross { color: var(--p-sun); }
 
   /* 读数带：发丝线分栏，数值在上、标签在下 */

@@ -234,14 +234,12 @@ export default function OriginField({ label, detail }: { label: string; detail: 
   }, []);
 
   return (
-    <div className="origin-field">
+    <div ref={frameRef} className="origin-field">
+      <HeroFieldArt />
+      <canvas ref={canvasRef} aria-hidden="true" className="origin-field-canvas" />
       <div className="origin-field-top">
         <span>{label}</span>
         <span className="origin-field-cross" aria-hidden="true">+</span>
-      </div>
-      <div ref={frameRef} className="origin-field-instrument">
-        <HeroFieldArt />
-        <canvas ref={canvasRef} aria-hidden="true" className="origin-field-canvas" />
       </div>
       <div className="origin-field-bottom">
         <span>{detail}</span>
