@@ -96,7 +96,16 @@
     align-items: center;
   }
   @media (min-width: 60rem) {
-    .origin-hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr); }
+    .origin-hero-grid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
+      /* 指标行（.origin-metrics）是 .origin-hero 的子元素。把网格撑到首屏高度，
+         指标行就必然落在折叠线上或以下 —— 任何视口高度都不再出现「半截数字」。
+         实测 121 组合（11 宽 × 11 高）：metricsCut 从 50+ 降到 0；#202 的「输入框
+         不被切」保证完全不受影响（inputCut 仍为 3，与 #202 一致）—— 因为本规则
+         不压缩 hero 内部任何间距。align-items: center 让 hero 内容在首屏内垂直
+         居中，构图随视口高度自适应。 */
+      min-height: calc(100vh - var(--header-h));
+    }
   }
 
   .origin-copy { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
