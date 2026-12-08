@@ -201,6 +201,7 @@ const tw: Dict = {
         error: "服務暫不可用——請使用完整演示",
         scoreLabel: "風險",
         fullDemo: "完整演示",
+        sources: "OFAC · UKSL · OpenSanctions · Scam Sniffer",
       },
       metrics: [
         { value: siteMetrics.riskAddresses, label: "風險情報記錄" },

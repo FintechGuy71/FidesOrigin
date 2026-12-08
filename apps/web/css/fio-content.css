@@ -420,4 +420,13 @@
   /* why-on-chain 的 .glow 是 400px 的青色模糊圆，叠在融合后的墨色 Hero 上
      会把整块底色提亮成一条浅带 —— 封面图版已经提供了视觉重心，去掉它。 */
   .article-cover ~ .fio-page-hero .glow { display: none; }
+
+  /* ── 7. 品牌页卡片：下载按钮贴底 ────────────────────────────────
+     .brand-grid 是两列等高网格，Logo 卡内容比 Palette 卡短，底部会留下 133px
+     空白（实测卡片 493–811，内容底 678）。让卡片成为纵向 flex、按钮
+     margin-top: auto 贴底，空白落在 Logo 与按钮之间，读作有意的呼吸，而不是
+     卡片底部缺了一块。页面内联样式（brand.*.tsx 的 PAGE_CSS）在 @layer legacy，
+     本层在后因此胜出 —— 包括 .brand-download 的 margin-top: 16px。 */
+  .brand-panel { display: flex; flex-direction: column; }
+  .brand-panel > .brand-download { margin-top: auto; }
 }

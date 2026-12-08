@@ -200,6 +200,7 @@ const en = {
         error: "Service unavailable — try the full demo",
         scoreLabel: "Risk",
         fullDemo: "Full demo",
+        sources: "OFAC · UKSL · OpenSanctions · Scam Sniffer",
       },
       metrics: [
         { value: siteMetrics.riskAddresses, label: "Risk intelligence records" },
