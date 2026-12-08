@@ -79,6 +79,10 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
         </button>
       </form>
       <div id="hero-screen-result" className="origin-screen-result" role="status" aria-live="polite">
+        {/* idle 时结果槽不留白：填入数据源行（与 step1Sub / j2Detail 同一字符串）。
+            槽位本身有 min-height: 1.75rem 预留，填入后既消除面板底部 63px 空白，
+            又给出可信度信息；压缩面板高度会导致结果出现时布局抖动。 */}
+        {state.kind === "idle" && <span>{d.sources}</span>}
         {state.kind === "checking" && <span>{d.checking}</span>}
         {state.kind === "invalid" && <span className="origin-result-warning">{d.invalid}</span>}
         {state.kind === "error" && <span className="origin-result-error">{d.error}</span>}
