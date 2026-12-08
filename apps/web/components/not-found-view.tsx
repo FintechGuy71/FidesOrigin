@@ -26,7 +26,14 @@ export default function NotFoundView({ lang = "en" }: { lang?: Locale }) {
       <p className="mb-4 font-mono text-xs font-medium uppercase tracking-[0.2em] text-[var(--p-black)]">
         404
       </p>
-      <h1 className="mb-4 font-serif text-4xl font-medium tracking-tight sm:text-5xl">
+      {/* Tailwind 的 font-serif 走 --font-serif，而本项目把它别名成 --font-sans
+          （Inter，无衬线）—— 全站其它 H1 用的是 --font-display（Instrument Serif）。
+          404 的 H1 因此是全站唯一用无衬线的大标题。--font-display 不是 Tailwind
+          工具类（style.css 的 @theme 刻意不定义字体族），只能显式写 style。 */}
+      <h1
+        className="mb-4 text-4xl tracking-tight sm:text-5xl"
+        style={{ fontFamily: "var(--font-display)", fontWeight: 400 }}
+      >
         {d.title}
       </h1>
       <p className="mb-10 max-w-md text-sm leading-relaxed text-[var(--fio-text-3)]">{d.body}</p>
