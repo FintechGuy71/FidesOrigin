@@ -292,21 +292,24 @@
   }
 
   /* 极矮视口（≤660px）：1366×768 笔记本加浏览器外框后，实际内高只有 600–650px。
-     上一档（≤820px）只收紧垂直节奏；这一档再压一次栅格内边距、面板内边距与导语
-     行高，让筛查输入框整块回到折叠线以上。实测 121 组合（11 宽 × 11 高）× 四语种：
-     inputCut 由 16（en 3 / cn 1 / tw 1 / jp 11）降到 0，metricsCut 保持 0，
-     overflow 保持 0。
+     上一档（≤820px）只收紧垂直节奏；这一档把栅格内边距、面板内边距与导语行高再压
+     一次，让整块筛查面板回到折叠线以上 —— 只露输入框、面板底边发丝线被切时，视觉
+     上像「渗出屏幕」而不是一个完整仪器。
+     实测 44 组合（11 宽 × 600 高）× 四语种：panelCut / resultCut / inputCut 全部为 0；
+     1024 宽的 620 / 640 / 660 三档同样为 0。收紧前 vh=600 的溢出为 panelCut 15 组
+     （en 1024 +10、en 1100 +19、cn 1200 +4、tw 1200 +4、jp 全部 11 档 +1 至 +35），
+     resultCut 3 组（jp 1024 +18、jp 1180 +4、en 1100 +2）—— 数据源行被拦腰截断。
      阈值取 41.25rem = 660px：661px 及以上逐像素不变，1440×900 视觉基线、
      390×844 移动端、1024×768 平板横屏与 1180×820 都不受影响（已逐字节比对）。 */
   @media (min-width: 60rem) and (max-height: 41.25rem) {
-    .origin-hero-grid { padding-top: 1rem; padding-bottom: 1.5rem; }
-    .origin-hero .origin-title { margin-top: 0.75rem; }
-    .origin-hero .origin-lead { margin-top: 0.75rem; line-height: 1.5; }
-    .origin-hero .origin-actions { margin-top: 1rem; }
-    .origin-hero .origin-screen { margin-top: 1rem; padding: 1rem; }
-    .origin-hero .origin-screen-heading { padding-bottom: 0.5rem; }
-    .origin-hero .origin-screen-form { margin-top: 0.75rem; }
-    .origin-hero .origin-screen-result { margin-top: 0.5rem; }
+    .origin-hero-grid { padding-top: 0.75rem; padding-bottom: 1.25rem; }
+    .origin-hero .origin-title { margin-top: 0.5rem; }
+    .origin-hero .origin-lead { margin-top: 0.5rem; line-height: 1.45; }
+    .origin-hero .origin-actions { margin-top: 0.625rem; }
+    .origin-hero .origin-screen { margin-top: 0.625rem; padding: 0.75rem; }
+    .origin-hero .origin-screen-heading { padding-bottom: 0.375rem; }
+    .origin-hero .origin-screen-form { margin-top: 0.5rem; }
+    .origin-hero .origin-screen-result { margin-top: 0.375rem; }
   }
   /* 窄 + 极矮：cn / tw 的标题首行「合规，以区块速度」是 8 个全角字，57px 字号下需要
      456px，而 ≤1180px 宽时左栏只有 445–521px —— 1024 宽下折成三行（209px 高），
