@@ -240,7 +240,7 @@ export function AuditLedgerArt({ label }: { label?: string }) {
         const y = 312 + index * 34;
         return (
           <g key={receipt.hash}>
-            <Bar x={90} y={y} width={460} height={26} rx={2} className={index === 0 ? "fio-art-surface-line" : "fio-art-surface-line"} />
+            <Bar x={90} y={y} width={460} height={26} className={index === 0 ? "fio-art-surface-line" : "fio-art-surface-line"} />
             <circle className={index === 0 ? "fio-art-node-accent" : "fio-art-node-dim"} cx={106} cy={y + 13} r={2.4} />
             <Label x={120} y={y + 17} className={index === 0 ? "fio-art-text-accent" : "fio-art-text-dim"}>{receipt.hash}</Label>
             <Label x={536} y={y + 17} anchor="end" className="fio-art-text-dim">{receipt.block}</Label>

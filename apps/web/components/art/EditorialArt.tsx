@@ -79,7 +79,7 @@ function AboutTrust() {
           const y = 280 + index * 88;
           return (
             <g key={block.hash}>
-              <Bar x={190} y={y} width={420} height={60} rx={3} className="fio-art-surface-line" />
+              <Bar x={190} y={y} width={420} height={60} className="fio-art-surface-line" />
               <circle className="fio-art-node-accent" cx={400} cy={y} r={3} />
               <Label x={216} y={y + 36} className="fio-art-text">{block.hash}</Label>
               <Label x={584} y={y + 36} anchor="end" className="fio-art-text-ok">{block.state}</Label>
@@ -110,7 +110,7 @@ function SecurityReview() {
       const done = !flagged && index % 3 !== 2;
       cells.push(
         <g key={index}>
-          <Bar x={x} y={y} width={74} height={62} rx={2} className={flagged ? "fio-art-wash-warn" : done ? "fio-art-wash" : "fio-art-surface-line"} />
+          <Bar x={x} y={y} width={74} height={62} className={flagged ? "fio-art-wash-warn" : done ? "fio-art-wash" : "fio-art-surface-line"} />
           {flagged ? <Node x={x + 37} y={y + 31} r={4} tone="warn" halo /> : null}
           {done ? <Check x={x + 37} y={y + 32} s={9} /> : null}
           {!done && !flagged ? <Ring x={x + 37} y={y + 31} r={5} tone="dim" /> : null}
@@ -161,7 +161,7 @@ function UseCaseStablecoin() {
         {/* 储备证明 */}
         {[0, 1, 2].map((i) => (
           <g key={i}>
-            <Bar x={150} y={600 + i * 34} width={500} height={24} rx={2} className="fio-art-surface-line" />
+            <Bar x={150} y={600 + i * 34} width={500} height={24} className="fio-art-surface-line" />
             <circle className="fio-art-node-accent" cx={168} cy={612 + i * 34} r={2.4} />
             <Label x={184} y={617 + i * 34} className="fio-art-text-dim">{"ATTESTATION 0" + (i + 1)}</Label>
             <Label x={634} y={617 + i * 34} anchor="end" className="fio-art-text-ok">{"100%"}</Label>
@@ -187,7 +187,7 @@ function UseCaseRwa() {
         <Label x={430} y={142} anchor="middle" className="fio-art-text-accent">WHITELIST GATE</Label>
         {[0, 1, 2].map((i) => (
           <g key={i}>
-            <Bar x={386} y={440 + i * 40} width={88} height={28} rx={2} className="fio-art-surface-line" />
+            <Bar x={386} y={440 + i * 40} width={88} height={28} className="fio-art-surface-line" />
             <Check x={404} y={455 + i * 40} s={6} />
             {/* 白名单闸线在 x=430，标签原先从 424 起笔，线正好贴住「K」的左缘。
                 右移到线的另一侧（444），与线留 14 单位。 */}
@@ -247,7 +247,7 @@ function UseCaseSmartWallet() {
             14 单位左右；箱体中心保持 675，标注锚点不动。 */}
         <Path d={"M" + c + " " + (cy + 118) + "V" + (cy + 200) + "H591"} className="fio-art-warn" />
         <Packet d={"M" + c + " " + (cy + 118) + "V" + (cy + 200) + "H591"} speed="slow" />
-        <Bar x={591} y={cy + 176} width={168} height={48} rx={3} className="fio-art-wash-warn" />
+        <Bar x={591} y={cy + 176} width={168} height={48} className="fio-art-wash-warn" />
         <Path d={"M591 " + (cy + 176) + "h168v48h-168z"} className="fio-art-warn" />
         <Label x={675} y={cy + 205} anchor="middle" className="fio-art-text-warn">QUARANTINE</Label>
         <Label x={42} y={PH - 42} className="fio-art-text-dim">PRE-EXECUTION SCREENING · DETERMINISTIC BOUNDS</Label>
@@ -306,7 +306,7 @@ function OfacScreening() {
         {/* 名单 */}
         {rows.map((i) => (
           <g key={i}>
-            <Bar x={60} y={110 + i * 44} width={230} height={30} rx={2} className={i === 2 ? "fio-art-wash-warn" : "fio-art-surface-line"} />
+            <Bar x={60} y={110 + i * 44} width={230} height={30} className={i === 2 ? "fio-art-wash-warn" : "fio-art-surface-line"} />
             <circle className={i === 2 ? "fio-art-node-warn" : "fio-art-node-dim"} cx={78} cy={125 + i * 44} r={2.6} />
             <Label x={94} y={130 + i * 44} className={i === 2 ? "fio-art-text-warn" : "fio-art-text-dim"}>{"SDN-" + (1400 + i * 37)}</Label>
           </g>
@@ -377,7 +377,7 @@ function MicaCompliance() {
 
         {items.map((item, i) => (
           <g key={item}>
-            <Bar x={420} y={120 + i * 62} width={330} height={44} rx={3} className="fio-art-surface-line" />
+            <Bar x={420} y={120 + i * 62} width={330} height={44} className="fio-art-surface-line" />
             <circle className="fio-art-node-accent" cx={448} cy={142 + i * 62} r={3} />
             <Check x={448} y={143 + i * 62} s={6} />
             <Label x={470} y={147 + i * 62} className="fio-art-text">{item}</Label>
@@ -417,7 +417,7 @@ function WhyOnChain() {
           const x = 400 + i * 92;
           return (
             <g key={i}>
-              <Bar x={x} y={205} width={68} height={60} rx={3} className="fio-art-surface-line" />
+              <Bar x={x} y={205} width={68} height={60} className="fio-art-surface-line" />
               <Check x={x + 34} y={236} s={8} />
               <Label x={x + 34} y={292} anchor="middle" className="fio-art-text-dim">{"#" + (18 + i)}</Label>
             </g>
@@ -454,7 +454,7 @@ function ScenarioStablecoin() {
 
         <Path d={quarantine} className="fio-art-warn" />
         <Packet d={quarantine} speed="slow" delay={2} />
-        <Bar x={420} y={312} width={220} height={56} rx={3} className="fio-art-wash-warn" />
+        <Bar x={420} y={312} width={220} height={56} className="fio-art-wash-warn" />
         <Path d={"M420 312h220v56h-220z"} className="fio-art-warn" />
         <Label x={530} y={345} anchor="middle" className="fio-art-text-warn">FROZEN · QUARANTINED</Label>
         <Label x={42} y={LH - 34} className="fio-art-text-dim">EMBEDDED AML · FREEZE CONTROLS · RESERVE ATTESTATION</Label>
@@ -484,7 +484,7 @@ function ScenarioRwa() {
         <Label x={250} y={76} anchor="middle" className="fio-art-text-accent">WHITELIST</Label>
         {[0, 1, 2].map((row) =>
           [0, 1, 2].map((col) => (
-            <Bar key={row + "-" + col} x={310 + col * 46} y={130 + row * 46} width={36} height={36} rx={2} className={(row + col) % 3 === 0 ? "fio-art-wash-2" : "fio-art-surface-line"} />
+            <Bar key={row + "-" + col} x={310 + col * 46} y={130 + row * 46} width={36} height={36} className={(row + col) % 3 === 0 ? "fio-art-wash-2" : "fio-art-surface-line"} />
           )),
         )}
         <Label x={380} y={118} anchor="middle" className="fio-art-text-dim">ACCREDITATION</Label>
