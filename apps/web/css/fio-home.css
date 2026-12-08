@@ -255,6 +255,33 @@
   .origin-field-bottom { inset: 100% 5.4% auto; color: var(--p-sun); }
   .origin-field-cross { color: var(--p-sun); }
 
+  /* ── 矮视口 / 窄桌面：让整块筛查面板与两条读数带回到首屏 ──────────────
+     1440 宽下左栏 647px + 顶部偏移 152px = 799px，仪器场 638px 且底部读数带
+     挂在方框外侧（+18px）—— 视口高度低于 814px 时必然被折叠线切开；1366×768
+     笔记本加浏览器外框后实际内高约 694px，是最常见的受影响档位。矮视口整体收紧
+     垂直节奏、给仪器场加高度上限（仍保持 1:1，读数带与环线同心不受影响）。
+     阈值取 820px：821px 及以上逐像素不变，1440×900 视觉基线与 390×844 移动端
+     都不受影响（已逐字节比对）。英文标题在 820px 处正好等于 4.25rem，与上面的
+     高度自适应规则连续。
+     这一段必须排在 .origin-field / .origin-hero .origin-screen 之后：同层同特异度
+     时靠后的规则才赢。 */
+  @media (min-width: 60rem) and (max-height: 51.25rem) {
+    .origin-hero-grid { padding-top: 1.75rem; }
+    .origin-title { margin-top: 1rem; }
+    .origin-lead { margin-top: 1rem; }
+    .origin-actions { margin-top: 1.25rem; }
+    .origin-hero .origin-screen { margin-top: 1.5rem; }
+    .origin-field { max-width: min(100%, 44rem, calc(100vh - 12rem)); }
+    [lang="en"] .origin-title { font-size: clamp(3.25rem, min(8.72vh, 5.2vw), 4.25rem); }
+  }
+  /* 窄桌面（≤1180px）：左栏只剩 445–521px，68px 的 "executed at scale." 放不进
+     一行，标题折回三行，把 .origin-screen 推到 1024–1200 宽的折叠线以下。字号改随
+     视口宽度收放（53–61px 折成两行）。这条必须排在矮视口规则之后：既窄又矮的视口
+     由它取更小的字号。1200px 及以上逐像素不变。 */
+  @media (min-width: 60rem) and (max-width: 73.75rem) {
+    [lang="en"] .origin-title { font-size: clamp(3.25rem, 5.2vw, 4.25rem); }
+  }
+
   /* 读数带：发丝线分栏，数值在上、标签在下 */
   .origin-metrics {
     display: grid;
