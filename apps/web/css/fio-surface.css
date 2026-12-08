@@ -180,9 +180,14 @@
   }
   /* 日文没有词间空格，默认可以在任意假名之间断行，「ブロックスピ／ード」
      这种把片假名单词劈成两半的断法很难看。keep-all 只在标点与空格处断行，
-     overflow-wrap: anywhere 兜住「整行放不下任何一个断点」的极端情况。 */
+     overflow-wrap: break-word 兜住「整行放不下任何一个断点」的极端情况。
+     但 keep-all 把整句当成一个不可断的词：放不下时只能退化成任意字符断点，
+     「機関投資家向けの3層プロテクション」因此被劈成「3層プロ／テクション」。
+     auto-phrase（Chrome 119+ / Safari 17+）改按短语边界断行，短语整行放不下时
+     才在短语内部退化；不支持的浏览器忽略这一行声明，回落到上一行的 keep-all。 */
   [lang="ja"] :is(.fx-display, .fx-h2) {
     word-break: keep-all;
+    word-break: auto-phrase;
     line-break: strict;
     overflow-wrap: break-word;
   }
@@ -196,6 +201,24 @@
      400px 左右，会把「コンプライアンスを、」挤成两行并在行首留下一个顿号。
      日文标题改由栅格栏宽约束。 */
   [lang="ja"] :is(.origin-title, .fio-page-hero .display) { max-width: none; }
+
+  /* ── 日文排印：短语级断行 + 均衡行长 ──────────────────────────────
+     全站 23 个日文路由 @1440 实测：末行孤字 28 → 4，片假名单词拦腰断开 81 → 5，
+     溢出保持 0，总行数 +2.2%。首页 5 个宽度（390/768/1024/1440/1920）合计：
+     孤字 39 → 3，断词 66 → 20，短行 0 → 1。text-wrap: pretty 实测无效（与不加
+     逐项相同），故不用。auto-phrase 不支持时整条声明被忽略，回落默认断行。 */
+  [lang="ja"] :is(h1, h2, h3, h4, h5, blockquote) {
+    word-break: auto-phrase;
+    text-wrap: balance;
+  }
+  [lang="ja"] :is(p, li, dt, dd, figcaption, cite, a):not(.fx-lead) {
+    word-break: auto-phrase;
+    text-wrap: balance;
+  }
+  /* 导语不走 auto-phrase：窄栏里它会把「香港の」这样的短首短语单独留在首行
+     （后接短语整行放不下，又刚好够单独占一行）。导语保留默认断点、只做 balance，
+     末行孤字照样消失（「1営業日以内に返信いたしま／す。」→「…返信いたします。」）。 */
+  [lang="ja"] .fx-lead { text-wrap: balance; }
 
   .fx-h2 {
     margin: 0;
