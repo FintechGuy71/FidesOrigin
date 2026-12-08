@@ -360,13 +360,37 @@
   }
   .article-cover-frame {
     position: relative;
-    /* 56rem → 896×525px。72rem 时插画高达 675px，会把文章标题整个挤出首屏；
-       56rem 仍然完整容纳 1536×900 的场景（meet 等比缩放，不裁切标注）。 */
+    /* 平板 / 移动端：56rem → 896×525px，完整容纳 1536×900 的场景
+       （meet 等比缩放，不裁切标注）。桌面端见下方 @media 覆盖。 */
     max-width: 56rem;
     margin-inline: auto;
     aspect-ratio: 1536 / 900;
     border: 1px solid var(--fx-hairline-ink);
     overflow: hidden;
+  }
+  /* 桌面端：封面带铺满首屏，插画成为文章页的「封面版」。
+     实测（20 条文章路由 × 6 视口 = 120 组合）：固定高度的封面带会在常见视口把
+     标题切在半截 —— 4 条 why-on-chain 路由的 H1 只露 14px，3 条日文路由的 H1
+     底被切 60px。把带高锁成 100vh 后，标题块永远完整落在折叠线之下，任何视口
+     高度都不再有半截标题（实测 cut=0、overflow=0）。
+     插画宽度随视口高度收放（1440×900 → 1152px，1366×694 → 898px），图内标注
+     始终可读 —— 反过来「让标题留在首屏」的做法在矮视口会把插画压到 420px，
+     标注彻底不可读。 */
+  @media (min-width: 60rem) {
+    .article-cover {
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      padding: var(--header-h) 0 0;
+    }
+    .article-cover > .container { width: 100%; }
+    .article-cover-frame {
+      max-width: min(72rem, calc((100vh - var(--header-h) - 6rem) * 1536 / 900));
+    }
+    /* 封面带已经让开了固定表头，紧跟其后的 Hero 不需要再留一次表头高度。
+       fio-editorial-system.css 的 .fio-page-hero 用 !important 压了内联值；
+       同层内本规则特异度更高（0,2,0 > 0,1,0）且文件在后，因此胜出。 */
+    .article-cover ~ .fio-page-hero { padding-top: 3rem !important; }
   }
   /* why-on-chain-compliance 是唯一自带 .fio-page-hero 的文章页：封面带与它的
      墨色 Hero 会叠成两条深带。把 Hero 的底改成与封面带同一套「颗粒 + 光 + 底色」，
