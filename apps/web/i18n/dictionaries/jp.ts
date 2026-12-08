@@ -287,7 +287,8 @@ const jp: Dict = {
       j1Title: "KYC オンボーディング",
       j1Desc: "本人確認とリスク階層の付与。",
       j1Detail: "本人確認済み · リスク階層を付与",
-      j2Title: "リアルタイムリスクスキャン",
+      // 零宽空格 = 「リアルタイム／リスクスキャン」的短语断点，窄栏下不再把片假名劈成两半。
+      j2Title: "リアルタイム\u200Bリスクスキャン",
       j2Desc: "すべてのトランザクションをリアルタイムでリスク管理。",
       j2Detail: "OFAC · UKSL · OpenSanctions · Scam Sniffer",
       j3Title: "ポリシー実行",
