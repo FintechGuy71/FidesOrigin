@@ -493,6 +493,10 @@
     line-height: 1.2;
     letter-spacing: -0.025em;
   }
+  /* 14ch 是按拉丁字形量的栏宽（--step-3 下 349px）；日文 13 字的
+     「リスクインテリジェンス」需要 439px，被挤成「リスクインテリジェ／ンス」。
+     24ch 在 390–1920 七个宽度下都让三个能力标题单行，且文本宽度始终小于所在列宽。 */
+  [lang="ja"] .capability-copy h3 { max-width: 24ch; }
   .capability-subtitle {
     margin: 1rem 0 0;
     color: var(--p-sun);
