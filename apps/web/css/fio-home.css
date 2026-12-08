@@ -103,6 +103,18 @@
   .origin-kicker { color: var(--p-sun); }
   .origin-title { margin-top: 1.75rem; max-width: 14ch; }
   .origin-title em { display: block; }
+  /* 拉丁标题在 14ch（≈ 左栏 610px）里放不下 "Compliance, executed at" 一整行：
+     104px 时折成三行（299px 高），把 .origin-screen 推到 1440×900 与 1536×864
+     的折叠线以下 —— 筛查输入框被视口底边切成两半，1366×768 / 1280×800 则整块
+     落在折叠线以下。字号改为随视口高度收放：矮视口降到 68px 折成两行，整块仪器
+     面板回到首屏；高视口仍回到 81–104px 的三行大标题（1920×1080 实测 81.54px）。
+     max-width 必须一起放开，否则 14ch 会按新字号重新收窄，把两行又挤回三行。 */
+  @media (min-width: 60rem) {
+    [lang="en"] .origin-title {
+      font-size: clamp(4.25rem, 7.55vh, var(--step-6));
+      max-width: none;
+    }
+  }
   .origin-lead { margin-top: 1.75rem; color: var(--p-on-dark-muted); }
   .origin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.75rem; margin-top: 2.25rem; }
 
