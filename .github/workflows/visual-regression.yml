@@ -26,7 +26,10 @@ permissions:
 jobs:
   visual:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 30 分钟不够：chromium 下载 9m20s + firefox/webkit 下载 14m55s = 24m15s，
+    # 再加构建 30s、视觉对比 3m、跨浏览器矩阵，main push 已连续两次在矩阵阶段
+    # 被取消（视觉对比本身 206/206 通过）。放宽到 60 分钟。
+    timeout-minutes: 60
     steps:
       # [AUDIT FIX 2026-09-17 B2-007] 与 ci.yml 统一按 SHA pin（本工作流持
       # contents: write 且可回提 main，供应链加固不能留缺口）。
