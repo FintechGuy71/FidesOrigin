@@ -233,7 +233,7 @@ const jp: Dict = {
       body: "リスクインテリジェンスからポリシー実行、監査証跡まで——オフチェーン情報とオンチェーン検証の境界を明示。",
       f1Title: "リスクインテリジェンス",
       f1Sub: "マルチソースの定期集約",
-      f1Desc: `OFAC、UKSL、OpenSanctions、Scam Sniffer を ${siteMetrics.riskAddresses} 件の情報レコードに正規化。制裁プロファイルと Merkle 証明はオンチェーンで独立に検証可能。`,
+      f1Desc: "OFAC、UKSL、OpenSanctions、Scam Sniffer を単一の情報コーパスに正規化。制裁プロファイルと Merkle 証明はオンチェーンで独立に検証可能。",
       f2Title: "ポリシーエンジン",
       f2Sub: "プログラマブルなルールチェーン",
       f2Desc: "KYC 階層、取引限度額、ジオフェンシング、タイムロック——組み合わせ可能なルールチェーンを決定論的なオンチェーン実行にコンパイル。",
