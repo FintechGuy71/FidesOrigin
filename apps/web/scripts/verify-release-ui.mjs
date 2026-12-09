@@ -91,6 +91,12 @@ async function openHome(browser, name, locale, viewport, expected, image) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
   await readMetrics(page);
+  /* 指标数字是实时值：风险库每增长一条记录、Subgraph 每新增一个档案，首页数字就会变。
+     #220/#221 之后首页不再硬编码任何快照值（f1Desc 的数字已整体移除），因此这里不能再
+     断言某个具体数值——库一增长生产校验门就会误报失败。改为在 live 面板就绪之后断言
+     确实渲染出了千分位整数：标签可见性由 expected 覆盖，live 状态与时间戳由 readMetrics 覆盖。 */
+  const renderedCounts = (await page.getByText(/^\d{1,3}(,\d{3})+$/).allInnerTexts()).map(text => text.trim()).filter(Boolean);
+  assert.ok(renderedCounts.length > 0, `${name} renders no thousands-formatted intelligence count`);
   for (const text of ['<50ms', '6 Networks', '6 条网络', '6 ネットワーク', 'RiskRegistryV2', '0xdA4D86D812b4AdF3e0023a6D4b1FF20139abD3b3']) {
     assert.strictEqual(await page.getByText(text, { exact: false }).count(), 0, `${name} contains retired claim ${text}`);
   }
@@ -108,7 +114,7 @@ async function openHome(browser, name, locale, viewport, expected, image) {
       domContentLoadedMs: Math.round(performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd || 0),
     };
   });
-  result.checks[name] = { visibleText: expected, metrics: result.metrics[page.url()], dimensions, placeholderLinks: 0 };
+  result.checks[name] = { visibleText: expected, renderedCounts, metrics: result.metrics[page.url()], dimensions, placeholderLinks: 0 };
   await context.close();
 }
 
@@ -246,10 +252,10 @@ async function verifyContact(browser) {
 
 const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
 try {
-  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['5,348', '145', 'Risk intelligence records', 'On-chain profiles · Sepolia', 'Daily'], 'desktop-en.jpg');
-  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['5,348', '145', '风险情报记录', '链上档案 · Sepolia', '每日自动验证'], 'mobile-cn.jpg');
-  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['5,348', '145', '風險情報記錄', '鏈上檔案 · Sepolia', '每日自動驗證']);
-  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['5,348', '145', 'リスク情報レコード', 'オンチェーンプロファイル · Sepolia', '日次自動検証']);
+  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Risk intelligence records', 'On-chain profiles · Sepolia', 'Daily'], 'desktop-en.jpg');
+  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['风险情报记录', '链上档案 · Sepolia', '每日自动验证'], 'mobile-cn.jpg');
+  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['風險情報記錄', '鏈上檔案 · Sepolia', '每日自動驗證']);
+  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['リスク情報レコード', 'オンチェーンプロファイル · Sepolia', '日次自動検証']);
 
   await openVerification(browser, 'verification-en', '/verification', { width: 1440, height: 1000 }, ['Public Verification', 'Current Sepolia deployments', 'Download evidence bundle'], 'verification-en.jpg');
   await openVerification(browser, 'verification-cn', '/cn/verification', { width: 1280, height: 900 }, ['公开验证中心', '当前 Sepolia 合约部署', '下载验证证据包'], 'verification-cn.jpg');
