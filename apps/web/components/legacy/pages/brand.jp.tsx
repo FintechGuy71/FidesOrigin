@@ -1,4 +1,5 @@
 /* Brand book — v4 Editorial Verification 品牌资产页（EN-only，对客/对媒体） */
+import { siteMetrics } from "@/i18n/metrics.generated";
 
 const PAGE_CSS = `
     .brand-hero { padding: 140px 0 60px; }
@@ -156,7 +157,7 @@ export default function ContentBrandJP() {
               </div>
               <div className="type-row">
                 <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.85rem", color: "var(--text)" }}>
-                  JetBrains Mono — 5,348 レコード · HTTP 200
+                  JetBrains Mono — {siteMetrics.riskAddresses} レコード · HTTP 200
                 </div>
                 <div className="spec">指標 · ラベル · タビュラー数字 · 検証済みライブデータ</div>
               </div>
