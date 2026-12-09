@@ -233,7 +233,7 @@ const tw: Dict = {
       body: "從風險情報到策略執行，再到審計追蹤——明確區分鏈下情報與鏈上驗證邊界。",
       f1Title: "風險情報",
       f1Sub: "多源數據定時聚合",
-      f1Desc: `OFAC、UKSL、OpenSanctions 與 Scam Sniffer 歸一化為 ${siteMetrics.riskAddresses} 條情報記錄；制裁檔案及 Merkle 證明可在鏈上獨立驗證。`,
+      f1Desc: "OFAC、UKSL、OpenSanctions 與 Scam Sniffer 歸一化為統一的情報庫；制裁檔案及 Merkle 證明可在鏈上獨立驗證。",
       f2Title: "策略引擎",
       f2Sub: "可編程規則鏈",
       f2Desc: "可組合規則鏈——KYC 分級、交易限額、地理圍欄、時間鎖——編譯為確定性的鏈上執行。",
