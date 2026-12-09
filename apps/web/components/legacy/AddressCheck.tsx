@@ -40,7 +40,7 @@ const AC_CSS = `
 .ac-search button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 /* 基础态 display:none 是不可达分支：JSX 恒以 "ac-result show" 渲染 */
 .ac-result { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; }
-.risk-badge { display: inline-block; padding: 6px 16px; border-radius: 20px; font-weight: 600; font-size: 0.9rem; }
+.risk-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 16px; border-radius: 20px; font-weight: 600; font-size: 0.9rem; }
 /* 语义色走 --*-dim 令牌：原先硬编码 rgba(...) 与 --danger/--success 不同值 */
 .risk-black { background: var(--danger-dim); color: var(--danger); }
 .risk-grey { background: var(--bg-elevated); color: var(--text); }
@@ -98,6 +98,7 @@ type SubgraphRiskProfile = {
 
 type Result = {
   badgeClass: 'risk-black' | 'risk-grey' | 'risk-safe';
+  badgeIcon: 'high' | 'medium' | 'low' | null;
   badgeText: string;
   address: string;
   score: string;
@@ -106,6 +107,24 @@ type Result = {
   tags: string;
   entity: string;
 };
+
+/* 风险徽章图标。原先用 ⚠️ / ⚡ / ✅ 三个 emoji 前缀，它们由平台 emoji 字体渲染，
+   完全不受 color 影响——徽章的 --danger / --success 语义色因此对图标失效，且
+   Windows / Linux / macOS 三套字形各不相同。改用与全站一致的 Heroicons 描边图标，
+   stroke 走 currentColor，语义色恢复生效；文字本身不再带前缀。 */
+const BADGE_ICONS = {
+  high: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z',
+  medium: 'M13 10V3L4 14h7v7l9-11h-7z',
+  low: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
+} as const;
+
+function BadgeIcon({ kind }: { kind: 'high' | 'medium' | 'low' }) {
+  return (
+    <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d={BADGE_ICONS[kind]} />
+    </svg>
+  );
+}
 
 export default function AddressCheck({ dict }: { dict: D }) {
   const [stats, setStats] = useState<{ total: string; black: string; grey: string }>({
@@ -232,6 +251,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
     if (!value || !value.match(/^0x[a-f0-9]{40}$/)) {
       setResult({
         badgeClass: 'risk-grey',
+        badgeIcon: null,
         badgeText: dict.invalidAddress,
         address: '-',
         score: '-',
@@ -247,6 +267,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
     setLoading(true);
     setResult({
       badgeClass: 'risk-grey',
+      badgeIcon: null,
       badgeText: dict.checking,
       address: value,
       score: '-',
@@ -273,13 +294,14 @@ export default function AddressCheck({ dict }: { dict: D }) {
         const tags = Array.isArray(apiData.tags) ? apiData.tags : [];
         setResult({
           badgeClass: kind === 'high' ? 'risk-black' : kind === 'low' ? 'risk-safe' : 'risk-grey',
+          badgeIcon: kind === 'unknown' ? null : kind,
           badgeText:
             kind === 'high'
-              ? `⚠️ ${dict.highRisk}`
+              ? dict.highRisk
               : kind === 'medium'
-                ? `⚡ ${dict.mediumRisk}`
+                ? dict.mediumRisk
                 : kind === 'low'
-                  ? `✅ ${dict.lowRisk}`
+                  ? dict.lowRisk
                   : dict.unavailable,
           address: value,
           score: String(score),
@@ -294,13 +316,14 @@ export default function AddressCheck({ dict }: { dict: D }) {
         const tags = Array.isArray(subgraphData.tags) ? subgraphData.tags : [];
         setResult({
           badgeClass: kind === 'high' ? 'risk-black' : kind === 'low' ? 'risk-safe' : 'risk-grey',
+          badgeIcon: kind === 'unknown' ? null : kind,
           badgeText:
             kind === 'high'
-              ? `⚠️ ${dict.highRisk} - ${subgraphData.isSanctioned ? dict.sanctioned : tier}`
+              ? `${dict.highRisk} - ${subgraphData.isSanctioned ? dict.sanctioned : tier}`
               : kind === 'medium'
-                ? `⚡ ${dict.mediumRisk}`
+                ? dict.mediumRisk
                 : kind === 'low'
-                  ? `✅ ${dict.lowRisk}`
+                  ? dict.lowRisk
                   : dict.unavailable,
           address: value,
           score: String(subgraphData.riskScore),
@@ -312,6 +335,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
       } else {
         setResult({
           badgeClass: 'risk-grey',
+          badgeIcon: null,
           badgeText: dict.unavailable,
           address: value,
           score: '-',
@@ -325,6 +349,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
       console.error('Address risk query failed:', error);
       setResult({
         badgeClass: 'risk-grey',
+        badgeIcon: null,
         badgeText: dict.unavailable,
         address: value,
         score: '-',
@@ -415,7 +440,10 @@ export default function AddressCheck({ dict }: { dict: D }) {
           {result && (
             <div className="ac-result show">
               <div style={{ textAlign: 'center', marginBottom: '20px' }}>
-                <div className={`risk-badge ${result.badgeClass}`}>{result.badgeText}</div>
+                <div className={`risk-badge ${result.badgeClass}`}>
+                  {result.badgeIcon && <BadgeIcon kind={result.badgeIcon} />}
+                  {result.badgeText}
+                </div>
               </div>
               <div className="detail-row">
                 <span className="detail-label">{dict.addressLabel}</span>
