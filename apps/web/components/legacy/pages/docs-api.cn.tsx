@@ -60,13 +60,13 @@ export default function ContentDocsApiCN() {
           <code className="docs-endpoint-path">/rules</code>
         </div>
         <p>列出所有活跃的合规规则。</p>
-                <h4>查询参数</h4>
+                <h3>查询参数</h3>
         <ul>
           <li><code>status</code>（可选）— 按状态过滤：<code>active</code>、<code>inactive</code>、<code>draft</code>。</li>
           <li><code>limit</code>（可选）— 每页条数，最大 100，默认 50。</li>
           <li><code>offset</code>（可选）— 分页偏移量，默认 0。</li>
         </ul>
-<h4>响应</h4>
+<h3>响应</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -99,12 +99,12 @@ export default function ContentDocsApiCN() {
           <code className="docs-endpoint-path">/address/&#123;address&#125;/risk</code>
         </div>
         <p>获取指定以太坊地址的最新风险档案。</p>
-        <h4>查询参数</h4>
+        <h3>查询参数</h3>
         <ul>
           <li><code>chainId</code>（可选）— 链 ID，默认为 1（以太坊）。支持 <code>sepolia</code>（11155111）、<code>base</code>（8453）等。</li>
           <li><code>amount</code>（可选）— 预留字段：为前向兼容而接受，当前不参与评估。</li>
         </ul>
-        <h4>响应</h4>
+        <h3>响应</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -138,12 +138,12 @@ export default function ContentDocsApiCN() {
           <code className="docs-endpoint-path">/risk/check</code>
         </div>
         <p>地址风险检查的代理端点，代理至 Python 后端风险引擎。</p>
-        <h4>查询参数</h4>
+        <h3>查询参数</h3>
         <ul>
           <li><code>address</code>（必填）— 要检查的以太坊地址。</li>
           <li><code>chainId</code>（可选）— 链 ID，默认为 1。</li>
         </ul>
-        <h4>响应</h4>
+        <h3>响应</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -168,7 +168,7 @@ export default function ContentDocsApiCN() {
           <code className="docs-endpoint-path">/address/search</code>
         </div>
         <p>在单个请求中对多个地址进行批量风险检查。</p>
-        <h4>请求体</h4>
+        <h3>请求体</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -183,7 +183,7 @@ export default function ContentDocsApiCN() {
 {"\n  "}"amount": "1000000000000000000"
 {"\n"}&#125;</code></pre>
         </div>
-        <h4>响应</h4>
+        <h3>响应</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -216,7 +216,7 @@ export default function ContentDocsApiCN() {
           <code className="docs-endpoint-path">/rules</code>
         </div>
         <p>创建新的合规规则。</p>
-        <h4>请求体</h4>
+        <h3>请求体</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -234,7 +234,7 @@ export default function ContentDocsApiCN() {
 {"\n  "}"priority": 75
 {"\n"}&#125;</code></pre>
         </div>
-        <h4>响应</h4>
+        <h3>响应</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -276,7 +276,7 @@ export default function ContentDocsApiCN() {
           <code className="docs-endpoint-path">/monitor/stats</code>
         </div>
         <p>获取仪表盘统计数据——已评估地址总数、风险分布与合规指标。</p>
-        <h4>响应</h4>
+        <h3>响应</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
