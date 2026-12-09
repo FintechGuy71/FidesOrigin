@@ -702,7 +702,7 @@ img { max-width: 100%; display: block; }
   margin-left: auto;
   margin-right: auto;
 }
-.compliance-panel h4 {
+.compliance-panel h2 {
   font-size: 0.9rem;
   font-weight: 600;
   margin-bottom: 16px;
@@ -1390,7 +1390,7 @@ html.js .reveal:not(.visible) {
 .docs-endpoint p {
   margin-bottom: 16px;
 }
-.docs-endpoint h4 {
+.docs-endpoint h3 {
   font-size: 0.85rem;
   font-weight: 600;
   margin: 16px 0 8px;

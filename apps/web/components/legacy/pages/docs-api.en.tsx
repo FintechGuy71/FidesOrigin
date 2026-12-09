@@ -64,12 +64,12 @@ export default function ContentDocsApiEN() {
           <code className="docs-endpoint-path">/address/&#123;address&#125;/risk</code>
         </div>
         <p>Get the latest risk profile for a specific Ethereum address.</p>
-        <h4>Query Parameters</h4>
+        <h3>Query Parameters</h3>
         <ul>
           <li><code>chainId</code> (optional) — Chain ID, defaults to 1 (Ethereum). Supports <code>sepolia</code> (11155111), <code>base</code> (8453), etc.</li>
           <li><code>amount</code> (optional) — Reserved field; accepted for forward compatibility but not currently used in the assessment.</li>
         </ul>
-        <h4>Response</h4>
+        <h3>Response</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -103,12 +103,12 @@ export default function ContentDocsApiEN() {
           <code className="docs-endpoint-path">/risk/check</code>
         </div>
         <p>Proxy endpoint for address risk checks. Proxies to the Python backend risk engine.</p>
-        <h4>Query Parameters</h4>
+        <h3>Query Parameters</h3>
         <ul>
           <li><code>address</code> (required) — Ethereum address to check.</li>
           <li><code>chainId</code> (optional) — Chain ID, defaults to 1.</li>
         </ul>
-        <h4>Response</h4>
+        <h3>Response</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -133,7 +133,7 @@ export default function ContentDocsApiEN() {
           <code className="docs-endpoint-path">/address/search</code>
         </div>
         <p>Batch risk check for multiple addresses in a single request.</p>
-        <h4>Request Body</h4>
+        <h3>Request Body</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -148,7 +148,7 @@ export default function ContentDocsApiEN() {
 {"\n  "}"amount": "1000000000000000000"
 {"\n"}&#125;</code></pre>
         </div>
-        <h4>Response</h4>
+        <h3>Response</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -181,13 +181,13 @@ export default function ContentDocsApiEN() {
           <code className="docs-endpoint-path">/rules</code>
         </div>
         <p>List compliance rules with pagination.</p>
-        <h4>Query Parameters</h4>
+        <h3>Query Parameters</h3>
         <ul>
           <li><code>status</code> (optional) — Filter by status: <code>active</code>, <code>inactive</code>, <code>draft</code>.</li>
           <li><code>limit</code> (optional) — Items per page, max 100, default 50.</li>
           <li><code>offset</code> (optional) — Pagination offset, default 0.</li>
         </ul>
-        <h4>Response</h4>
+        <h3>Response</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -220,7 +220,7 @@ export default function ContentDocsApiEN() {
           <code className="docs-endpoint-path">/rules</code>
         </div>
         <p>Create a new compliance rule.</p>
-        <h4>Request Body</h4>
+        <h3>Request Body</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -238,7 +238,7 @@ export default function ContentDocsApiEN() {
 {"\n  "}"priority": 75
 {"\n"}&#125;</code></pre>
         </div>
-        <h4>Response</h4>
+        <h3>Response</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -280,7 +280,7 @@ export default function ContentDocsApiEN() {
           <code className="docs-endpoint-path">/monitor/stats</code>
         </div>
         <p>Get dashboard statistics — total addresses assessed, risk distribution, and compliance metrics.</p>
-        <h4>Response</h4>
+        <h3>Response</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>

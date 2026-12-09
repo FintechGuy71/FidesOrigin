@@ -26,6 +26,19 @@ test("telemetry uses credential-free keepalive fetch and never a third-party bea
       { credentials: "omit", keepalive: true },
       { credentials: "omit", keepalive: true },
     ]);
+    /* The Content-Type must stay CORS-safelisted. application/json forces a
+       preflight that the Plausible event endpoint does not answer, which broke
+       every page view in production. */
+    const CORS_SAFELISTED = new Set([
+      "application/x-www-form-urlencoded",
+      "multipart/form-data",
+      "text/plain",
+    ]);
+    for (const request of requests) {
+      const header = new Headers(request.headers).get("content-type") ?? "";
+      const mediaType = header.split(";")[0].trim().toLowerCase();
+      expect(CORS_SAFELISTED.has(mediaType), `content-type ${header} forces a CORS preflight`).toBe(true);
+    }
     expect(beacons).toBe(0);
     Reflect.deleteProperty(globalThis, "fetch");
     expect(postTelemetry("https://plausible.io/api/event", "{}")).toBe(false);

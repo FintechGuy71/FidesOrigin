@@ -60,13 +60,13 @@ export default function ContentDocsApiJP() {
           <code className="docs-endpoint-path">/rules</code>
         </div>
         <p>すべてのアクティブなコンプライアンスルールを一覧表示します。</p>
-        <h4>クエリパラメータ</h4>
+        <h3>クエリパラメータ</h3>
         <ul>
           <li><code>status</code>（任意）— ステータスで絞り込み：<code>active</code>、<code>inactive</code>、<code>draft</code>。</li>
           <li><code>limit</code>（任意）— 1 ページあたりの件数、最大 100、デフォルト 50。</li>
           <li><code>offset</code>（任意）— ページネーションのオフセット、デフォルト 0。</li>
         </ul>
-        <h4>レスポンス</h4>
+        <h3>レスポンス</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -99,12 +99,12 @@ export default function ContentDocsApiJP() {
           <code className="docs-endpoint-path">/address/&#123;address&#125;/risk</code>
         </div>
         <p>指定した Ethereum アドレスの最新リスクプロファイルを取得します。</p>
-        <h4>クエリパラメータ</h4>
+        <h3>クエリパラメータ</h3>
         <ul>
           <li><code>chainId</code>（オプション）— チェーン ID。デフォルトは 1（Ethereum）。<code>sepolia</code>（11155111）、<code>base</code>（8453）などをサポートします。</li>
           <li><code>amount</code>（オプション）— 予約フィールド：前方互換のため受け付けますが、現在は評価に使用されません。</li>
         </ul>
-        <h4>レスポンス</h4>
+        <h3>レスポンス</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -138,12 +138,12 @@ export default function ContentDocsApiJP() {
           <code className="docs-endpoint-path">/risk/check</code>
         </div>
         <p>アドレスのリスクチェック用プロキシエンドポイント。Python バックエンドのリスクエンジンにプロキシします。</p>
-        <h4>クエリパラメータ</h4>
+        <h3>クエリパラメータ</h3>
         <ul>
           <li><code>address</code>（必須）— チェックする Ethereum アドレス。</li>
           <li><code>chainId</code>（オプション）— チェーン ID。デフォルトは 1。</li>
         </ul>
-        <h4>レスポンス</h4>
+        <h3>レスポンス</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -168,7 +168,7 @@ export default function ContentDocsApiJP() {
           <code className="docs-endpoint-path">/address/search</code>
         </div>
         <p>1 回のリクエストで複数アドレスのリスクを一括チェックします。</p>
-        <h4>リクエスト本文</h4>
+        <h3>リクエスト本文</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -183,7 +183,7 @@ export default function ContentDocsApiJP() {
 {"\n  "}"amount": "1000000000000000000"
 {"\n"}&#125;</code></pre>
         </div>
-        <h4>レスポンス</h4>
+        <h3>レスポンス</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -216,7 +216,7 @@ export default function ContentDocsApiJP() {
           <code className="docs-endpoint-path">/rules</code>
         </div>
         <p>新しいコンプライアンスルールを作成します。</p>
-        <h4>リクエスト本文</h4>
+        <h3>リクエスト本文</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -234,7 +234,7 @@ export default function ContentDocsApiJP() {
 {"\n  "}"priority": 75
 {"\n"}&#125;</code></pre>
         </div>
-        <h4>レスポンス</h4>
+        <h3>レスポンス</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -276,7 +276,7 @@ export default function ContentDocsApiJP() {
           <code className="docs-endpoint-path">/monitor/stats</code>
         </div>
         <p>ダッシュボード統計（評価済みアドレス総数、リスク分布、コンプライアンス指標）を取得します。</p>
-        <h4>レスポンス</h4>
+        <h3>レスポンス</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>

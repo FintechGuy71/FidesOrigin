@@ -51,8 +51,13 @@
   .home-section > .home-shell { padding-block: clamp(4.5rem, 8vw, 7.5rem); }
 
   /* 区块标题：12 栏。眉标在左栏，标题居中，说明贴右栏底部 ——
-     三者不在同一条基线上，标题因此有「被让出来」的空间。 */
-  .home-head { display: grid; gap: 1.25rem; padding-bottom: clamp(3rem, 5vw, 4.5rem); }
+     三者不在同一条基线上，标题因此有「被让出来」的空间。
+     移动端单列必须写死 minmax(0, 1fr)：省略 grid-template-columns 时隐式轨道是
+     auto，最小值取子项的 min-content；[lang="ja"] 的 word-break: auto-phrase
+     让最长短语不可断，390 下轨道被撑到 381–412px（容器 350px），眉标 / 标题 /
+     导语右缘溢出视口 10–42px。minmax(0, 1fr) 把轨道最小值压到 0，文字回到
+     容器内按短语边界折行。 */
+  .home-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-bottom: clamp(3rem, 5vw, 4.5rem); }
   .home-head > .fx-h2 { max-width: 18ch; }
   @media (min-width: 60rem) {
     .home-head { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 2rem; align-items: start; }

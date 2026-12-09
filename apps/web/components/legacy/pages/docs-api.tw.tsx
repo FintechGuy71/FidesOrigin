@@ -61,13 +61,13 @@ export default function ContentDocsApiTW() {
         </div>
         <p>列出所有活躍的合規規則。</p>
         {/* [AUDIT FIX R2-003] 补 GET /rules 查询参数节，与 EN/cn 对齐 */}
-        <h4>查詢參數</h4>
+        <h3>查詢參數</h3>
         <ul>
           <li><code>status</code>（可選）— 依狀態過濾：<code>active</code>、<code>inactive</code>、<code>draft</code>。</li>
           <li><code>limit</code>（可選）— 每頁筆數，最大 100，預設 50。</li>
           <li><code>offset</code>（可選）— 分頁偏移量，預設 0。</li>
         </ul>
-        <h4>響應</h4>
+        <h3>響應</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -100,12 +100,12 @@ export default function ContentDocsApiTW() {
           <code className="docs-endpoint-path">/address/&#123;address&#125;/risk</code>
         </div>
         <p>取得指定以太坊地址的最新風險檔案。</p>
-        <h4>查詢參數</h4>
+        <h3>查詢參數</h3>
         <ul>
           <li><code>chainId</code>（選填）— 鏈 ID，預設為 1（以太坊）。支援 <code>sepolia</code>（11155111）、<code>base</code>（8453）等。</li>
           <li><code>amount</code>（選填）— 預留欄位：為前向相容而接受，目前不參與評估。</li>
         </ul>
-        <h4>響應</h4>
+        <h3>響應</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -139,12 +139,12 @@ export default function ContentDocsApiTW() {
           <code className="docs-endpoint-path">/risk/check</code>
         </div>
         <p>地址風險檢查的代理端點，代理至 Python 後端風險引擎。</p>
-        <h4>查詢參數</h4>
+        <h3>查詢參數</h3>
         <ul>
           <li><code>address</code>（必填）— 要檢查的以太坊地址。</li>
           <li><code>chainId</code>（選填）— 鏈 ID，預設為 1。</li>
         </ul>
-        <h4>響應</h4>
+        <h3>響應</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -169,7 +169,7 @@ export default function ContentDocsApiTW() {
           <code className="docs-endpoint-path">/address/search</code>
         </div>
         <p>在單一請求中對多個地址進行批次風險檢查。</p>
-        <h4>請求體</h4>
+        <h3>請求體</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -184,7 +184,7 @@ export default function ContentDocsApiTW() {
 {"\n  "}"amount": "1000000000000000000"
 {"\n"}&#125;</code></pre>
         </div>
-        <h4>響應</h4>
+        <h3>響應</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -217,7 +217,7 @@ export default function ContentDocsApiTW() {
           <code className="docs-endpoint-path">/rules</code>
         </div>
         <p>建立新的合規規則。</p>
-        <h4>請求體</h4>
+        <h3>請求體</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -235,7 +235,7 @@ export default function ContentDocsApiTW() {
 {"\n  "}"priority": 75
 {"\n"}&#125;</code></pre>
         </div>
-        <h4>響應</h4>
+        <h3>響應</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>
@@ -277,7 +277,7 @@ export default function ContentDocsApiTW() {
           <code className="docs-endpoint-path">/monitor/stats</code>
         </div>
         <p>取得儀表板統計資料——已評估地址總數、風險分佈與合規指標。</p>
-        <h4>響應</h4>
+        <h3>響應</h3>
         <div className="docs-code-block">
           <div className="docs-code-header">
             <span>JSON</span>

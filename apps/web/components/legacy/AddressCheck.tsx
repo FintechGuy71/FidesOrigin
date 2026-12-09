@@ -461,7 +461,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
             aria-live="polite"
             style={{ flexDirection: 'column', gap: '12px' }}
           >
-            <h4>{dict.walletPanelTitle}</h4>
+            <h2>{dict.walletPanelTitle}</h2>
             {/* wallet-status：连接被拒/失败时的文案承载（setText 写入），
                 平时为空不占视觉空间 */}
             <p
