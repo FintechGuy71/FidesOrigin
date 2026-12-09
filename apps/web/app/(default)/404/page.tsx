@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import NotFoundView from "@/components/not-found-view";
+import LocalizedNotFound from "@/components/localized-not-found";
 
 /* 真实的 /404 路由。
    本项目采用多 root layout（见 app/(default)/layout.tsx 注释），因此
@@ -13,5 +13,5 @@ export const metadata: Metadata = {
 };
 
 export default function NotFoundPage() {
-  return <NotFoundView lang="en" />;
+  return <LocalizedNotFound />;
 }
