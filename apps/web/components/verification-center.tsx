@@ -120,7 +120,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
                   </div>
                   <p className="mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>{contract.role}</p>
                 </div>
-                <code className="mt-6 break-all font-mono text-xs leading-relaxed" style={{ color: "var(--text-muted)" }}>{contract.address}</code>
+                <code className="mt-6 break-all font-mono text-xs leading-relaxed" style={{ color: "var(--text-muted)", textWrap: "balance" }}>{contract.address}</code>
               </a>
             ))}
           </div>
