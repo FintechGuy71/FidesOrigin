@@ -122,10 +122,14 @@ function SecurityReview() {
     <Scene viewBox={PORTRAIT} tone="ink" className="editorial-art">
       <Frame width={PW} height={PH} title="SECURITY REVIEW" meta="AUDIT MATRIX">
         {cells}
-        {/* 审查放大镜：落在被标记的单元上 */}
+        {/* 审查放大镜：落在被标记的单元上。
+            [AUDIT FIX 2026-12-10] 原先圆心在 (497, 317)，正好是 index 16 那个
+            琥珀格的左上角（x=500, y=314），偏了 (-40, -28)，放大镜没有对准它
+            要标注的单元。改为该格中心 (537, 345)：x = 140 + 4*90 + 37，
+            y = 150 + 2*82 + 31。 */}
         <g className="fio-art-pulse-slow">
-          <Rings cx={497} cy={317} radii={[70]} className="fio-art-accent" />
-          <Cross cx={497} cy={317} r={88} gap={70} className="fio-art-accent-soft" />
+          <Rings cx={537} cy={345} radii={[70]} className="fio-art-accent" />
+          <Cross cx={537} cy={345} r={88} gap={70} className="fio-art-accent-soft" />
         </g>
         {/* 底部盾牌：靠右摆放。左下角微标签宽 319 单位，盾牌原先居中时
             两者在 x=348–361 重叠；右移 160、上移 12 后既让开标签，
