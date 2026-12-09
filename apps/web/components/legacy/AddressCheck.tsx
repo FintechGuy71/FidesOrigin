@@ -18,6 +18,8 @@ const AC_CSS = `
 .ac-hero h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); margin-bottom: 12px; }
 .ac-hero p.lead { color: var(--text-secondary); max-width: 500px; margin: 0 auto; }
 .ac-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 32px; }
+/* subgraph 未返回数据时整块占位但不可见：留出最终高度，数据到达时零位移。 */
+.ac-stats[data-pending] .ac-stat-box { visibility: hidden; }
 .ac-sources { margin-top: 16px; text-align: center; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.2em; color: var(--text-muted); }
 @media (max-width: 600px) { .ac-sources { letter-spacing: 0.06em; font-size: 0.625rem; } }
 @media (max-width: 600px) { .ac-stats { grid-template-columns: 1fr; } }
@@ -356,28 +358,28 @@ export default function AddressCheck({ dict }: { dict: D }) {
 
       <section className="section" style={{ paddingTop: '0' }}>
         <div className="container" style={{ maxWidth: '800px' }}>
-          {/* 统计卡只在 subgraph 真的返回数据时才渲染。Graph Studio 托管端点对本
-              项目长期返回 429（实测间隔 6s 连续 5 次全部 429），此时三张卡会永远
-              停在 "--"，读起来像页面坏了 —— 宁可少一块，也不摆空壳。
+          {/* 统计卡在 subgraph 返回数据前用 visibility:hidden 占位：既不摆 "--" 空壳，
+              又占住最终高度，数据到达时零位移。条件渲染会把下方内容整体推开，
+              /address-check 的 CLS 会从 0 冲到 0.248（预算 ≤0.1），实测必挂。
+              Graph Studio 托管端点对本项目长期返回 429（间隔 6s 连续 5 次全部 429），
+              所以线上多数时候这里就是一段留白；subgraph 恢复时计数就地出现。
               不加重试：向已被限流的第三方多发请求只会让所有访问者更慢。
               也不拿 /api/v1/public/stats 顶替：那是风险库记录数（5,348），与
               「筛查次数 / 拦截 / 标记」语义不同，混用就是虚假陈述。 */}
-          {stats.total !== '--' && (
-            <div className="ac-stats">
-              <div className="ac-stat-box">
-                <div className="num">{stats.total}</div>
-                <div className="label">{dict.totalLabel}</div>
-              </div>
-              <div className="ac-stat-box">
-                <div className="num">{stats.black}</div>
-                <div className="label">{dict.blackLabel}</div>
-              </div>
-              <div className="ac-stat-box">
-                <div className="num">{stats.grey}</div>
-                <div className="label">{dict.greyLabel}</div>
-              </div>
+          <div className="ac-stats" data-pending={stats.total === '--' ? '' : undefined}>
+            <div className="ac-stat-box">
+              <div className="num">{stats.total}</div>
+              <div className="label">{dict.totalLabel}</div>
             </div>
-          )}
+            <div className="ac-stat-box">
+              <div className="num">{stats.black}</div>
+              <div className="label">{dict.blackLabel}</div>
+            </div>
+            <div className="ac-stat-box">
+              <div className="num">{stats.grey}</div>
+              <div className="label">{dict.greyLabel}</div>
+            </div>
+          </div>
 
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
           <div className="ac-sources">
