@@ -541,4 +541,18 @@
     border-radius: 0;
     box-shadow: none;
   }
+
+  /* ── 404 语言切换窗口 ─────────────────────────────────────────────
+     静态导出只有一个 out/404.html，非英文路径要等客户端判定语言后才换内容。
+     这段时间把面板藏起来，避免英文一闪而过；html.js 只在脚本可用时存在，
+     所以无脚本访客仍直接看到英文面板。fio-nf-reveal 是兜底：即使水合失败，
+     面板也会在 1.2s 后自行显现。 */
+  html.js .nf-pending {
+    visibility: hidden;
+    animation: fio-nf-reveal 0.01s linear 1.2s forwards;
+  }
+
+  @keyframes fio-nf-reveal {
+    to { visibility: visible; }
+  }
 }

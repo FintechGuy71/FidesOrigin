@@ -15,12 +15,20 @@ import { getDictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/i18n/locales";
 import { localize } from "@/i18n/locales";
 
-export default function NotFoundView({ lang = "en" }: { lang?: Locale }) {
+/* pending：本地化 404 在客户端判定语言之前先挂 .nf-pending（见
+   components/localized-not-found.tsx 与 css/fio-surface.css），避免英文一闪而过。 */
+export default function NotFoundView({
+  lang = "en",
+  pending = false,
+}: {
+  lang?: Locale;
+  pending?: boolean;
+}) {
   const d = getDictionary(lang).notFound;
 
   return (
     <div
-      className="flex min-h-screen flex-col items-center justify-center px-6 text-center"
+      className={`flex min-h-screen flex-col items-center justify-center px-6 text-center${pending ? " nf-pending" : ""}`}
       style={{ background: "var(--fio-ink)", color: "var(--fio-text)" }}
     >
       <p className="mb-4 font-mono text-xs font-medium uppercase tracking-[0.2em] text-[var(--p-black)]">
