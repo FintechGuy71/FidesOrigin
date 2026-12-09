@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { siteMetrics } from "../../i18n/metrics.generated";
 
 /* 视觉回归使用真实页面内容，不遮罩 canvas。
    固定随机种子、reduced-motion 和公开指标响应，消除外部网络漂移；
@@ -108,8 +109,11 @@ test("behavior: metrics retain an honest cached snapshot on API failure", async 
   await page.goto("/verification", { waitUntil: "networkidle" });
   await expect(page.locator('[data-metrics-status="cached"]')).toHaveCount(1);
   await expect(page.getByText("Cached snapshot", { exact: true })).toBeVisible();
-  await expect(page.getByText("5,348", { exact: true })).toBeVisible();
-  await expect(page.getByText("145", { exact: true })).toBeVisible();
+  /* 断言值必须取自构建期快照，不能写字面量：prebuild 的 fetch-metrics 会按线上数据
+     重写 metrics.generated.ts，库每增长一条记录，硬编码的 "5,348" 就会让所有 PR 的
+     visual 必挂（本 PR 遇到的就是 5348 → 5349）。 */
+  await expect(page.getByText(siteMetrics.riskAddresses, { exact: true })).toBeVisible();
+  await expect(page.getByText(siteMetrics.onchainProfiles, { exact: true })).toBeVisible();
 });
 
 test("behavior: contact validates and submits exactly once", async ({ page }) => {
