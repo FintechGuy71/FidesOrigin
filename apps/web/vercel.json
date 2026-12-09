@@ -1,9 +1,4 @@
 {
-  "git": {
-    "deploymentEnabled": {
-      "chore/remove-dead-art-assets": false
-    }
-  },
   "rewrites": [
     {
       "source": "/api/v1/:path*",
