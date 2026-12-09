@@ -42,7 +42,6 @@ const jp: Dict = {
     privacy: "プライバシーポリシー",
     terms: "利用規約",
     rights: "© 2026 FidesOrigin. 全著作権所有。",
-    builtFor: "オンチェーン金融の世界のために構築",
     articleDisclaimer: "本記事は技術的な解説です。規制上の義務は法域と実装によって異なり、法的助言やコンプライアンスの保証ではありません。",
   },
   demo: {
