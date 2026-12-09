@@ -143,10 +143,16 @@ export default function ContentBrandEN() {
             <div className="brand-panel">
               <h2>Typography</h2>
               <div className="type-row">
-                <div style={{ fontFamily: "var(--font-sans)", fontSize: "1.6rem", fontWeight: 500, color: "var(--text)" }}>
-                  Inter — Display & Body
+                <div style={{ fontFamily: "var(--font-display)", fontSize: "1.6rem", fontWeight: 400, color: "var(--text)" }}>
+                  Instrument Serif — Display
                 </div>
-                <div className="spec">Headlines & UI · fluid type scale · 400/500/600</div>
+                <div className="spec">Headlines · display scale · 400</div>
+              </div>
+              <div className="type-row">
+                <div style={{ fontFamily: "var(--font-sans)", fontSize: "1rem", fontWeight: 500, color: "var(--text)" }}>
+                  Inter — UI & Body
+                </div>
+                <div className="spec">Interface & body copy · fluid type scale · 400/500/600</div>
               </div>
               <div className="type-row">
                 <div style={{ fontFamily: "var(--font-sans)", fontSize: "1rem", color: "var(--text)" }}>

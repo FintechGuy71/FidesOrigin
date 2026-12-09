@@ -82,7 +82,9 @@ const PAGE_CSS = `
     }
     /* [R11-M4] 行 hover + 奇偶行底色：长表扫读纪律 */
     .compare-table tbody tr { transition: background 0.2s ease; }
-    .compare-table tbody tr:nth-child(even) td { background: var(--fio-hover-wash); }
+    /* 斑马纹必须与表头同色相：表头用 --surface-paper-2（暖纸），这里原先用
+       --fio-hover-wash（冷青 --p-sky），一张表里出现两个色相。 */
+    .compare-table tbody tr:nth-child(even) td { background: var(--surface-paper-2); }
     .compare-table tbody tr:hover td { background: var(--accent-glow); }
     .compare-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
     .compare-table th {
