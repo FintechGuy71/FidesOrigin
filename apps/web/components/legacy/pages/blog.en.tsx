@@ -128,7 +128,7 @@ export default function ContentBlogEN() {
       <div className="container blog-hero-content">
         <div className="reveal">
           <p className="micro">Blog</p>
-          <h1 className="display">Insights on programmable<br /><span>on-chain compliance</span></h1>
+          <h1 className="display">Insights on programmable <br /><span>on-chain compliance</span></h1>
           <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>Deep dives into risk engines, DeFi regulation, and the architecture of deterministic compliance.</p>
         </div>
       </div>
