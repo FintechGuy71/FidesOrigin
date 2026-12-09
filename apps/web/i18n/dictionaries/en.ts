@@ -41,7 +41,6 @@ const en = {
     privacy: "Privacy",
     terms: "Terms",
     rights: "© 2026 FidesOrigin. All rights reserved.",
-    builtFor: "Built with ♥ for the on-chain financial world.",
     articleDisclaimer: "Technical commentary only. Regulatory obligations depend on jurisdiction and implementation; this is not legal advice or a guarantee of compliance.",
   },
   demo: {
