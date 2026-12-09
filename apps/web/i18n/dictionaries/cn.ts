@@ -233,7 +233,7 @@ const cn: Dict = {
       body: "从风险情报到策略执行，再到审计追踪——明确区分链下情报与链上验证边界。",
       f1Title: "风险情报",
       f1Sub: "多源数据定时聚合",
-      f1Desc: `OFAC、UKSL、OpenSanctions 与 Scam Sniffer 归一化为 ${siteMetrics.riskAddresses} 条情报记录；制裁档案及 Merkle 证明可在链上独立验证。`,
+      f1Desc: "OFAC、UKSL、OpenSanctions 与 Scam Sniffer 归一化为统一的情报库；制裁档案及 Merkle 证明可在链上独立验证。",
       f2Title: "策略引擎",
       f2Sub: "可编程规则链",
       f2Desc: "可组合规则链——KYC 分级、交易限额、地理围栏、时间锁——编译为确定性的链上执行。",
