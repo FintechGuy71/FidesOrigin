@@ -1,9 +1,6 @@
 /* FidesOrigin — coherent institutional product system.
    Primitive → semantic → component tokens. Original designer logo is never redrawn. */
 @layer base {
-  @font-face { font-family: "Noto Serif SC"; src: url("/fonts/noto-serif-sc.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+2E80-9FFF, U+3000-303F, U+FF01-FFEF; }
-  @font-face { font-family: "Noto Serif TC"; src: url("/fonts/noto-serif-tc.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+2E80-9FFF, U+3000-303F, U+FF01-FFEF; }
-  @font-face { font-family: "Noto Serif JP"; src: url("/fonts/noto-serif-jp.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+2E80-9FFF, U+3000-303F, U+FF01-FFEF; }
 
   :root {
     --p-night: oklch(18% 0.018 240);
