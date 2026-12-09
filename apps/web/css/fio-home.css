@@ -458,6 +458,21 @@
     letter-spacing: 0.1em;
     text-transform: uppercase;
   }
+  /* [AUDIT FIX 2026-12-10] 连接线原先只写在下面的 60rem 媒体查询里，窄屏单列
+     堆叠时四个节点之间没有任何连线，流水线读不出来。这里补一条竖线：从本节点
+     底部往下 0.5rem 起、长 1rem，正好落在 2rem 的栅格间隙中央；60rem 以上由下面
+     那条横向规则接管（top / left / width / height 全部被覆盖）。 */
+  .workflow-flow > li::after {
+    content: "";
+    position: absolute;
+    top: calc(100% + 0.5rem);
+    left: calc(50% - 0.5px);
+    width: 1px;
+    height: 1rem;
+    background: var(--p-night-4);
+  }
+  .workflow-flow > li:last-child::after { display: none; }
+
   @media (min-width: 60rem) {
     .workflow-flow { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
     /* 连接线：节点 5.25rem，中心在 2.625rem；线从节点右缘外 0.5rem 起，

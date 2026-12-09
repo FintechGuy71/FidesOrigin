@@ -255,6 +255,12 @@
     background: var(--btn-secondary-bg-hover);
   }
   .cta-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+  /* [AUDIT FIX 2026-12-10] legacy.css 的 .cta-buttons 带 justify-content: center，
+     而 legacy-world.css 把 .cta-section 改成 text-align: left —— 本层重写时只覆盖了
+     display / flex-wrap / align-items / gap，没覆盖 justify-content，于是 center 存活：
+     标题左对齐、按钮组居中，同一块面板出现两条对齐轴。窄屏那条 flex-direction:
+     column 规则下 flex-start 即顶对齐，同样正确。 */
+  .cta-section .cta-buttons { justify-content: flex-start; }
 
   /* ── 5. 卡片：统一描边 / 圆角 / 悬停 ───────────────────────────── */
   :is(.uc-feature, .value-card, .stat-item, .pricing-card, .feature-card, .docs-card,
