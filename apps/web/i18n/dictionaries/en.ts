@@ -232,7 +232,7 @@ const en = {
       body: "From risk intelligence to policy execution to audit trails — with explicit off-chain and on-chain verification boundaries.",
       f1Title: "Risk Intelligence",
       f1Sub: "Multi-source scheduled aggregation",
-      f1Desc: `OFAC, UKSL, OpenSanctions and Scam Sniffer are normalized into ${siteMetrics.riskAddresses} intelligence records; sanctioned profiles and Merkle proofs are independently verifiable on-chain.`,
+      f1Desc: "OFAC, UKSL, OpenSanctions and Scam Sniffer are normalized into one intelligence corpus; sanctioned profiles and Merkle proofs are independently verifiable on-chain.",
       f2Title: "Policy Engine",
       f2Sub: "Programmable rule chains",
       f2Desc: "Composable rule chains — KYC tiers, transaction limits, geo-fencing, timelocks — compiled to deterministic on-chain execution.",
