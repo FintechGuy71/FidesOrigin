@@ -42,7 +42,6 @@ const cn: Dict = {
     privacy: "隐私政策",
     terms: "服务条款",
     rights: "© 2026 FidesOrigin. 保留所有权利。",
-    builtFor: "为链上金融世界而构建",
     articleDisclaimer: "本文仅作技术评论。监管义务取决于司法辖区与实际实现；本文不构成法律意见或合规保证。",
   },
   demo: {
