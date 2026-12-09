@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { FlowNodeArt } from "@/components/art/SectionArt";
 import type { Dict } from "@/i18n/dictionaries/en";
 
@@ -12,6 +13,27 @@ import type { Dict } from "@/i18n/dictionaries/en";
    节点之间的连接线由 CSS 画在网格间隙上。
    ================================================================ */
 
+/* 流程标题是「词项 → 词项 → 词项」。把每个词项连同它后面的箭头绑成不可拆的整体，
+   只允许在词项之间断行：默认的 CJK 断行会在词项内部任意位置断开，实测
+   「风险数据 → 引 / 擎 → 链上执行」把「引擎」劈成两行，日文 390 宽下末行只剩
+   孤字「ン」。词项之间的空格留在 span 之外，是唯一的断点。 */
+const FLOW_ARROW = "\u2192";
+
+function FlowTitle({ title }: { title: string }) {
+  const terms = title.split(FLOW_ARROW).map(part => part.trim()).filter(Boolean);
+  if (terms.length < 2) return <h2 className="fx-h2">{title}</h2>;
+  return (
+    <h2 className="fx-h2 fx-h2--flow">
+      {terms.map((term, index) => (
+        <Fragment key={term + "-" + index}>
+          <span className="fx-flow-term">{index < terms.length - 1 ? term + " " + FLOW_ARROW : term}</span>
+          {index < terms.length - 1 ? " " : null}
+        </Fragment>
+      ))}
+    </h2>
+  );
+}
+
 export default function Workflows({ d }: { d: Dict["home"]["workflows"] }) {
   const steps = [
     { number: "001", label: d.step1Label, sub: d.step1Sub },
@@ -25,7 +47,7 @@ export default function Workflows({ d }: { d: Dict["home"]["workflows"] }) {
       <div className="home-shell">
         <header className="home-head">
           <p className="fx-eyebrow">{d.caption}</p>
-          <h2 className="fx-h2">{d.title}</h2>
+          <FlowTitle title={d.title} />
           <p className="fx-lead">{d.body}</p>
         </header>
 
