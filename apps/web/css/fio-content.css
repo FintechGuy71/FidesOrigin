@@ -190,7 +190,7 @@
 
   /* 残留的三类小标题：文档端点的参数标签、use-case 的注册卡、地址核查面板。
      它们是标签而不是标题，600 过重，统一降到 500。 */
-  :is(.docs-endpoint h4, .reg-card h3, .compliance-panel h4) { font-weight: 500; }
+  :is(.docs-endpoint h3, .reg-card h3, .compliance-panel h2) { font-weight: 500; }
 
   /* ── 5b. 按钮与输入框：圆角归零 ─────────────────────────────────
      到这里卡片、面板、代码块、表格、标签、缩略图都已归零，只剩按钮与
