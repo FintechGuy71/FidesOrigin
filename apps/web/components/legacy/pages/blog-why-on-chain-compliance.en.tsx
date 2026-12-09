@@ -152,7 +152,7 @@ export default function ContentBlogWhyOnChainComplianceEN() {
       <div className="container blog-hero-content">
         <div className="reveal">
           <p className="micro">Blog — June 2026 · Architecture · 6 min read</p>
-          <h1 className="display">On-Chain<br /><span>Control Boundaries</span></h1>
+          <h1 className="display">On-Chain <br /><span>Control Boundaries</span></h1>
           <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>On-chain execution and off-chain services solve different parts of a compliance system. Define the guarantee each layer provides, its evidence, and its failure behavior.</p>
         </div>
       </div>
