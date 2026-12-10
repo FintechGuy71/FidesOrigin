@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import type { Locale } from "@/i18n/locales";
-import { canonicalUrl, hreflangCode } from "@/i18n/locales";
+import { canonicalUrl, ogLocale } from "@/i18n/locales";
 
 /**
  * 站点级默认 metadata 与 JSON-LD。
@@ -15,6 +15,13 @@ import { canonicalUrl, hreflangCode } from "@/i18n/locales";
  *   · 后台 layout 用它   → 运营后台的 OG 卡片显示营销文案，且可被索引
  * 因此下面按场景派生三个变体。
  */
+
+/**
+ * og:site_name 的单一真源。四个 openGraph 构造点（layout 兜底 / 英文首页 /
+ * 多语言首页 / legacy 路由）都从这里取，避免字面量在四处漂移。
+ */
+export const SITE_NAME = "FidesOrigin";
+
 export const siteMetadata: Metadata = {
   metadataBase: new URL("https://fidesorigin.com"),
   title: "FidesOrigin — Programmable On-Chain Compliance",
@@ -34,6 +41,7 @@ export const siteMetadata: Metadata = {
     description:
       "Execution-grade programmable compliance protocol for on-chain finance.",
     type: "website",
+    siteName: SITE_NAME,
     images: ["https://fidesorigin.com/brand/og-image.png"],
   },
   twitter: {
@@ -86,7 +94,7 @@ export function localeMetadata(lang: Locale): Metadata {
       ...siteMetadata.openGraph,
       title: copy.title,
       description: copy.description,
-      locale: hreflangCode[lang],
+      locale: ogLocale[lang],
       images: [ogImageFor(lang)],
     },
     twitter: {
