@@ -171,8 +171,7 @@ export default function ContentBrandCN() {
                 精确规则、功能色区与验证网络——每个图形元素都承载证据，无意义不装饰。
               </p>
               <div className="brand-download">
-                <a href="/brand/og-image.png" download>OG 卡 PNG</a>
-                <a href="/brand/og-image.svg" download>OG Card SVG</a>
+                <a href="/brand/og-image.jpg" download>OG 卡 JPG</a>
               </div>
             </div>
           </div>

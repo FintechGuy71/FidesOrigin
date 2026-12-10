@@ -177,8 +177,7 @@ export default function ContentBrandEN() {
                 Precise rules, functional color fields, and the verification network — every graphic element carries evidence. No decoration without meaning.
               </p>
               <div className="brand-download">
-                <a href="/brand/og-image.png" download>OG Card PNG</a>
-                <a href="/brand/og-image.svg" download>OG Card SVG</a>
+                <a href="/brand/og-image.jpg" download>OG Card JPG</a>
               </div>
             </div>
           </div>

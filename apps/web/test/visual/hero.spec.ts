@@ -84,18 +84,18 @@ test("hero remains fully readable with reduced motion on mobile", async ({ page 
 });
 
 
-test("capability artwork ships inline with no bitmap request", async ({ page }) => {
+test("capability artwork renders the redrawn bitmap", async ({ page }) => {
   await mockMetrics(page);
-  const artworkRequests: string[] = [];
+  const legacyRequests: string[] = [];
   page.on("request", request => {
     const pathname = new URL(request.url()).pathname;
-    if (pathname.startsWith("/art/")) artworkRequests.push(pathname);
+    if (pathname.startsWith("/art/")) legacyRequests.push(pathname);
   });
   await page.goto("/", { waitUntil: "networkidle" });
   const frames = page.locator(".capability-art-frame");
   await expect(frames).toHaveCount(3);
-  const artwork = frames.first().locator("svg");
+  const artwork = frames.first().locator("img");
   await expect(artwork).toBeVisible();
-  await expect.poll(() => artwork.evaluate((node: SVGSVGElement) => node.children.length)).toBeGreaterThan(0);
-  expect(artworkRequests).toEqual([]);
+  await expect.poll(() => artwork.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+  expect(legacyRequests).toEqual([]);
 });

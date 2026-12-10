@@ -67,28 +67,31 @@ for (const viewport of viewports) {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, route + " horizontal overflow").toBeLessThanOrEqual(1);
 
-        const artwork = page.locator(".fio-art > svg");
+        /* 内页插画在 .art-picture 里，首页三层防护的面板在 .capability-art-frame 里。 */
+        const artwork = page.locator(".art-picture > img, .capability-art-frame > img");
         expect(await artwork.count(), route + " must retain its artwork").toBeGreaterThan(0);
-        for (const svg of await artwork.all()) {
-          await expect(svg, route + " artwork must be visible").toBeVisible();
-          const measurement = await svg.evaluate((node: SVGSVGElement) => {
+        for (const image of await artwork.all()) {
+          /* 位图是 loading="lazy"：先滚进视口，再等它解码完成。 */
+          await image.scrollIntoViewIfNeeded();
+          await expect(image, route + " artwork must be visible").toBeVisible();
+          await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
+          const measurement = await image.evaluate((node: HTMLImageElement) => {
             const frame = node.parentElement!.getBoundingClientRect();
             const rect = node.getBoundingClientRect();
             return {
-              viewBox: node.getAttribute("viewBox"),
-              tone: node.parentElement!.getAttribute("data-tone"),
-              children: node.children.length,
+              src: node.getAttribute("src"),
+              naturalWidth: node.naturalWidth,
+              naturalHeight: node.naturalHeight,
               width: rect.width,
               height: rect.height,
               frameWidth: frame.width,
               frameHeight: frame.height,
             };
           });
-          expect(measurement.viewBox, route + " artwork must declare a viewBox").toBeTruthy();
-          expect(measurement.tone, route + " artwork must declare a surface tone").toMatch(/^(ink|paper)$/);
-          expect(measurement.children, route + " artwork must render content").toBeGreaterThan(0);
+          expect(measurement.src, route + " artwork must point at the redrawn bitmap").toMatch(/^\/illustrations\/art-[a-z-]+\.jpg$/);
+          expect(measurement.naturalWidth, route + " artwork must be loaded").toBeGreaterThan(0);
+          expect(measurement.naturalHeight, route + " artwork must be loaded").toBeGreaterThan(0);
           expect(Math.abs(measurement.width - measurement.frameWidth), route + " artwork must fill its frame width").toBeLessThanOrEqual(2);
-          expect(Math.abs(measurement.height - measurement.frameHeight), route + " artwork must fill its frame height").toBeLessThanOrEqual(2);
         }
       }
       expect(bitmapRequests, "no bitmap artwork may be requested").toEqual([]);
@@ -99,17 +102,20 @@ for (const viewport of viewports) {
   });
 }
 
-test("art precision: capability artwork ships inline with no bitmap request", async ({ page }) => {
-  const bitmapRequests: string[] = [];
+test("art precision: capability artwork renders the redrawn bitmap", async ({ page }) => {
+  const legacyRequests: string[] = [];
   page.on("request", request => {
     const pathname = new URL(request.url()).pathname;
-    if (pathname.startsWith("/art/")) bitmapRequests.push(pathname);
+    if (pathname.startsWith("/art/")) legacyRequests.push(pathname);
   });
   await page.goto("/", { waitUntil: "networkidle" });
   const frames = page.locator(".capability-art-frame");
   await expect(frames).toHaveCount(3);
   for (const frame of await frames.all()) {
-    await expect(frame.locator("svg")).toBeVisible();
+    const image = frame.locator("img");
+    await image.scrollIntoViewIfNeeded();
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
   }
-  expect(bitmapRequests, "capability artwork must not cost a bitmap request").toEqual([]);
+  expect(legacyRequests, "the retired /art/ bitmaps must not be requested").toEqual([]);
 });

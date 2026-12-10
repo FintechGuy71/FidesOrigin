@@ -114,6 +114,15 @@
      占位符、演示页预填地址）一律是小写 0x…。地址是数据不是标签，不参与大写。 */
   .fio-art-hash { text-transform: none; }
 
+  /* ── 位图插画（重绘后）─────────────────────────────────────────
+     插画不再是代码绘制的 SVG，而是 public/illustrations/ 下的位图。
+     尺寸与圆角由各调用点的类在 legacy / editorial 层决定
+     （.editorial-hero-art / .blog-thumb / .scenario-art），本层（refinement）
+     不能再设宽高 —— 层叠层晚于 legacy，会压掉它们的固有尺寸。
+     fill 变体（DeferredArtwork 的绝对定位容器）才由这里铺满。 */
+  .art-picture > img { display: block; }
+  .art-picture-fill > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
   /* ── 场景缩放补偿 ───────────────────────────────────────────────
      目标：桌面端标注落在 10–12px。缩放取自各场景的实测渲染宽度。 */
   /* Hero 角度环：1000 单位 / 638px → 0.64 */

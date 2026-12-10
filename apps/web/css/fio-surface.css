@@ -25,25 +25,30 @@
 
 @layer refinement {
   :root {
-    /* ── 1. 原色调色板重绘 ──────────────────────────────────────── */
-    --p-night: oklch(16.5% 0.022 248);
-    --p-night-2: oklch(20.5% 0.024 248);
-    --p-night-3: oklch(27% 0.026 248);
-    --p-night-4: oklch(34% 0.028 248);
+    /* ── 1. 调色板：与品牌页文档值逐项对齐 ────────────────────────
+       品牌页（components/legacy/pages/brand.*.tsx 的 SWATCHES）写的是
+       Night Ink #0a1319 / Paper White #fcfcf9 / Cool Paper #f0f6f9 /
+       Sky Data #d8f0f8 / Lavender Data #e6eafd，hero 文案也写「cool reading
+       fields」。此前实现用的是另一套 oklch 值（纸色偏暖 #f6f4ef），与文档
+       和文案都不一致 —— 这里统一到文档值。 */
+    --p-night: #0a1319;
+    --p-night-2: #12202a;
+    --p-night-3: #1b2c38;
+    --p-night-4: #253a48;
     --p-on-dark: oklch(97.5% 0.006 225);
     --p-on-dark-muted: oklch(78% 0.016 235);
-    --p-white: oklch(99% 0.004 88);
-    --p-sage: oklch(96.6% 0.007 88);
-    --p-sky: oklch(94.2% 0.022 215);
+    --p-white: #fcfcf9;
+    --p-sage: #f0f6f9;
+    --p-sky: #d8f0f8;
     /* --p-sun 保持 v1 取值：后台登录按钮的品牌色被 layout-integrity.spec.ts
        以 rgb(53, 197, 220) 断言，改动它会连带改掉后台。强调色的「提亮」改由
        墨色加深与纸色转暖来达成，而不是换一个青色。 */
     --p-sun: oklch(80% 0.14 220);
     --p-cyan-dark: oklch(50% 0.108 212);
-    --p-cream: oklch(94% 0.02 80);
+    --p-cream: #e6eafd;
     --p-muted: oklch(45% 0.018 248);
-    --p-green: oklch(45% 0.11 163);
-    --p-red: oklch(51% 0.19 25);
+    --p-green: #006743;
+    --p-red: #ba1d27;
     --p-amber: oklch(48% 0.11 80);
 
     /* ── 2. 语义色：两种表面各自取一套，保证对比度恒达 AA ───────── */

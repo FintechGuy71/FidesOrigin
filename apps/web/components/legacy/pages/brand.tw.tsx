@@ -171,8 +171,7 @@ export default function ContentBrandTW() {
                 精確規則、功能色區與驗證網絡——每個圖形元素都承載證據，無意義不裝飾。
               </p>
               <div className="brand-download">
-                <a href="/brand/og-image.png" download>OG 卡 PNG</a>
-                <a href="/brand/og-image.svg" download>OG Card SVG</a>
+                <a href="/brand/og-image.jpg" download>OG 卡 JPG</a>
               </div>
             </div>
           </div>
