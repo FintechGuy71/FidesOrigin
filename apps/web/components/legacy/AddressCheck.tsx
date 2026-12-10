@@ -17,12 +17,12 @@ const AC_CSS = `
 .ac-hero { padding: 140px 0 60px; text-align: center; }
 .ac-hero h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); margin-bottom: 12px; }
 .ac-hero p.lead { color: var(--text-secondary); max-width: 500px; margin: 0 auto; }
-.ac-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 32px; }
+.ac-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
 /* subgraph 未返回数据时整块占位但不可见：留出最终高度，数据到达时零位移。 */
 .ac-stats[data-pending] .ac-stat-box { visibility: hidden; }
 .ac-sources { margin-top: 16px; text-align: center; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.2em; color: var(--text-muted); }
 @media (max-width: 600px) { .ac-sources { letter-spacing: 0.06em; font-size: 0.625rem; } }
-@media (max-width: 600px) { .ac-stats { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .ac-stats { grid-template-columns: repeat(2, 1fr); } }
 .ac-stat-box { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; text-align: center; }
 .ac-stat-box .num { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
 .ac-stat-box .label { font-size: 0.8rem; color: var(--text-secondary); margin-top: 4px; }
@@ -127,8 +127,9 @@ function BadgeIcon({ kind }: { kind: 'high' | 'medium' | 'low' }) {
 }
 
 export default function AddressCheck({ dict }: { dict: D }) {
-  const [stats, setStats] = useState<{ total: string; black: string; grey: string }>({
+  const [stats, setStats] = useState<{ total: string; allowed: string; black: string; grey: string }>({
     total: '--',
+    allowed: '--',
     black: '--',
     grey: '--',
   });
@@ -184,10 +185,10 @@ export default function AddressCheck({ dict }: { dict: D }) {
       const query = `query {
         protocolStats(id: "stats") {
           totalComplianceChecks
+          totalAllowed
           totalBlocked
           totalFlagged
           totalHeld
-          totalSanctioned
         }
         sanctionedAddresses(where: {isActive: true}) { id }
       }`;
@@ -203,11 +204,18 @@ export default function AddressCheck({ dict }: { dict: D }) {
       const data = await res.json();
       if (data.data && data.data.protocolStats) {
         const s = data.data.protocolStats;
+        /* 三张卡片必须同属一个总体：totalComplianceChecks 的拆分。
+           原先 black = totalBlocked + totalSanctioned 把「注册表里活跃制裁地址数」
+           （实测 132，对应链上 145 个档案）与「筛查结果」相加，页面读起来变成
+           「4 次筛查里拦了 132 个」—— 本文件下方注释自己写的「混用就是虚假陈述」。
+           totalBlocked 实测为 0，totalSanctioned 132 是注册表规模，不是筛查结果。 */
         const total = Number(s.totalComplianceChecks || 0);
-        const black = Number(s.totalBlocked || 0) + Number(s.totalSanctioned || 0);
+        const allowed = Number(s.totalAllowed || 0);
+        const black = Number(s.totalBlocked || 0);
         const grey = Number(s.totalFlagged || 0) + Number(s.totalHeld || 0);
         setStats({
           total: total.toLocaleString(),
+          allowed: allowed.toLocaleString(),
           black: black.toLocaleString(),
           grey: grey.toLocaleString(),
         });
@@ -395,6 +403,10 @@ export default function AddressCheck({ dict }: { dict: D }) {
             <div className="ac-stat-box">
               <div className="num">{stats.total}</div>
               <div className="label">{dict.totalLabel}</div>
+            </div>
+            <div className="ac-stat-box">
+              <div className="num">{stats.allowed}</div>
+              <div className="label">{dict.allowedLabel}</div>
             </div>
             <div className="ac-stat-box">
               <div className="num">{stats.black}</div>

@@ -323,6 +323,11 @@
     outline: 3px solid var(--focus-ring);
     outline-offset: 3px;
   }
+  /* 对比表的「包含」标记必须与卡片特性列表同色：页面级 legacy CSS 给
+     .compare-table .check 用 --success（绿 oklch(0.45 0.11 163)），而卡片对勾
+     用 --accent（青 oklch(0.5 0.108 212)）。同一个语义符号在一页里出现两种色相，
+     表格里那个绿是全页唯一一处。refinement 层在后，同名同特异性即可覆盖。 */
+  .compare-table .check { color: var(--accent); }
 
   /* ── 7. 代码块：统一 ink 面板 ─────────────────────────────────── */
   :is(.docs-code-block, .uc-code, .article .blog-code-block) {
