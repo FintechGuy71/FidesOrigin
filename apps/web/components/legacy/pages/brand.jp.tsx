@@ -171,8 +171,7 @@ export default function ContentBrandJP() {
                 精密なルール、機能的な色領域、検証ネットワーク——すべてのグラフィック要素が証拠を担います。意味のない装飾はしません。
               </p>
               <div className="brand-download">
-                <a href="/brand/og-image.png" download>OG カード PNG</a>
-                <a href="/brand/og-image.svg" download>OG Card SVG</a>
+                <a href="/brand/og-image.jpg" download>OG カード JPG</a>
               </div>
             </div>
           </div>

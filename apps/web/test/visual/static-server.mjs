@@ -15,6 +15,8 @@ const MIME = {
   ".css": "text/css",
   ".js": "text/javascript",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".avif": "image/avif",
   ".svg": "image/svg+xml",

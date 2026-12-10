@@ -15,7 +15,7 @@ export function legacyStaticParams(locale: Locale): { slug: string[] }[] {
 }
 
 /* 博客文章专属插画 slug。两个用途：
-   ① legacyMetadata 里的 OG 封面（scripts/generate-blog-covers.py 生成的位图，
+   ① legacyMetadata 里的 OG 封面（public/brand/covers/<slug>.jpg，重绘后的位图，
       社交平台抓取用，与站内视觉无关）；
    ② renderLegacyPage 里的 ArticleCover —— 站内用同一 slug 的代码绘制 SVG。 */
 const ARTICLE_ART: Record<string, string> = {
@@ -33,7 +33,7 @@ export function legacyMetadata(locale: Locale, slugParts: string[]): Metadata {
   const m = def.meta[locale] ?? def.meta.en ?? { title: "FidesOrigin", description: "" };
   const url = canonicalUrl(`/${slug}`, locale);
   const ogImage = ARTICLE_ART[slug]
-    ? `https://fidesorigin.com/brand/covers/${ARTICLE_ART[slug]}.png`
+    ? `https://fidesorigin.com/brand/covers/${ARTICLE_ART[slug]}.jpg`
     : ogImageFor(locale);
   return {
     title: m.title,

@@ -42,12 +42,12 @@ export const siteMetadata: Metadata = {
       "Execution-grade programmable compliance protocol for on-chain finance.",
     type: "website",
     siteName: SITE_NAME,
-    images: ["https://fidesorigin.com/brand/og-image.png"],
+    images: ["https://fidesorigin.com/brand/og-image.jpg"],
   },
   twitter: {
     card: "summary_large_image",
     site: "@fidesorigin",
-    images: ["https://fidesorigin.com/brand/og-image.png"],
+    images: ["https://fidesorigin.com/brand/og-image.jpg"],
   },
 };
 
@@ -75,9 +75,9 @@ const localeCopy: Record<Locale, { title: string; description: string }> = {
   },
 };
 
-/** [v5] 按语言返回本地化 OG 分享卡（scripts/generate-og.py 生成的变体） */
+/** 按语言返回本地化 OG 分享卡（public/brand/og-image*.jpg，重绘后的版本） */
 export function ogImageFor(lang: Locale): string {
-  return `https://fidesorigin.com/brand/og-image${lang === "en" ? "" : `-${lang}`}.png`;
+  return `https://fidesorigin.com/brand/og-image${lang === "en" ? "" : `-${lang}`}.jpg`;
 }
 
 /**

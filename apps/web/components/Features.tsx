@@ -1,4 +1,9 @@
-import { CapabilityArt } from "@/components/art/CapabilityArt";
+/* 三层防护的三幅面板插画（重绘后的位图，public/illustrations/）。 */
+const CAPABILITY_ART = [
+  "/illustrations/art-capability-risk-intelligence.jpg",
+  "/illustrations/art-capability-policy-engine.jpg",
+  "/illustrations/art-capability-audit-ledger.jpg",
+];
 import type { Dict } from "@/i18n/dictionaries/en";
 
 /* ================================================================
@@ -57,7 +62,7 @@ export default function Features({ d }: { d: Dict["home"]["features"] }) {
                   <span aria-hidden="true">{feature.number}</span>
                 </figcaption>
                 <div className="capability-art-frame">
-                  <CapabilityArt variant={(index + 1) as 1 | 2 | 3} label={feature.caption} />
+                  <img src={CAPABILITY_ART[index]} alt={feature.caption} loading="lazy" decoding="async" />
                 </div>
               </figure>
             </article>
