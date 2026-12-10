@@ -4,6 +4,7 @@ import Link from "next/link";
 import CountUp from "@/components/CountUp";
 import HeroScreen from "@/components/HeroScreen";
 import OriginField from "@/components/OriginField";
+import { HeroBackdrop } from "@/components/art/HeroFieldArt";
 import type { Dict } from "@/i18n/dictionaries/en";
 import type { Locale } from "@/i18n/locales";
 import { useLiveMetrics } from "@/lib/live-metrics";
@@ -27,7 +28,7 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
 
   return (
     <section className="origin-hero fx-ink" aria-labelledby="origin-hero-title">
-      <img className="hero-backdrop" src="/illustrations/art-hero-backdrop.jpg" alt="" decoding="async" />
+      <HeroBackdrop />
 
       <div className="origin-hero-grid">
         <div className="origin-copy">
