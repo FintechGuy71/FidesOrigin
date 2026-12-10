@@ -597,6 +597,20 @@
     .segment-index article:first-child { padding-left: 0; border-left: 0; }
     .segment-index article:last-child { padding-right: 0; }
   }
+  /* 同上：三栏描述行数不同（2 行 vs 3 行）时，每栏 ul 的顶边差 29px。
+     subgrid 让三栏共用行高；行间距改由父网格的 row-gap 提供（subgrid 忽略
+     自身的 gap），取原来的 1rem，因此纵向节奏不变。 */
+  @supports (grid-template-rows: subgrid) {
+    @media (min-width: 60rem) {
+      .segment-index { row-gap: 1rem; }
+      .segment-index article {
+        /* 五个子元素：.segment-emblem / span.fx-index / h3 / p / ul */
+        grid-row: span 5;
+        grid-template-rows: subgrid;
+        align-items: start;
+      }
+    }
+  }
 
   /* ═══════════════════════════════════════════════════════════════
      5. TRUST
@@ -761,6 +775,22 @@
     .journey-track > li:last-child { padding-right: 0; }
     .journey-track > li::before { left: 2rem; }
     .journey-track > li:first-child::before { left: 0; }
+  }
+  /* 分栏内部横线对齐：四栏的描述行数不同（1 行 vs 2 行）时，每栏 small 的
+     border-top 会差 28px —— 四栏并排时读作「没对齐」。改用 subgrid：四栏共用
+     同一套行高（取四栏最大值），small 的上边框因此落在同一条基线上。
+     各行原有的 margin-top 不变，因此纵向节奏逐像素不变，只是不再错位。
+     不支持 subgrid 的浏览器忽略整段声明，退回 flex 纵向堆叠（与改动前一致）。 */
+  @supports (grid-template-rows: subgrid) {
+    @media (min-width: 60rem) {
+      .journey-track > li {
+        display: grid;
+        /* 四个子元素：span.fx-index / h3 / p / small */
+        grid-row: span 4;
+        grid-template-rows: subgrid;
+        align-items: start;
+      }
+    }
   }
 
   .journey-quote {
