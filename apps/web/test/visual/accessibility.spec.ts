@@ -58,7 +58,7 @@ for (const path of PAGES) {
             const out: Record<string, boolean> = {};
             for (const selector of targets) {
               let element: Element | null = null;
-              try { element = document.querySelector(selector); } catch { element = null; }
+              try { element = document.querySelector(selector); } catch { /* 非法选择器：按未命中处理，element 保持 null */ }
               if (!element) { out[selector] = false; continue; }
               let layered = false;
               let background: string | null = null;
