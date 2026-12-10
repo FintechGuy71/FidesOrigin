@@ -11,7 +11,9 @@ export default function DocsFx({ copyLabel, copiedLabel, copyFailedLabel, sideba
     const toggle = document.getElementById("sidebarToggle");
     if (toggle) {
       const visible = (toggle.textContent || "Documentation Menu").replace(/\s+/g, " ").trim();
-      toggle.setAttribute("aria-label", `${sidebarLabel}: ${visible}`);
+      /* CJK 标签用全角冒号且其后无空格；拉丁用 ": "。与演示页、验证中心同一类问题。 */
+      const sep = sidebarLabel.charCodeAt(0) > 0x2e80 ? "：" : ": ";
+      toggle.setAttribute("aria-label", sidebarLabel + sep + visible);
     }
     if (toggle && sidebar) toggle.setAttribute("aria-controls", "docsSidebar");
     const setSidebarActive = (active: boolean) => {

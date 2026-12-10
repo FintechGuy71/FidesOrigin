@@ -81,7 +81,7 @@ function AboutTrust() {
             <g key={block.hash}>
               <Bar x={190} y={y} width={420} height={60} className="fio-art-surface-line" />
               <circle className="fio-art-node-accent" cx={400} cy={y} r={3} />
-              <Label x={216} y={y + 36} className="fio-art-text">{block.hash}</Label>
+              <Label x={216} y={y + 36} className="fio-art-text fio-art-hash">{block.hash}</Label>
               <Label x={584} y={y + 36} anchor="end" className="fio-art-text-ok">{block.state}</Label>
               {/* 对勾原先在 x=560，正落在 VERIFIED 的字框（502–584）里，
                   渲染出来像「VERIF✓ED」。移到字框左缘外侧。窄屏标注放大到

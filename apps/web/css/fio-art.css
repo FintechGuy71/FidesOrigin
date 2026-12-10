@@ -109,6 +109,10 @@
   .fio-art-text-ok { fill: var(--art-ok); font-size: 11px; letter-spacing: .12em; }
   .fio-art-text-warn { fill: var(--art-warn); font-size: 11px; letter-spacing: .12em; }
   .fio-art-text-risk { fill: var(--art-risk); font-size: 11px; letter-spacing: .12em; }
+  /* 链上地址按原样显示。上面这一组文本类统一带 text-transform: uppercase，
+     会把地址的 0x 前缀一起大写成 0X —— 而站点其它位置（首页与验证中心的输入
+     占位符、演示页预填地址）一律是小写 0x…。地址是数据不是标签，不参与大写。 */
+  .fio-art-hash { text-transform: none; }
 
   /* ── 场景缩放补偿 ───────────────────────────────────────────────
      目标：桌面端标注落在 10–12px。缩放取自各场景的实测渲染宽度。 */
