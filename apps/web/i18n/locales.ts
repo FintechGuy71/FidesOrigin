@@ -34,6 +34,20 @@ export const hreflangCode: Record<Locale, string> = {
   jp: "ja",
 };
 
+/**
+ * Open Graph locale per locale.
+ *
+ * 与 hreflangCode 不是同一个格式：hreflang 用 BCP-47（zh-CN），而 OGP 规范要求
+ * og:locale 写成 language_TERRITORY（zh_CN），Facebook 等平台只识别后者。
+ * 此前 localeMetadata() 直接把 hreflangCode 填进 og:locale，值格式不被识别。
+ */
+export const ogLocale: Record<Locale, string> = {
+  en: "en_US",
+  cn: "zh_CN",
+  tw: "zh_TW",
+  jp: "ja_JP",
+};
+
 /** Human-readable language names (used in the language switcher) */
 export const langNames: Record<Locale, string> = {
   en: "English",

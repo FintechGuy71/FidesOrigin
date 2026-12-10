@@ -2,9 +2,9 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import LegacyShell from "@/components/legacy/LegacyShell";
 import ArticleCover from "@/components/legacy/ArticleCover";
-import { ogImageFor } from "@/app/_lib/site";
+import { SITE_NAME, ogImageFor } from "@/app/_lib/site";
 import { pageDefs, pageContent } from "./registry";
-import { canonicalUrl, hreflangAlternates, type Locale } from "./locales";
+import { canonicalUrl, hreflangAlternates, ogLocale, type Locale } from "./locales";
 
 /* Shared logic for the legacy catch-all routes (EN root + /[lang]). */
 
@@ -47,6 +47,8 @@ export function legacyMetadata(locale: Locale, slugParts: string[]): Metadata {
       description: m.description,
       type: "website",
       url,
+      siteName: SITE_NAME,
+      locale: ogLocale[locale],
       images: [ogImage],
     },
     twitter: {

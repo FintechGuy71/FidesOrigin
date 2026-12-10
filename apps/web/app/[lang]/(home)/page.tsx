@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-import { ogImageFor } from "@/app/_lib/site";
+import { SITE_NAME, ogImageFor } from "@/app/_lib/site";
 import Features from "@/components/Features";
 import Hero from "@/components/HeroHome";
 import HomeContact from "@/components/HomeContact";
@@ -14,6 +14,7 @@ import {
   canonicalUrl,
   hreflangAlternates,
   isPrefixedLocale,
+  ogLocale,
 } from "@/i18n/locales";
 /* [AUDIT FIX 2026-09-17 R1-023] 首页 title/description 单一真源收口到
    app/_lib/site.ts 的 homeMeta（原 HOME_META 与 site.ts localeCopy 双真源
@@ -42,6 +43,8 @@ export async function generateMetadata({
       description: m.description,
       type: "website",
       url: canonicalUrl("/", lang),
+      siteName: SITE_NAME,
+      locale: ogLocale[lang],
       images: [ogImageFor(lang)],
     },
     twitter: {
