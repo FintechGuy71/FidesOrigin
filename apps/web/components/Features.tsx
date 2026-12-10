@@ -1,3 +1,5 @@
+import DeferredImg from "@/components/DeferredImg";
+
 /* 三层防护的三幅面板插画（重绘后的位图，public/illustrations/）。 */
 const CAPABILITY_ART = [
   "/illustrations/art-capability-risk-intelligence.jpg",
@@ -62,7 +64,7 @@ export default function Features({ d }: { d: Dict["home"]["features"] }) {
                   <span aria-hidden="true">{feature.number}</span>
                 </figcaption>
                 <div className="capability-art-frame">
-                  <img src={CAPABILITY_ART[index]} alt={feature.caption} loading="lazy" decoding="async" />
+                  <DeferredImg src={CAPABILITY_ART[index]} alt={feature.caption} />
                 </div>
               </figure>
             </article>

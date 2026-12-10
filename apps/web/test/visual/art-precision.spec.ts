@@ -68,7 +68,7 @@ for (const viewport of viewports) {
         expect(overflow, route + " horizontal overflow").toBeLessThanOrEqual(1);
 
         /* 内页插画在 .art-picture 里，首页三层防护的面板在 .capability-art-frame 里。 */
-        const artwork = page.locator(".art-picture > img, .capability-art-frame > img");
+        const artwork = page.locator(".art-picture > img, .capability-art-frame img");
         expect(await artwork.count(), route + " must retain its artwork").toBeGreaterThan(0);
         for (const image of await artwork.all()) {
           /* 位图是 loading="lazy"：先滚进视口，再等它解码完成。 */
