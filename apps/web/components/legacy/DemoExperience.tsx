@@ -144,6 +144,15 @@ export default function DemoExperience({ dict }: { dict: D }) {
   const [riskAddress, setRiskAddress] = useState(SAMPLE_ADDRESS);
   const [screen, setScreen] = useState<ScreenState>({ kind: "idle" });
   const [risk, setRisk] = useState<RiskState>({ kind: "idle" });
+  /* CJK 标签以全角标点收尾，ASCII 冒号 + 空格会造成双重空隙 —— 与验证中心
+     同一类问题。组件只接 dict、没有语种信号，这里按标签首字符是否落在 CJK
+     区段决定标点形态（四语标签：Risk Score / 风险评分 / 風險評分 / リスクスコア）。 */
+  const first = dict.riskScoreLabel.charCodeAt(0);
+  const cjk = first > 0x2e80;
+  /* 日文列表符号是片假名中点「・」，中文是间隔号「·」—— 两者不可混用。 */
+  const ja = first >= 0x3040 && first <= 0x30ff;
+  const colon = cjk ? "：" : ": ";
+  const bullet = ja ? "・" : cjk ? "·" : "• ";
 
   const runScreen = async () => {
     // [AUDIT FIX 2026-09-18 R3-M4] 重入守卫（与 AddressCheck 同口径）
@@ -374,7 +383,7 @@ export default function DemoExperience({ dict }: { dict: D }) {
                   )}
                   {risk.kind === "done" && (
                     <>
-                      {dict.riskScoreLabel}:{" "}
+                      {dict.riskScoreLabel}{colon}
                       <span
                         style={{
                           color:
@@ -390,12 +399,12 @@ export default function DemoExperience({ dict }: { dict: D }) {
                       </span>
                       <br />
                       <br />
-                      {dict.breakdownLabel}:
+                      {dict.breakdownLabel}{cjk ? "：" : ":"}
                       <br />
-                      • {dict.sanctionsLabel}: {risk.factors.length > 0 ? risk.factors.join(", ") : dict.clean}
+                      {bullet}{dict.sanctionsLabel}{colon}{risk.factors.length > 0 ? risk.factors.join(", ") : dict.clean}
                       <br />
-                      • {dict.txLabel}: {risk.txs}
-                      <br />• {dict.lastUpdatedLabel}: {risk.updated || "-"}
+                      {bullet}{dict.txLabel}{colon}{risk.txs}
+                      <br />{bullet}{dict.lastUpdatedLabel}{colon}{risk.updated || "-"}
                     </>
                   )}
                 </div>

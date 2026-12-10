@@ -557,6 +557,24 @@
        grid-column: 1 / 7 特异性更高，会把统计带压进左半栏、标签折成三行。
        这里用同样高的特异性把统计带放回整行。 */
     .fio-art-hero .container > .audit-stats { grid-column: 1 / -1; order: 3; }
+    /* /security 的统计带原先落在 y=830–937（数字 855–907）：1440×900 下数字底边
+       被折叠线切掉 7px，读作「半截数字」—— 首页 Hero 的 .origin-metrics 明确
+       规避过同一件事。插画面板与统计带之间原有 132px（栅格 row-gap 72px +
+       统计带 margin-top 56px），把 row-gap 收到 20px 让统计带整体上移 52px，
+       数字落到 803–855，1440×900 下完整可见；插画尺寸与列宽都不变。
+       只作用于 .sec-hero：about / use-cases 的 Hero 没有统计带，不受影响。 */
+    /* 视口感知：hero 内容（插画面板 + 统计带）的高度随视口宽度变化，固定高度下
+       1280×800（数字 773–820）与 1440×900（855–907）都会被折叠线切一半。给 hero
+       取 min-height: 100vh、容器 align-content: space-between，统计带就贴到内容框
+       底部 —— 数字恒在折叠线之上；内容高于视口时 hero 自然长高，统计带仍在容器底。
+       row-gap 同时收到 20px（原 72px + 统计带 margin-top 56px = 132px 间距），
+       给空间不足的矮视口留出余量。插画尺寸与列宽都不变。
+       只作用于 .sec-hero：about / use-cases 的 Hero 没有统计带，不受影响。 */
+    .fio-art-hero.sec-hero .container { row-gap: 1.25rem; }
+    /* 1280×800 下栅格行高由文字栏（600px）决定，插画上限不生效；顶部内边距原为
+       header-h + 4.8rem，收敛到 header-h + 2.5rem（与 ≤63.99rem 档一致），整体
+       上移 37px，数字底边落到 782 —— 折叠线之上。 */
+    .fio-art-hero.sec-hero { padding-top: calc(var(--header-h) + 2.5rem) !important; }
     .fio-art-hero .editorial-hero-art { max-height: none; object-fit: contain; }
 
     .fio-page-hero:not(.fio-art-hero) .container {
