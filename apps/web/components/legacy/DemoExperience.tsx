@@ -312,26 +312,26 @@ export default function DemoExperience({ dict }: { dict: D }) {
                     <>
                       <span style={{ color: "var(--success)" }}>{dict.compliant}</span>
                       <br />
-                      {dict.addressLabel}: {screen.address.slice(0, 20)}...
+                      {dict.addressLabel}{colon}{screen.address.slice(0, 20)}...
                       <br />
-                      {dict.riskScoreLabel}: {dict.tierLow} ({screen.score}/100)
+                      {dict.riskScoreLabel}{colon}{dict.tierLow} ({screen.score}/100)
                       <br />
-                      {dict.sanctionsLabel}: {dict.sanctionsNone}
+                      {dict.sanctionsLabel}{colon}{dict.sanctionsNone}
                       <br />
-                      {dict.lastUpdatedLabel}: {screen.date}
+                      {dict.lastUpdatedLabel}{colon}{screen.date}
                     </>
                   )}
                   {screen.kind === "done" && !screen.safe && (
                     <>
                       <span style={{ color: "var(--danger)" }}>{dict.highRiskResult}</span>
                       <br />
-                      {dict.addressLabel}: {screen.address.slice(0, 20)}...
+                      {dict.addressLabel}{colon}{screen.address.slice(0, 20)}...
                       <br />
-                      {dict.riskScoreLabel}: {dict.tierHigh} ({screen.score}/100)
+                      {dict.riskScoreLabel}{colon}{dict.tierHigh} ({screen.score}/100)
                       <br />
-                      {dict.flagsLabel}: {screen.flags}
+                      {dict.flagsLabel}{colon}{screen.flags}
                       <br />
-                      {dict.actionLabel}: {dict.actionBlocked}
+                      {dict.actionLabel}{colon}{dict.actionBlocked}
                     </>
                   )}
                 </div>

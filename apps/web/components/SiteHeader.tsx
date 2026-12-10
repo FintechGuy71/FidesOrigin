@@ -90,7 +90,14 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
     ]) } },
   ];
 
-  const isActive = (path?: string) => Boolean(path && pagePath && (pagePath === path || pagePath.startsWith(`${path}/`)));
+  /* 顶层链接的前缀匹配不能抢走分组已经精确认领的路径：/docs/api 与 /docs/sdk 同时
+     挂在 Developers 分组下，Docs 链接若仍按前缀命中，页面上会同时出现两条激活下划线，
+     且 Docs 会带上指向别处的 aria-current="page"。 */
+  const groupOwned = new Set<string | undefined>(
+    items.flatMap((item) => (item.kind === "group" ? item.group.links.map((link) => link.path) : [])),
+  );
+  const isActive = (path?: string) =>
+    Boolean(path && pagePath && (pagePath === path || (pagePath.startsWith(`${path}/`) && !groupOwned.has(pagePath))));
   const isGroupActive = (group: NavGroup) => group.links.some((link) => isActive(link.path));
 
   useEffect(() => {

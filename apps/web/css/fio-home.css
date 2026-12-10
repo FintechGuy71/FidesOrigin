@@ -839,7 +839,14 @@
   @media (min-width: 60rem) {
     .home-contact-grid { grid-template-columns: minmax(0, 1.2fr) minmax(22rem, 0.8fr); align-items: end; }
   }
-  .home-contact-head .fx-display { margin-top: 1.75rem; max-width: 15ch; }
+  :root:not([lang="zh-CN"]):not([lang="zh-TW"]):not([lang="ja"]) .home-contact-head .fx-display {
+    margin-top: 1.75rem;
+    max-width: 15ch;
+    /* 与 hero 同一套视口高度约束：hero 在 900px 视口高下是 68px，CTA 若保持
+       --step-6 的 104px 就是全页最大的字。取 hero 的 95% 并设 3.25rem 下限：
+       900px → 64.6px、1080px → 77.4px、1440px → 103.3px（≈ hero 的 104px）。 */
+    font-size: max(3.25rem, min(var(--step-6), calc(7.55vh * 0.95)));
+  }
   .home-contact-action { display: flex; flex-direction: column; }
   .home-contact-action > .fx-lead { color: var(--p-on-dark-muted); }
   .home-contact-action > div { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.75rem; margin-top: 2rem; }
