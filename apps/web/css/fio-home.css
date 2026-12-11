@@ -450,14 +450,36 @@
   .workflow-ledger-head i { width: 6px; height: 6px; border-radius: 50%; background: var(--p-sun); }
   .workflow-flow { display: grid; gap: 2rem; margin: 0; padding: 2.25rem 0 0; list-style: none; }
   .workflow-flow > li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1rem; text-align: center; }
-  .workflow-flow > li > .flow-node-art { width: 5.25rem; height: 5.25rem; }
+  .workflow-flow > li > .flow-node-art { width: 7rem; height: 7rem; }
   .workflow-flow > li > span {
-    color: var(--p-on-dark-muted);
+    color: var(--p-on-dark);
     font-family: var(--font-mono);
     font-size: var(--step--2);
     letter-spacing: 0.1em;
     text-transform: uppercase;
   }
+  /* 每个节点挂一条读数：节点画的是职责，读数给的是这一段当前的量。 */
+  .workflow-flow > li > small {
+    color: var(--p-on-dark-muted);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.08em;
+  }
+  .workflow-ledger-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    margin-top: 2.25rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--p-night-3);
+    color: var(--p-on-dark-muted);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .workflow-ledger-foot span:first-child { color: var(--p-sun); }
   /* [AUDIT FIX 2026-12-10] 连接线原先只写在下面的 60rem 媒体查询里，窄屏单列
      堆叠时四个节点之间没有任何连线，流水线读不出来。这里补一条竖线：从本节点
      底部往下 0.5rem 起、长 1rem，正好落在 2rem 的栅格间隙中央；60rem 以上由下面
@@ -475,15 +497,15 @@
 
   @media (min-width: 60rem) {
     .workflow-flow { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
-    /* 连接线：节点 5.25rem，中心在 2.625rem；线从节点右缘外 0.5rem 起，
+    /* 连接线：节点 7rem，中心在 3.5rem；线从节点右缘外 0.5rem 起，
        到下一节点左缘外 0.5rem 止。原先用 --p-night-3（与底色只差 10% 亮度），
        在 1px 宽度下几乎不可见，整条流水线读不出来 —— 提到 --p-night-4。 */
     .workflow-flow > li::after {
       content: "";
       position: absolute;
-      top: 2.625rem;
-      left: calc(50% + 3.125rem);
-      width: calc(100% - 6.25rem);
+      top: 3.5rem;
+      left: calc(50% + 4rem);
+      width: calc(100% - 8rem);
       height: 1px;
       background: var(--p-night-4);
     }
@@ -566,8 +588,6 @@
   .capability-art-caption > span:last-child { color: var(--p-sun); }
   .capability-art-frame { position: relative; aspect-ratio: 4 / 3; }
   .capability-art-frame > .fio-art { position: absolute; inset: 0; }
-  .capability-art-frame > .deferred-img-holder { position: absolute; inset: 0; }
-  .capability-art-frame > .deferred-img-holder > img { width: 100%; height: 100%; object-fit: cover; }
   @media (min-width: 60rem) {
     .capability-row { grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 4rem; align-items: center; }
     .capability-row:nth-child(even) .capability-copy { order: 2; }

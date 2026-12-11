@@ -59,6 +59,11 @@
   .fio-art-accent { fill: none; stroke: var(--art-accent); stroke-width: 1.25; }
   .fio-art-accent-soft { fill: none; stroke: var(--art-accent); stroke-width: 1; opacity: .5; }
   .fio-art-accent-2 { fill: none; stroke: var(--art-accent-2); stroke-width: 1; opacity: .75; }
+  /* 粗线变体：徽记与流程节点缩到 112–176px 后，1.25 单位的线宽读不出重量。 */
+  .fio-art-line-bold { fill: none; stroke: var(--art-line); stroke-width: 1.75; }
+  .fio-art-accent-bold { fill: none; stroke: var(--art-accent); stroke-width: 1.75; }
+  .fio-art-warn-bold { fill: none; stroke: var(--art-warn); stroke-width: 1.75; }
+  .fio-art-surface-bold { fill: var(--art-surface); stroke: var(--art-line); stroke-width: 1.5; }
   .fio-art-ok { fill: none; stroke: var(--art-ok); stroke-width: 1.25; }
   .fio-art-warn { fill: none; stroke: var(--art-warn); stroke-width: 1.25; }
   .fio-art-risk { fill: none; stroke: var(--art-risk); stroke-width: 1.25; }
@@ -130,6 +135,9 @@
   .hero-field-art .fio-art-text-dim { font-size: 17px; }
   /* 验证印章：240 单位 / 208px → 0.87 */
   .seal-art :is(.fio-art-text, .fio-art-text-dim) { font-size: 12px; }
+  /* 能力面板图版：800 单位 / 实测 708px → 0.885。标注按 13/12 单位回到 11.5/10.6px。 */
+  .capability-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 13px; }
+  .capability-art .fio-art-text-dim { font-size: 12px; }
   /* 内页 Hero 与案例插画：800 单位 / 591–603px → 0.74–0.75 */
   :is(.editorial-hero-art, .scenario-art) > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 15px; }
   :is(.editorial-hero-art, .scenario-art) > .fio-art .fio-art-text-dim { font-size: 14px; }
@@ -178,6 +186,14 @@
      横版案例插画只有 197px 高、缩略图 0.30、印章与徽标更小，标注会缩成噪点。 */
   @media (max-width: 47.99rem) {
     .fio-art text { display: none; }
+    /* 能力面板图版是例外：350px 宽下 13 单位标注只有 5.7px，隐藏后四张情报卡
+       变成空框、数据表只剩三个点。窄屏改为保留主图与主要标注（18 单位 →
+       7.9px），隐藏数据表与次要标注，并把主图下移 84 单位居中。 */
+    .capability-art text { display: block; }
+    .capability-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 18px; letter-spacing: .03em; }
+    .capability-art .fio-art-text-dim { font-size: 17px; letter-spacing: .03em; }
+    .capability-art :is(.capability-secondary, .capability-table) { display: none; }
+    .capability-art .capability-diagram { transform: translate(0, 84px); }
     .editorial-hero-art > .fio-art text { display: block; }
     .editorial-hero-art > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 24px; letter-spacing: .03em; }
     /* -dim 走 21 单位：SECURITY REVIEW 的页脚「30 CHECKS · 2 FINDINGS ·
