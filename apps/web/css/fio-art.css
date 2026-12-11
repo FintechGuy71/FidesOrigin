@@ -64,6 +64,18 @@
   .fio-art-accent-bold { fill: none; stroke: var(--art-accent); stroke-width: 1.75; }
   .fio-art-warn-bold { fill: none; stroke: var(--art-warn); stroke-width: 1.75; }
   .fio-art-surface-bold { fill: var(--art-surface); stroke: var(--art-line); stroke-width: 1.5; }
+  /* 墨色印记：徽记与印章从发丝线改成实心圆盘，主体是亮色几何记号。
+     浅色纸面上它们是整栏的视觉锚点，而不是一圈细线。 */
+  .fio-art-disc { fill: var(--p-night); }
+  .fio-art-on-disc { fill: none; stroke: var(--p-on-dark); stroke-width: 1.75; }
+  .fio-art-on-disc-soft { fill: none; stroke: var(--p-night-4); stroke-width: 1; }
+  .fio-art-on-disc-accent { fill: none; stroke: var(--p-sun); stroke-width: 2; }
+  .fio-art-on-disc-accent-soft { fill: none; stroke: var(--p-sun); stroke-width: 1; opacity: .55; }
+  .fio-art-on-disc-warn { fill: none; stroke: var(--p-amber); stroke-width: 1.75; }
+  .fio-art-on-disc-soft-fill { fill: var(--p-on-dark-muted); }
+  .fio-art-on-disc-accent-fill { fill: var(--p-sun); }
+  .fio-art-on-disc-warn-fill { fill: var(--p-amber); }
+  .fio-art-on-disc-text { fill: var(--p-on-dark-muted); font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
   .fio-art-ok { fill: none; stroke: var(--art-ok); stroke-width: 1.25; }
   .fio-art-warn { fill: none; stroke: var(--art-warn); stroke-width: 1.25; }
   .fio-art-risk { fill: none; stroke: var(--art-risk); stroke-width: 1.25; }
