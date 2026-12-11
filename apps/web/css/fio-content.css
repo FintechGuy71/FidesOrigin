@@ -504,9 +504,13 @@
      浮在行中间而不是「这一节的示例」。改为 start 后代码与标题齐平。
      案例页的 .case-study-card 同理（见 legacy.css），并让代码面板 sticky 跟随
      滚动 —— 面板 217px、行高 1166px，不 sticky 的话右栏下方会有 836px 空洞。 */
-  .uc-grid { align-items: start; }
+  /* align-items 必须回到 stretch：sticky 的活动范围是包含块（这里是网格项
+     .reveal 的内容盒）。start 会把 .reveal 压到内容高度，sticky 无处可移；
+     stretch 让它撑满整行，代码面板才能在文字栏滚动时跟随。 */
+  .uc-grid { align-items: stretch; }
   @media (min-width: 901px) {
     .case-study-card > .uc-code { position: sticky; top: calc(var(--header-h) + 2rem); }
+    .uc-grid > .reveal > .uc-code { position: sticky; top: calc(var(--header-h) + 2rem); }
   }
 
   /* RWA 用例页同一区块里两种标题色：2×2 的 .uc-feature h3 是墨色，
