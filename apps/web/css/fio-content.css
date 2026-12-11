@@ -472,16 +472,11 @@
     background-size: var(--fx-grain-size) var(--fx-grain-size), auto, auto;
     background-blend-mode: overlay, normal, normal;
   }
-  /* 重绘后的封面图版：位图按 cover 铺满 1536×900 的框。图源 1328×784
-     （1.694）与框（1.707）差 0.8%，cover 上下各裁约 3px —— 四角定位标记
-     距边 8px，不受影响。 */
-  .article-cover-frame > .article-cover-art {
+  /* 封面图版：800×470 的仪器图版铺满 1536×900 的框（1.702 vs 1.707，
+     meet 等比缩放，上下各留约 1px）。 */
+  .article-cover-frame > .fio-art {
     position: absolute;
     inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
   }
   /* 封面带已经让开了固定表头，紧跟其后的文章 / Hero 不需要再留一次。
      用 ~ 而不是 +：这些页面组件把 <style precedence="legacy-page"> 放在

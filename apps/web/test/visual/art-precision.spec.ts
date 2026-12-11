@@ -67,41 +67,18 @@ for (const viewport of viewports) {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, route + " horizontal overflow").toBeLessThanOrEqual(1);
 
-        /* 内页插画是 .art-picture 里的重绘位图；首页三层防护是 .capability-art-frame
-           里的内联 SVG 图版 —— 两者都必须在，且都要真的画出了内容。 */
-        const bitmaps = page.locator(".art-picture > img");
-        const plates = page.locator(".capability-art-frame svg");
-        expect((await bitmaps.count()) + (await plates.count()), route + " must retain its artwork").toBeGreaterThan(0);
+        /* 全站插画现在都是内联 SVG 图版：首页三层防护在 .capability-art-frame，
+           内页 Hero / 案例 / 博客缩略图在 .art-picture，文章封面带在
+           .article-cover-frame —— 每一幅都必须真的画出了内容。 */
+        const plates = page.locator(".capability-art-frame svg, .art-picture svg, .article-cover-frame svg");
+        expect(await plates.count(), route + " must retain its artwork").toBeGreaterThan(0);
         for (const plate of await plates.all()) {
           await plate.scrollIntoViewIfNeeded();
           await expect(plate, route + " plate must be visible").toBeVisible();
           const box = await plate.boundingBox();
-          expect(box!.width, route + " plate must fill its frame").toBeGreaterThan(200);
+          expect(box!.width, route + " plate must fill its frame").toBeGreaterThan(120);
           const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
           expect(shapes, route + " plate must render content").toBeGreaterThan(20);
-        }
-        for (const image of await bitmaps.all()) {
-          /* 位图是 loading="lazy"：先滚进视口，再等它解码完成。 */
-          await image.scrollIntoViewIfNeeded();
-          await expect(image, route + " artwork must be visible").toBeVisible();
-          await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
-          const measurement = await image.evaluate((node: HTMLImageElement) => {
-            const frame = node.parentElement!.getBoundingClientRect();
-            const rect = node.getBoundingClientRect();
-            return {
-              src: node.getAttribute("src"),
-              naturalWidth: node.naturalWidth,
-              naturalHeight: node.naturalHeight,
-              width: rect.width,
-              height: rect.height,
-              frameWidth: frame.width,
-              frameHeight: frame.height,
-            };
-          });
-          expect(measurement.src, route + " artwork must point at the redrawn bitmap").toMatch(/^\/illustrations\/art-[a-z-]+\.jpg$/);
-          expect(measurement.naturalWidth, route + " artwork must be loaded").toBeGreaterThan(0);
-          expect(measurement.naturalHeight, route + " artwork must be loaded").toBeGreaterThan(0);
-          expect(Math.abs(measurement.width - measurement.frameWidth), route + " artwork must fill its frame width").toBeLessThanOrEqual(2);
         }
       }
       expect(bitmapRequests, "no bitmap artwork may be requested").toEqual([]);
