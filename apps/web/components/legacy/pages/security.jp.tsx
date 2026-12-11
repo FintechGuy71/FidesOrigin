@@ -114,7 +114,7 @@ export default function ContentSecurityJP() {
         <Image className="editorial-hero-art" src="/art/security-review.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
           <p className="micro">セキュリティ</p>
-          <h1 className="display"><span className="security-title-main">レビュー記録、</span> <span>公開証拠</span></h1>
+          <h1 className="display"><span className="security-title-main">レビュー記録、</span><span>公開証拠</span></h1>
           <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>範囲ごとに指摘事項を追跡した、文書化された 3 回のエンジニアリングレビュー。レポートと現在のテスト証拠を確認してください。いかなるレビューもすべてのリスクを排除するものではありません。</p>
         </div>
         <div className="audit-stats reveal">

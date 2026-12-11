@@ -1,13 +1,13 @@
 import { test, expect } from "@playwright/test";
 
 /* ================================================================
-   ART PRECISION — 矢量插画版
+   ART PRECISION — 重绘位图版
    ================================================================
    v1 断言的是 public/art/v2/ 下的 17 幅位图：协商格式、固有宽度、像素密度。
-   v2 起全部插画改为代码绘制的 SVG（components/art/*），没有位图请求、没有
-   固有尺寸、也没有格式协商。这里改成断言真正成立的东西：
-   ① 每条路由仍然带插画；② 每幅插画都渲染出内容并铺满自己的容器；
-   ③ 页面不再请求任何 /art/ 位图；④ 没有横向溢出与 4xx。
+   v2 全部插画改为代码绘制的 SVG（components/art/*），没有位图请求。
+   v3 插画重绘为 public/illustrations/art-<slug>.jpg 位图，断言回到位图上：
+   ① 每条路由仍然带插画；② 每幅插画都加载完成并铺满自己的容器；
+   ③ 页面不再请求任何 /art/ 旧位图；④ 没有横向溢出与 4xx。
    ================================================================ */
 
 const routes = ["/", "/use-cases/stablecoin-compliance", "/use-cases/rwa-tokenization", "/use-cases/smart-wallet", "/blog", "/case-studies", "/about", "/security"];
