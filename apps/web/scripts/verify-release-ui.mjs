@@ -95,7 +95,10 @@ async function openHome(browser, name, locale, viewport, expected, image) {
      #220/#221 之后首页不再硬编码任何快照值（f1Desc 的数字已整体移除），因此这里不能再
      断言某个具体数值——库一增长生产校验门就会误报失败。改为在 live 面板就绪之后断言
      确实渲染出了千分位整数：标签可见性由 expected 覆盖，live 状态与时间戳由 readMetrics 覆盖。 */
-  const renderedCounts = (await page.getByText(/^\d{1,3}(,\d{3})+$/).allInnerTexts()).map(text => text.trim()).filter(Boolean);
+  /* allInnerTexts() 对 SVG <text> 返回 undefined —— SVGElement 没有 innerText，
+     而图版里的千分位读数（19,234,551 / 1,284 / 3,118）会命中这个选择器，
+     map 里的 trim 于是抛 TypeError。改用 allTextContents() 并兜底。 */
+  const renderedCounts = (await page.getByText(/^\d{1,3}(,\d{3})+$/).allTextContents()).map(text => (text || '').trim()).filter(Boolean);
   assert.ok(renderedCounts.length > 0, `${name} renders no thousands-formatted intelligence count`);
   for (const text of ['<50ms', '6 Networks', '6 条网络', '6 ネットワーク', 'RiskRegistryV2', '0xdA4D86D812b4AdF3e0023a6D4b1FF20139abD3b3']) {
     assert.strictEqual(await page.getByText(text, { exact: false }).count(), 0, `${name} contains retired claim ${text}`);
