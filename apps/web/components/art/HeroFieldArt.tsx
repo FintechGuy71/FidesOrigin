@@ -17,8 +17,17 @@ export function HeroFieldArt() {
   const degreeLabels = [0, 90, 180, 270];
   return (
     <Scene viewBox="0 0 1000 1000" tone="ink" className="hero-field-art">
-      {/* 地球内部的虚线纬圈：极淡，只为给粒子球一个「被测量」的参照 */}
+      {/* 地球内部的虚线纬圈 + 每 30° 一条经线：给粒子球一个「被测量」的参照。
+          球面原本只有三圈虚线，粒子之间大片空着；经线补上之后整块球面读作雷达盘。 */}
       <Rings cx={C} cy={C} radii={[300, 200, 110]} className="fio-art-dash-fine" />
+      <path
+        className="fio-art-line-soft"
+        d={Array.from({ length: 12 }, (_, i) => {
+          const [x1, y1] = polar(C, C, 70, i * 30);
+          const [x2, y2] = polar(C, C, 390, i * 30);
+          return "M" + x1.toFixed(1) + " " + y1.toFixed(1) + "L" + x2.toFixed(1) + " " + y2.toFixed(1);
+        }).join("")}
+      />
 
       {/* 外圈：虚线基准环 + 180 等分刻度（每 30° 加长）+ 实线外环 */}
       <Rings cx={C} cy={C} radii={[430]} className="fio-art-dash-fine" />

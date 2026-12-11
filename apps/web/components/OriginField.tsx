@@ -84,7 +84,9 @@ export default function OriginField({ label, detail }: { label: string; detail: 
     const started = performance.now();
 
     const points: Point3[] = [];
-    const count = lowPower ? 640 : 1100;
+    /* 1100 点时球面稀疏、读作一片星尘；1500 点才成「被测量的球」。
+       低功耗设备保留 900 点，避免 30fps 掉帧。 */
+    const count = lowPower ? 900 : 1500;
     const golden = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < count; i += 1) {
       const y = 1 - (i / (count - 1)) * 2;
