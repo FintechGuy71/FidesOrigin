@@ -94,9 +94,9 @@ test("capability artwork renders the redrawn bitmap", async ({ page }) => {
   await page.goto("/", { waitUntil: "networkidle" });
   const frames = page.locator(".capability-art-frame");
   await expect(frames).toHaveCount(3);
+  /* DeferredImg：框进入视口后 <img> 才挂载，所以先滚框、再等图。 */
+  await frames.first().scrollIntoViewIfNeeded();
   const artwork = frames.first().locator("img");
-  /* 位图是 loading="lazy"：先滚进视口，再等它解码完成。 */
-  await artwork.scrollIntoViewIfNeeded();
   await expect(artwork).toBeVisible();
   await expect.poll(() => artwork.evaluate((node: HTMLImageElement) => node.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
   expect(legacyRequests).toEqual([]);
