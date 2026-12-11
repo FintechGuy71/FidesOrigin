@@ -33,8 +33,14 @@
     --editorial-max: 84rem;
     --editorial-gutter: clamp(1.25rem, 3vw, 3rem);
     --editorial-rule: var(--fio-border);
-    --editorial-art-bg: #edf3f5;
-    --editorial-art-line: #b8cbd3;
+    /* 图版底色与描边：全站插画已全部改为代码绘制的墨色仪器图版（内联 SVG，
+       自身透明、依赖容器提供墨色底）。这两个令牌原先是位图时代的纸色底，
+       PR #245/#246 把位图换成 SVG 图版后它们成了缺陷来源 ——
+       .blog-card .blog-thumb 与 .scenario-art 命中纸色底，浅灰标注压在浅底上
+       几乎不可读（案例页三幅图版实测底色 rgb(237,243,245)）。
+       这里改为墨面令牌，与 .editorial-hero-art 的 #050c16 底同源。 */
+    --editorial-art-bg: var(--p-night);
+    --editorial-art-line: var(--p-night-3);
 
     /* 按钮在两种表面上的取值；ink 区块只需覆盖这四个变量即可整体翻转。 */
     --btn-secondary-border: var(--hairline-paper);
@@ -366,6 +372,16 @@
     font-family: var(--font-sans);
     font-size: .9375rem;
     transition: border-color var(--dur-base) var(--ease-standard), box-shadow var(--dur-base) var(--ease-standard);
+  }
+  /* .form-select 的 chevron：上面 :is() 里的 background 简写会把 legacy 层
+     （legacy.css:1551 / legacy-world.css:92）的 background-image 一并重置为 none，
+     选中框因此失去下拉指示（实测 appearance:none + background-image:none）。
+     这里在 refinement 层补回品牌 chevron，并给右侧留出避让。 */
+  .form-select {
+    padding-right: 2.75rem;
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 L6 6.5 L11 1.5' fill='none' stroke='%230a1319' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 1rem center;
   }
   :is(.form-input, .form-select, .fio-input)::placeholder { color: var(--on-paper-muted); opacity: 1; }
   :is(.form-input, .form-select, .fio-input):focus-visible,

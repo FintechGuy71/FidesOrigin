@@ -163,6 +163,16 @@
   /* 博客缩略图：800 单位 / 238px → 0.30。标注会缩到 3px 变成噪点，
      缩略图只靠几何结构传达，语义由卡片标题承担。 */
   .blog-thumb > .fio-art text { display: none; }
+  /* 800 单位渲染到 240px（0.30 倍）后，.fio-art-line 的 1 单位描边只剩 0.3px、
+     .fio-art-grid 的 .5 单位只剩 0.15px —— 全部落在亚像素区间，缩略图读起来
+     是「空面板」。non-scaling-stroke 让描边按 CSS px 渲染、与缩放无关，
+     再按缩略图的视觉密度把线宽整体收一档。 */
+  .blog-thumb > .fio-art * { vector-effect: non-scaling-stroke; }
+  .blog-thumb > .fio-art :is(.fio-art-grid) { stroke-width: .4; }
+  .blog-thumb > .fio-art :is(.fio-art-line, .fio-art-line-soft, .fio-art-surface-line,
+    .fio-art-accent-soft, .fio-art-accent-2) { stroke-width: .8; }
+  .blog-thumb > .fio-art :is(.fio-art-accent) { stroke-width: 1; }
+  .blog-thumb > .fio-art :is(.fio-art-line-bold, .fio-art-accent-bold) { stroke-width: 1.3; }
 
   /* ── 动效 ─────────────────────────────────────────────────────── */
   /* 绕「视口中心」旋转：transform-box: view-box 让 50% 50% 解析为 viewBox 中心，

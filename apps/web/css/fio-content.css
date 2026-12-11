@@ -497,4 +497,30 @@
      本层在后因此胜出 —— 包括 .brand-download 的 margin-top: 16px。 */
   .brand-panel { display: flex; flex-direction: column; }
   .brand-panel > .brand-download { margin-top: auto; }
+
+  /* ── 8. 两栏代码面板的纵向对齐与文档 Base URL ───────────────────
+     三个用例页的 PAGE_CSS（@layer legacy）给 .uc-grid 写的是 align-items:center：
+     代码面板比文字栏短 210–366px，居中后上下各留 105–183px 空洞，代码像是
+     浮在行中间而不是「这一节的示例」。改为 start 后代码与标题齐平。
+     案例页的 .case-study-card 同理（见 legacy.css），并让代码面板 sticky 跟随
+     滚动 —— 面板 217px、行高 1166px，不 sticky 的话右栏下方会有 836px 空洞。 */
+  .uc-grid { align-items: start; }
+  @media (min-width: 901px) {
+    .case-study-card > .uc-code { position: sticky; top: calc(var(--header-h) + 2rem); }
+  }
+
+  /* RWA 用例页同一区块里两种标题色：2×2 的 .uc-feature h3 是墨色，
+     三张整宽 .reg-card h3 是青色（PAGE_CSS 里 color: var(--accent)）。
+     统一为墨色，青色只留给眉标与链接。 */
+  .reg-card h3 { color: var(--on-paper); }
+
+  /* Base URL 盒子：同页其余 11 个代码块都是墨色仪器面板，只有它停在纸色
+     （legacy.css:1485 的 --bg-card），且内层 code 被 legacy-world.css:74 的
+     .docs-content code 覆盖成「浅蓝底 + 墨色字」。统一成墨色面板 + 青色读数。 */
+  .docs-base-url {
+    border-color: var(--p-night-3);
+    background: var(--p-night);
+    color: var(--p-on-dark);
+  }
+  .docs-base-url code { background: transparent; color: var(--p-sun); }
 }

@@ -113,7 +113,7 @@ export default function ContentBrandEN() {
                 </div>
                 <div className="brand-logo-cell">
                   <picture><source srcSet="/brand/logo-dark-full.webp" type="image/webp" /><img src="/brand/logo-dark-full.png" loading="lazy" alt="FidesOrigin full logo" height={40} width={160} style={{ objectFit: "contain" }}  /></picture>
-                  <div className="lbl">FULL · DARK BG</div>
+                  <div className="lbl">FULL · LIGHT BG</div>
                 </div>
               </div>
               <div className="brand-download">
