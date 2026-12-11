@@ -207,7 +207,7 @@ const cn: Dict = {
         { value: siteMetrics.riskAddresses, label: "风险情报记录" },
         { value: siteMetrics.onchainProfiles, label: "链上档案 · Sepolia" },
         { value: "1", label: "已验证运行网络" },
-        { value: "Daily", label: "每日自动验证" },
+        { value: "24h", label: "自动验证周期" },
       ],
     },
     workflows: {

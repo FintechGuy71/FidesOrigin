@@ -207,7 +207,7 @@ const jp: Dict = {
         { value: siteMetrics.riskAddresses, label: "リスク情報レコード" },
         { value: siteMetrics.onchainProfiles, label: "オンチェーンプロファイル · Sepolia" },
         { value: "1", label: "検証済み稼働ネットワーク" },
-        { value: "Daily", label: "日次自動検証" },
+        { value: "24h", label: "自動検証サイクル" },
       ],
     },
     workflows: {

@@ -207,7 +207,7 @@ const tw: Dict = {
         { value: siteMetrics.riskAddresses, label: "風險情報記錄" },
         { value: siteMetrics.onchainProfiles, label: "鏈上檔案 · Sepolia" },
         { value: "1", label: "已驗證運行網絡" },
-        { value: "Daily", label: "每日自動驗證" },
+        { value: "24h", label: "自動驗證週期" },
       ],
     },
     workflows: {

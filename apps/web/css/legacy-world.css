@@ -77,8 +77,11 @@
   .docs-code-block pre, .uc-code pre { color: var(--p-on-dark); }
   .docs-code-header, .uc-code-header { border-bottom-color: var(--p-night-3); background: var(--p-night); color: var(--p-on-dark); }
   .docs-code-block code, .uc-code code { background: transparent; color: inherit; }
-  .docs-code-copy { border: 1px solid var(--p-sun); border-radius: var(--radius-md); background: var(--p-sun); color: var(--p-night); }
-  .docs-code-copy:hover { border-color: var(--p-on-dark); background: var(--p-on-dark); color: var(--p-night); }
+  /* 原为 --p-sun 实心块：/docs/api 一页 11 个代码块就是 11 个 63×44 的高饱和
+     青色实心块，是该页视觉重量最大的元素，压过正文与标题。复制是辅助动作，
+     平时收敛为发丝线 + 弱化文字，悬停才转为主行动色。 */
+  .docs-code-copy { border: 1px solid var(--p-night-3); border-radius: var(--radius-md); background: transparent; color: var(--p-on-dark-muted); }
+  .docs-code-copy:hover { border-color: var(--p-sun); background: var(--p-sun); color: var(--p-night); }
   .docs-code-copy.copied { border-color: var(--p-sky); background: var(--p-sky); color: var(--p-night); }
   .docs-table thead th { background: var(--p-sage); }
   .docs-table tbody tr:hover td { background: var(--p-sky); }

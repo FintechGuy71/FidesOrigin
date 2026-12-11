@@ -206,7 +206,7 @@ const en = {
         { value: siteMetrics.riskAddresses, label: "Risk intelligence records" },
         { value: siteMetrics.onchainProfiles, label: "On-chain profiles · Sepolia" },
         { value: "1", label: "Verified live network" },
-        { value: "Daily", label: "Automated verification" },
+        { value: "24h", label: "Automated verification cycle" },
       ],
     },
     workflows: {
