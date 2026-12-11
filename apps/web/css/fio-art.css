@@ -198,12 +198,15 @@
   .art-picture > div > .fio-art,
   .art-picture-fill > div > .fio-art { position: absolute; inset: 0; }
 
-  /* SVG 场景的比例与原位图一致（竖 800×740 / 横 800×470）。
-     legacy 层里按位图写的 aspect-ratio（2048/1900 与 3/2）在这里被覆盖 ——
-     SVG 用 meet 等比缩放，比例不一致会留边，而留边在深色面板上很显眼。 */
-  .editorial-hero-art { aspect-ratio: 800 / 740; }
-  .blog-card .blog-thumb,
-  .scenario-art { aspect-ratio: 800 / 470; }
+  /* 重绘位图的固有比例：内页 Hero 与案例插画是 1072×992（≈800/740），
+     博客缩略图是 1328×784（≈800/470）。
+     案例插画原先沿用 800/470 的横向框 —— 那是旧位图的比例；重绘位图是
+     1072×992，contain 之后两侧各留约 110px 空白（实测 605×355 的框里
+     只渲染出 386px 宽）。legacy 层里按旧位图写的 aspect-ratio
+     （2048/1900、3/2、1536/900）在这里被覆盖。 */
+  .editorial-hero-art,
+  .scenario-art { aspect-ratio: 800 / 740; }
+  .blog-card .blog-thumb { aspect-ratio: 800 / 470; }
 
   /* ── 场景容器 ─────────────────────────────────────────────────── */
   .art-stage {
