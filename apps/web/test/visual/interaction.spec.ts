@@ -25,6 +25,11 @@ test("mobile menu opens and closes", async ({ page }) => {
 test("docs sidebar toggle on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto("/docs", { waitUntil: "networkidle" });
+  /* DocsFx 在 useEffect 里才给 toggle 挂 click 监听，并在挂好后置 html[data-docs-ready]。
+     networkidle 不保证水合完成：慢机上 click 会落在监听挂上之前，.docs-sidebar.active
+     永不出现。CI 上 WebKit 偶发（ba44169 整轮通过，c41a411 连续两次失败，而两者的
+     应用代码完全一致）。等这个标记再点，测试才确定。 */
+  await page.waitForSelector("html[data-docs-ready='true']");
   const toggle = page.locator(".docs-sidebar-toggle");
   await expect(toggle).toBeVisible();
   await toggle.click();
