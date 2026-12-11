@@ -11,15 +11,17 @@ import type { Dict } from "@/i18n/dictionaries/en";
    保留 tabindex=0 —— core-flows.spec.ts 断言这个滚动区可聚焦。
    ================================================================ */
 
-/* detail 里的「·」是分隔符；项内空格（如 "Scam Sniffer"）必须不可断。
-   实测第 02 列可用宽度 264px（首尾列 297px），整串 46 字符放不下，浏览器
-   会把 Scam / Sniffer 从中间劈开 —— 其余三列都是单行，只有这一列断在专有名词
-   内部。把每项内部的空格换成 U+00A0，断行就只会落在「·」分隔符上。 */
+/* detail 里的「·」是分隔符，断行只允许落在它的**后面**：
+   · 项内空格换成 U+00A0 —— 否则第 02 列（可用宽 264px，首尾列 297px，整串
+     46 字符放不下）会把 Scam / Sniffer 从中间劈开；
+   · 「·」前面的空格也换成 U+00A0 —— 否则日本首页（字体度量不同，断点落在
+     最后一个「·」之前）第二行会以「· Scam Sniffer」开头。
+   两处都不可断之后，断行点只剩「·」之后的空格，行尾永远是「·」，行首永远不是。 */
 const unbreakableTerms = (s: string) =>
   s
     .split(" · ")
     .map((item) => item.replace(/ /g, "\u00a0"))
-    .join(" · ");
+    .join("\u00a0· ");
 
 export default function Testimonials({ d }: { d: Dict["home"]["journey"] }) {
   const steps = [
