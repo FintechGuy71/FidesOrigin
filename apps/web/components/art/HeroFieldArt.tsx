@@ -1,4 +1,4 @@
-import { Arc, Brackets, Cross, Node, Orbit, Rings, Scene, Ticks, polar } from "./primitives";
+import { Arc, Brackets, Cross, Label, Node, Orbit, Rings, Scene, Ticks, polar } from "./primitives";
 
 /* ═══════════════════════════════════════════════════════════════════
    HERO FIELD — 首页 Hero 的仪器场
@@ -71,9 +71,17 @@ export function HeroFieldArt() {
       <Cross cx={C} cy={C} r={442} gap={330} className="fio-art-line-soft" />
       <Cross cx={C} cy={C} r={490} gap={482} className="fio-art-line-soft" />
 
-      {/* 四角定位标记。角上的文字读数由 OriginField 的 HTML 承担 ——
-          那里是本地化文案，也能在窄屏下保持可读字号。 */}
+      {/* 四角定位标记 + 角上读数。角标内侧原本是空的：外环 478、角点在 672，
+          四个角各留出一块三角空白。读数填进去，仪器场才是一张「满」的图。 */}
       <Brackets x={24} y={24} width={952} height={952} len={24} />
+      <Label x={72} y={92} className="fio-art-text-dim">LAT 1.29</Label>
+      <Label x={72} y={116} className="fio-art-text-dim">LON 103.85</Label>
+      <Label x={928} y={92} anchor="end" className="fio-art-text-dim">BLOCK</Label>
+      <Label x={928} y={116} anchor="end" className="fio-art-text-dim">19,234,551</Label>
+      <Label x={72} y={908} className="fio-art-text-dim">5,349 RECORDS</Label>
+      <Label x={72} y={932} className="fio-art-text-dim">145 PROFILES</Label>
+      <Label x={928} y={908} anchor="end" className="fio-art-text-dim">LAST SYNC</Label>
+      <Label x={928} y={932} anchor="end" className="fio-art-text-dim">20:45:12 UTC</Label>
     </Scene>
   );
 }

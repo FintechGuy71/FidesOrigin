@@ -84,20 +84,26 @@ test("hero remains fully readable with reduced motion on mobile", async ({ page 
 });
 
 
-test("capability artwork renders the redrawn bitmap", async ({ page }) => {
+test("capability artwork renders the instrument plate", async ({ page }) => {
   await mockMetrics(page);
   const legacyRequests: string[] = [];
   page.on("request", request => {
     const pathname = new URL(request.url()).pathname;
-    if (pathname.startsWith("/art/")) legacyRequests.push(pathname);
+    if (pathname.startsWith("/art/") || /art-capability/.test(pathname)) legacyRequests.push(pathname);
   });
   await page.goto("/", { waitUntil: "networkidle" });
   const frames = page.locator(".capability-art-frame");
   await expect(frames).toHaveCount(3);
-  /* DeferredImg：框进入视口后 <img> 才挂载，所以先滚框、再等图。 */
-  await frames.first().scrollIntoViewIfNeeded();
-  const artwork = frames.first().locator("img");
-  await expect(artwork).toBeVisible();
-  await expect.poll(() => artwork.evaluate((node: HTMLImageElement) => node.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
+  /* 三幅图版是内联 SVG：零网络请求，断言它确实画出了内容而不是空画布。 */
+  for (const frame of await frames.all()) {
+    await frame.scrollIntoViewIfNeeded();
+    const plate = frame.locator("svg");
+    await expect(plate).toBeVisible();
+    const box = await plate.boundingBox();
+    expect(box!.width).toBeGreaterThan(200);
+    expect(box!.height).toBeGreaterThan(150);
+    const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
+    expect(shapes).toBeGreaterThan(20);
+  }
   expect(legacyRequests).toEqual([]);
 });

@@ -192,6 +192,75 @@
      它们是标签而不是标题，600 过重，统一降到 500。 */
   :is(.docs-endpoint h3, .reg-card h3, .compliance-panel h2) { font-weight: 500; }
 
+  /* ── 5a. 钱包合规面板：浅色卡片 + 语义色底 → 墨色仪器面板 ────────────
+     原先是白卡 + 整块淡绿/淡黄/淡红底 + 胶囊徽章 —— 三种语义色同时铺满结果框，
+     读起来像通用后台模板。改成与首页流程面板、三层防护图版同一套语言：
+     墨色底、发丝线分栏、等宽标签，状态只用一个 8px 方点加文字。 */
+  .compliance-panel {
+    margin-top: 24px;
+    padding: clamp(1.5rem, 3vw, 2.5rem);
+    border: 1px solid var(--p-night-3);
+    background: var(--p-night);
+    color: var(--p-on-dark);
+    max-width: 600px;
+    margin-inline: auto;
+  }
+  .compliance-panel h2 {
+    margin: 0 0 1.25rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--p-night-3);
+    color: var(--p-on-dark-muted);
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .compliance-result { padding: 0; border: 0; background: none; }
+  :is(.compliance-result.compliant, .compliance-result.warning, .compliance-result.non-compliant) {
+    border-color: transparent;
+    background: none;
+  }
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: var(--font-mono);
+    font-size: var(--step--1);
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .status-badge::before { content: ""; width: 8px; height: 8px; background: currentColor; flex: none; }
+  .status-safe { color: var(--fx-ok-ink); }
+  .status-warning { color: var(--fx-warn-ink); }
+  :is(.status-danger, .status-error) { color: var(--fx-risk-ink); }
+  .compliance-details { margin-top: 1.25rem; }
+  .compliance-row {
+    gap: 1rem;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--p-night-3);
+    font-size: 0.8125rem;
+  }
+  .compliance-row:last-child { border-bottom: 0; }
+  .compliance-row span:first-child {
+    color: var(--p-on-dark-muted);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .compliance-row span:last-child {
+    color: var(--p-on-dark);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .risk-score-low { color: var(--fx-ok-ink); }
+  .risk-score-medium { color: var(--fx-warn-ink); }
+  .risk-score-high { color: var(--fx-risk-ink); }
+
   /* ── 5b. 按钮与输入框：圆角归零 ─────────────────────────────────
      到这里卡片、面板、代码块、表格、标签、缩略图都已归零，只剩按钮与
      输入框还带着 v1 的 6–8px 圆角 —— 那是全站最后一处「圆角卡片」语言。
