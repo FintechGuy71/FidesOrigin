@@ -62,6 +62,7 @@ export function Scene({
   label,
   className = "",
   fit = "meet",
+  style,
 }: {
   viewBox: string;
   children: ReactNode;
@@ -70,9 +71,11 @@ export function Scene({
   label?: string;
   className?: string;
   fit?: "meet" | "slice";
+  /** 图版在窄屏把主图下移居中，位移量按图版高度给（--plate-shift）。 */
+  style?: Record<string, string>;
 }) {
   return (
-    <div className={`fio-art ${className}`.trim()} data-tone={tone} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
+    <div className={`fio-art ${className}`.trim()} data-tone={tone} style={style} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
       <svg viewBox={viewBox} preserveAspectRatio={`xMidYMid ${fit}`} aria-hidden="true" focusable="false">
         {children}
       </svg>

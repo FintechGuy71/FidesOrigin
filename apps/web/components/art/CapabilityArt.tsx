@@ -33,7 +33,7 @@ function Plate({
   children: ReactNode;
 }) {
   return (
-    <Scene viewBox={`0 0 ${W} ${H}`} tone="ink" className="capability-art">
+    <Scene viewBox={`0 0 ${W} ${H}`} tone="ink" className="capability-art fio-plate">
       <Grid width={W} height={H} step={40} />
       <Brackets x={16} y={16} width={W - 32} height={H - 32} len={20} />
 

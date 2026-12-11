@@ -135,9 +135,16 @@
   .hero-field-art .fio-art-text-dim { font-size: 17px; }
   /* 验证印章：240 单位 / 208px → 0.87 */
   .seal-art :is(.fio-art-text, .fio-art-text-dim) { font-size: 12px; }
-  /* 能力面板图版：800 单位 / 实测 708px → 0.885。标注按 13/12 单位回到 11.5/10.6px。 */
-  .capability-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 13px; }
-  .capability-art .fio-art-text-dim { font-size: 12px; }
+  /* 仪器图版（首页三层防护、内页 Hero、案例插画、文章封面共用）：
+     800 单位 / 实测 570–708px → 0.71–0.885。标注按 13/12 单位回到 9.3–11.5px。 */
+  .fio-plate :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 13px; }
+  .fio-plate .fio-art-text-dim { font-size: 12px; }
+  /* 文章封面带：800 单位 / 实测 1152px → 1.44，13 单位会涨到 18.7px。
+     按 9/8.5 单位回到 13/12.2px。窄屏仍走下面的 18 单位规则。 */
+  @media (min-width: 48rem) {
+    .article-cover-frame .fio-plate :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 9px; }
+    .article-cover-frame .fio-plate .fio-art-text-dim { font-size: 8.5px; }
+  }
   /* 内页 Hero 与案例插画：800 单位 / 591–603px → 0.74–0.75 */
   :is(.editorial-hero-art, .scenario-art) > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 15px; }
   :is(.editorial-hero-art, .scenario-art) > .fio-art .fio-art-text-dim { font-size: 14px; }
@@ -189,11 +196,12 @@
     /* 能力面板图版是例外：350px 宽下 13 单位标注只有 5.7px，隐藏后四张情报卡
        变成空框、数据表只剩三个点。窄屏改为保留主图与主要标注（18 单位 →
        7.9px），隐藏数据表与次要标注，并把主图下移 84 单位居中。 */
-    .capability-art text { display: block; }
-    .capability-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 18px; letter-spacing: .03em; }
-    .capability-art .fio-art-text-dim { font-size: 17px; letter-spacing: .03em; }
-    .capability-art :is(.capability-secondary, .capability-table) { display: none; }
-    .capability-art .capability-diagram { transform: translate(0, 84px); }
+    .fio-plate text { display: block; }
+    .fio-plate :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 18px; letter-spacing: .03em; }
+    .fio-plate .fio-art-text-dim { font-size: 17px; letter-spacing: .03em; }
+    /* 只隐藏次要标注（计数、种类、副标题、页脚、状态点）—— 它们在 18 单位下
+       会与主标注相撞。数据表保留：隐藏它会在 800×740 的图版里留下 150 单位的空洞。 */
+    .fio-plate .capability-secondary { display: none; }
     .editorial-hero-art > .fio-art text { display: block; }
     .editorial-hero-art > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 24px; letter-spacing: .03em; }
     /* -dim 走 21 单位：SECURITY REVIEW 的页脚「30 CHECKS · 2 FINDINGS ·
