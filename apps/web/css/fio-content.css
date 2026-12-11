@@ -341,9 +341,9 @@
 
   /* ── 6. 博客文章封面带 ──────────────────────────────────────────
      5 幅文章插画（travel-rule / ofac / hong-kong / mica / why-on-chain）
-     早已画好，但只在博客索引页当缩略图用 —— 文章页本身没有图。
-     ArticleCover 在 i18n/legacy-route.tsx 里按 slug 注入，20 个页面文件
-     一行未改。墨色带 + 纸色正文，与全站的「墨 → 纸」节奏一致。 */
+     重绘为 public/illustrations/art-<slug>.jpg 位图：索引页缩略图、文章页
+     封面带与 OG 分享卡同源。ArticleCover 在 i18n/legacy-route.tsx 里按 slug
+     注入，20 个页面文件一行未改。墨色带 + 纸色正文，与全站的「墨 → 纸」节奏一致。 */
   .article-cover {
     position: relative;
     isolation: isolate;
@@ -360,8 +360,7 @@
   }
   .article-cover-frame {
     position: relative;
-    /* 平板 / 移动端：56rem → 896×525px，完整容纳 1536×900 的场景
-       （meet 等比缩放，不裁切标注）。桌面端见下方 @media 覆盖。 */
+    /* 平板 / 移动端：56rem → 896×525px。桌面端见下方 @media 覆盖。 */
     max-width: 56rem;
     margin-inline: auto;
     aspect-ratio: 1536 / 900;
@@ -404,11 +403,16 @@
     background-size: var(--fx-grain-size) var(--fx-grain-size), auto, auto;
     background-blend-mode: overlay, normal, normal;
   }
-  .article-cover-frame > .fio-art {
+  /* 重绘后的封面图版：位图按 cover 铺满 1536×900 的框。图源 1328×784
+     （1.694）与框（1.707）差 0.8%，cover 上下各裁约 3px —— 四角定位标记
+     距边 8px，不受影响。 */
+  .article-cover-frame > .article-cover-art {
     position: absolute;
     inset: 0;
-    --art-surface: var(--p-night-3);
-    --art-line-soft: var(--p-night-4);
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
   /* 封面带已经让开了固定表头，紧跟其后的文章 / Hero 不需要再留一次。
      用 ~ 而不是 +：这些页面组件把 <style precedence="legacy-page"> 放在

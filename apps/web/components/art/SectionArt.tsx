@@ -103,9 +103,13 @@ export function RwaEmblem() {
       <Path d="M84 26V94" className="fio-art-accent" />
       <Diamond cx={84} cy={c} r={12} className="fio-art-surface-line" />
       <Node x={84} y={c} r={3} tone="accent" />
-      {/* 通过闸门的转移，终点正好落在外框上 */}
+      {/* 通过闸门的转移，终点正好落在外框上。
+          光晕不能用 Node 的 halo：它的半径是 r × 4.2 = 14.3，112 + 14.3 = 126.3
+          超出 120 的 viewBox，右侧被裁成一条直边。改用 r=7 的手写光晕，
+          右缘落在 119，仍在框内。 */}
       <Path d="M96 60H112" className="fio-art-accent-soft" />
-      <Node x={112} y={c} r={3.4} tone="ok" halo />
+      <circle className="fio-art-halo-ok" cx={112} cy={c} r={7} />
+      <Node x={112} y={c} r={3.4} tone="ok" />
     </Scene>
   );
 }
