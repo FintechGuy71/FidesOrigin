@@ -255,10 +255,10 @@ async function verifyContact(browser) {
 
 const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
 try {
-  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Risk intelligence records', 'On-chain profiles · Sepolia', 'Daily'], 'desktop-en.jpg');
-  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['风险情报记录', '链上档案 · Sepolia', '每日自动验证'], 'mobile-cn.jpg');
-  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['風險情報記錄', '鏈上檔案 · Sepolia', '每日自動驗證']);
-  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['リスク情報レコード', 'オンチェーンプロファイル · Sepolia', '日次自動検証']);
+  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Risk intelligence records', 'On-chain profiles · Sepolia', 'Automated verification cycle'], 'desktop-en.jpg');
+  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['风险情报记录', '链上档案 · Sepolia', '自动验证周期'], 'mobile-cn.jpg');
+  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['風險情報記錄', '鏈上檔案 · Sepolia', '自動驗證週期']);
+  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['リスク情報レコード', 'オンチェーンプロファイル · Sepolia', '自動検証サイクル']);
 
   await openVerification(browser, 'verification-en', '/verification', { width: 1440, height: 1000 }, ['Public Verification', 'Current Sepolia deployments', 'Download evidence bundle'], 'verification-en.jpg');
   await openVerification(browser, 'verification-cn', '/cn/verification', { width: 1280, height: 900 }, ['公开验证中心', '当前 Sepolia 合约部署', '下载验证证据包'], 'verification-cn.jpg');
