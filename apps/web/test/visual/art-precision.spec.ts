@@ -67,6 +67,10 @@ for (const viewport of viewports) {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, route + " horizontal overflow").toBeLessThanOrEqual(1);
 
+        /* 能力面板的图由 DeferredImg 在进入视口后才挂载：先把框滚进视口。 */
+        for (const frame of await page.locator(".capability-art-frame").all()) {
+          await frame.scrollIntoViewIfNeeded();
+        }
         /* 内页插画在 .art-picture 里，首页三层防护的面板在 .capability-art-frame 里。 */
         const artwork = page.locator(".art-picture > img, .capability-art-frame img");
         expect(await artwork.count(), route + " must retain its artwork").toBeGreaterThan(0);
@@ -112,8 +116,9 @@ test("art precision: capability artwork renders the redrawn bitmap", async ({ pa
   const frames = page.locator(".capability-art-frame");
   await expect(frames).toHaveCount(3);
   for (const frame of await frames.all()) {
+    /* DeferredImg：框进入视口后 <img> 才挂载，所以先滚框、再等图。 */
+    await frame.scrollIntoViewIfNeeded();
     const image = frame.locator("img");
-    await image.scrollIntoViewIfNeeded();
     await expect(image).toBeVisible();
     await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
   }
