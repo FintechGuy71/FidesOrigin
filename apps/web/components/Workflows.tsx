@@ -41,6 +41,9 @@ export default function Workflows({ d }: { d: Dict["home"]["workflows"] }) {
     { number: "003", label: d.step3Label, sub: d.step3Sub },
   ];
   const nodes = [d.flowNode1, d.flowNode2, d.flowNode3, d.flowNode4];
+  /* 每个节点挂一条读数：节点画的是职责，读数给的是这一段当前的量。
+     与三层防护图版用同一组口径（5,349 条情报记录 / 4 道闸门 / 24ms / 回执哈希）。 */
+  const readouts = ["5,349 RECORDS", "4 GATES", "24 MS", "0x5a4b…c19d"];
 
   return (
     <section id="capabilities" className="home-section fx-paper workflow-section">
@@ -74,9 +77,15 @@ export default function Workflows({ d }: { d: Dict["home"]["workflows"] }) {
               <li key={node}>
                 <FlowNodeArt index={index} />
                 <span>{node}</span>
+                <small>{readouts[index]}</small>
               </li>
             ))}
           </ol>
+          <div className="workflow-ledger-foot">
+            <span>PIPELINE · 4 STAGES</span>
+            <span>END-TO-END 24 MS</span>
+            <span>FINAL STATE VERIFIED</span>
+          </div>
         </div>
       </div>
     </section>

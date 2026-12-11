@@ -1,11 +1,4 @@
-import DeferredImg from "@/components/DeferredImg";
-
-/* 三层防护的三幅面板插画（重绘后的位图，public/illustrations/）。 */
-const CAPABILITY_ART = [
-  "/illustrations/art-capability-risk-intelligence.jpg",
-  "/illustrations/art-capability-policy-engine.jpg",
-  "/illustrations/art-capability-audit-ledger.jpg",
-];
+import { CapabilityArt } from "@/components/art/CapabilityArt";
 import type { Dict } from "@/i18n/dictionaries/en";
 
 /* ================================================================
@@ -14,9 +7,9 @@ import type { Dict } from "@/i18n/dictionaries/en";
    v1：三行「左文右图」卡片，图片是三张 47KB 的位图，懒加载占位。
    位图与文案之间没有对应关系 —— 换一张图也说得通。
 
-   v2：三幅代码绘制的仪器图，各自画的正是该能力在讲的那件事：
-   风险情报画四路情报源汇聚与命中，策略引擎画四道闸门与放行/隔离分叉，
-   审计合规画 Merkle 证明路径与收据台账。全部内联 SVG，零网络请求。
+   v2：三幅代码绘制的仪器图，各自画的正是该能力在讲的那件事。
+   v3：AI 位图在深色仪表盘审美上「AI 味」过重，改回代码绘制并把密度做足 ——
+   标题条 + 主图 + 数据表 + 页脚读数，全部内联 SVG，零网络请求。
    ================================================================ */
 
 type Feature = {
@@ -64,7 +57,7 @@ export default function Features({ d }: { d: Dict["home"]["features"] }) {
                   <span aria-hidden="true">{feature.number}</span>
                 </figcaption>
                 <div className="capability-art-frame">
-                  <DeferredImg src={CAPABILITY_ART[index]} alt={feature.caption} />
+                  <CapabilityArt variant={(index + 1) as 1 | 2 | 3} />
                 </div>
               </figure>
             </article>
