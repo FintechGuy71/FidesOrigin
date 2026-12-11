@@ -67,14 +67,20 @@ for (const viewport of viewports) {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, route + " horizontal overflow").toBeLessThanOrEqual(1);
 
-        /* 能力面板的图由 DeferredImg 在进入视口后才挂载：先把框滚进视口。 */
-        for (const frame of await page.locator(".capability-art-frame").all()) {
-          await frame.scrollIntoViewIfNeeded();
+        /* 内页插画是 .art-picture 里的重绘位图；首页三层防护是 .capability-art-frame
+           里的内联 SVG 图版 —— 两者都必须在，且都要真的画出了内容。 */
+        const bitmaps = page.locator(".art-picture > img");
+        const plates = page.locator(".capability-art-frame svg");
+        expect((await bitmaps.count()) + (await plates.count()), route + " must retain its artwork").toBeGreaterThan(0);
+        for (const plate of await plates.all()) {
+          await plate.scrollIntoViewIfNeeded();
+          await expect(plate, route + " plate must be visible").toBeVisible();
+          const box = await plate.boundingBox();
+          expect(box!.width, route + " plate must fill its frame").toBeGreaterThan(200);
+          const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
+          expect(shapes, route + " plate must render content").toBeGreaterThan(20);
         }
-        /* 内页插画在 .art-picture 里，首页三层防护的面板在 .capability-art-frame 里。 */
-        const artwork = page.locator(".art-picture > img, .capability-art-frame img");
-        expect(await artwork.count(), route + " must retain its artwork").toBeGreaterThan(0);
-        for (const image of await artwork.all()) {
+        for (const image of await bitmaps.all()) {
           /* 位图是 loading="lazy"：先滚进视口，再等它解码完成。 */
           await image.scrollIntoViewIfNeeded();
           await expect(image, route + " artwork must be visible").toBeVisible();
@@ -106,21 +112,22 @@ for (const viewport of viewports) {
   });
 }
 
-test("art precision: capability artwork renders the redrawn bitmap", async ({ page }) => {
+test("art precision: capability artwork renders the instrument plate", async ({ page }) => {
   const legacyRequests: string[] = [];
   page.on("request", request => {
     const pathname = new URL(request.url()).pathname;
-    if (pathname.startsWith("/art/")) legacyRequests.push(pathname);
+    if (pathname.startsWith("/art/") || /art-capability/.test(pathname)) legacyRequests.push(pathname);
   });
   await page.goto("/", { waitUntil: "networkidle" });
   const frames = page.locator(".capability-art-frame");
   await expect(frames).toHaveCount(3);
   for (const frame of await frames.all()) {
-    /* DeferredImg：框进入视口后 <img> 才挂载，所以先滚框、再等图。 */
+    /* 图版是内联 SVG：零网络请求，断言它确实画出了内容而不是空画布。 */
     await frame.scrollIntoViewIfNeeded();
-    const image = frame.locator("img");
-    await expect(image).toBeVisible();
-    await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), { timeout: 15000 }).toBeGreaterThan(0);
+    const plate = frame.locator("svg");
+    await expect(plate).toBeVisible();
+    const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
+    expect(shapes).toBeGreaterThan(20);
   }
   expect(legacyRequests, "the retired /art/ bitmaps must not be requested").toEqual([]);
 });
