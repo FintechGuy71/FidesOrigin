@@ -13,7 +13,7 @@ jobs:
       packages: write # GitHub Packages 发布（CI 自动 GITHUB_TOKEN，零用户凭据）
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [pin]
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4 [pin]
 
       - name: Verify signed tag
         run: |
