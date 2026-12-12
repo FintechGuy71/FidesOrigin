@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { siteMetrics } from "@/i18n/metrics.generated";
-import { SUBGRAPH_URL } from "@/lib/deployment";
 
 export type MetricStatus = "snapshot" | "updating" | "live" | "cached";
 
@@ -14,7 +13,11 @@ export interface RuntimeMetricState {
 }
 
 const STATS_URL = process.env.NEXT_PUBLIC_METRICS_URL || "/api/v1/public/stats";
-const MAX_PROFILES = 100000;
+/* 链上档案数改走网关统一查询：官网是静态导出（next.config.js output: "export"），
+   浏览器没有服务端；直连 Subgraph 会让每个访客各消耗一次上游配额，2026-12-12
+   配额打满后全站指标静默退回缓存值，生产 UI 校验因此连续 10 次失败。 */
+const ONCHAIN_PROFILES_URL =
+  process.env.NEXT_PUBLIC_ONCHAIN_PROFILES_URL || "/api/v1/public/onchain-profiles";
 
 async function fetchJson(url: string, signal: AbortSignal, init: RequestInit = {}) {
   const response = await fetch(url, { ...init, signal, cache: "no-store" });
@@ -23,29 +26,10 @@ async function fetchJson(url: string, signal: AbortSignal, init: RequestInit = {
 }
 
 export async function fetchOnchainProfileCount(signal: AbortSignal): Promise<number> {
-  let lastId = "";
-  let total = 0;
-  const seenCursors = new Set<string>();
-  while (true) {
-    const query = `query($lastId:ID!){riskProfiles(first:1000,orderBy:id,orderDirection:asc,where:{id_gt:$lastId}){id}}`;
-    const payload = await fetchJson(SUBGRAPH_URL, signal, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ query, variables: { lastId } }),
-    });
-    if (payload.errors) throw new Error("Subgraph metrics query failed");
-    const rows = payload.data?.riskProfiles;
-    if (!Array.isArray(rows)) throw new Error("Unexpected Subgraph metrics payload");
-    total += rows.length;
-    if (total > MAX_PROFILES) throw new Error("Metrics profile count exceeds safety bound");
-    if (rows.length < 1000) return total;
-    const nextId = rows[rows.length - 1]?.id;
-    if (typeof nextId !== "string" || !nextId || seenCursors.has(nextId)) {
-      throw new Error("Subgraph metrics pagination did not advance with a valid unique cursor");
-    }
-    seenCursors.add(nextId);
-    lastId = nextId;
-  }
+  const payload = await fetchJson(ONCHAIN_PROFILES_URL, signal, { headers: { Accept: "application/json" } });
+  const total = payload?.onchain_profiles_total;
+  if (!Number.isSafeInteger(total) || total < 0) throw new Error("Unexpected on-chain profile count");
+  return total;
 }
 
 type VerifiedMetrics = {

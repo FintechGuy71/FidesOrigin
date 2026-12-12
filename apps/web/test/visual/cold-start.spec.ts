@@ -12,6 +12,10 @@ async function metrics(page: Page) {
     status: 200, contentType: "application/json",
     body: JSON.stringify({ risk_addresses_total: 5348, risk_addresses_high: 132, generated_at: "2026-11-28T10:00:00+00:00" }),
   }));
+  await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({ onchain_profiles_total: 1 }),
+  }));
 }
 
 test("cold home preserves early input intent until hydration completes", async ({ page }) => {

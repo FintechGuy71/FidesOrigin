@@ -99,7 +99,7 @@ test("address check coalesces Enter and click during a slow request", async ({ p
 test("an expired cached metrics snapshot remains explicitly cached and dated", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2030-01-01T00:00:00Z"));
   await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
-  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
   await page.goto("/verification", { waitUntil: "networkidle" });
   await expect(page.locator('[data-metrics-status="cached"]')).toBeVisible();
   await expect(page.getByText("Cached snapshot", { exact: true })).toBeVisible();
@@ -113,14 +113,14 @@ test("an expired cached metrics snapshot remains explicitly cached and dated", a
 
 test("verified metrics are reused across client-side navigation", async ({ page }) => {
   let statsRequests = 0;
-  let graphRequests = 0;
+  let onchainRequests = 0;
   await page.route("**/api/v1/public/stats*", route => {
     statsRequests += 1;
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_addresses_total: 5348, generated_at: "2026-11-30T07:00:00+00:00" }) });
   });
-  await page.route("https://api.studio.thegraph.com/**", route => {
-    graphRequests += 1;
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }] } }) });
+  await page.route("**/api/v1/public/onchain-profiles*", route => {
+    onchainRequests += 1;
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ onchain_profiles_total: 1 }) });
   });
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
@@ -130,5 +130,5 @@ test("verified metrics are reused across client-side navigation", async ({ page 
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
   expect(statsRequests).toBe(1);
-  expect(graphRequests).toBe(1);
+  expect(onchainRequests).toBe(1);
 });

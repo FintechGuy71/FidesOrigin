@@ -293,6 +293,38 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /v1/public/onchain-profiles:
+    get:
+      summary: Public On-Chain Profile Count (keyless)
+      description: |
+        Current number of Sepolia RiskRegistry profiles indexed by the subgraph.
+        Queried by the gateway itself (keyset pagination over riskProfiles) and cached
+        for 60s, so page traffic never exhausts the upstream subgraph quota.
+
+        Exposes a total only - no address-level detail. GET-only, endpoint
+        20/min/IP, CORS-whitelisted origins. Successful responses carry
+        Cache-Control: public, max-age=60, stale-while-revalidate=300; error
+        responses are no-store so a 5xx body is never cached at the edge.
+      operationId: getPublicOnchainProfiles
+      tags:
+        - Public Statistics
+      security: []
+      responses:
+        '200':
+          description: Current on-chain profile count
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicOnchainProfiles'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /v1/rules:
     get:
       summary: List Compliance Rules
@@ -1404,6 +1436,14 @@ components:
         generated_at:
           type: string
           format: date-time
+
+    PublicOnchainProfiles:
+      type: object
+      required: [onchain_profiles_total]
+      properties:
+        onchain_profiles_total:
+          type: integer
+          description: Sepolia RiskRegistry profiles currently indexed by the subgraph.
 
     RuleType:
       type: string
