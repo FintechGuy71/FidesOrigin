@@ -12,10 +12,10 @@ async function mockMetrics(page: Page) {
       generated_at: "2026-11-28T10:00:00+00:00",
     }),
   }));
-  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({
+  await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({
     status: 200,
     contentType: "application/json",
-    body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }] } }),
+    body: JSON.stringify({ onchain_profiles_total: 1 }),
   }));
 }
 

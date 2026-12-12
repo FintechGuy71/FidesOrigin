@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test("verification query controls remain inside their panel", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_addresses_total: 5348, risk_addresses_high: 132, generated_at: "2026-11-28T10:00:00+00:00" }) }));
-  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { riskProfiles: [] } }) }));
+  await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ onchain_profiles_total: 0 }) }));
   await page.goto("/verification", { waitUntil: "domcontentloaded" });
   const panel = page.locator(".bg-secondary .origin-screen");
   const button = panel.getByRole("button", { name: "Screen", exact: true });
