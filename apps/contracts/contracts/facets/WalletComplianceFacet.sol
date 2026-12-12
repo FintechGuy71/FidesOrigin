@@ -80,7 +80,7 @@ contract WalletComplianceFacet is BaseFacet, IWalletCompliance {
             if (p.maxTxAmount > 0 && op.value > p.maxTxAmount)
                 return (IAssetCompliance.Decision.BLOCK, "Max tx");
             if (p.dailyLimit > 0) {
-                if (s2.dailySpent[walletOwner][block.timestamp / 1 days] + op.value > p.dailyLimit)
+                if (s2.dailySpentByAsset[walletOwner][walletContract][block.timestamp / 1 days] + op.value > p.dailyLimit)
                     return (IAssetCompliance.Decision.BLOCK, "Daily limit exceeded");
             }
             return (IAssetCompliance.Decision.ALLOW, "Transfer allowed");

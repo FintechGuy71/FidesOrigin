@@ -23,8 +23,40 @@ contract DiamondCutFacet is IDiamondCut {
         ProposalStatus status;
     }
 
-    /// @notice M-01 FIX: 已提案的 diamondCut 哈希 => 提案信息
-    mapping(bytes32 => Proposal) public diamondCutProposals;
+    /// @dev [02-P2-8 FIX] 提案表原先声明在 slot 0，与 AdminFacet 的
+    ///      pendingWithdrawalTo/Amount/ExecuteAfter（同样从 slot 0 起）共用 Diamond 存储空间。
+    ///      mapping 的数据落在 keccak(key, slot) 派生槽，密码学上不会与 raw slot 0 碰撞，
+    ///      因此当前无数据损坏；但两个 facet 各自把 slot 0 当首个存储槽是布局隐患
+    ///      ——任一方新增状态变量即会真实碰撞。改为与 BaseFacet / LibComplianceStorage
+    ///      一致的 keccak 命名空间槽，彻底消除该隐患。
+    bytes32 constant DIAMOND_CUT_STORAGE_POSITION =
+        keccak256("fidesorigin.diamond.cut.facet.storage");
+
+    struct DiamondCutStorage {
+        mapping(bytes32 => Proposal) proposals;
+    }
+
+    function _diamondCutStorage()
+        private
+        pure
+        returns (DiamondCutStorage storage ds)
+    {
+        bytes32 position = DIAMOND_CUT_STORAGE_POSITION;
+        assembly {
+            ds.slot := position
+        }
+    }
+
+    /// @notice [02-P2-8 FIX] 保留原 public mapping 自动生成的 getter 选择器与返回形状
+    /// @dev packages/sdk 的 ABI 依赖 diamondCutProposals(bytes32) -> (uint256, uint8)
+    function diamondCutProposals(bytes32 proposalHash)
+        external
+        view
+        returns (uint256 executeAfter, ProposalStatus status)
+    {
+        Proposal memory p = _diamondCutStorage().proposals[proposalHash];
+        return (p.executeAfter, p.status);
+    }
 
     // ============ Events ============
     event DiamondCutProposed(bytes32 indexed proposalHash, uint256 executeAfter);
@@ -48,7 +80,10 @@ contract DiamondCutFacet is IDiamondCut {
         LibDiamond.enforceIsContractOwner();
         bytes32 proposalHash = keccak256(abi.encode(_diamondCut, _init, _calldata));
         uint256 executeAfter = block.timestamp + DIAMONDCUT_DELAY;
-        diamondCutProposals[proposalHash] = Proposal(executeAfter, ProposalStatus.Pending);
+        _diamondCutStorage().proposals[proposalHash] = Proposal(
+            executeAfter,
+            ProposalStatus.Pending
+        );
         emit DiamondCutProposed(proposalHash, executeAfter);
     }
 
@@ -65,8 +100,9 @@ contract DiamondCutFacet is IDiamondCut {
     ) external override {
         LibDiamond.enforceIsContractOwner();
 
+        DiamondCutStorage storage ds = _diamondCutStorage();
         bytes32 proposalHash = keccak256(abi.encode(_diamondCut, _init, _calldata));
-        Proposal memory proposal = diamondCutProposals[proposalHash];
+        Proposal memory proposal = ds.proposals[proposalHash];
         if (proposal.executeAfter == 0) {
             revert NoProposalFound(proposalHash);
         }
@@ -77,7 +113,7 @@ contract DiamondCutFacet is IDiamondCut {
             revert TimelockNotExpired(proposalHash, proposal.executeAfter);
         }
 
-        delete diamondCutProposals[proposalHash];
+        delete ds.proposals[proposalHash];
         emit DiamondCutExecuted(proposalHash);
 
         LibDiamond.diamondCut(_diamondCut, _init, _calldata);
@@ -89,7 +125,9 @@ contract DiamondCutFacet is IDiamondCut {
      */
     function cancelDiamondCutProposal(bytes32 proposalHash) external {
         LibDiamond.enforceIsContractOwner();
-        Proposal storage proposal = diamondCutProposals[proposalHash];
+        Proposal storage proposal = _diamondCutStorage().proposals[
+            proposalHash
+        ];
         if (proposal.executeAfter == 0) {
             revert NoProposalFound(proposalHash);
         }

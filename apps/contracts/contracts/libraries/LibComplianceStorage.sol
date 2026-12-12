@@ -57,6 +57,11 @@ library LibComplianceStorage {
         // [F-05 FIX R2] 未知地址（无风险档案）是否阻断。默认 false = fail-open，
         // 与 FidesCompliance/ComplianceEngine 语义一致；ADMIN 可开启严格模式。
         bool blockUnknownProfiles;
+        // [02-P2-9 FIX] 按 (account, asset, dayKey) 的日累计。
+        // 追加在结构体末尾 —— 不移动任何既有槽位，对已部署 Diamond 的升级安全。
+        // dailySpent 保留为账户总账（AdminFacet.dailySpent 的兼容视图）。
+        mapping(address => mapping(address => mapping(uint256 => uint256)))
+            dailySpentByAsset;
     }
 
     function diamondStorage()

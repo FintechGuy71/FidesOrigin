@@ -225,7 +225,7 @@ contract ComplianceCoreFacet is BaseFacet {
 
         if (policy.dailyLimit > 0) {
             uint256 dayKey = block.timestamp / 1 days;
-            if (s.dailySpent[from][dayKey] + amount > policy.dailyLimit)
+            if (s.dailySpentByAsset[from][token][dayKey] + amount > policy.dailyLimit)
                 return (
                     IAssetCompliance.Decision.BLOCK,
                     "Daily limit exceeded",
@@ -349,7 +349,11 @@ contract ComplianceCoreFacet is BaseFacet {
 
         IAssetCompliance.IssuerPolicy memory policy = s.issuerPolicies[token];
         if (policy.dailyLimit > 0) {
-            s.dailySpent[from][block.timestamp / 1 days] += amount;
+            uint256 dayKey = block.timestamp / 1 days;
+            // 账户总账继续写，供 AdminFacet.dailySpent(account, dayKey) 兼容视图读取
+            s.dailySpent[from][dayKey] += amount;
+            // [02-P2-9 FIX] 限额按 issuerPolicies[token] 配置，累计必须同维度
+            s.dailySpentByAsset[from][token][dayKey] += amount;
         }
         s.lastTransferTime[from] = block.timestamp;
 
