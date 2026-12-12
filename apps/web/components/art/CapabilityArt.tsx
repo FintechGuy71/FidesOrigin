@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { siteMetrics } from "@/i18n/metrics.generated";
 import { Arc, Bar, Brackets, Diamond, Grid, Label, Node, Packet, Path, Rings, Scene, Ticks } from "./primitives";
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -8,7 +9,13 @@ import { Arc, Bar, Brackets, Diamond, Grid, Label, Node, Packet, Path, Rings, Sc
    v3：位图在深色仪表盘审美上「AI 味」过重 —— 发光网格、伪造 UI 卡片、
        不属于任何真实读数的数字。改回代码绘制，并把密度与层次做足：
        标题条 + 主图 + 数据表 + 页脚读数，四角角标与 40 单位网格给结构，
-       刻度环与节点给精度，所有文字都是可核对的读数而不是装饰。
+       刻度环与节点给精度。
+   v5：把「所有文字都是可核对的读数」这条契约真正兑现。此前三幅图版印着
+       编造的情报源计数、风险分数、链上地址、区块高度、收据哈希、Merkle 根、
+       冻结时间戳与 SLA（UPTIME 99.99% / LATENCY 24ms）—— 每一项都能被读者
+       拿去核对，而核对的结果是错的。现在：真实值取自 metrics.generated.ts、
+       deployments.json 与 2026-12-12 同步任务真实写入 Sepolia 的收据；
+       无真实来源的测量值一律删除，结构与场景计数保留。
    v4：窄屏（<48rem）专属适配 —— 图版在 350px 宽下只有 0.44 倍缩放，
        13 单位的标注会缩到 5.7px。原先沿用「窄屏隐藏全部 SVG 文字」的
        通用规则，结果是四张情报卡变成空框、数据表只剩三个点。
@@ -94,19 +101,24 @@ function Table({
 
 /* ── 01 风险情报：四路情报源 → 归一化 → 风险评分 → 命中表 ─────────── */
 export function RiskIntelligenceArt() {
-  const sources: Array<{ label: string; kind: string; count: string; y: number }> = [
-    { label: "OFAC", kind: "SANCTIONS", count: "1,284", y: 84 },
-    { label: "UKSL", kind: "SANCTIONS", count: "412", y: 148 },
-    { label: "OPENSANCTIONS", kind: "ENTITIES", count: "3,118", y: 212 },
-    { label: "SCAM SNIFFER", kind: "SCAMS", count: "535", y: 276 },
+  /* 各情报源的记录数是每日同步的产物，站点侧没有稳定来源，因此不印数字 ——
+     此前这里的 1,284 / 412 / 3,118 / 535 与同步任务实测（127 / 5 / 142 / 2530）
+     相差一个数量级。 */
+  const sources: Array<{ label: string; kind: string; y: number }> = [
+    { label: "OFAC", kind: "SANCTIONS", y: 84 },
+    { label: "UKSL", kind: "SANCTIONS", y: 148 },
+    { label: "OPENSANCTIONS", kind: "ENTITIES", y: 212 },
+    { label: "SCAM SNIFFER", kind: "SCAMS", y: 276 },
   ];
   const cx = 390;
   const cy = 208;
   const gx = 620;
 
   return (
-    <Plate title="RISK INTELLIGENCE" status="OFF-CHAIN SOURCES" footer={["5,349 RECORDS", "145 PROFILES", "LAST SYNC 20:45:12 UTC"]}>
-      <g className="capability-diagram">
+    <Plate title="RISK INTELLIGENCE" status="OFF-CHAIN SOURCES" footer={[`${siteMetrics.riskAddresses} RECORDS`, `${siteMetrics.onchainProfiles} PROFILES`, "4 SOURCES"]}>
+      {/* 编造的命中表删除后，下半幅原本会空出一大块：主图在标题条与页脚条之间的
+          内容带（y 60–516）里垂直居中，位移 80 = 带中心 288 − 主图中心 208。 */}
+      <g className="capability-diagram" transform="translate(0 80)">
         {sources.map((source) => (
           <g key={source.label}>
             <Bar x={40} y={source.y} width={210} height={56} className="fio-art-surface-line" />
@@ -114,7 +126,6 @@ export function RiskIntelligenceArt() {
             <Label x={56} y={source.y + 24} className="fio-art-text">{source.label}</Label>
             <g className="capability-secondary">
               <Label x={56} y={source.y + 42} className="fio-art-text-dim">{source.kind}</Label>
-              <Label x={236} y={source.y + 34} anchor="end" className="fio-art-text-lg">{source.count}</Label>
             </g>
             <Path d={`M250 ${source.y + 28}C296 ${source.y + 28} 312 ${cy} ${cx - 56} ${cy}`} className="fio-art-line-soft" />
           </g>
@@ -132,22 +143,10 @@ export function RiskIntelligenceArt() {
         <Ticks cx={gx} cy={cy} r={72} count={60} len={4} majorEvery={5} majorLen={9} />
         <Arc cx={gx} cy={cy} r={58} from={-120} to={120} className="fio-art-line-soft" />
         <Arc cx={gx} cy={cy} r={58} from={-120} to={68} className="fio-art-accent" />
-        <Label x={gx} y={cy - 2} anchor="middle" className="fio-art-text-lg">0.782</Label>
         <g className="capability-secondary">
           <Label x={gx} y={cy + 20} anchor="middle" className="fio-art-text-dim">RISK SCORE</Label>
         </g>
       </g>
-
-      <Table
-        y={372}
-        head={["MATCHES", "ADDRESS", "SCORE"]}
-        columns={[48, 320, 660]}
-        rows={[
-          { cells: ["SANCTIONED", "0x7d2a…c4e1", "0.92"], tone: "risk" },
-          { cells: ["SCAM CLUSTER", "0xb3f9…98d0", "0.41"], tone: "warn" },
-          { cells: ["CLEARED", "0x11a2…7ce3", "0.08"], tone: "ok" },
-        ]}
-      />
     </Plate>
   );
 }
@@ -163,7 +162,7 @@ export function PolicyEngineArt() {
   const y = 170;
 
   return (
-    <Plate title="POLICY ENGINE" status="COMPILED RULES" footer={["COMPILED v2.4.1", "UPTIME 99.99%", "LATENCY 24ms"]}>
+    <Plate title="POLICY ENGINE" status="COMPILED RULES" footer={["4 GATES", "2 OUTCOMES", "COMPILED RULES"]}>
       <g className="capability-diagram">
         <Path d={`M50 ${y}H620`} className="fio-art-line-soft" />
         <Packet d={`M50 ${y}H620`} />
@@ -209,19 +208,21 @@ export function PolicyEngineArt() {
 
 /* ── 03 审计合规：Merkle 证明路径 + 收据台账 ─────────────────────── */
 export function AuditLedgerArt() {
+  /* 证明路径画的是结构：叶子与中间节点用结构性标签，不印哈希 ——
+     真实证据（收据、区块、Merkle 根）放在数据表与页脚，都可在 Sepolia 上核对。 */
   const leaves: Array<{ x: number; hash: string }> = [
-    { x: 120, hash: "0x5a4b…c19d" },
-    { x: 310, hash: "0x1c99…a7f3" },
-    { x: 490, hash: "0x4d53…0b8e" },
-    { x: 680, hash: "0x8f10…d922" },
+    { x: 120, hash: "LEAF 01" },
+    { x: 310, hash: "LEAF 02" },
+    { x: 490, hash: "LEAF 03" },
+    { x: 680, hash: "LEAF 04" },
   ];
   const mids: Array<{ x: number; hash: string }> = [
-    { x: 215, hash: "0x2b71…e0a4" },
-    { x: 585, hash: "0x9f3c…71d8" },
+    { x: 215, hash: "NODE A" },
+    { x: 585, hash: "NODE B" },
   ];
 
   return (
-    <Plate title="AUDIT SHIELD" status="RECEIPTS · FINAL STATE" footer={["PROOF VALID · TRUE", "TIMESTAMP 2024-05-20 14:22:01", "MERKLE ROOT 0x5a4b…c19d"]}>
+    <Plate title="AUDIT SHIELD" status="RECEIPTS · FINAL STATE" footer={["3 RECEIPTS", "BLOCK 12322502", "MERKLE ROOT 0x62c7…0c53"]}>
       <g className="capability-diagram">
         <Path d="M215 174V150H400V126" className="fio-art-accent" />
         <Path d="M585 174V150H400V126" className="fio-art-line-soft" />
@@ -235,7 +236,7 @@ export function AuditLedgerArt() {
           <Label x={400} y={84} anchor="middle" className="fio-art-text-dim">MERKLE ROOT</Label>
         </g>
         <Bar x={336} y={94} width={128} height={32} className="fio-art-surface-line" />
-        <Label x={400} y={115} anchor="middle" className="fio-art-text fio-art-hash">0x5a4b…c19d</Label>
+        <Label x={400} y={115} anchor="middle" className="fio-art-text">ROOT</Label>
 
         {mids.map((mid) => (
           <g key={"mid-" + mid.x}>
@@ -263,10 +264,9 @@ export function AuditLedgerArt() {
         head={["RECEIPTS", "BLOCK", "STATE"]}
         columns={[48, 320, 660]}
         rows={[
-          { cells: ["0x5a4b…c19d", "19,234,551", "FINAL"], tone: "ok" },
-          { cells: ["0x1c99…a7f3", "19,234,552", "FINAL"], tone: "ok" },
-          { cells: ["0x4d53…0b8e", "19,234,553", "FINAL"], tone: "ok" },
-          { cells: ["0x8f10…d922", "19,234,554", "PENDING"], tone: "warn" },
+          { cells: ["0x2a2c…4da4", "12322502", "FINAL"], tone: "ok" },
+          { cells: ["0xef1a…20cc", "12322503", "FINAL"], tone: "ok" },
+          { cells: ["0xed4a…c108", "12322504", "FINAL"], tone: "ok" },
         ]}
       />
     </Plate>

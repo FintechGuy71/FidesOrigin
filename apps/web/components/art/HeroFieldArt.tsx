@@ -1,3 +1,4 @@
+import { siteMetrics } from "@/i18n/metrics.generated";
 import { Arc, Brackets, Cross, Label, Node, Orbit, Rings, Scene, Ticks, polar } from "./primitives";
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -81,16 +82,19 @@ export function HeroFieldArt() {
       <Cross cx={C} cy={C} r={490} gap={482} className="fio-art-line-soft" />
 
       {/* 四角定位标记 + 角上读数。角标内侧原本是空的：外环 478、角点在 672，
-          四个角各留出一块三角空白。读数填进去，仪器场才是一张「满」的图。 */}
+          四个角各留出一块三角空白。读数填进去，仪器场才是一张「满」的图。
+          四个读数必须都是可核对的：链身份来自 deployments.json，情报记录数与链上
+          档案数来自 metrics.generated.ts（构建期拉取的真实值），FIELD 1000 UNITS
+          是本图自己的坐标系。此前这里印着编造的区块高度、经纬度与冻结的同步时间。 */}
       <Brackets x={24} y={24} width={952} height={952} len={24} />
-      <Label x={72} y={92} className="fio-art-text-dim">LAT 1.29</Label>
-      <Label x={72} y={116} className="fio-art-text-dim">LON 103.85</Label>
-      <Label x={928} y={92} anchor="end" className="fio-art-text-dim">BLOCK</Label>
-      <Label x={928} y={116} anchor="end" className="fio-art-text-dim">19,234,551</Label>
-      <Label x={72} y={908} className="fio-art-text-dim">5,349 RECORDS</Label>
-      <Label x={72} y={932} className="fio-art-text-dim">145 PROFILES</Label>
-      <Label x={928} y={908} anchor="end" className="fio-art-text-dim">LAST SYNC</Label>
-      <Label x={928} y={932} anchor="end" className="fio-art-text-dim">20:45:12 UTC</Label>
+      <Label x={72} y={92} className="fio-art-text-dim">SEPOLIA</Label>
+      <Label x={72} y={116} className="fio-art-text-dim">CHAIN 11155111</Label>
+      <Label x={928} y={92} anchor="end" className="fio-art-text-dim">RECORDS</Label>
+      <Label x={928} y={116} anchor="end" className="fio-art-text-dim">{siteMetrics.riskAddresses}</Label>
+      <Label x={72} y={908} className="fio-art-text-dim">PROFILES</Label>
+      <Label x={72} y={932} className="fio-art-text-dim">{siteMetrics.onchainProfiles}</Label>
+      <Label x={928} y={908} anchor="end" className="fio-art-text-dim">FIELD</Label>
+      <Label x={928} y={932} anchor="end" className="fio-art-text-dim">1000 UNITS</Label>
     </Scene>
   );
 }
