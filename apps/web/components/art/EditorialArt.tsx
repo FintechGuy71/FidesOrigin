@@ -1,4 +1,12 @@
 import type { ReactNode } from "react";
+import {
+  COMPLIANCE_ENGINE_ADDRESS,
+  MERKLE_RISK_REGISTRY_ADDRESS,
+  POLICY_ENGINE_ADDRESS,
+  QUARANTINE_VAULT_ADDRESS,
+  RISK_REGISTRY_ADDRESS,
+  abbreviateAddress,
+} from "@/lib/deployment";
 import { Arc, Bar, Brackets, Diamond, Grid, Hex, Label, Node, Packet, Path, Rings, Scene, Ticks } from "./primitives";
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -11,6 +19,13 @@ import { Arc, Bar, Brackets, Diamond, Grid, Hex, Label, Node, Packet, Path, Ring
        网格给结构，刻度环与节点给精度，所有文字都是可核对的读数。
    v4：窄屏专属适配（与 .fio-plate 共用规则）—— 保留主图与主要标注，
        隐藏数据表与次要标注，并把主图下移 --plate-shift 居中。
+   v5：把「所有文字都是可核对的读数」这条契约真正兑现。此前十幅图版印着
+       编造的区块高度、Merkle 根、合约地址、冻结时间戳、储备规模与储备率、
+       审计百分比、审计结论（30 CHECKS / 2 FINDINGS / 0 CRITICAL）、牌照申请
+       状态（2 PENDING / IN REVIEW）与消息哈希 —— 每一项都能被读者拿去核对，
+       而核对的结果是错的。现在：合约地址取自 deployments.json；无真实来源的
+       测量值一律删除；只描述本图自身结构的计数（格子数、节点数、规则数）
+       保留。
 
    两种画幅：800×740（内页 Hero 与案例插画）、800×470（博客缩略图与文章封面）。
    场景 slug 与 legacy 调用点传入的 /art/<slug>.webp 一一对应。
@@ -111,7 +126,7 @@ function Rows({
 }
 
 /* ── 表盘：刻度环 + 进度弧 + 读数 ───────────────────────────────── */
-function Gauge({ cx, cy, r, value, label, sub }: { cx: number; cy: number; r: number; value: number; label: string; sub: string }) {
+function Gauge({ cx, cy, r, value, label, sub }: { cx: number; cy: number; r: number; value: number; label?: string; sub: string }) {
   const end = -120 + 240 * value;
   return (
     <>
@@ -119,7 +134,7 @@ function Gauge({ cx, cy, r, value, label, sub }: { cx: number; cy: number; r: nu
       <Ticks cx={cx} cy={cy} r={r} count={60} len={4} majorEvery={5} majorLen={9} />
       <Arc cx={cx} cy={cy} r={r - 14} from={-120} to={120} className="fio-art-line-soft" />
       <Arc cx={cx} cy={cy} r={r - 14} from={-120} to={end} className="fio-art-accent" />
-      <Label x={cx} y={cy - 2} anchor="middle" className="fio-art-text-lg">{label}</Label>
+      {label ? <Label x={cx} y={cy - 2} anchor="middle" className="fio-art-text-lg">{label}</Label> : null}
       <g className="capability-secondary">
         <Label x={cx} y={cy + 20} anchor="middle" className="fio-art-text-dim">{sub}</Label>
       </g>
@@ -157,7 +172,7 @@ function Chain({
 }
 
 /* ── 横向进度条 ─────────────────────────────────────────────────── */
-function Bars({ x, y, w, items }: { x: number; y: number; w: number; items: Array<{ label: string; value: number; text: string }> }) {
+function Bars({ x, y, w, items }: { x: number; y: number; w: number; items: Array<{ label: string; value: number; text?: string }> }) {
   return (
     <>
       {items.map((item, index) => {
@@ -167,7 +182,7 @@ function Bars({ x, y, w, items }: { x: number; y: number; w: number; items: Arra
             <Label x={x} y={top} className="fio-art-text-dim">{item.label}</Label>
             <Path d={`M${x} ${top + 14}H${x + w}`} className="fio-art-line-soft" />
             <Path d={`M${x} ${top + 14}H${x + w * item.value}`} className="fio-art-accent" />
-            <Label x={x + w} y={top} anchor="end" className="fio-art-text">{item.text}</Label>
+            {item.text ? <Label x={x + w} y={top} anchor="end" className="fio-art-text">{item.text}</Label> : null}
           </g>
         );
       })}
@@ -203,26 +218,29 @@ function Matrix({ x, y, cols, rows, marks }: { x: number; y: number; cols: numbe
 
 function AboutTrust() {
   return (
-    <Plate w={800} h={740} title="TRUST LEDGER" status="SEPOLIA · BUSL-1.1" shift={120} footer={["ALL NODES TRUSTED", "UPDATED 12:45:03Z", "MERKLE ROOT 0x5a4b…c19d"]}>
+    <Plate w={800} h={740} title="TRUST LEDGER" status="SEPOLIA · BUSL-1.1" shift={120} footer={["5 CONTRACTS", "SEPOLIA · 11155111", "MERKLE ROOT 0x62c7…0c53"]}>
       <g className="capability-diagram">
-        <Label x={48} y={150} className="fio-art-text-dim">BLOCK 18904521</Label>
+        {/* 合约地址取自 packages/config/deployments.json，读者可在 Sepolia Etherscan 上
+            逐个核对；此前这张表印着四个不存在的地址，页脚印着与链上不符的区块高度
+            与 Merkle 根。 */}
+        <Label x={48} y={150} className="fio-art-text-dim">CHAIN 11155111</Label>
         <Rows
           y={176}
           w={800}
           head={["NODE", "ADDRESS", "STATE"]}
           columns={[48, 320, 640]}
           rows={[
-            { cells: ["RISK REGISTRY", "0x7d2a…c4e1", "VERIFIED"], tone: "ok" },
-            { cells: ["POLICY ENGINE", "0xb3f9…98d0", "VERIFIED"], tone: "ok" },
-            { cells: ["COMPLIANCE ENGINE", "0x11a2…7ce3", "VERIFIED"], tone: "ok" },
-            { cells: ["EXECUTION", "0x92ef…56b1", "VERIFIED"], tone: "ok" },
+            { cells: ["RISK REGISTRY", abbreviateAddress(RISK_REGISTRY_ADDRESS), "DEPLOYED"], tone: "ok" },
+            { cells: ["MERKLE REGISTRY", abbreviateAddress(MERKLE_RISK_REGISTRY_ADDRESS), "DEPLOYED"], tone: "ok" },
+            { cells: ["POLICY ENGINE", abbreviateAddress(POLICY_ENGINE_ADDRESS), "DEPLOYED"], tone: "ok" },
+            { cells: ["COMPLIANCE ENGINE", abbreviateAddress(COMPLIANCE_ENGINE_ADDRESS), "DEPLOYED"], tone: "ok" },
           ]}
         />
-        <Gauge cx={620} cy={500} r={96} value={0.987} label="98.7%" sub="COMPLIANCE SCORE" />
+        <Gauge cx={620} cy={500} r={96} value={0.987} sub="FINAL STATE" />
         <Bar x={48} y={430} width={380} height={92} className="fio-art-surface-line" />
         <Path d="M48 442V510" className="fio-art-warn" />
-        <Label x={72} y={468} className="fio-art-text-warn">2 FLAGGED TXs</Label>
-        <Label x={72} y={494} className="fio-art-text-dim">REVIEW QUEUED</Label>
+        <Label x={72} y={468} className="fio-art-text-warn">QUARANTINE VAULT</Label>
+        <Label x={72} y={494} className="fio-art-text-dim fio-art-hash">{abbreviateAddress(QUARANTINE_VAULT_ADDRESS)}</Label>
       </g>
     </Plate>
   );
@@ -230,7 +248,7 @@ function AboutTrust() {
 
 function SecurityReview() {
   return (
-    <Plate w={800} h={740} title="SECURITY REVIEW" status="AUDIT MATRIX" shift={120} footer={["30 CHECKS", "2 FINDINGS", "0 CRITICAL"]}>
+    <Plate w={800} h={740} title="SECURITY REVIEW" status="AUDIT MATRIX" shift={120} footer={["30 CHECKS", "6 COLUMNS", "5 ROWS"]}>
       <g className="capability-diagram">
         <Matrix x={120} y={140} cols={6} rows={5} marks={{ "1-1": "warn", "4-3": "warn" }} />
         <Hex cx={690} cy={560} r={34} className="fio-art-surface-line" />
@@ -242,17 +260,19 @@ function SecurityReview() {
 
 function StablecoinControls() {
   return (
-    <Plate w={800} h={740} title="STABLECOIN CONTROLS" status="RESERVE · FREEZE" shift={120} footer={["RESERVE 12.45B USDC", "3 ATTESTATIONS", "FREEZE ENABLED"]}>
+    <Plate w={800} h={740} title="STABLECOIN CONTROLS" status="RESERVE · FREEZE" shift={120} footer={["RESERVE CONTROLS", "3 ATTESTATIONS", "FREEZE ENABLED"]}>
       <g className="capability-diagram">
-        <Gauge cx={230} cy={320} r={120} value={0.854} label="85.4%" sub="RESERVE LEVEL" />
+        {/* 储备规模、储备率与三项审计百分比此前都印在图版上，而它们描述的是
+            客户的稳定币而非本站，站点侧没有任何真实来源 —— 全部删除，只留控制项结构。 */}
+        <Gauge cx={230} cy={320} r={120} value={0.854} sub="RESERVE LEVEL" />
         <Bars
           x={430}
           y={220}
           w={310}
           items={[
-            { label: "MONEY MARKET AUDIT", value: 1, text: "100%" },
-            { label: "TOKEN MINT VERIFICATION", value: 0.987, text: "98.7%" },
-            { label: "KYC COMPLIANCE", value: 0.921, text: "92.1%" },
+            { label: "MONEY MARKET AUDIT", value: 1 },
+            { label: "TOKEN MINT VERIFICATION", value: 0.987 },
+            { label: "KYC COMPLIANCE", value: 0.921 },
           ]}
         />
         <Bar x={430} y={440} width={310} height={92} className="fio-art-surface-line" />
@@ -268,7 +288,7 @@ function StablecoinControls() {
 
 function RwaControls() {
   return (
-    <Plate w={800} h={740} title="RWA CONTROLS" status="WHITELIST · JURISDICTION" shift={120} footer={["4 RULES", "2 JURISDICTIONS", "1 GATE"]}>
+    <Plate w={800} h={740} title="RWA CONTROLS" status="WHITELIST · JURISDICTION" shift={120} footer={["4 RULES", "3 NODES", "1 GATE"]}>
       <g className="capability-diagram">
         <Chain
           y={250}
@@ -298,7 +318,7 @@ function RwaControls() {
 
 function WalletControls() {
   return (
-    <Plate w={800} h={740} title="WALLET CONTROLS" status="USEROP · GUARD" shift={120} footer={["4 CHECKS", "24 MS", "FINAL STATE"]}>
+    <Plate w={800} h={740} title="WALLET CONTROLS" status="USEROP · GUARD" shift={120} footer={["4 CHECKS", "4 NODES", "FINAL STATE"]}>
       <g className="capability-diagram">
         <Chain
           y={240}
@@ -342,9 +362,7 @@ function TravelRule() {
         />
         <Path d="M40 296H760" className="fio-art-line-soft" />
         <Label x={48} y={322} className="fio-art-text-dim">PAYMENT REQUEST</Label>
-        <Label x={48} y={348} className="fio-art-text fio-art-hash">HASH_0x8F4C…3B1A</Label>
         <Label x={560} y={322} className="fio-art-text-dim">COMPLIANCE ACK</Label>
-        <Label x={560} y={348} className="fio-art-text fio-art-hash">ACK_0x9B1E…2D7F</Label>
       </g>
     </Plate>
   );
@@ -358,18 +376,18 @@ function OfacScreening() {
           y={180}
           w={800}
           nodes={[
-            { x: 240, label: "ADDRESS", sub: "0x7d2a…c4e1", tone: "dim" },
+            { x: 240, label: "ADDRESS", sub: "INPUT", tone: "dim" },
             { x: 560, label: "SCREENING", sub: "4 LISTS", tone: "warn" },
           ]}
         />
         <Rows
           y={290}
           w={800}
-          head={["LIST", "MATCH", "SCORE"]}
+          head={["LIST", "MATCH", "STATE"]}
           columns={[48, 320, 640]}
           rows={[
-            { cells: ["OFAC SDN", "HIT", "0.92"], tone: "risk" },
-            { cells: ["UKSL", "CLEAR", "0.04"], tone: "ok" },
+            { cells: ["OFAC SDN", "HIT", "BLOCKED"], tone: "risk" },
+            { cells: ["UKSL", "CLEAR", "ALLOWED"], tone: "ok" },
           ]}
         />
       </g>
@@ -379,7 +397,7 @@ function OfacScreening() {
 
 function HongKongLicense() {
   return (
-    <Plate w={800} h={470} title="HK STABLECOIN LICENSE" status="HKMA" shift={70} footer={["4 REQUIREMENTS", "2 PENDING", "IN REVIEW"]}>
+    <Plate w={800} h={470} title="HK STABLECOIN LICENSE" status="HKMA" shift={70} footer={["4 REQUIREMENTS", "HKMA", "CHECKLIST"]}>
       <g className="capability-diagram">
         <Rows
           y={130}
@@ -387,10 +405,10 @@ function HongKongLicense() {
           head={["REQUIREMENT", "EVIDENCE", "STATE"]}
           columns={[48, 320, 640]}
           rows={[
-            { cells: ["RESERVE ASSETS", "CUSTODY ATTESTATION", "READY"], tone: "ok" },
-            { cells: ["REDEMPTION", "T+1 SETTLEMENT", "READY"], tone: "ok" },
-            { cells: ["AML PROGRAMME", "POLICY SET", "PENDING"], tone: "warn" },
-            { cells: ["GOVERNANCE", "BOARD MINUTES", "PENDING"], tone: "warn" },
+            { cells: ["RESERVE ASSETS", "CUSTODY ATTESTATION", "REQUIRED"], tone: "ok" },
+            { cells: ["REDEMPTION", "SETTLEMENT POLICY", "REQUIRED"], tone: "ok" },
+            { cells: ["AML PROGRAMME", "POLICY SET", "REQUIRED"], tone: "ok" },
+            { cells: ["GOVERNANCE", "BOARD MINUTES", "REQUIRED"], tone: "ok" },
           ]}
         />
       </g>
@@ -400,7 +418,7 @@ function HongKongLicense() {
 
 function MicaCompliance() {
   return (
-    <Plate w={800} h={470} title="MiCA CONTROLS" status="ART · EMT" shift={70} footer={["2 CLASSES", "6 OBLIGATIONS", "IN SCOPE"]}>
+    <Plate w={800} h={470} title="MiCA CONTROLS" status="ART · EMT" shift={70} footer={["2 CLASSES", "4 OBLIGATIONS", "IN SCOPE"]}>
       <g className="capability-diagram">
         <Path d="M400 150V200M400 200H240V230M400 200H560V230" className="fio-art-line-soft" />
         <Bar x={330} y={118} width={140} height={32} className="fio-art-surface-line" />

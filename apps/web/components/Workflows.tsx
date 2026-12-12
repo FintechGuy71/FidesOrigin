@@ -1,6 +1,8 @@
 import { Fragment } from "react";
 import { FlowNodeArt } from "@/components/art/SectionArt";
 import type { Dict } from "@/i18n/dictionaries/en";
+import { siteMetrics } from "@/i18n/metrics.generated";
+import { DIAMOND_FACET_COUNT } from "@/lib/deployment";
 
 /* ================================================================
    WORKFLOWS — 风险数据 → 引擎 → 链上动作
@@ -41,9 +43,16 @@ export default function Workflows({ d }: { d: Dict["home"]["workflows"] }) {
     { number: "003", label: d.step3Label, sub: d.step3Sub },
   ];
   const nodes = [d.flowNode1, d.flowNode2, d.flowNode3, d.flowNode4];
-  /* 每个节点挂一条读数：节点画的是职责，读数给的是这一段当前的量。
-     与三层防护图版用同一组口径（5,349 条情报记录 / 4 道闸门 / 24ms / 回执哈希）。 */
-  const readouts = ["5,349 RECORDS", "4 GATES", "24 MS", "0x5a4b…c19d"];
+  /* 每个节点挂一条读数，且每条都必须可核对：情报记录数来自构建期拉取的真实指标，
+     闸门数与 facet 数来自图版与 deployments.json，收据是 2026-12-12 同步任务
+     真实写入 Sepolia 的交易（可在 Etherscan 上验证）。此前这里印着编造的
+     记录数、24ms 延迟与不存在的收据哈希。 */
+  const readouts = [
+    `${siteMetrics.riskAddresses} RECORDS`,
+    "4 GATES",
+    `${DIAMOND_FACET_COUNT} FACETS`,
+    "0x2a2c…4da4",
+  ];
 
   return (
     <section id="capabilities" className="home-section fx-paper workflow-section">
@@ -83,7 +92,7 @@ export default function Workflows({ d }: { d: Dict["home"]["workflows"] }) {
           </ol>
           <div className="workflow-ledger-foot">
             <span>PIPELINE · 4 STAGES</span>
-            <span>END-TO-END 24 MS</span>
+            <span>SEPOLIA · 11155111</span>
             <span>FINAL STATE VERIFIED</span>
           </div>
         </div>
