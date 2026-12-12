@@ -9,7 +9,7 @@
 const test_ = require('node:test');
 const assert = require('node:assert');
 
-const { Prisma } = require('C:/Users/wesleyyang/Documents/MiniMax/FidesOrigin/data-sync/node_modules/.prisma/client');
+const { Prisma } = require('@prisma/client');
 const { fetchFromInternalDB, syncToDatabase } = require('../src/scheduler');
 
 const model = Prisma.dmmf.datamodel.models.find((m) => m.name === 'RiskAddress');
