@@ -67,6 +67,14 @@ contract FidesBridgeReceiver is Initializable, AccessControlUpgradeable, UUPSUpg
     mapping(bytes32 => bool) public executedUpdates;
     /// @notice [L-12 FIX] 已见 relayer 列表（供审批存储清理遍历，规模受 relayer 数量约束）
     address[] private _seenRelayers;
+
+    /// @notice [AUDIT 2026-12-12 findings/02 P2-7] 最后同步的**源链**时间戳。
+    /// @dev `lastSyncTime` 存的是本链 `block.timestamp`（用于 MIN_SYNC_INTERVAL 限速），
+    ///      原实现却拿它去和源链 `timestamp` 比新鲜度 —— 跨链时钟不可比，链间区块时间
+    ///      漂移会造成 StaleUpdate 误判（合法同步被拒）或漏判（本该拒绝的通过）。
+    ///      单独记录源链时间戳，跨链新鲜度只和它比；本链限速仍用 lastSyncTime。
+    ///      追加在存储末尾，不移动既有槽位，对已部署 UUPS 代理的升级安全。
+    uint256 public lastSourceTimestamp;
     mapping(address => bool) private _knownRelayer;
 
     // ============ Events ============
@@ -142,8 +150,10 @@ contract FidesBridgeReceiver is Initializable, AccessControlUpgradeable, UUPSUpg
 
         // 3. 验证时间戳
         uint256 SYNC_TOLERANCE = 5 minutes;
-        if (timestamp + SYNC_TOLERANCE < lastSyncTime) {
-            revert StaleUpdate(timestamp, lastSyncTime);
+        // [AUDIT 2026-12-12 findings/02 P2-7] 只和上一次同步的**源链**时间戳比，
+        //   不再和本链 lastSyncTime 比（跨链时钟不可比）。
+        if (timestamp + SYNC_TOLERANCE < lastSourceTimestamp) {
+            revert StaleUpdate(timestamp, lastSourceTimestamp);
         }
         if (timestamp > block.timestamp + 1 hours) {
             revert StaleUpdate(timestamp, block.timestamp);
@@ -189,6 +199,8 @@ contract FidesBridgeReceiver is Initializable, AccessControlUpgradeable, UUPSUpg
         // 6. 更新状态
         syncNonce = nonce;
         lastSyncTime = block.timestamp;
+        // [AUDIT 2026-12-12 findings/02 P2-7] 源链时间戳单独记录，供下次新鲜度判定。
+        lastSourceTimestamp = timestamp;
         lastSyncedRoot = newRoot;
         executedUpdates[updateHash] = true;
 
