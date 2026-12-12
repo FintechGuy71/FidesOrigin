@@ -3,32 +3,33 @@ import {
   COMPLIANCE_ENGINE_ADDRESS,
   MERKLE_RISK_REGISTRY_ADDRESS,
   POLICY_ENGINE_ADDRESS,
-  QUARANTINE_VAULT_ADDRESS,
   RISK_REGISTRY_ADDRESS,
   abbreviateAddress,
 } from "@/lib/deployment";
-import { Arc, Bar, Brackets, Diamond, Grid, Hex, Label, Node, Packet, Path, Rings, Scene, Ticks } from "./primitives";
+import { Arc, Bar, Diamond, Label, Node, Path, Rings, Scene, Ticks, polar } from "./primitives";
 
 /* ═══════════════════════════════════════════════════════════════════
-   EDITORIAL ART — 内页 Hero、案例插画与文章封面的仪器图版
+   EDITORIAL ART — 内页 Hero、案例插画与文章封面的图版
    ═══════════════════════════════════════════════════════════════════
-   v2：13 个场景全部代码绘制。
-   v3：AI 位图在深色仪表盘审美上「AI 味」过重 —— 发光网格、伪造 UI 卡片、
-       不属于任何真实读数的数字。改回代码绘制，并与首页三层防护图版共用
-       同一套规格：标题条 + 主图 + 数据表 + 页脚读数，四角角标与 40 单位
-       网格给结构，刻度环与节点给精度，所有文字都是可核对的读数。
-   v4：窄屏专属适配（与 .fio-plate 共用规则）—— 保留主图与主要标注，
-       隐藏数据表与次要标注，并把主图下移 --plate-shift 居中。
-   v5：把「所有文字都是可核对的读数」这条契约真正兑现。此前十幅图版印着
-       编造的区块高度、Merkle 根、合约地址、冻结时间戳、储备规模与储备率、
-       审计百分比、审计结论（30 CHECKS / 2 FINDINGS / 0 CRITICAL）、牌照申请
-       状态（2 PENDING / IN REVIEW）与消息哈希 —— 每一项都能被读者拿去核对，
-       而核对的结果是错的。现在：合约地址取自 deployments.json；无真实来源的
-       测量值一律删除；只描述本图自身结构的计数（格子数、节点数、规则数）
-       保留。
+   v6：整体重做。v5 的问题不是读数错，而是**每幅都长一样** —— 13 幅共用
+       「网格 + 四角角标 + 标题条 + 数据表 + 页脚条」一个模板，装饰家具比内容还重，
+       13 幅缩略图并排时完全无法区分。
+
+       新语言（参考 Adyen 的「单一强调色压在近黑画布」、Linear 的「发丝线边框、
+       几乎无装饰、视觉趣味来自一丝不苟的网格与字体」、Stripe 的「产品即主角」）：
+
+       1. 去掉一切装饰家具 —— 没有网格、没有角标、没有标题分隔线、没有页脚条。
+       2. 每幅只有一个主导形体，13 幅互不相同；缩略图（0.30 倍、文字全隐藏）
+          下必须靠轮廓就能认出是哪一幅。
+       3. 强调色只落在最有意义的那一处，且必须落在**图形**上 —— 只落在文字上，
+          缩略图里强调像素实测为 0。
+       4. 线只有两级：图形本体 .fio-art-figure（约 5:1）与连接件 .fio-art-link
+          （约 3.6:1）。分隔线不再使用 .fio-art-line-soft（实测 1.09–1.18:1，
+          等于把语义画在看不见的线上）。线宽只有 1px 与强调色 1.5px 两档，
+          全部 non-scaling-stroke —— 注意 vector-effect 不可继承，挂在 <g> 上的
+          class 必须给子元素补一条规则。
 
    两种画幅：800×740（内页 Hero 与案例插画）、800×470（博客缩略图与文章封面）。
-   场景 slug 与 legacy 调用点传入的 /art/<slug>.webp 一一对应。
    ═══════════════════════════════════════════════════════════════════ */
 
 export const EDITORIAL_SLUGS = [
@@ -47,426 +48,345 @@ export const EDITORIAL_SLUGS = [
   "scenario-wallet-controls",
 ];
 
-/* ── 图版外框 ───────────────────────────────────────────────────── */
-function Plate({
+function Fig({
   w,
   h,
   title,
-  status,
-  footer,
-  shift = 84,
+  caption,
   children,
 }: {
   w: number;
   h: number;
   title: string;
-  status: string;
-  footer: [string, string, string];
-  shift?: number;
+  caption: string;
   children: ReactNode;
 }) {
   return (
-    <Scene viewBox={`0 0 ${w} ${h}`} tone="ink" className="editorial-plate fio-plate" style={{ "--plate-shift": shift + "px" }}>
-      <Grid width={w} height={h} step={40} />
-      <Brackets x={16} y={16} width={w - 32} height={h - 32} len={20} />
-
-      <Path d={`M16 60H${w - 16}`} className="fio-art-line-soft" />
-      <Label x={32} y={43} className="fio-art-text">{title}</Label>
+    <Scene viewBox={`0 0 ${w} ${h}`} tone="ink" className="editorial-plate fio-plate">
+      <Label x={48} y={78} className="fio-art-text">{title}</Label>
       <g className="capability-secondary">
-        <Node x={w - 40} y={39} r={3} tone="accent" />
-        <Label x={w - 52} y={43} anchor="end" className="fio-art-text-dim">{status}</Label>
+        <Label x={48} y={106} className="fio-art-text-dim">{caption}</Label>
       </g>
-
       {children}
-
-      <Path d={`M16 ${h - 84}H${w - 16}`} className="fio-art-line-soft" />
-      <g className="capability-secondary">
-        <Node x={32} y={h - 56} r={2.5} tone="accent" />
-        <Label x={44} y={h - 52} className="fio-art-text-dim">{footer[0]}</Label>
-        <Label x={w / 2} y={h - 52} anchor="middle" className="fio-art-text-dim">{footer[1]}</Label>
-        <Label x={w - 32} y={h - 52} anchor="end" className="fio-art-text-dim">{footer[2]}</Label>
-      </g>
     </Scene>
   );
 }
 
-/* ── 数据表 ─────────────────────────────────────────────────────── */
-function Rows({
-  y,
-  w,
-  head,
-  rows,
-  columns,
-}: {
-  y: number;
-  w: number;
-  head: [string, string, string];
-  rows: Array<{ cells: [string, string, string]; tone: "ok" | "warn" | "risk" }>;
-  columns: [number, number, number];
-}) {
+/* ── 01 信任台账：一条竖脊 + 四道行线，每行左名右地址 ──────────────
+   主导形体：竖向节点列。地址取自 deployments.json，可在 Sepolia Etherscan 核对。 */
+function AboutTrust() {
+  const rows: Array<[string, string]> = [
+    ["RISK REGISTRY", RISK_REGISTRY_ADDRESS],
+    ["MERKLE REGISTRY", MERKLE_RISK_REGISTRY_ADDRESS],
+    ["POLICY ENGINE", POLICY_ENGINE_ADDRESS],
+    ["COMPLIANCE ENGINE", COMPLIANCE_ENGINE_ADDRESS],
+  ];
+  const top = 190;
+  const gap = 124;
+  const foot = top + gap * 3 + 78;
   return (
-    <g className="capability-table">
-      <Label x={columns[0]} y={y} className="fio-art-text-dim">{head[0]}</Label>
-      <Label x={columns[1]} y={y} className="fio-art-text-dim">{head[1]}</Label>
-      <Label x={columns[2]} y={y} className="fio-art-text-dim">{head[2]}</Label>
-      {rows.map((row, index) => {
-        const top = y + 16 + index * 38;
+    <Fig w={800} h={740} title="TRUST LEDGER" caption="SEPOLIA · CHAIN 11155111">
+      <Path d={`M120 ${top}V${foot}`} className="fio-art-figure" />
+      {rows.map(([name, address], index) => {
+        const y = top + gap * index;
         return (
-          <g key={row.cells[0]}>
-            <Path d={`M40 ${top}H${w - 40}`} className="fio-art-line-soft" />
-            <Node x={columns[0] + 4} y={top + 22} r={2.6} tone={row.tone} />
-            <Label x={columns[0] + 16} y={top + 26} className="fio-art-text fio-art-hash">{row.cells[0]}</Label>
-            <Label x={columns[1]} y={top + 26} className="fio-art-text fio-art-hash">{row.cells[1]}</Label>
-            <Label x={columns[2]} y={top + 26} className={`fio-art-text-${row.tone}`}>{row.cells[2]}</Label>
+          <g key={name}>
+            <Path d={`M120 ${y}H680`} className="fio-art-link" />
+            <Node x={120} y={y} r={6} tone="node" />
+            <Label x={156} y={y - 16} className="fio-art-text-dim">{name}</Label>
+            <Label x={680} y={y - 16} anchor="end" className="fio-art-text fio-art-hash">{abbreviateAddress(address)}</Label>
           </g>
         );
       })}
-    </g>
+      <Path d={`M120 ${foot}H680`} className="fio-art-accent" />
+      <Node x={120} y={foot} r={8} tone="accent" />
+      <Label x={156} y={foot + 26} className="fio-art-text-accent">DEPLOYED</Label>
+    </Fig>
   );
 }
 
-/* ── 表盘：刻度环 + 进度弧 + 读数 ───────────────────────────────── */
-function Gauge({ cx, cy, r, value, label, sub }: { cx: number; cy: number; r: number; value: number; label?: string; sub: string }) {
-  const end = -120 + 240 * value;
-  return (
-    <>
-      <Rings cx={cx} cy={cy} radii={[r]} className="fio-art-line-soft" />
-      <Ticks cx={cx} cy={cy} r={r} count={60} len={4} majorEvery={5} majorLen={9} />
-      <Arc cx={cx} cy={cy} r={r - 14} from={-120} to={120} className="fio-art-line-soft" />
-      <Arc cx={cx} cy={cy} r={r - 14} from={-120} to={end} className="fio-art-accent" />
-      {label ? <Label x={cx} y={cy - 2} anchor="middle" className="fio-art-text-lg">{label}</Label> : null}
-      <g className="capability-secondary">
-        <Label x={cx} y={cy + 20} anchor="middle" className="fio-art-text-dim">{sub}</Label>
-      </g>
-    </>
-  );
-}
-
-/* ── 横向链路：闸门 + 读数 ─────────────────────────────────────── */
-function Chain({
-  y,
-  w,
-  nodes,
-}: {
-  y: number;
-  w: number;
-  nodes: Array<{ x: number; label: string; sub: string; tone?: "ok" | "warn" | "risk" | "dim" }>;
-}) {
-  return (
-    <>
-      <Path d={`M50 ${y}H${w - 50}`} className="fio-art-line-soft" />
-      <Packet d={`M50 ${y}H${w - 50}`} />
-      {nodes.map((node) => (
-        <g key={node.label}>
-          <Path d={`M${node.x} ${y - 42}V${y + 42}`} className="fio-art-accent" />
-          <Diamond cx={node.x} cy={y} r={11} className="fio-art-surface-line" />
-          <Node x={node.x} y={y} r={3} tone="accent" />
-          <Label x={node.x} y={y - 54} anchor="middle" className="fio-art-text">{node.label}</Label>
-          <g className="capability-secondary">
-            <Label x={node.x} y={y + 66} anchor="middle" className={`fio-art-text-${node.tone || "dim"}`}>{node.sub}</Label>
-          </g>
-        </g>
-      ))}
-    </>
-  );
-}
-
-/* ── 横向进度条 ─────────────────────────────────────────────────── */
-function Bars({ x, y, w, items }: { x: number; y: number; w: number; items: Array<{ label: string; value: number; text?: string }> }) {
-  return (
-    <>
-      {items.map((item, index) => {
-        const top = y + index * 56;
-        return (
-          <g key={item.label}>
-            <Label x={x} y={top} className="fio-art-text-dim">{item.label}</Label>
-            <Path d={`M${x} ${top + 14}H${x + w}`} className="fio-art-line-soft" />
-            <Path d={`M${x} ${top + 14}H${x + w * item.value}`} className="fio-art-accent" />
-            {item.text ? <Label x={x + w} y={top} anchor="end" className="fio-art-text">{item.text}</Label> : null}
-          </g>
-        );
-      })}
-    </>
-  );
-}
-
-/* ── 检查矩阵 ───────────────────────────────────────────────────── */
-function Matrix({ x, y, cols, rows, marks }: { x: number; y: number; cols: number; rows: number; marks: Record<string, "warn"> }) {
+/* ── 02 安全审查：6×5 审计矩阵，两格待复核 ─────────────────────────
+   主导形体：规则的点阵场。两格用短横而不是 ✓ —— 若也用 ✓，读者会读成
+   「30 项全通过」。格子与对勾同走 figure，避免「内细节比主导形体亮」的层级倒置。 */
+function SecurityReview() {
+  const cols = 6;
+  const rows = 5;
   const cell = 76;
-  const gap = 14;
-  const out = [];
+  const gap = 22;
+  const x0 = (800 - (cols * cell + (cols - 1) * gap)) / 2;
+  const y0 = 190;
+  const flagged = new Set(["1-1", "4-3"]);
+  const cells = [];
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
-      const cx = x + c * (cell + gap);
-      const cy = y + r * (cell + gap);
-      const tone = marks[c + "-" + r];
-      out.push(
+      const x = x0 + c * (cell + gap);
+      const y = y0 + r * (cell + gap);
+      const hot = flagged.has(c + "-" + r);
+      cells.push(
         <g key={c + "-" + r}>
-          <Bar x={cx} y={cy} width={cell} height={cell} className="fio-art-surface-line" />
-          <Path
-            d={`M${cx + 28} ${cy + 40}L${cx + 36} ${cy + 48}L${cx + 50} ${cy + 30}`}
-            className={tone === "warn" ? "fio-art-warn-bold" : "fio-art-accent"}
-          />
+          <Bar x={x} y={y} width={cell} height={cell} className="fio-art-figure" />
+          {hot ? (
+            <Path d={`M${x + 24} ${y + 38}H${x + 52}`} className="fio-art-accent" />
+          ) : (
+            <Path d={`M${x + 26} ${y + 40}L${x + 35} ${y + 49}L${x + 52} ${y + 28}`} className="fio-art-figure" />
+          )}
         </g>,
       );
     }
   }
-  return <>{out}</>;
-}
-
-/* ═══ 场景 ═══════════════════════════════════════════════════════ */
-
-function AboutTrust() {
   return (
-    <Plate w={800} h={740} title="TRUST LEDGER" status="SEPOLIA · BUSL-1.1" shift={120} footer={["5 CONTRACTS", "SEPOLIA · 11155111", "MERKLE ROOT 0x62c7…0c53"]}>
-      <g className="capability-diagram">
-        {/* 合约地址取自 packages/config/deployments.json，读者可在 Sepolia Etherscan 上
-            逐个核对；此前这张表印着四个不存在的地址，页脚印着与链上不符的区块高度
-            与 Merkle 根。 */}
-        <Label x={48} y={150} className="fio-art-text-dim">CHAIN 11155111</Label>
-        <Rows
-          y={176}
-          w={800}
-          head={["NODE", "ADDRESS", "STATE"]}
-          columns={[48, 320, 640]}
-          rows={[
-            { cells: ["RISK REGISTRY", abbreviateAddress(RISK_REGISTRY_ADDRESS), "DEPLOYED"], tone: "ok" },
-            { cells: ["MERKLE REGISTRY", abbreviateAddress(MERKLE_RISK_REGISTRY_ADDRESS), "DEPLOYED"], tone: "ok" },
-            { cells: ["POLICY ENGINE", abbreviateAddress(POLICY_ENGINE_ADDRESS), "DEPLOYED"], tone: "ok" },
-            { cells: ["COMPLIANCE ENGINE", abbreviateAddress(COMPLIANCE_ENGINE_ADDRESS), "DEPLOYED"], tone: "ok" },
-          ]}
-        />
-        <Gauge cx={620} cy={500} r={96} value={0.987} sub="FINAL STATE" />
-        <Bar x={48} y={430} width={380} height={92} className="fio-art-surface-line" />
-        <Path d="M48 442V510" className="fio-art-warn" />
-        <Label x={72} y={468} className="fio-art-text-warn">QUARANTINE VAULT</Label>
-        <Label x={72} y={494} className="fio-art-text-dim fio-art-hash">{abbreviateAddress(QUARANTINE_VAULT_ADDRESS)}</Label>
-      </g>
-    </Plate>
+    <Fig w={800} h={740} title="SECURITY REVIEW" caption="AUDIT MATRIX · 6 × 5">
+      {cells}
+    </Fig>
   );
 }
 
-function SecurityReview() {
-  return (
-    <Plate w={800} h={740} title="SECURITY REVIEW" status="AUDIT MATRIX" shift={120} footer={["30 CHECKS", "6 COLUMNS", "5 ROWS"]}>
-      <g className="capability-diagram">
-        <Matrix x={120} y={140} cols={6} rows={5} marks={{ "1-1": "warn", "4-3": "warn" }} />
-        <Hex cx={690} cy={560} r={34} className="fio-art-surface-line" />
-        <Path d="M674 562L686 574L708 548" className="fio-art-accent-bold" />
-      </g>
-    </Plate>
-  );
-}
-
+/* ── 03 稳定币控制：一只大表盘 + 一枚冻结开关 ─────────────────────
+   主导形体：单个大圆。刻度起点内缩到 r+4 —— 起点压在环半径上时，120 处
+   刻度与环叠加出 7.88:1 / 5.09:1 交替的亮点。 */
 function StablecoinControls() {
+  const cx = 400;
+  const cy = 360;
+  const r = 170;
   return (
-    <Plate w={800} h={740} title="STABLECOIN CONTROLS" status="RESERVE · FREEZE" shift={120} footer={["RESERVE CONTROLS", "3 ATTESTATIONS", "FREEZE ENABLED"]}>
-      <g className="capability-diagram">
-        {/* 储备规模、储备率与三项审计百分比此前都印在图版上，而它们描述的是
-            客户的稳定币而非本站，站点侧没有任何真实来源 —— 全部删除，只留控制项结构。 */}
-        <Gauge cx={230} cy={320} r={120} value={0.854} sub="RESERVE LEVEL" />
-        <Bars
-          x={430}
-          y={220}
-          w={310}
-          items={[
-            { label: "MONEY MARKET AUDIT", value: 1 },
-            { label: "TOKEN MINT VERIFICATION", value: 0.987 },
-            { label: "KYC COMPLIANCE", value: 0.921 },
-          ]}
-        />
-        <Bar x={430} y={440} width={310} height={92} className="fio-art-surface-line" />
-        <Label x={454} y={474} className="fio-art-text-warn">FREEZE SWITCH</Label>
-        <Label x={454} y={504} className="fio-art-text-dim">ENABLED</Label>
-        <Path d="M454 524H660" className="fio-art-line-soft" />
-        <Path d="M454 524H610" className="fio-art-accent" />
-        <Bar x={610} y={512} width={26} height={24} className="fio-art-surface-line" />
+    <Fig w={800} h={740} title="STABLECOIN CONTROLS" caption="RESERVE · FREEZE">
+      <Rings cx={cx} cy={cy} radii={[r]} className="fio-art-figure" />
+      <Ticks cx={cx} cy={cy} r={r + 4} count={120} len={5} majorEvery={10} majorLen={12} className="fio-art-figure" />
+      <Arc cx={cx} cy={cy} r={r - 26} from={-130} to={130} className="fio-art-link" />
+      <Arc cx={cx} cy={cy} r={r - 26} from={-130} to={42} className="fio-art-accent" />
+      <Label x={cx} y={cy + 6} anchor="middle" className="fio-art-text-lg">RESERVE</Label>
+      {/* 开关画成「一条强调线 + 一枚 r=8 强调点」：全组强调色只有这两种词汇，
+          此前这里是一块 34×24 的实心青块，是 13 幅里最重的笔触。 */}
+      <Path d={`M${cx - 70} 602H${cx + 36}`} className="fio-art-accent" />
+      <Node x={cx + 36} y={602} r={8} tone="accent" />
+      <g className="capability-secondary">
+        <Label x={cx} y={652} anchor="middle" className="fio-art-text-dim">FREEZE SWITCH</Label>
       </g>
-    </Plate>
+    </Fig>
   );
 }
 
+/* ── 04 RWA 控制：一道闸门 —— 两根立柱 + 一条穿过的线 ─────────────
+   主导形体：两根竖线夹一道缺口。报文不再用强调色（强调色只留给 GATE 节点），
+   避免「连接件比主导形体亮 2.31 倍」与强调色散落四处。 */
 function RwaControls() {
+  const y = 410;
   return (
-    <Plate w={800} h={740} title="RWA CONTROLS" status="WHITELIST · JURISDICTION" shift={120} footer={["4 RULES", "3 NODES", "1 GATE"]}>
-      <g className="capability-diagram">
-        <Chain
-          y={250}
-          w={800}
-          nodes={[
-            { x: 170, label: "SENDER", sub: "ELIGIBLE", tone: "ok" },
-            { x: 400, label: "WHITELIST GATE", sub: "CHECK", tone: "warn" },
-            { x: 630, label: "RECEIVER", sub: "ELIGIBLE", tone: "ok" },
-          ]}
-        />
-        <Rows
-          y={400}
-          w={800}
-          head={["RULE", "CONDITION", "RESULT"]}
-          columns={[48, 320, 640]}
-          rows={[
-            /* 窄屏（<48rem）图版文字放大到 18 单位，21 字符的「INVESTOR ACCREDITATION」
-               约 299 单位宽，会压过 256 单位的第一列可用宽、撞上第二列（实测 360px
-               重叠 20px、767px 重叠 38px）。缩成 13 字符后约 185 单位，留 71 单位余量。 */
-            { cells: ["ACCREDITATION", "TIER ≥ 2", "PASS"], tone: "ok" },
-            { cells: ["JURISDICTION", "∉ DENYLIST", "PASS"], tone: "ok" },
-            { cells: ["TRANSFER LIMIT", "≤ 250,000", "CHECK"], tone: "warn" },
-            { cells: ["HOLDING PERIOD", "≥ 90 DAYS", "PASS"], tone: "ok" },
-          ]}
-        />
+    <Fig w={800} h={740} title="RWA CONTROLS" caption="WHITELIST · JURISDICTION">
+      <Path d={`M120 ${y}H340M460 ${y}H680`} className="fio-art-link" />
+      <Path d="M340 200V620" className="fio-art-figure" />
+      <Path d="M460 200V620" className="fio-art-figure" />
+      <Node x={120} y={y} r={6} tone="node" />
+      <Node x={400} y={y} r={8} tone="accent" />
+      <Node x={680} y={y} r={6} tone="node" />
+      <Label x={120} y={y - 30} anchor="middle" className="fio-art-text">SENDER</Label>
+      <Label x={400} y={y - 30} anchor="middle" className="fio-art-text">GATE</Label>
+      <Label x={680} y={y - 30} anchor="middle" className="fio-art-text">RECEIVER</Label>
+      <g className="capability-secondary">
+        <Label x={120} y={y + 50} anchor="middle" className="fio-art-text-dim">ELIGIBLE</Label>
+        <Label x={400} y={y + 50} anchor="middle" className="fio-art-text-dim">CHECK</Label>
+        <Label x={680} y={y + 50} anchor="middle" className="fio-art-text-dim">ELIGIBLE</Label>
       </g>
-    </Plate>
+    </Fig>
   );
 }
 
+/* ── 05 智能钱包：四段流水线，守卫那一段是强调色 ───────────────────
+   主导形体：一排四枚菱形。焦点环上下到标签的净空拉平（6 单位），此前上 5.5px /
+   下 15px 差 2.7 倍。 */
 function WalletControls() {
+  const y = 420;
+  const nodes = [
+    { x: 130, label: "BUNDLER", sub: "ACCEPT" },
+    { x: 310, label: "ENTRYPOINT", sub: "VERIFY" },
+    { x: 490, label: "GUARD", sub: "CHECK" },
+    { x: 670, label: "EXECUTE", sub: "FINAL" },
+  ];
   return (
-    <Plate w={800} h={740} title="WALLET CONTROLS" status="USEROP · GUARD" shift={120} footer={["4 CHECKS", "4 NODES", "FINAL STATE"]}>
-      <g className="capability-diagram">
-        <Chain
-          y={240}
-          w={800}
-          nodes={[
-            { x: 130, label: "BUNDLER", sub: "ACCEPT", tone: "ok" },
-            { x: 310, label: "ENTRYPOINT", sub: "VERIFY", tone: "ok" },
-            { x: 490, label: "GUARD", sub: "CHECK", tone: "warn" },
-            { x: 670, label: "EXECUTE", sub: "FINAL", tone: "ok" },
-          ]}
-        />
-        <Rows
-          y={390}
-          w={800}
-          head={["CHECK", "SCOPE", "RESULT"]}
-          columns={[48, 320, 640]}
-          rows={[
-            { cells: ["DESTINATION", "CALLDATA", "PASS"], tone: "ok" },
-            { cells: ["VALUE", "≤ DAILY LIMIT", "PASS"], tone: "ok" },
-            { cells: ["SELECTOR", "ALLOWLIST", "CHECK"], tone: "warn" },
-            { cells: ["NONCE", "SEQUENTIAL", "PASS"], tone: "ok" },
-          ]}
-        />
-      </g>
-    </Plate>
+    <Fig w={800} h={740} title="WALLET CONTROLS" caption="USEROP · GUARD">
+      <Path d={`M130 ${y}H670`} className="fio-art-link" />
+      <Rings cx={490} cy={y} radii={[128]} className="fio-art-figure" />
+      {nodes.map((node, index) => (
+        <g key={node.label}>
+          <Diamond cx={node.x} cy={y} r={80} className="fio-art-figure-surface" />
+          <Node x={node.x} y={y} r={index === 2 ? 8 : 6} tone={index === 2 ? "accent" : "node"} />
+          {/* y-142：焦点环 r=128 顶边在 y-128，标签基线必须再让出字帽高度（约 11 单位）。 */}
+          <Label x={node.x} y={y - 142} anchor="middle" className="fio-art-text">{node.label}</Label>
+          <g className="capability-secondary">
+            <Label x={node.x} y={y + 152} anchor="middle" className="fio-art-text-dim">{node.sub}</Label>
+          </g>
+        </g>
+      ))}
+    </Fig>
   );
 }
 
+/* ── 06 旅行规则：两端 VASP + 一条往返消息 ─────────────────────────
+   主导形体：两个圆 + 中间一条线。中点放静态强调节点：缩略图里文字全隐藏。 */
 function TravelRule() {
+  const y = 290;
   return (
-    <Plate w={800} h={470} title="TRAVEL RULE" status="ON-CHAIN MESSAGING" shift={70} footer={["KYC VERIFIED", "AML CLEAR", "COMPLIANT"]}>
-      <g className="capability-diagram">
-        <Chain
-          y={190}
-          w={800}
-          nodes={[
-            { x: 170, label: "ORIGINATOR VASP", sub: "ENTITY · ACCOUNT", tone: "dim" },
-            { x: 400, label: "ROUTING NODE", sub: "VALIDATED", tone: "ok" },
-            { x: 630, label: "BENEFICIARY VASP", sub: "ENTITY · ACCOUNT", tone: "dim" },
-          ]}
-        />
-        <Path d="M40 296H760" className="fio-art-line-soft" />
-        <Label x={48} y={322} className="fio-art-text-dim">PAYMENT REQUEST</Label>
-        <Label x={560} y={322} className="fio-art-text-dim">COMPLIANCE ACK</Label>
+    <Fig w={800} h={470} title="TRAVEL RULE" caption="ON-CHAIN MESSAGING">
+      <Rings cx={170} cy={y} radii={[88]} className="fio-art-figure" />
+      <Rings cx={630} cy={y} radii={[88]} className="fio-art-figure" />
+      <Node x={170} y={y} r={6} tone="node" />
+      <Node x={630} y={y} r={6} tone="node" />
+      <Path d={`M258 ${y}H542`} className="fio-art-link" />
+      <Node x={400} y={y} r={8} tone="accent" />
+      <Label x={170} y={y - 110} anchor="middle" className="fio-art-text">ORIGINATOR</Label>
+      <Label x={630} y={y - 110} anchor="middle" className="fio-art-text">BENEFICIARY</Label>
+      <g className="capability-secondary">
+        <Label x={400} y={y - 24} anchor="middle" className="fio-art-text-dim">PAYMENT REQUEST</Label>
       </g>
-    </Plate>
+      <Label x={400} y={y + 35} anchor="middle" className="fio-art-text-accent">COMPLIANCE ACK</Label>
+    </Fig>
   );
 }
 
+/* ── 07 OFAC 筛查：一个地址扇出到四份名单，一份命中 ─────────────────
+   主导形体：扇形。强调色落在**命中的那份名单的框**上，不只是文字 —— 缩略图里
+   文字全隐藏，只落在文字上的强调色实测为 0 像素。 */
 function OfacScreening() {
+  const cy = 285;
+  /* 标签用文章正文实际列出的四项（SDN List / other OFAC sanctions lists /
+     50 Percent Rule ownership / risk-based re-screening），不再写产品自己的
+     数据源名 —— 那四个名字在这篇文章里没有出处。 */
+  const lists: Array<[string, number]> = [
+    ["SDN LIST", 170],
+    ["OTHER OFAC LISTS", 247],
+    ["OWNERSHIP RULE", 324],
+    ["RE-SCREENING", 401],
+  ];
   return (
-    <Plate w={800} h={470} title="OFAC SCREENING" status="SANCTIONS LISTS" shift={70} footer={["4 LISTS", "1 HIT", "BLOCKED"]}>
-      <g className="capability-diagram">
-        <Chain
-          y={180}
-          w={800}
-          nodes={[
-            { x: 240, label: "ADDRESS", sub: "INPUT", tone: "dim" },
-            { x: 560, label: "SCREENING", sub: "4 LISTS", tone: "warn" },
-          ]}
-        />
-        <Rows
-          y={290}
-          w={800}
-          head={["LIST", "MATCH", "STATE"]}
-          columns={[48, 320, 640]}
-          rows={[
-            { cells: ["OFAC SDN", "HIT", "BLOCKED"], tone: "risk" },
-            { cells: ["UKSL", "CLEAR", "ALLOWED"], tone: "ok" },
-          ]}
-        />
-      </g>
-    </Plate>
+    <Fig w={800} h={470} title="OFAC SCREENING" caption="SCREENING SCOPE">
+      {lists.map(([name, ty], index) => (
+        <g key={name}>
+          <Path d={`M100 ${cy}L448 ${ty}`} className={index === 0 ? "fio-art-accent" : "fio-art-link"} />
+          {/* 命中项用 accent-surface（实心 + 强调色描边）：只描边会得到空心框，
+              命中项反而比三个未命中项轻。 */}
+          <Bar x={448} y={ty - 20} width={252} height={40} className={index === 0 ? "fio-art-accent-surface" : "fio-art-figure-surface"} />
+          <Label x={468} y={ty + 3} className={index === 0 ? "fio-art-text-accent" : "fio-art-text-dim"}>{name}</Label>
+        </g>
+      ))}
+      <Node x={100} y={cy} r={6} tone="node" />
+      <Label x={100} y={cy - 34} className="fio-art-text">ADDRESS</Label>
+    </Fig>
   );
 }
 
+/* ── 08 香港稳定币牌照：六环监管雷达 ───────────────────────────────
+   主导形体：同心环。图注用正文引用的《稳定币条例》条号（Cap. 656，2025-08-01
+   生效）而不是计数 —— 「4 项」「6 项」在正文里都没有出处。 */
 function HongKongLicense() {
+  const cx = 400;
+  const cy = 290;
+  const radii = [30, 52, 74, 96, 118, 140];
+  const [nx, ny] = polar(cx, cy, 140, 45);
   return (
-    <Plate w={800} h={470} title="HK STABLECOIN LICENSE" status="HKMA" shift={70} footer={["4 REQUIREMENTS", "HKMA", "CHECKLIST"]}>
-      <g className="capability-diagram">
-        <Rows
-          y={130}
-          w={800}
-          head={["REQUIREMENT", "EVIDENCE", "STATE"]}
-          columns={[48, 320, 640]}
-          rows={[
-            { cells: ["RESERVE ASSETS", "CUSTODY ATTESTATION", "REQUIRED"], tone: "ok" },
-            { cells: ["REDEMPTION", "SETTLEMENT POLICY", "REQUIRED"], tone: "ok" },
-            { cells: ["AML PROGRAMME", "POLICY SET", "REQUIRED"], tone: "ok" },
-            { cells: ["GOVERNANCE", "BOARD MINUTES", "REQUIRED"], tone: "ok" },
-          ]}
-        />
-      </g>
-    </Plate>
+    <Fig w={800} h={470} title="HK STABLECOIN LICENSE" caption="HKMA · CAP. 656">
+      {radii.map((r) => (
+        <Rings key={r} cx={cx} cy={cy} radii={[r]} className="fio-art-figure" />
+      ))}
+      <Path d={`M${cx} ${cy}L${nx} ${ny}`} className="fio-art-accent" />
+      <Node x={cx} y={cy} r={6} tone="node" />
+      <Node x={nx} y={ny} r={8} tone="accent" />
+    </Fig>
   );
 }
 
+/* ── 09 MiCA：一根主干分出两类资产 ─────────────────────────────────
+   主导形体：分叉。 */
 function MicaCompliance() {
   return (
-    <Plate w={800} h={470} title="MiCA CONTROLS" status="ART · EMT" shift={70} footer={["2 CLASSES", "4 OBLIGATIONS", "IN SCOPE"]}>
-      <g className="capability-diagram">
-        <Path d="M400 150V200M400 200H240V230M400 200H560V230" className="fio-art-line-soft" />
-        <Bar x={330} y={118} width={140} height={32} className="fio-art-surface-line" />
-        <Label x={400} y={139} anchor="middle" className="fio-art-text">ASSET</Label>
-        <Bar x={170} y={230} width={140} height={32} className="fio-art-surface-line" />
-        <Label x={240} y={251} anchor="middle" className="fio-art-text">ART</Label>
-        <Bar x={490} y={230} width={140} height={32} className="fio-art-surface-line" />
-        <Label x={560} y={251} anchor="middle" className="fio-art-text">EMT</Label>
-        <Path d="M40 300H760" className="fio-art-line-soft" />
-        <Label x={48} y={326} className="fio-art-text-dim">RESERVE</Label>
-        <Label x={200} y={326} className="fio-art-text-dim">REDEMPTION</Label>
-        <Label x={380} y={326} className="fio-art-text-dim">DISCLOSURE</Label>
-        <Label x={560} y={326} className="fio-art-text-dim">GOVERNANCE</Label>
-        <Label x={760} y={326} anchor="end" className="fio-art-text-ok">IN SCOPE</Label>
-      </g>
-    </Plate>
+    <Fig w={800} h={470} title="MiCA CONTROLS" caption="ART · EMT">
+      <Path d="M400 180V270" className="fio-art-accent" />
+      <Path d="M400 270H230V330M400 270H570V330" className="fio-art-figure" />
+      <Node x={400} y={180} r={6} tone="node" />
+      <Label x={400} y={160} anchor="middle" className="fio-art-text">ASSET</Label>
+      <Bar x={140} y={330} width={180} height={64} className="fio-art-figure-surface" />
+      <Label x={230} y={365} anchor="middle" className="fio-art-text">ART</Label>
+      <Bar x={480} y={330} width={180} height={64} className="fio-art-figure-surface" />
+      <Label x={570} y={365} anchor="middle" className="fio-art-text">EMT</Label>
+    </Fig>
   );
 }
 
+/* ── 10 为什么上链：一道边界，边界内四枚控制 ────────────────────────
+   主导形体：容器 + 内部节点。强调色落在第一枚控制点上（POLICY）—— 之前画在
+   容器顶边一段，与四个控制点没有任何对应关系，且与边框整条重合会留下残边。 */
 function WhyOnChain() {
+  const nodes = [
+    { x: 220, label: "POLICY" },
+    { x: 340, label: "EVIDENCE" },
+    { x: 460, label: "READBACK" },
+    { x: 580, label: "MERKLE" },
+  ];
   return (
-    <Plate w={800} h={470} title="ON-CHAIN CONTROL" status="EXECUTION · EVIDENCE" shift={70} footer={["4 CONTROLS", "1 BOUNDARY", "VERIFIABLE"]}>
-      <g className="capability-diagram">
-        <Bar x={48} y={130} width={704} height={160} className="fio-art-surface-line" />
-        <Label x={72} y={160} className="fio-art-text-dim">ON-CHAIN BOUNDARY</Label>
-        {[
-          { x: 170, label: "POLICY", sub: "ENFORCED" },
-          { x: 330, label: "EVIDENCE", sub: "RETAINED" },
-          { x: 490, label: "READBACK", sub: "FINAL STATE" },
-          { x: 650, label: "MERKLE", sub: "PROVABLE" },
-        ].map((node) => (
-          <g key={node.label}>
-            <Diamond cx={node.x} cy={220} r={13} className="fio-art-surface-line" />
-            <Node x={node.x} y={220} r={3.4} tone="accent" />
-            <Label x={node.x} y={196} anchor="middle" className="fio-art-text">{node.label}</Label>
-            <g className="capability-secondary">
-              <Label x={node.x} y={258} anchor="middle" className="fio-art-text-dim">{node.sub}</Label>
-            </g>
-          </g>
-        ))}
-        <Path d="M40 320H760" className="fio-art-line-soft" />
-        <Label x={48} y={346} className="fio-art-text-dim">OFF-CHAIN</Label>
-        <Label x={760} y={346} anchor="end" className="fio-art-text-dim">CANNOT PROVE EVERY REAL-WORLD FACT</Label>
+    <Fig w={800} h={470} title="ON-CHAIN CONTROL" caption="EXECUTION · EVIDENCE">
+      <Bar x={120} y={175} width={560} height={210} className="fio-art-figure-surface" />
+      <g className="capability-secondary">
+        <Label x={148} y={214} className="fio-art-text-dim">ON-CHAIN BOUNDARY</Label>
       </g>
-    </Plate>
+      {nodes.map((node, index) => (
+        <g key={node.label}>
+          <Rings cx={node.x} cy={280} radii={[26]} className="fio-art-figure" />
+          <Node x={node.x} y={280} r={index === 0 ? 8 : 6} tone={index === 0 ? "accent" : "node"} />
+          <Label x={node.x} y={344} anchor="middle" className="fio-art-text">{node.label}</Label>
+        </g>
+      ))}
+    </Fig>
+  );
+}
+
+/* ── 11 场景·稳定币：三层嵌套金库 ──────────────────────────────────
+   案例页的三幅与用例页的三幅此前是同一组件（13 个槽位只产出 10 幅画面）。 */
+function ScenarioStablecoin() {
+  const cx = 400;
+  const cy = 410;
+  return (
+    <Fig w={800} h={740} title="RESERVE VAULT" caption="CUSTODY · ATTESTATION">
+      {[180, 120, 60].map((half) => (
+        <Bar key={half} x={cx - half} y={cy - half} width={half * 2} height={half * 2} className="fio-art-figure" />
+      ))}
+      <Node x={cx} y={cy} r={8} tone="accent" />
+    </Fig>
+  );
+}
+
+/* ── 12 场景·RWA：三方三角 ───────────────────────────────────────── */
+function ScenarioRwa() {
+  const pts: Array<[number, number, string, number]> = [
+    [400, 230, "SENDER", -34],
+    [220, 570, "GATE", 44],
+    [580, 570, "RECEIVER", 44],
+  ];
+  return (
+    <Fig w={800} h={740} title="THREE-PARTY TRANSFER" caption="SENDER · GATE · RECEIVER">
+      <Path d="M400 230L220 570L580 570Z" className="fio-art-figure" />
+      {pts.map(([x, y, label, dy], index) => (
+        <g key={label}>
+          <Node x={x} y={y} r={index === 1 ? 8 : 6} tone={index === 1 ? "accent" : "node"} />
+          <Label x={x} y={y + dy} anchor="middle" className="fio-art-text">{label}</Label>
+        </g>
+      ))}
+    </Fig>
+  );
+}
+
+/* ── 13 场景·智能钱包：一圈签名者 ─────────────────────────────────── */
+function ScenarioWallet() {
+  const cx = 400;
+  const cy = 410;
+  const r = 180;
+  return (
+    <Fig w={800} h={740} title="SIGNER RING" caption="USEROP · THRESHOLD">
+      <Rings cx={cx} cy={cy} radii={[r]} className="fio-art-figure" />
+      {[0, 90, 180, 270].map((deg) => {
+        const [x, y] = polar(cx, cy, r, deg);
+        return <Node key={deg} x={x} y={y} r={deg === 0 ? 8 : 6} tone={deg === 0 ? "accent" : "node"} />;
+      })}
+      <Node x={cx} y={cy} r={6} tone="node" />
+    </Fig>
   );
 }
 
@@ -482,9 +402,9 @@ const SCENES: Record<string, () => ReactNode> = {
   "hong-kong-stablecoin-license": HongKongLicense,
   "mica-stablecoin-compliance": MicaCompliance,
   "why-on-chain-compliance": WhyOnChain,
-  "scenario-stablecoin-controls": StablecoinControls,
-  "scenario-rwa-controls": RwaControls,
-  "scenario-wallet-controls": WalletControls,
+  "scenario-stablecoin-controls": ScenarioStablecoin,
+  "scenario-rwa-controls": ScenarioRwa,
+  "scenario-wallet-controls": ScenarioWallet,
 };
 
 export function EditorialArt({ slug }: { slug: string }) {

@@ -429,6 +429,10 @@
   }
   .article-cover-frame {
     position: relative;
+    /* 图版自身透明，依赖容器提供墨色底。封面带外层叠了颗粒 + 顶部光 + 渐变，
+       图版因此落在第三种表面上（实测颗粒 sd 4.71/9.04，内页与案例插画是 0）。
+       这里给画框自己的平墨底，让 13 幅图版落在同一套表面上。 */
+    background-color: var(--p-night);
     /* 平板 / 移动端：56rem → 896×525px。桌面端见下方 @media 覆盖。 */
     max-width: 56rem;
     margin-inline: auto;

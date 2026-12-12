@@ -20,9 +20,9 @@ export function HeroFieldArt() {
     <Scene viewBox="0 0 1000 1000" tone="ink" className="hero-field-art">
       {/* 地球内部的虚线纬圈 + 每 30° 一条经线：给粒子球一个「被测量」的参照。
           球面原本只有三圈虚线，粒子之间大片空着；经线补上之后整块球面读作雷达盘。 */}
-      <Rings cx={C} cy={C} radii={[300, 200, 110]} className="fio-art-dash-fine" />
+      <Rings cx={C} cy={C} radii={[300, 200, 110]} className="fio-art-link" />
       <path
-        className="fio-art-line-soft"
+        className="fio-art-link"
         d={Array.from({ length: 12 }, (_, i) => {
           const [x1, y1] = polar(C, C, 70, i * 30);
           const [x2, y2] = polar(C, C, 390, i * 30);
@@ -31,11 +31,11 @@ export function HeroFieldArt() {
       />
 
       {/* 外圈：虚线基准环 + 180 等分刻度（每 30° 加长）+ 实线外环 */}
-      <Rings cx={C} cy={C} radii={[430]} className="fio-art-dash-fine" />
+      <Rings cx={C} cy={C} radii={[430]} className="fio-art-link" />
       {/* 刻度外缘收到 442、外环放到 478，中间留出 36 单位的环形带 ——
           四个方位读数（字框高 20.4）就排在这条带里，不再压任何环线。 */}
-      <Ticks cx={C} cy={C} r={430} count={180} len={5} majorEvery={15} majorLen={12} />
-      <Rings cx={C} cy={C} radii={[478]} className="fio-art-line-soft" />
+      <Ticks cx={C} cy={C} r={430} count={180} len={5} majorEvery={15} majorLen={12} className="fio-art-figure" />
+      <Rings cx={C} cy={C} radii={[478]} className="fio-art-figure" />
 
       {/* 缓慢旋转的扫描弧：给静态刻度环一个「正在读数」的状态 */}
       <g className="fio-art-orbit-fast">
@@ -67,8 +67,8 @@ export function HeroFieldArt() {
       })}
 
       {/* 两条倾斜轨道 + 轨道上的观测点 */}
-      <Orbit cx={C} cy={C} rx={455} ry={140} rotate={-18} />
-      <Orbit cx={C} cy={C} rx={455} ry={140} rotate={24} className="fio-art-dash-fine" />
+      <Orbit cx={C} cy={C} rx={455} ry={140} rotate={-18} className="fio-art-figure" />
+      <Orbit cx={C} cy={C} rx={455} ry={140} rotate={24} className="fio-art-link" />
       <Node x={921} y={414} r={3} tone="accent" halo pulse />
       <Node x={129} y={282} r={2.5} tone="accent" />
       <Node x={108} y={678} r={2.5} tone="dim" />
@@ -78,15 +78,15 @@ export function HeroFieldArt() {
           000°/090°/180°/270° 四个读数中间穿过。索引标记原先伸到 496，
           离方框边缘只有 4 单位；角标读数带就贴在方框外侧，实测文字与
           标记只隔 2.2px，所以收到 490（离边缘 10 单位）。 */}
-      <Cross cx={C} cy={C} r={442} gap={330} className="fio-art-line-soft" />
-      <Cross cx={C} cy={C} r={490} gap={482} className="fio-art-line-soft" />
+      <Cross cx={C} cy={C} r={442} gap={330} className="fio-art-link" />
+      <Cross cx={C} cy={C} r={490} gap={482} className="fio-art-link" />
 
       {/* 四角定位标记 + 角上读数。角标内侧原本是空的：外环 478、角点在 672，
           四个角各留出一块三角空白。读数填进去，仪器场才是一张「满」的图。
           四个读数必须都是可核对的：链身份来自 deployments.json，情报记录数与链上
           档案数来自 metrics.generated.ts（构建期拉取的真实值），FIELD 1000 UNITS
           是本图自己的坐标系。此前这里印着编造的区块高度、经纬度与冻结的同步时间。 */}
-      <Brackets x={24} y={24} width={952} height={952} len={24} />
+      <Brackets x={24} y={24} width={952} height={952} len={24} className="fio-art-figure" />
       <Label x={72} y={92} className="fio-art-text-dim">SEPOLIA</Label>
       <Label x={72} y={116} className="fio-art-text-dim">CHAIN 11155111</Label>
       <Label x={928} y={92} anchor="end" className="fio-art-text-dim">RECORDS</Label>

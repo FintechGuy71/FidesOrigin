@@ -55,6 +55,38 @@
   .fio-art-grid { fill: none; stroke: var(--art-line-soft); stroke-width: .5; opacity: .5; }
   .fio-art-line { fill: none; stroke: var(--art-line); stroke-width: 1; }
   .fio-art-line-soft { fill: none; stroke: var(--art-line-soft); stroke-width: 1; opacity: .7; }
+  /* 主导形体专用：图版声明的图形本体必须是画面里最明确的结构。实测
+     .fio-art-line 只有 1.59:1、.fio-art-line-soft 只有 1.21–1.25:1 —— 用它们
+     画主导形体会让整幅读成「几根看不清的线 + 几个方框」。--art-node 压到 .5
+     透明度约 5:1，仍是发丝线但明确可读。 */
+  .fio-art-figure { fill: none; stroke: var(--art-node); stroke-width: 1; opacity: .5; }
+  /* 带底面的图形本体（方框、菱形）：描边走 figure，填充仍是极淡的墨面。 */
+  .fio-art-figure-surface { fill: var(--art-surface); stroke: var(--art-node); stroke-width: 1; stroke-opacity: .5; }
+  /* 连接件：账本行线、闸门穿过的流程线、流水线、报文往返、表盘轨道 —— 这些线
+     承载语义，不是装饰。评审实测 .fio-art-line-soft 只有 1.09–1.18:1，缩略图里
+     1.06:1，等于把五幅图版的语义画在看不见的线上。--art-node 压到 .4 约 3.6:1：
+     仍是发丝线，但读得出来，且明确暗于主导形体（figure 约 5:1），层级不倒置。 */
+  .fio-art-link { fill: none; stroke: var(--art-node); stroke-width: 1; opacity: .4; }
+  /* 命中态的带底图形：强调色描边 + 墨面填充。fio-art-accent 是 fill:none，
+     直接拿来画方框会得到空心框 —— 命中项反而比三个未命中项轻。 */
+  .fio-art-accent-surface { fill: var(--art-surface); stroke: var(--art-accent); stroke-width: 1.5; }
+  /* 图版线条一律按 CSS px 渲染：1 单位描边在 0.30–1.44 倍缩放下会落在半像素上，
+     覆盖率被摊薄，同一幅图里同一条线实测相差 39%。线宽因此只有两档：
+     发丝线 1px、强调色 1.5px。 */
+  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link, .fio-art-accent, .fio-art-accent-surface) { vector-effect: non-scaling-stroke; }
+  /* vector-effect 不是可继承属性：Rings / Ticks 把 class 挂在 <g> 上，<circle>
+     子元素拿不到 non-scaling-stroke。实测后果是同一批圆在三种上下文渲染出
+     0.27px（缩略图，CR 1.38–1.45:1）/ 1.45px（内页）/ 2.0px（路径）。
+     stroke 与 stroke-width 可继承，所以只需补 vector-effect。 */
+  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link, .fio-art-accent, .fio-art-accent-surface) * { vector-effect: non-scaling-stroke; }
+  /* hero 仪器场与图版同一套线级，同样按 CSS px 渲染 —— 1000 单位渲染到约 638px
+     （0.64 倍）时，1 单位描边只有 0.64px，落在亚像素区间。 */
+  .hero-field-art :is(.fio-art-figure, .fio-art-link, .fio-art-accent) { vector-effect: non-scaling-stroke; }
+  .hero-field-art :is(.fio-art-figure, .fio-art-link) { stroke-width: 1; }
+  .hero-field-art .fio-art-accent { stroke-width: 1.5; }
+  .hero-field-art :is(.fio-art-figure, .fio-art-link, .fio-art-accent) * { vector-effect: non-scaling-stroke; }
+  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link) { stroke-width: 1; }
+  .fio-plate :is(.fio-art-accent, .fio-art-accent-surface) { stroke-width: 1.5; }
   .fio-art-dash { fill: none; stroke: var(--art-line); stroke-width: 1; stroke-dasharray: 2 7; }
   .fio-art-dash-fine { fill: none; stroke: var(--art-line); stroke-width: .75; stroke-dasharray: 1 5; }
   .fio-art-accent { fill: none; stroke: var(--art-accent); stroke-width: 1.25; }
@@ -165,16 +197,13 @@
   /* 博客缩略图：800 单位 / 238px → 0.30。标注会缩到 3px 变成噪点，
      缩略图只靠几何结构传达，语义由卡片标题承担。 */
   .blog-thumb > .fio-art text { display: none; }
+  /* 眉标隐藏后顶部 106 单位变成死区，图形重心实测落在画幅 59.6–62.1%（应 50%）。
+     整幅上移 7%：图形底边最远只到 85%，上移后 78%，不会被 overflow 裁掉。 */
+  .blog-thumb > .fio-art > svg { transform: translateY(-11%); }
   /* 800 单位渲染到 240px（0.30 倍）后，.fio-art-line 的 1 单位描边只剩 0.3px、
      .fio-art-grid 的 .5 单位只剩 0.15px —— 全部落在亚像素区间，缩略图读起来
      是「空面板」。non-scaling-stroke 让描边按 CSS px 渲染、与缩放无关，
      再按缩略图的视觉密度把线宽整体收一档。 */
-  .blog-thumb > .fio-art * { vector-effect: non-scaling-stroke; }
-  .blog-thumb > .fio-art :is(.fio-art-grid) { stroke-width: .4; }
-  .blog-thumb > .fio-art :is(.fio-art-line, .fio-art-line-soft, .fio-art-surface-line,
-    .fio-art-accent-soft, .fio-art-accent-2) { stroke-width: .8; }
-  .blog-thumb > .fio-art :is(.fio-art-accent) { stroke-width: 1; }
-  .blog-thumb > .fio-art :is(.fio-art-line-bold, .fio-art-accent-bold) { stroke-width: 1.3; }
 
   /* ── 动效 ─────────────────────────────────────────────────────── */
   /* 绕「视口中心」旋转：transform-box: view-box 让 50% 50% 解析为 viewBox 中心，
@@ -228,12 +257,7 @@
     .fio-plate .capability-secondary { display: none; }
     .editorial-hero-art > .fio-art text { display: block; }
     .editorial-hero-art > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 24px; letter-spacing: .03em; }
-    /* -dim 走 21 单位：SECURITY REVIEW 的页脚「30 CHECKS · 2 FINDINGS ·
-       0 CRITICAL」在 24 单位下右缘伸到 528，撞上印章左缘（508）。 */
     .editorial-hero-art > .fio-art .fio-art-text-dim { font-size: 21px; letter-spacing: .03em; }
-    /* 台账对勾在 15 单位下位于 VERIFIED 字框左缘外侧（x=486，字框 503–584）。
-       24 单位下字框左缘外扩到 463，对勾必须同步左移，否则又压回 V 上。 */
-    .fio-art-ledger-check { transform: translateX(-36px); }
   }
 
   /* ── ArtImage 的 SVG 分支 ───────────────────────────────────────

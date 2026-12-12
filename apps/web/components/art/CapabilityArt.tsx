@@ -1,275 +1,147 @@
 import type { ReactNode } from "react";
-import { siteMetrics } from "@/i18n/metrics.generated";
-import { Arc, Bar, Brackets, Diamond, Grid, Label, Node, Packet, Path, Rings, Scene, Ticks } from "./primitives";
+import { Arc, Bar, Diamond, Label, Node, Path, Rings, Scene, Ticks } from "./primitives";
 
 /* ═══════════════════════════════════════════════════════════════════
-   CAPABILITY ART — 三层防护的仪器图版
+   CAPABILITY ART — 首页三层防护的三幅图版
    ═══════════════════════════════════════════════════════════════════
-   v2：三幅代码绘制仪器图（后来被 AI 位图取代）。
-   v3：位图在深色仪表盘审美上「AI 味」过重 —— 发光网格、伪造 UI 卡片、
-       不属于任何真实读数的数字。改回代码绘制，并把密度与层次做足：
-       标题条 + 主图 + 数据表 + 页脚读数，四角角标与 40 单位网格给结构，
-       刻度环与节点给精度。
-   v5：把「所有文字都是可核对的读数」这条契约真正兑现。此前三幅图版印着
-       编造的情报源计数、风险分数、链上地址、区块高度、收据哈希、Merkle 根、
-       冻结时间戳与 SLA（UPTIME 99.99% / LATENCY 24ms）—— 每一项都能被读者
-       拿去核对，而核对的结果是错的。现在：真实值取自 metrics.generated.ts、
-       deployments.json 与 2026-12-12 同步任务真实写入 Sepolia 的收据；
-       无真实来源的测量值一律删除，结构与场景计数保留。
-   v4：窄屏（<48rem）专属适配 —— 图版在 350px 宽下只有 0.44 倍缩放，
-       13 单位的标注会缩到 5.7px。原先沿用「窄屏隐藏全部 SVG 文字」的
-       通用规则，结果是四张情报卡变成空框、数据表只剩三个点。
-       现在窄屏保留主图与主要标注（18 单位 → 7.9px），隐藏数据表与
-       次要标注，并把主图下移居中。
-   统一规格：800×600（4:3，与 .capability-art-frame 一致），
-       标题条 y 16–60，主图区 y 76–340，数据表 y 356–500，页脚条 y 516–584。
+   v6：与 EditorialArt 统一到同一套语言。v5 的问题与内页图版相同 —— 网格、
+       四角角标、标题条、数据表、页脚条五层装饰家具压在内容上，而 13 幅内页
+       图版重做后已经没有这些家具，两套语言并存在同一站点上就是风格冲突。
+
+       新语言（与 EditorialArt 完全一致）：
+       1. 去掉一切装饰家具，画面只剩眉标 + 图形。
+       2. 每幅只有一个主导形体：情报源汇聚成环 / 四道闸门分叉 / Merkle 证明路径。
+       3. 强调色只落在最有意义的那一处。
+       4. 线只有两级：图形本体 .fio-art-figure（约 5:1）与连接件 .fio-art-link
+          （约 3.6:1），全部 non-scaling-stroke，线宽只有 1px 与强调色 1.5px。
+
+   统一规格：800×600（4:3，与 .capability-art-frame 一致）。
    ═══════════════════════════════════════════════════════════════════ */
 
 const W = 800;
 const H = 600;
 
-function Plate({
-  title,
-  status,
-  footer,
-  children,
-}: {
-  title: string;
-  status: string;
-  footer: [string, string, string];
-  children: ReactNode;
-}) {
+/* 2026-12-12 同步任务真实写入 Sepolia 的三笔交易与 Merkle 根，可在 Etherscan 核对。 */
+const RECEIPTS: Array<[string, string]> = [
+  ["0x2a2c…4da4", "12322502"],
+  ["0xef1a…20cc", "12322503"],
+  ["0xed4a…c108", "12322504"],
+];
+const MERKLE_ROOT = "0x62c7…0c53";
+
+function Fig({ title, caption, children }: { title: string; caption: string; children: ReactNode }) {
   return (
     <Scene viewBox={`0 0 ${W} ${H}`} tone="ink" className="capability-art fio-plate">
-      <Grid width={W} height={H} step={40} />
-      <Brackets x={16} y={16} width={W - 32} height={H - 32} len={20} />
-
-      <Path d={`M16 60H${W - 16}`} className="fio-art-line-soft" />
-      <Label x={32} y={43} className="fio-art-text">{title}</Label>
+      <Label x={48} y={78} className="fio-art-text">{title}</Label>
       <g className="capability-secondary">
-        <Node x={W - 40} y={39} r={3} tone="accent" />
-        <Label x={W - 52} y={43} anchor="end" className="fio-art-text-dim">{status}</Label>
+        <Label x={48} y={106} className="fio-art-text-dim">{caption}</Label>
       </g>
-
       {children}
-
-      <Path d={`M16 516H${W - 16}`} className="fio-art-line-soft" />
-      <g className="capability-secondary">
-        <Node x={32} y={544} r={2.5} tone="accent" />
-        <Label x={44} y={548} className="fio-art-text-dim">{footer[0]}</Label>
-        <Label x={W / 2} y={548} anchor="middle" className="fio-art-text-dim">{footer[1]}</Label>
-        <Label x={W - 32} y={548} anchor="end" className="fio-art-text-dim">{footer[2]}</Label>
-      </g>
     </Scene>
   );
 }
 
-/* 数据表：表头 + N 行三列。行高 38，行间一条发丝线。
-   第二列用 fio-art-hash —— 链上地址与条件表达式是数据，不参与大写。
-   整组在窄屏隐藏（.capability-table）。 */
-function Table({
-  y,
-  head,
-  rows,
-  columns,
-}: {
-  y: number;
-  head: [string, string, string];
-  rows: Array<{ cells: [string, string, string]; tone: "ok" | "warn" | "risk" }>;
-  columns: [number, number, number];
-}) {
+/* ── 01 风险情报：四路情报源汇聚成环，再输出一个风险分 ─────────────
+   主导形体：汇聚。各情报源的记录数是每日同步的产物，站点侧没有稳定来源，
+   因此不印数字 —— 此前这里的四个数与同步任务实测相差一个数量级。 */
+export function RiskIntelligenceArt() {
+  const sources: Array<[string, number]> = [
+    ["OFAC", 210],
+    ["UKSL", 280],
+    ["OPENSANCTIONS", 350],
+    ["SCAM SNIFFER", 420],
+  ];
+  const cx = 400;
+  const cy = 315;
+  const gx = 660;
   return (
-    <g className="capability-table">
-      <Label x={columns[0]} y={y} className="fio-art-text-dim">{head[0]}</Label>
-      <Label x={columns[1]} y={y} className="fio-art-text-dim">{head[1]}</Label>
-      <Label x={columns[2]} y={y} className="fio-art-text-dim">{head[2]}</Label>
-      {rows.map((row, index) => {
-        const top = y + 16 + index * 38;
+    <Fig title="RISK INTELLIGENCE" caption="OFF-CHAIN SOURCES">
+      {sources.map(([name, y]) => (
+        <g key={name}>
+          <Path d={`M120 ${y}C220 ${y} 260 ${cy} ${cx - 70} ${cy}`} className="fio-art-link" />
+          <Node x={120} y={y} r={6} tone="node" />
+          <Label x={120} y={y - 22} className="fio-art-text-dim">{name}</Label>
+        </g>
+      ))}
+      <Rings cx={cx} cy={cy} radii={[70]} className="fio-art-figure" />
+      <Ticks cx={cx} cy={cy} r={74} count={36} len={4} majorEvery={9} majorLen={9} className="fio-art-figure" />
+      <Node x={cx} y={cy} r={6} tone="node" />
+      <Path d={`M${cx + 70} ${cy}H${gx - 80}`} className="fio-art-link" />
+      <Rings cx={gx} cy={cy} radii={[80]} className="fio-art-figure" />
+      <Arc cx={gx} cy={cy} r={66} from={-120} to={120} className="fio-art-link" />
+      <Arc cx={gx} cy={cy} r={66} from={-120} to={58} className="fio-art-accent" />
+      <Label x={gx} y={cy + 4} anchor="middle" className="fio-art-text">SCORE</Label>
+    </Fig>
+  );
+}
+
+/* ── 02 策略引擎：四道闸门，然后放行 / 拒绝分叉 ─────────────────────
+   主导形体：分叉。 */
+export function PolicyEngineArt() {
+  const gates: Array<[string, number]> = [
+    ["KYC TIER", 130],
+    ["TX LIMIT", 270],
+    ["GEO-FENCE", 410],
+    ["TIMELOCK", 550],
+  ];
+  const y = 330;
+  return (
+    <Fig title="POLICY ENGINE" caption="COMPILED RULES">
+      <Path d={`M90 ${y}H550`} className="fio-art-link" />
+      {gates.map(([name, x]) => (
+        <g key={name}>
+          <Diamond cx={x} cy={y} r={34} className="fio-art-figure-surface" />
+          <Node x={x} y={y} r={6} tone="node" />
+          <Label x={x} y={y - 52} anchor="middle" className="fio-art-text">{name}</Label>
+        </g>
+      ))}
+      <Path d={`M550 ${y}L610 ${y - 70}H700`} className="fio-art-figure" />
+      <Path d={`M550 ${y}L610 ${y + 70}H700`} className="fio-art-figure" />
+      <Node x={550} y={y} r={8} tone="accent" />
+      <Label x={706} y={y - 64} className="fio-art-text">ALLOW</Label>
+      <Label x={706} y={y + 76} className="fio-art-text">DENY</Label>
+    </Fig>
+  );
+}
+
+/* ── 03 审计合规：Merkle 证明路径 + 三笔真实收据 ────────────────────
+   主导形体：证明路径。叶子与中间节点用结构性标签，不印哈希 —— 真实证据
+   （收据、区块、Merkle 根）放在下方，都可在 Sepolia Etherscan 上核对。 */
+export function AuditLedgerArt() {
+  const mids: Array<[number, string]> = [[250, "NODE A"], [550, "NODE B"]];
+  const leaves: Array<[number, string]> = [[140, "LEAF 01"], [320, "LEAF 02"], [480, "LEAF 03"], [660, "LEAF 04"]];
+  return (
+    <Fig title="AUDIT SHIELD" caption="RECEIPTS · FINAL STATE">
+      <Path d="M140 400V350H250V300M320 400V350H250M480 400V350H550M660 400V350H550V300" className="fio-art-link" />
+      <Path d="M140 400V350H250V300V240H400V200" className="fio-art-accent" />
+      <Bar x={330} y={176} width={140} height={36} className="fio-art-figure-surface" />
+      <Label x={400} y={198} anchor="middle" className="fio-art-text">ROOT</Label>
+      {mids.map(([x, name]) => (
+        <g key={name}>
+          <Bar x={x - 62} y={282} width={124} height={34} className="fio-art-figure-surface" />
+          <Label x={x} y={303} anchor="middle" className="fio-art-text-dim">{name}</Label>
+        </g>
+      ))}
+      {leaves.map(([x, name], index) => (
+        <g key={name}>
+          <Bar x={x - 56} y={382} width={112} height={34} className={index === 0 ? "fio-art-accent-surface" : "fio-art-figure-surface"} />
+          <Label x={x} y={403} anchor="middle" className={index === 0 ? "fio-art-text-accent" : "fio-art-text-dim"}>{name}</Label>
+        </g>
+      ))}
+      {RECEIPTS.map(([tx, block], index) => {
+        const y = 470 + index * 32;
         return (
-          <g key={row.cells[0]}>
-            <Path d={`M40 ${top}H${W - 40}`} className="fio-art-line-soft" />
-            <Node x={columns[0] + 4} y={top + 22} r={2.6} tone={row.tone} />
-            <Label x={columns[0] + 16} y={top + 26} className="fio-art-text fio-art-hash">{row.cells[0]}</Label>
-            <Label x={columns[1]} y={top + 26} className="fio-art-text fio-art-hash">{row.cells[1]}</Label>
-            <Label x={columns[2]} y={top + 26} className={`fio-art-text-${row.tone}`}>{row.cells[2]}</Label>
+          <g key={tx}>
+            <Node x={140} y={y} r={4} tone="node" />
+            <Label x={164} y={y + 4} className="fio-art-text fio-art-hash">{tx}</Label>
+            <Label x={660} y={y + 4} anchor="end" className="fio-art-text fio-art-hash">{block}</Label>
           </g>
         );
       })}
-    </g>
-  );
-}
-
-/* ── 01 风险情报：四路情报源 → 归一化 → 风险评分 → 命中表 ─────────── */
-export function RiskIntelligenceArt() {
-  /* 各情报源的记录数是每日同步的产物，站点侧没有稳定来源，因此不印数字 ——
-     此前这里的 1,284 / 412 / 3,118 / 535 与同步任务实测（127 / 5 / 142 / 2530）
-     相差一个数量级。 */
-  const sources: Array<{ label: string; kind: string; y: number }> = [
-    { label: "OFAC", kind: "SANCTIONS", y: 84 },
-    { label: "UKSL", kind: "SANCTIONS", y: 148 },
-    { label: "OPENSANCTIONS", kind: "ENTITIES", y: 212 },
-    { label: "SCAM SNIFFER", kind: "SCAMS", y: 276 },
-  ];
-  const cx = 390;
-  const cy = 208;
-  const gx = 620;
-
-  return (
-    <Plate title="RISK INTELLIGENCE" status="OFF-CHAIN SOURCES" footer={[`${siteMetrics.riskAddresses} RECORDS`, `${siteMetrics.onchainProfiles} PROFILES`, "4 SOURCES"]}>
-      {/* 编造的命中表删除后，下半幅原本会空出一大块：主图在标题条与页脚条之间的
-          内容带（y 60–516）里垂直居中，位移 80 = 带中心 288 − 主图中心 208。 */}
-      <g className="capability-diagram" transform="translate(0 80)">
-        {sources.map((source) => (
-          <g key={source.label}>
-            <Bar x={40} y={source.y} width={210} height={56} className="fio-art-surface-line" />
-            <Path d={`M40 ${source.y + 12}V${source.y + 44}`} className="fio-art-accent" />
-            <Label x={56} y={source.y + 24} className="fio-art-text">{source.label}</Label>
-            <g className="capability-secondary">
-              <Label x={56} y={source.y + 42} className="fio-art-text-dim">{source.kind}</Label>
-            </g>
-            <Path d={`M250 ${source.y + 28}C296 ${source.y + 28} 312 ${cy} ${cx - 56} ${cy}`} className="fio-art-line-soft" />
-          </g>
-        ))}
-
-        <Rings cx={cx} cy={cy} radii={[56, 40]} className="fio-art-line-soft" />
-        <Ticks cx={cx} cy={cy} r={56} count={36} len={4} majorEvery={9} majorLen={9} />
-        <Node x={cx} y={cy} r={5} tone="accent" pulse />
-        <Label x={cx} y={cy + 82} anchor="middle" className="fio-art-text-dim">NORMALIZED</Label>
-
-        <Path d={`M${cx + 56} ${cy}H${gx - 72}`} className="fio-art-accent-soft" />
-        <Packet d={`M${cx + 56} ${cy}H${gx - 72}`} />
-
-        <Rings cx={gx} cy={cy} radii={[72]} className="fio-art-line-soft" />
-        <Ticks cx={gx} cy={cy} r={72} count={60} len={4} majorEvery={5} majorLen={9} />
-        <Arc cx={gx} cy={cy} r={58} from={-120} to={120} className="fio-art-line-soft" />
-        <Arc cx={gx} cy={cy} r={58} from={-120} to={68} className="fio-art-accent" />
-        <g className="capability-secondary">
-          <Label x={gx} y={cy + 20} anchor="middle" className="fio-art-text-dim">RISK SCORE</Label>
-        </g>
-      </g>
-    </Plate>
-  );
-}
-
-/* ── 02 策略引擎：四道闸门 → 放行 / 隔离分叉 → 规则表 ─────────────── */
-export function PolicyEngineArt() {
-  const gates: Array<{ x: number; label: string; state: string; tone: "ok" | "warn" }> = [
-    { x: 120, label: "KYC TIER", state: "PASS", tone: "ok" },
-    { x: 260, label: "TX LIMIT", state: "PASS", tone: "ok" },
-    { x: 400, label: "GEO-FENCE", state: "CHECK", tone: "warn" },
-    { x: 540, label: "TIMELOCK", state: "PASS", tone: "ok" },
-  ];
-  const y = 170;
-
-  return (
-    <Plate title="POLICY ENGINE" status="COMPILED RULES" footer={["4 GATES", "2 OUTCOMES", "COMPILED RULES"]}>
-      <g className="capability-diagram">
-        <Path d={`M50 ${y}H620`} className="fio-art-line-soft" />
-        <Packet d={`M50 ${y}H620`} />
-
-        {gates.map((gate) => (
-          <g key={gate.label}>
-            <Path d={`M${gate.x} ${y - 42}V${y + 42}`} className="fio-art-accent" />
-            <Diamond cx={gate.x} cy={y} r={11} className="fio-art-surface-line" />
-            <Node x={gate.x} y={y} r={3} tone="accent" />
-            <Label x={gate.x} y={y - 54} anchor="middle" className="fio-art-text">{gate.label}</Label>
-            <Label x={gate.x} y={y + 66} anchor="middle" className={`fio-art-text-${gate.tone}`}>{gate.state}</Label>
-          </g>
-        ))}
-
-        <Path d={`M620 ${y}L652 ${y - 50}H672`} className="fio-art-accent" />
-        <Path d={`M620 ${y}L652 ${y + 50}H672`} className="fio-art-warn" />
-        <Bar x={672} y={y - 72} width={96} height={44} className="fio-art-surface-line" />
-        <Label x={720} y={y - 50} anchor="middle" className="fio-art-text-ok">ALLOW</Label>
-        <g className="capability-secondary">
-          <Label x={720} y={y - 34} anchor="middle" className="fio-art-text-dim">EXECUTE</Label>
-        </g>
-        <Bar x={672} y={y + 28} width={96} height={44} className="fio-art-surface-line" />
-        <Label x={720} y={y + 50} anchor="middle" className="fio-art-text-warn">DENY</Label>
-        <g className="capability-secondary">
-          <Label x={720} y={y + 66} anchor="middle" className="fio-art-text-dim">QUARANTINE</Label>
-        </g>
-      </g>
-
-      <Table
-        y={296}
-        head={["RULE", "CONDITION", "RESULT"]}
-        columns={[48, 320, 660]}
-        rows={[
-          { cells: ["KYC/AML", "TIER ≥ 2", "PASS"], tone: "ok" },
-          { cells: ["TX LIMIT", "≤ 50,000 USDC", "PASS"], tone: "ok" },
-          { cells: ["GEO-FENCE", "JURISDICTION ∉ DENYLIST", "CHECK"], tone: "warn" },
-          { cells: ["TIMELOCK", "DELAY 24H", "PASS"], tone: "ok" },
-        ]}
-      />
-    </Plate>
-  );
-}
-
-/* ── 03 审计合规：Merkle 证明路径 + 收据台账 ─────────────────────── */
-export function AuditLedgerArt() {
-  /* 证明路径画的是结构：叶子与中间节点用结构性标签，不印哈希 ——
-     真实证据（收据、区块、Merkle 根）放在数据表与页脚，都可在 Sepolia 上核对。 */
-  const leaves: Array<{ x: number; hash: string }> = [
-    { x: 120, hash: "LEAF 01" },
-    { x: 310, hash: "LEAF 02" },
-    { x: 490, hash: "LEAF 03" },
-    { x: 680, hash: "LEAF 04" },
-  ];
-  const mids: Array<{ x: number; hash: string }> = [
-    { x: 215, hash: "NODE A" },
-    { x: 585, hash: "NODE B" },
-  ];
-
-  return (
-    <Plate title="AUDIT SHIELD" status="RECEIPTS · FINAL STATE" footer={["3 RECEIPTS", "BLOCK 12322502", "MERKLE ROOT 0x62c7…0c53"]}>
-      <g className="capability-diagram">
-        <Path d="M215 174V150H400V126" className="fio-art-accent" />
-        <Path d="M585 174V150H400V126" className="fio-art-line-soft" />
-        <Path d="M120 270V240H215V204" className="fio-art-accent" />
-        <Path d="M310 270V240H215V204" className="fio-art-line-soft" />
-        <Path d="M490 270V240H585V204" className="fio-art-line-soft" />
-        <Path d="M680 270V240H585V204" className="fio-art-line-soft" />
-        <Packet d="M120 270V240H215V150H400V126" speed="slow" />
-
-        <g className="capability-secondary">
-          <Label x={400} y={84} anchor="middle" className="fio-art-text-dim">MERKLE ROOT</Label>
-        </g>
-        <Bar x={336} y={94} width={128} height={32} className="fio-art-surface-line" />
-        <Label x={400} y={115} anchor="middle" className="fio-art-text">ROOT</Label>
-
-        {mids.map((mid) => (
-          <g key={"mid-" + mid.x}>
-            <Bar x={mid.x - 55} y={174} width={110} height={30} className="fio-art-surface-line" />
-            <g className="capability-secondary">
-              <Label x={mid.x} y={194} anchor="middle" className="fio-art-text-dim fio-art-hash">{mid.hash}</Label>
-            </g>
-          </g>
-        ))}
-
-        {leaves.map((leaf, index) => (
-          <g key={"leaf-" + leaf.x}>
-            <Bar x={leaf.x - 50} y={270} width={100} height={30} className="fio-art-surface-line" />
-            {index === 0 ? <Bar x={leaf.x - 50} y={270} width={100} height={30} className="fio-art-accent" /> : null}
-            <g className="capability-secondary">
-              <Label x={leaf.x} y={290} anchor="middle" className={index === 0 ? "fio-art-text fio-art-hash" : "fio-art-text-dim fio-art-hash"}>{leaf.hash}</Label>
-            </g>
-          </g>
-        ))}
-        <Label x={120} y={324} anchor="middle" className="fio-art-text-accent">PROOF PATH</Label>
-      </g>
-
-      <Table
-        y={356}
-        head={["RECEIPTS", "BLOCK", "STATE"]}
-        columns={[48, 320, 660]}
-        rows={[
-          { cells: ["0x2a2c…4da4", "12322502", "FINAL"], tone: "ok" },
-          { cells: ["0xef1a…20cc", "12322503", "FINAL"], tone: "ok" },
-          { cells: ["0xed4a…c108", "12322504", "FINAL"], tone: "ok" },
-        ]}
-      />
-    </Plate>
+      <Path d="M140 556H660" className="fio-art-link" />
+      <Label x={140} y={580} className="fio-art-text-dim">MERKLE ROOT</Label>
+      <Label x={660} y={580} anchor="end" className="fio-art-text fio-art-hash">{MERKLE_ROOT}</Label>
+    </Fig>
   );
 }
 

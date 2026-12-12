@@ -181,12 +181,10 @@
       var(--p-night);
     object-fit: cover;
   }
-  /* 面板底是 --p-night，而 .fio-art 的 ink 色块默认只有 --p-night-2（差 4% 亮度），
-     在深色面板上几乎读不出形状。Hero 里的插画整体提一档。 */
-  .fio-art-hero .editorial-hero-art .fio-art {
-    --art-surface: var(--p-night-3);
-    --art-line-soft: var(--p-night-4);
-  }
+  /* 曾在这里把 --art-surface / --art-line-soft 提一档，结果同一幅图版在
+     内页 Hero 与案例页渲染出两套配色（实测 wallet 菱形填充 #1b2c38 / #12202a，
+     stablecoin 表盘环对比度 1.404:1 / 1.184:1）。图形本体现在统一走
+     .fio-art-figure，不再依赖底面提亮，覆写删除。 */
   .fio-art-hero .display { font-size: clamp(2.75rem, 5vw, 4.5rem) !important; }
   .blog-hero + .hr-fade { display: none; }
 
