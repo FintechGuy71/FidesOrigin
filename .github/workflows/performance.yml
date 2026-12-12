@@ -47,7 +47,7 @@ jobs:
       - name: Static transfer budgets and p75 unit checks
         working-directory: apps/web
         run: pnpm run perf:budget && node scripts/rum-report-core.test.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 [pin]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4 [pin]
         if: always()
         with:
           name: lighthouse-${{ matrix.form-factor }}
@@ -75,7 +75,7 @@ jobs:
         if: env.PLAUSIBLE_API_KEY == ''
         working-directory: apps/web
         run: node scripts/rum-report.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 [pin]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4 [pin]
         if: always() && env.PLAUSIBLE_API_KEY != ''
         with:
           name: field-rum-p75
