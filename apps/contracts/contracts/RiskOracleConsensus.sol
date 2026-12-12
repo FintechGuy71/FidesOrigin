@@ -159,9 +159,11 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
             address treasury = slashTreasury;
             if (treasury != address(0) && pay > 0) {
                 (bool ok, ) = payable(treasury).call{value: pay}("");
+                // [AUDIT 2026-12-12] 原实现在 !ok 分支里先把 oracleStakes / slashDebt
+                //   恢复原值再 revert —— revert 本就回滚本调用全部状态变更，那两行是
+                //   死代码，同时构成 slither reentrancy-eth 的「外部调用后写状态」判据
+                //   （High，--max-high 0 门禁直接失败）。删除后行为不变。
                 if (!ok) {
-                    oracleStakes[msg.sender] += pay;
-                    slashDebt[msg.sender] = debt;
                     revert("ETH transfer failed");
                 }
             }

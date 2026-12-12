@@ -110,7 +110,10 @@ export class KmsSigner extends AbstractSigner {
     // [FIX 2026-12-08 P2] 非正的 chain id（0 或负数哨兵）无法做 EIP-155 绑定，
     // ethers 的 getNormalizedV 对 v < 35 直接抛 "invalid v" → 提前给出明确错误。
     const chainId: bigint = txObj.chainId;
-    if (chainId <= 0n) {
+    // [AUDIT 2026-12-12] 原实现用 BigInt 字面量 `0n`。apps/web 的 tsconfig target 是
+    //   ES2017（lib 含 esnext），TS2737 拒绝字面量并连带让 apps/web 的 typecheck 与
+    //   Next.js build 失败。改用 BigInt() 构造函数——lib esnext 下可用，且不依赖 target。
+    if (chainId <= BigInt(0)) {
       throw new Error(
         `Invalid chainId "${chainId}": EIP-155 chain ids must be a positive integer`
       );
