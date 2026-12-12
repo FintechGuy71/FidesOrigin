@@ -69,15 +69,16 @@ contract PolicyEngineV2 is Initializable, AccessControlUpgradeable, UUPSUpgradea
     uint256 public constant MAX_TX_TIMESTAMPS = 256;
 
     function recordTx(address addr) external onlyRole(RULE_MANAGER_ROLE) {
-        uint256[] storage ts = txTimestamps[addr];
-        if (ts.length >= MAX_TX_TIMESTAMPS) {
+        // 直接对映射成员做 push / 赋值（不经局部 storage 指针），否则 slither 的
+        // uninitialized-state 检测器认不出 txTimestamps 被写入，会误报 High。
+        if (txTimestamps[addr].length >= MAX_TX_TIMESTAMPS) {
             // 丢弃最旧的一条，保持数组长度有界（O(n) 搬移，n <= 256）
-            for (uint256 i = 0; i + 1 < ts.length; i++) {
-                ts[i] = ts[i + 1];
+            for (uint256 i = 0; i + 1 < txTimestamps[addr].length; i++) {
+                txTimestamps[addr][i] = txTimestamps[addr][i + 1];
             }
-            ts[ts.length - 1] = block.timestamp;
+            txTimestamps[addr][txTimestamps[addr].length - 1] = block.timestamp;
         } else {
-            ts.push(block.timestamp);
+            txTimestamps[addr].push(block.timestamp);
         }
     }
 

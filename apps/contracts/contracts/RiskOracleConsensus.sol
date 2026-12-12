@@ -141,7 +141,7 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
      * @dev 质押金额用于防闪电贷保护，操作者必须质押至少 MIN_ORACLE_STAKE
      * @dev H-04 FIX: 记录质押时间，用于最小质押时长检查
      */
-    function stake() external payable {
+    function stake() external payable nonReentrant {
         if (oracleStakes[msg.sender] == 0) {
             stakeTime[msg.sender] = block.timestamp;
         }
