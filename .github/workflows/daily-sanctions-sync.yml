@@ -6,8 +6,24 @@ name: Daily Sanctions Sync
 
 on:
   schedule:
-    # 每日 03:47 UTC（避开整点/半点拥塞）
-    - cron: '47 3 * * *'
+    # 每日 07:17 UTC。
+    #
+    # 原为 03:47 UTC —— 与 k8s 侧的 fidesorigin-batch-sync CronJob 撞时间窗：
+    # k8s/cronjob.yaml 的 schedule 是 '30 3 * * *'、activeDeadlineSeconds: 7200，
+    # 也就是 03:30 启动、最长跑到 05:30。CI 在 03:47 写链会落在窗口内。
+    #
+    # 两边写同一套合约，后果有二：同一个签名钱包撞 nonce（其中一笔失败），
+    # 以及撞 RiskRegistry 的 1 小时更新限流（后写的那次被【静默跳过】，
+    # 造成本地库与链上不一致）。2026-12-09 的审计为此加了 Redis 链写锁，
+    # 但 CI 用的是作业内的 service container，与 k8s 侧的
+    # redis.fidesorigin.svc.cluster.local 不互通 —— 锁不住跨系统。
+    #
+    # 07:17 距 k8s 窗口结束（05:30）留了 1 小时 47 分，限流窗口已过，
+    # 也不与整点/半点拥塞重叠。
+    #
+    # ⚠ 残留风险：k8s 侧若被手动触发，仍可能与本调度撞窗。
+    # 彻底解决需要两边都能连的共享 Redis（见 PR #290 的说明）。
+    - cron: '17 7 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
