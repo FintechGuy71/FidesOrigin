@@ -87,13 +87,20 @@ jobs:
       - name: Run daily sync
         working-directory: data-sync
         env:
-          NODE_ENV: production
+          # [2026-12-12 用户决定] 暂不申请 AWS 账号，走降级路线：明文私钥 + development 姿态
+          # + ALLOW_LOCAL_SIGNER 显式 opt-in。审计把这条守卫刻意设为 fail-closed，降级是有意的
+          # 安全取舍（只跑 Sepolia 测试网，不用于主网）。要恢复 KMS，把下面四行换回
+          # KMS_PROVIDER: aws + AWS_KMS_KEY_ID / AWS_REGION / AWS_ACCESS_KEY_ID /
+          # AWS_SECRET_ACCESS_KEY，并删掉 ALLOW_LOCAL_SIGNER 与 SYNC_PRIVATE_KEY。
+          #
+          # SYNC_PRIVATE_KEY 用仓库里唯一现成的私钥密钥 DEPLOYER_PRIVATE_KEY。
+          # ⚠ 未经验证它持有 ORACLE_ROLE —— 仓库与链上都查不到部署者地址。
+          # 若写链那步 revert，就说明这把钥匙不是当初部署 Sepolia 合约的钱包，需要换。
+          NODE_ENV: development
           RPC_URL: ${{ secrets.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com' }}
-          KMS_PROVIDER: aws
-          AWS_KMS_KEY_ID: ${{ secrets.AWS_KMS_KEY_ID }}
-          AWS_REGION: ${{ secrets.AWS_REGION || 'us-east-1' }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          KMS_PROVIDER: local
+          ALLOW_LOCAL_SIGNER: 'true'
+          SYNC_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
           RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
           # [D-1] Merkle 根上链目标合约（v3.1.0 MerkleRiskRegistry）。引号必须——YAML 会把 0x 开头解析成 int。
           MERKLE_REGISTRY_ADDRESS: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B'
