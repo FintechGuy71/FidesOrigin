@@ -3,9 +3,9 @@ import type { ReactNode } from "react";
 /* ═══════════════════════════════════════════════════════════════════
    ART PRIMITIVES — 代码绘制插画的图元库
    ═══════════════════════════════════════════════════════════════════
-   重绘后 16 幅站内插画改为 public/illustrations/ 下的位图（见 ArtImage）；
-   这里剩下的图元只服务三组代码绘制：首页 hero 的仪器层与背景网格
-   （HeroFieldArt）、流程节点 / 客群徽记 / 验证印章（SectionArt）。
+   16 幅站内插画最终仍由本库的图元绘制（v3 曾改用位图，v4 改回图版）；
+   此外首页 hero 的仪器层与背景网格（HeroFieldArt）、流程节点 / 客群徽记 /
+   验证印章（SectionArt）也走这里。
    颜色一律走 class（fio-art-*），因此同一份 JSX 在 ink / paper 两种
    表面上自动换色 —— 见 css/fio-art.css 的令牌定义。
 

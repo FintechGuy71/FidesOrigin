@@ -714,11 +714,13 @@ export default function DashboardPage() {
         role="main"
         className="admin-shell admin-login flex min-h-screen items-center justify-center bg-[var(--fio-ink)] px-4"
       >
-        <form onSubmit={tryLogin} className="admin-login-card" aria-label="管理员登录">
+        /* 登录卡片双语：控制台内部 UI 是中文，但这个入口挂在四语公开页的页头「Dashboard」上，
+           英文站访客点进来看到纯中文表单会读不出这是什么。中英并列，不改控制台本体语言。 */
+        <form onSubmit={tryLogin} className="admin-login-card" aria-label="管理员登录 / Administrator sign-in">
           <p className="admin-login-kicker">FIDESORIGIN / OPERATIONS</p>
-          <h1>管理员登录</h1>
-          <p className="admin-login-lead">使用管理员账号登录以继续。</p>
-          <label htmlFor="admin-username">用户名</label>
+          <h1>管理员登录 · Administrator sign-in</h1>
+          <p className="admin-login-lead">使用管理员账号登录以继续。 · Sign in with an administrator account to continue.</p>
+          <label htmlFor="admin-username">用户名 · Username</label>
           <input
             id="admin-username"
             type="text"
@@ -728,11 +730,11 @@ export default function DashboardPage() {
               setUsernameInput(e.target.value);
               setLoginError(null);
             }}
-            placeholder="请输入用户名"
-            aria-label="管理员用户名"
+            placeholder="请输入用户名 / Username"
+            aria-label="管理员用户名 / Administrator username"
             autoComplete="username"
           />
-          <label htmlFor="admin-password">密码</label>
+          <label htmlFor="admin-password">密码 · Password</label>
           <input
             id="admin-password"
             type="password"
@@ -742,8 +744,8 @@ export default function DashboardPage() {
               setPwdInput(e.target.value);
               setLoginError(null);
             }}
-            placeholder="请输入密码"
-            aria-label="管理员密码"
+            placeholder="请输入密码 / Password"
+            aria-label="管理员密码 / Administrator password"
             autoComplete="current-password"
           />
           {loginError && (
@@ -752,7 +754,7 @@ export default function DashboardPage() {
             </p>
           )}
           <button type="submit" disabled={loginSubmitting} className="fio-btn fio-btn-primary">
-            {loginSubmitting ? '登录中...' : '登录'}
+            {loginSubmitting ? '登录中... / Signing in…' : '登录 / Sign in'}
           </button>
         </form>
       </div>

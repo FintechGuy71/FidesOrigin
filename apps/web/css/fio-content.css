@@ -410,9 +410,9 @@
 
   /* ── 6. 博客文章封面带 ──────────────────────────────────────────
      5 幅文章插画（travel-rule / ofac / hong-kong / mica / why-on-chain）
-     重绘为 public/illustrations/art-<slug>.jpg 位图：索引页缩略图、文章页
-     封面带与 OG 分享卡同源。ArticleCover 在 i18n/legacy-route.tsx 里按 slug
-     注入，20 个页面文件一行未改。墨色带 + 纸色正文，与全站的「墨 → 纸」节奏一致。 */
+     渲染 components/art/EditorialArt 的代码绘制图版：索引页缩略图与文章页
+     封面带是同一张图版（同一 slug）。ArticleCover 在 i18n/legacy-route.tsx 里
+     按 slug 注入，20 个页面文件一行未改。墨色带 + 纸色正文，与全站的「墨 → 纸」节奏一致。 */
   .article-cover {
     position: relative;
     isolation: isolate;
