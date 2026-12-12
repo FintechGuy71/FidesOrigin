@@ -27,6 +27,24 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # 链上写锁用的 Redis。daily-sync.js 写死 required: !dryRun —— 真实写入必须持锁，
+    # 缺 REDIS_URL 直接失败（2026-12-09 审计加的防撞锁：与 data-publisher 的链上写入撞
+    # nonce 会触发合约 1 小时限流静默跳过，导致本地库与链上不一致）。
+    # 用 Actions 的 service container 起一个本地 Redis，不需要任何外部账号。
+    #
+    # ⚠ 覆盖范围：这个 Redis 只在本次作业内，锁住的是「并发的 CI 同步运行」。
+    # 它【不】与 k8s 集群里 data-publisher 用的 redis.fidesorigin.svc.cluster.local 互通，
+    # 因此不能防跨系统撞写。要完整协调，需要一个两边都能连的共享 Redis（Upstash 等）。
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [INFO-4 FIX: pin]
 
@@ -101,6 +119,8 @@ jobs:
           KMS_PROVIDER: local
           ALLOW_LOCAL_SIGNER: 'true'
           SYNC_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+          # 见上方 services.redis 的说明：仅锁住并发的 CI 运行，不与 k8s 侧互通。
+          REDIS_URL: redis://127.0.0.1:6379
           RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
           # [D-1] Merkle 根上链目标合约（v3.1.0 MerkleRiskRegistry）。引号必须——YAML 会把 0x 开头解析成 int。
           MERKLE_REGISTRY_ADDRESS: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B'
