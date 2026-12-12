@@ -8,7 +8,7 @@
 # Digest fetched 2026-12-10 from the Docker Hub Registry API and re-verified by fetching it
 # back by digest (mediaType application/vnd.oci.image.index.v1+json, 16 manifests, multi-arch).
 # ⚠️ A pinned digest does not receive security updates automatically — bump it deliberately.
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS builder
 
 WORKDIR /app
 
@@ -27,7 +27,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # ---------------- Stage 2: Production ----------------
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS production
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS production
 
 LABEL maintainer="FidesOrigin DevOps"
 LABEL description="FidesOrigin Backend - Blockchain Risk Detection API"
