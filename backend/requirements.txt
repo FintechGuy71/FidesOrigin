@@ -32,7 +32,7 @@ bcrypt==4.1.2
 
 # Runtime JWT, structured logging and retry support
 pyjwt==2.15.1
-structlog==24.1.0
+structlog==26.1.0
 tenacity==8.2.3
 
 # Test-only dependencies live in requirements-dev.txt.
