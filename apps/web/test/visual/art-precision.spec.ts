@@ -50,6 +50,11 @@ for (const viewport of viewports) {
         generated_at: "2026-11-23T22:45:08+00:00",
       }),
     }));
+    await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ onchain_profiles_total: 145 }),
+    }));
     await page.goto("/", { waitUntil: "networkidle" });
     const errors: string[] = [];
     const bitmapRequests: string[] = [];

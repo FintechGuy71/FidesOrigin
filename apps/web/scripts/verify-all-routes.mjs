@@ -46,6 +46,7 @@ async function mockNetwork(page) {
   await page.route("**/api/v1/auth/me", route => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
   await page.route("**/api/v1/dashboard/stats", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ stats: dashboardStats }) }));
   await page.route("**/api/v1/dashboard/events", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ events: [] }) }));
+  await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ onchain_profiles_total: 1 }) }));
   await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }] } }) }));
   // Isolate analytics before page code runs: no third-party preflight, beacon, or
   // keepalive request can stall a real-host navigation or outlive a closed page.

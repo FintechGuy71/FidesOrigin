@@ -27,16 +27,10 @@ async function stabilize(page: Page) {
       generated_at: "2026-11-23T22:45:08+00:00",
     }),
   }));
-  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({
+  await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({
     status: 200,
     contentType: "application/json",
-    body: JSON.stringify({
-      data: {
-        riskProfiles: Array.from({ length: 145 }, (_, index) => ({
-          id: `0x${index.toString(16).padStart(40, "0")}`,
-        })),
-      },
-    }),
+    body: JSON.stringify({ onchain_profiles_total: 145 }),
   }));
 }
 
