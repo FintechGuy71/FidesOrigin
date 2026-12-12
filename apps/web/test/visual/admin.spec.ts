@@ -19,7 +19,8 @@ test("admin dashboard requires a session and completes the real login state tran
   await expect(page.getByLabel("管理员密码")).toHaveAttribute("required", "");
   await page.getByLabel("管理员用户名").fill("release-check");
   await page.getByLabel("管理员密码").fill("not-a-real-password");
-  await page.getByRole("button", { name: "登录", exact: true }).click();
+  /* 按钮文本双语化后（PR #259）精确名从「登录」变为「登录 / Sign in」。 */
+  await page.getByRole("button", { name: "登录 / Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "运营仪表盘" })).toBeVisible();
   await expect(page.getByText("12", { exact: true })).toBeVisible();
   await expect(page.getByText("98.7%", { exact: true })).toBeVisible();

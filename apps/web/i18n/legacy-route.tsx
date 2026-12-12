@@ -17,8 +17,8 @@ export function legacyStaticParams(locale: Locale): { slug: string[] }[] {
 /* 博客文章专属插画 slug。两个用途：
    ① legacyMetadata 里的 OG 封面（public/brand/covers/<slug>.jpg，重绘后的位图，
       社交平台抓取用，与站内视觉无关）；
-   ② renderLegacyPage 里的 ArticleCover —— 站内用同一 slug 的重绘位图
-      public/illustrations/art-<slug>.jpg（与索引页缩略图同源）。 */
+   ② renderLegacyPage 里的 ArticleCover —— 站内用同一 slug 的代码绘制图版
+      （components/art/EditorialArt，与索引页缩略图同源）。 */
 const ARTICLE_ART: Record<string, string> = {
   "blog/travel-rule-on-chain": "travel-rule-on-chain",
   "blog/ofac-sanctions-screening-blockchain": "ofac-sanctions-screening-blockchain",
