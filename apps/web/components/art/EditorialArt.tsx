@@ -305,7 +305,10 @@ function RwaControls() {
           head={["RULE", "CONDITION", "RESULT"]}
           columns={[48, 320, 640]}
           rows={[
-            { cells: ["INVESTOR ACCREDITATION", "TIER ≥ 2", "PASS"], tone: "ok" },
+            /* 窄屏（<48rem）图版文字放大到 18 单位，21 字符的「INVESTOR ACCREDITATION」
+               约 299 单位宽，会压过 256 单位的第一列可用宽、撞上第二列（实测 360px
+               重叠 20px、767px 重叠 38px）。缩成 13 字符后约 185 单位，留 71 单位余量。 */
+            { cells: ["ACCREDITATION", "TIER ≥ 2", "PASS"], tone: "ok" },
             { cells: ["JURISDICTION", "∉ DENYLIST", "PASS"], tone: "ok" },
             { cells: ["TRANSFER LIMIT", "≤ 250,000", "CHECK"], tone: "warn" },
             { cells: ["HOLDING PERIOD", "≥ 90 DAYS", "PASS"], tone: "ok" },
