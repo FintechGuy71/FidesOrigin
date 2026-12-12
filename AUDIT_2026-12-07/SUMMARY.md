@@ -5175,3 +5175,31 @@ Production UI Verification 在合并提交上成功，此前同一工作流在�
 ### 76.6 本轮交付物
 
 - findings/88（Production UI Verification 残留的根因、修复与验证）
+
+## 77. 2026-12-13 轮次：两条合约修复的上链提案
+
+### 77.1 更正 findings/87 §87.8
+
+findings/87 §87.8 记两条合约修复「未上链应用」。用户随后明确要求上链，本轮已发起 diamondCut 时间锁提案。
+
+### 77.2 提案内容
+
+五个新 facet 全部 Replace（选择器数 5 / 14 / 8 / 8 / 39），另为 AdminFacet 的 dailySpentByAsset 加一条 Add；
+init 为零地址、calldata 为空。签名者为链上读回的 contract owner。
+
+### 77.3 链上回读
+
+提案哈希 0x03b26281650ffea0375de5dd50255e2abfb5c9cdc3e6afbca019407f3bd9ebbe，
+提案交易 0x43a47eaaefca593348baa31ad3a97849777e065a31ad72e28b5a9feece24787a，
+executeAfter 为 1797264108（2026-12-14T16:01:48Z），状态 Pending。
+回读确认 executeAfter 与本地记录一致，第一个选择器仍指向旧 facet，最近 18 万个区块只有这一条待执行提案。
+
+### 77.4 执行前提与已知问题
+
+执行须满足 48 小时时间锁，并原样传入与提案完全相同的 cuts / init / calldata，否则提案哈希对不上会 revert。
+参数已落盘在 .verify/scratch/diamondcut-proposal.json。
+脚本跑完后进程不退出（隧道 socket 未销毁），工作已全部完成，直接结束进程即可。
+
+### 77.5 本轮交付物
+
+- findings/89（两条合约修复的上链提案、链上回读与执行前提）
