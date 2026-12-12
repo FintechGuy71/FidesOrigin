@@ -1,44 +1,39 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchOnchainProfileCount } from '@/lib/live-metrics';
 
-function page(ids: string[]) {
-  return new Response(JSON.stringify({ data: { riskProfiles: ids.map(id => ({ id })) } }), {
+function payload(body: unknown) {
+  return new Response(JSON.stringify(body), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },
   });
 }
 
-function fullPage(prefix: string, lastId?: string) {
-  const ids = Array.from({ length: 1000 }, (_, index) => `${prefix}-${index}`);
-  if (lastId) ids[ids.length - 1] = lastId;
-  return page(ids);
-}
-
-describe('on-chain metrics pagination loop', () => {
+/* 链上档案数的 keyset 分页现在在网关侧（apps/api/lib/public/onchain-profiles.js，
+   由 apps/api/test/onchain-profiles.test.js 覆盖）；这里只断言客户端读取与校验。 */
+describe('on-chain profile count', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('advances the cursor and returns the exact total', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(fullPage('a'))
-      .mockResolvedValueOnce(page(['b-0', 'b-1']));
+  it('reads the gateway total', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(payload({ onchain_profiles_total: 1002 }));
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(fetchOnchainProfileCount(new AbortController().signal)).resolves.toBe(1002);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const secondBody = JSON.parse(fetchMock.mock.calls[1][1].body);
-    expect(secondBody.variables.lastId).toBe('a-999');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/public/onchain-profiles');
   });
 
-  it('rejects a missing cursor instead of issuing an unbounded loop', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(page(Array.from({ length: 1000 }, () => ({})))));
-    await expect(fetchOnchainProfileCount(new AbortController().signal)).rejects.toThrow('valid unique cursor');
+  it('rejects a non-integer total instead of rendering a fabricated number', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(payload({ onchain_profiles_total: '1002' })));
+    await expect(fetchOnchainProfileCount(new AbortController().signal)).rejects.toThrow('Unexpected on-chain profile count');
   });
 
-  it('rejects a non-consecutive repeated cursor', async () => {
-    vi.stubGlobal('fetch', vi.fn()
-      .mockResolvedValueOnce(fullPage('a', 'cursor-a'))
-      .mockResolvedValueOnce(fullPage('b', 'cursor-b'))
-      .mockResolvedValueOnce(fullPage('c', 'cursor-a')));
-    await expect(fetchOnchainProfileCount(new AbortController().signal)).rejects.toThrow('valid unique cursor');
+  it('rejects a negative total', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(payload({ onchain_profiles_total: -1 })));
+    await expect(fetchOnchainProfileCount(new AbortController().signal)).rejects.toThrow('Unexpected on-chain profile count');
+  });
+
+  it('propagates an unavailable gateway', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 503 })));
+    await expect(fetchOnchainProfileCount(new AbortController().signal)).rejects.toThrow('Metrics HTTP 503');
   });
 });

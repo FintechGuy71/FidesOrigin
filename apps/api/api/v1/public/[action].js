@@ -5,6 +5,7 @@ const { sendError } = require('../../_lib/utils');
 const handlers = {
   stats: require('../../../lib/public/stats'),
   'risk-check': require('../../../lib/public/risk-check'),
+  'onchain-profiles': require('../../../lib/public/onchain-profiles'),
 };
 
 module.exports = async function publicHandler(req, res) {

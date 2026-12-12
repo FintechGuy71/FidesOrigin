@@ -50,6 +50,11 @@ createServer(async (req, res) => {
     }));
     return;
   }
+  if (pathname === '/api/v1/public/onchain-profiles' && process.env.VISUAL_AUDIT_MODE === 'true') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ onchain_profiles_total: 145 }));
+    return;
+  }
   if (pathname === '/api/v1/audit-subgraph' && process.env.VISUAL_AUDIT_MODE === 'true') {
     req.resume();
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
