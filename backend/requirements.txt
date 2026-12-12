@@ -2,7 +2,7 @@
 # Python 3.11+
 
 # Web Framework
-fastapi==0.165.0
+fastapi==0.166.0
 starlette==1.10.0
 uvicorn[standard]==0.27.1
 # [Deploy Fix] Dockerfile CMD 依赖 gunicorn 启动（原遗漏导致容器秒退 128）
