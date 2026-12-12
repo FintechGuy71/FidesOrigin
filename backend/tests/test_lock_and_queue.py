@@ -220,16 +220,24 @@ class TestRiskSyncService:
         assert RiskSyncService is not None
         assert get_risk_sync_service is not None
 
-    @pytest.mark.asyncio
-    async def test_tier_number_to_string(self):
-        """测试 tier 数字到字符串转换"""
-        # 这个测试验证映射关系
-        tier_map = {
-            0: "LOW",
-            1: "MEDIUM",
-            2: "HIGH",
-            3: "CRITICAL",
-        }
+    def test_risk_level_enum_matches_production_contract(self):
+        """RiskLevel 枚举的成员与取值必须与生产契约一致。
 
-        for num, string in tier_map.items():
-            assert tier_map[num] == string
+        [AUDIT 2026-12-09 P2] 原实现 test_tier_number_to_string 断言的是函数体内
+        自己定义的 tier_map 字典（自断言），生产代码从未被调用；而且它只有 4 档，
+        与 app/models.py 的 RiskLevel（5 档，含 UNKNOWN）不符 —— 既无信号又写错了。
+        仓库里不存在「数字 tier -> 字符串」映射；链上 tier 由
+        app/services/risk_sync_service.py 的 RiskLevel(str(tier).upper()) 归一化。
+        """
+        from app.models import RiskLevel
+
+        assert [level.value for level in RiskLevel] == [
+            "LOW",
+            "MEDIUM",
+            "HIGH",
+            "CRITICAL",
+            "UNKNOWN",
+        ]
+        # str 枚举：值必须能直接与字符串比较，也能从字符串构造。
+        assert RiskLevel.CRITICAL == "CRITICAL"
+        assert RiskLevel("unknown".upper()) is RiskLevel.UNKNOWN

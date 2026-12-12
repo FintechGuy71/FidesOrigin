@@ -1,74 +1,73 @@
-import axios from 'axios';
 import { parseStringPromise } from 'xml2js';
 import { DataSourceConfig, RawRiskData, RiskTier } from './types';
 // [FIX 2026-10-02] 分级阈值单一事实源（别名导入，避免与本类同名方法混淆）
 import { scoreToTier as chainScoreToTier } from './riskTier';
 import logger from './logger';
 import { fetchElliptic, fetchTRMLabs, fetchCSV, fetchJSON } from './collectors-extended';
+// [Audit 2026-12-07 #08 P2] SSRF 守卫与响应体上限统一收敛到 ./safe-http。
+// 之前守卫只存在于本文件，collectors-extended.ts / ofac-fetcher.ts /
+// opensanctions-collector.ts / batch-collector.ts 全部绕过了它。
+import { assertSafeUrl, safeAxiosGet } from './safe-http';
 
-// ─── SSRF Protection (mirrors lib/api.ts validation) ─────────────────────────
+export { assertSafeUrl };
 
-const ALLOWED_PROTOCOLS = new Set(["https:", "http:"]);
+// [AUDIT FIX 2026-12-08 P1] OpenSanctions 单轮采集允许累积的最大记录数，
+// 防止上游返回海量页面时把进程内存吃光。
+const MAX_OPENSANCTIONS_RECORDS = 100000;
 
-const PRIVATE_HOST_PATTERNS = [
-  /^127\./,
-  /^10\./,
-  /^192\.168\./,
-  /^169\.254\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^::ffff:(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i,
-  /^fc00:/i,
-  /^fe80:/i,
-  /^fd[0-9a-f]{2}:/i,
-  /\.local$/i,
-  /^metadata\.google\.internal$/i,
-  /^0\./,
-  /^localhost$/i,
-];
-
-/**
- * Validate URL to prevent SSRF attacks.
- * Ensures only external, non-private URLs are fetched.
- */
-function assertSafeUrl(url: string): void {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error(`Invalid URL: ${url}`);
-  }
-
-  if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
-    throw new Error(`Disallowed protocol: ${parsed.protocol}`);
-  }
-
-  if (PRIVATE_HOST_PATTERNS.some((re) => re.test(parsed.hostname))) {
-    throw new Error(`Private/internal host blocked: ${parsed.hostname}`);
-  }
-
-  // Prevent path traversal in URL path
-  if (parsed.pathname.includes("..")) {
-    throw new Error("Path traversal detected in URL");
-  }
-}
+// ─── SSRF Protection ──────────────────────────────────────────────────────────
+// [Audit 2026-12-07 #08 P2] 本地副本已删除，改为复用 ./safe-http。
+// 原副本的两个缺陷：(1) IPv6 正则永远匹配不到 —— WHATWG URL.hostname 保留方括号，
+// 环回地址是 "[::1]"、唯一本地地址是 "[fc00::1]"，/^fc00:/ 永不命中；
+// (2) 只校验首个 URL，axios 后续最多 5 次重定向完全没有复检，
+// 白名单主机可以 302 到 169.254.169.254。
+// ./safe-http 改为按数值判定主机（IPv4 八位组 / IPv6 分组），
+// 并对每一跳重定向重新校验，同时给所有上游响应体加上 32 MiB 上限。
 
 /**
- * Safe axios wrapper that validates URL before request.
+ * OpenSanctions entity schemas collected by the fatf collector.
+ * [Audit 2026-12-07 #08 P2] 之前硬编码为 schema=Person，法人（Organization /
+ * Company）实体整批被丢弃 —— 而法人正是持有加密地址最多的制裁对象。
  */
-async function safeAxiosGet<T = any>(url: string, config?: any): Promise<T> {
-  assertSafeUrl(url);
-  const response = await axios.get(url, config);
-  return response.data;
-}
+const OPENSANCTIONS_SCHEMAS = ['Person', 'Organization', 'Company'];
 
 /**
  * Data Collector — fetches risk data from multiple sources
  */
 export class DataCollector {
   private configs: Map<string, DataSourceConfig>;
+  /**
+   * Reachability of every source queried in the last collection round.
+   * [Audit 2026-12-07 #12 P2] The monitor's data-source gauge had no call
+   * site, so the "data source unreachable" alert could never fire.
+   */
+  private sourceHealth: Map<string, boolean> = new Map();
+  /**
+   * Per-source failure of the last collection round.
+   * [AUDIT FIX 2026-12-08 P1] 采集失败（尤其是 OpenSanctions 分页中止）此前
+   * 只被 log warning 吞掉，调用方无法区分「数据完整」与「被截断的部分数据」。
+   */
+  private collectionErrors: Map<string, string> = new Map();
 
   constructor(configs: DataSourceConfig[]) {
     this.configs = new Map(configs.map(c => [c.id, c]));
+  }
+
+  /** Per-source reachability of the last collection round. */
+  getSourceHealth(): Record<string, boolean> {
+    const health: Record<string, boolean> = {};
+    for (const [id, healthy] of this.sourceHealth) health[id] = healthy;
+    return health;
+  }
+
+  /**
+   * Per-source failure message of the last collection round.
+   * [AUDIT FIX 2026-12-08 P1] 调用方据此判断本轮数据是否被截断。
+   */
+  getCollectionErrors(): Record<string, string> {
+    const errors: Record<string, string> = {};
+    for (const [id, message] of this.collectionErrors) errors[id] = message;
+    return errors;
   }
 
   /**
@@ -77,6 +76,7 @@ export class DataCollector {
   async collectAll(): Promise<RawRiskData[]> {
     const results: RawRiskData[] = [];
     const errors: string[] = [];
+    this.collectionErrors.clear();
 
     for (const [id, config] of this.configs) {
       if (!config.enabled) {
@@ -88,10 +88,13 @@ export class DataCollector {
         logger.info(`Collecting from ${config.name}...`, { source: id });
         const data = await this.collectFromSource(config);
         results.push(...data);
+        this.sourceHealth.set(id, true);
         logger.info(`Collected ${data.length} records from ${config.name}`, { source: id, count: data.length });
       } catch (error) {
         const errMsg = `Failed to collect from ${config.name}: ${(error as Error).message}`;
         logger.error(errMsg, { source: id, error: (error as Error).stack });
+        this.sourceHealth.set(id, false);
+        this.collectionErrors.set(id, errMsg);
         errors.push(errMsg);
       }
     }
@@ -252,13 +255,19 @@ export class DataCollector {
     const maxPages = 1000; // 硬上限，防止上游忽略 offset 时无限请求/累积内存
     let offset = 0;
     let hasMore = true;
-    let previousPageSignature = '';
+    // [AUDIT FIX 2026-12-08 P1] 记录 *所有* 已出现的页面签名，而不是只与上一页比较。
+    // 原实现只能发现「连续重复」：上游在 A/B 两页之间交替时永远不会被判重，
+    // 循环会一直跑到 1000 页硬上限（每页最长 30s 超时 → 可挂起数小时）。
+    const seenPageSignatures = new Set<string>();
     let pageCount = 0;
 
     while (hasMore) {
       pageCount += 1;
       if (pageCount > maxPages) throw new Error('OpenSanctions pagination exceeded safety bound');
-      const url = `${config.endpoint}entities/?schema=Person&limit=${pageSize}&offset=${offset}`;
+      // [Audit 2026-12-07 #08 P2] 之前硬编码 schema=Person：法人实体整批被丢弃。
+      // OpenSanctions 支持重复的 schema 查询参数。
+      const schemaQuery = OPENSANCTIONS_SCHEMAS.map((s) => `schema=${encodeURIComponent(s)}`).join('&');
+      const url = `${config.endpoint}entities/?${schemaQuery}&limit=${pageSize}&offset=${offset}`;
       const data = await safeAxiosGet(url, {
         headers,
         timeout: config.timeout,
@@ -273,17 +282,21 @@ export class DataCollector {
         break;
       }
       const pageSignature = JSON.stringify(pageResults.map((entity: any) => entity?.id ?? entity?.caption ?? null));
-      if (pageSignature === previousPageSignature) {
+      if (seenPageSignatures.has(pageSignature)) {
         throw new Error('OpenSanctions pagination returned a duplicate page');
       }
-      previousPageSignature = pageSignature;
+      seenPageSignatures.add(pageSignature);
 
       for (const entity of pageResults) {
         // Extract Ethereum addresses from properties
         const cryptoAddresses = entity?.properties?.cryptoAddress || [];
-        for (const addr of cryptoAddresses) {
-          if (typeof addr !== 'string') continue;
-          const address = addr.toLowerCase().trim();
+        for (const rawAddr of cryptoAddresses) {
+          // [Audit 2026-12-07 #08 P2] OpenSanctions 既可能返回裸字符串，也可能返回
+          // 值对象（{ value } / { address }）。原实现 `typeof addr !== 'string'`
+          // 直接 continue，把对象形式的地址全部丢弃。
+          const raw = typeof rawAddr === 'string' ? rawAddr : rawAddr?.value ?? rawAddr?.address ?? '';
+          if (typeof raw !== 'string') continue;
+          const address = raw.toLowerCase().trim();
           if (address.match(/^0x[0-9a-f]{40}$/)) {
             results.push({
               address,
@@ -297,6 +310,13 @@ export class DataCollector {
             });
           }
         }
+      }
+
+      // [AUDIT FIX 2026-12-08 P1] 同时限制累积记录数，防止上游返回海量页面时耗尽内存。
+      if (results.length > MAX_OPENSANCTIONS_RECORDS) {
+        throw new Error(
+          'OpenSanctions pagination exceeded record cap of ' + MAX_OPENSANCTIONS_RECORDS + ' records'
+        );
       }
 
       // If we got fewer than pageSize results, we've reached the end

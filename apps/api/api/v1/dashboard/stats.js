@@ -1,6 +1,7 @@
 const {
   withAdminAuth,
   sendError,
+  sendUpstreamError,
 } = require('../../_lib/utils');
 const { proxyToBackend } = require('../../_lib/proxy');
 
@@ -22,6 +23,8 @@ async function handler(req, res) {
       headers: { Authorization: req.headers.authorization },
     });
     const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) return sendUpstreamError(res, response, data, 'DASHBOARD_STATS_FAILED', 'Dashboard statistics unavailable');
     return res.status(response.status).json(data);
   } catch (error) {
     console.error('[dashboard/stats] proxy error:', error.message);

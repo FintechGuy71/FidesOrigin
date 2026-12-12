@@ -16,6 +16,8 @@ import type { Chain, RiskLevel, RiskFlag, AddressRisk } from './types';
 /** 链 ID → 显示名 */
 export const CHAIN_NAMES: Record<string, string> = {
   ethereum: 'Ethereum',
+  // [FIX 2026-12-08] 与 packages/shared 的 CHAIN_NAMES 对齐：此前漏掉 sepolia
+  sepolia: 'Sepolia',
   bitcoin: 'Bitcoin',
   polygon: 'Polygon',
   bsc: 'BNB Chain',
@@ -28,6 +30,9 @@ export const CHAIN_NAMES: Record<string, string> = {
 /** 各链地址长度约束 */
 export const ADDRESS_LENGTHS: Record<string, { min: number; max: number }> = {
   ethereum: { min: 42, max: 42 },
+  // [FIX 2026-12-08] 与 packages/shared 的 ADDRESS_LENGTHS 对齐：sepolia 缺失导致
+  // isAddress(addr, 'sepolia') 对所有地址恒返回 false
+  sepolia: { min: 42, max: 42 },
   bitcoin: { min: 26, max: 62 },
   polygon: { min: 42, max: 42 },
   bsc: { min: 42, max: 42 },
@@ -40,6 +45,8 @@ export const ADDRESS_LENGTHS: Record<string, { min: number; max: number }> = {
 /** 各链地址前缀约束 */
 export const ADDRESS_PREFIXES: Record<string, string[]> = {
   ethereum: ['0x'],
+  // [FIX 2026-12-08] 与 packages/shared 的 ADDRESS_PREFIXES 对齐
+  sepolia: ['0x'],
   bitcoin: ['1', '3', 'bc1'],
   polygon: ['0x'],
   bsc: ['0x'],
@@ -109,16 +116,10 @@ export interface ComplianceCheck {
   scoreImpact?: number;
 }
 
-/** WebSocket 消息（shared 版：type 字段；本包 types 的同名类型用 event 字段，
-    以 shared 版为准——websocket.ts 用的就是这个形状） */
-export interface WebSocketMessage<T = unknown> {
-  /** Message type */
-  type: string;
-  /** Message payload */
-  data: T;
-  /** Timestamp */
-  timestamp: string;
-}
+/** WebSocket 消息 —— 唯一来源是 ./types（与后端线上格式一致：type/data/timestamp）。
+    本文件此前重复定义了一份，types/index.ts 里还有一份用 event 字段的冲突版本，
+    两者均已合并到 types/index.ts。 */
+export type { WebSocketMessage } from './types';
 
 /** 实时交易事件 */
 export interface TransactionEvent {

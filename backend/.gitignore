@@ -76,3 +76,16 @@ dmypy.json
 
 # Local development
 local_settings.py
+
+# TLS 证书（backend/ssl/ 只保留 .gitkeep，证书本身绝不入库）
+ssl/*.pem
+ssl/*.key
+ssl/*.crt
+!ssl/.gitkeep
+
+# [AUDIT 2026-12-09 P2] deploy.sh 的迁移前备份（pg_dump 全量转储）绝不能入库：
+# 里面含 api_keys 的查找哈希、contact_inquiries 的用户邮箱、address_risks 等
+# 全部业务数据。deploy.sh 每次 alembic upgrade head 之前都会写一个
+# backups/pre-migrate-<时间戳>.sql.gz。
+backups/
+*.sql.gz

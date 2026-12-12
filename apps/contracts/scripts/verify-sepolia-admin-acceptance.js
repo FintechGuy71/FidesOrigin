@@ -32,7 +32,10 @@ async function main() {
   const request = new ethers.FetchRequest(process.env.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com');
   request.setHeader('User-Agent', 'FidesOrigin-Sepolia-Acceptance');
   const provider = new ethers.JsonRpcProvider(request);
-  const wallet = new ethers.Wallet(process.env.ADMIN_PRIVATE_KEY, provider);
+  // [AUDIT FIX 2026-12-07] 本脚本自行构造 signer，绕过了 hardhat.config.ts 的
+  // deploymentAccount()，因此必须在这里同样拒绝公开已知的测试私钥。
+  const { assertDeployerKey } = require('./lib/deployer-key.cjs');
+  const wallet = new ethers.Wallet(assertDeployerKey(process.env.ADMIN_PRIVATE_KEY), provider);
   const network = await provider.getNetwork();
   if (network.chainId !== 11155111n) throw new Error(`Wrong network: ${network.chainId}`);
 

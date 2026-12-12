@@ -1,5 +1,7 @@
 import { FATFCountry } from './fatf-collector';
 import { OpenSanctionsEntry } from './opensanctions-collector';
+// [Audit 2026-12-07 #08 P2] 国名 → ISO2 映射统一到 ./countries。
+import { countryNameToIso2 } from './countries';
 import logger from './logger';
 
 /**
@@ -69,7 +71,8 @@ export class AddressEnricher {
 
     for (const entry of ofacEntries) {
       // Determine the primary country for this entity
-      const iso2 = this.pickPrimaryCountry(entry.countries);
+      // [Audit 2026-12-07 #08 P2] FATF 相关度现在参与选择（见 pickPrimaryCountry）。
+      const iso2 = this.pickPrimaryCountry(entry.countries, fatfMap);
 
       let fatfLevel: 'blacklist' | 'greylist' | 'none' = 'none';
       let boostedTier: 'CRITICAL' | 'HIGH' | 'MEDIUM' = 'MEDIUM'; // default OFAC sanctions tier
@@ -118,18 +121,51 @@ export class AddressEnricher {
 
   /**
    * Pick the most likely primary country from a list.
-   * Prefers the first non-empty entry; normalises common variants.
+   *
+   * [Audit 2026-12-07 #08 P2] The previous implementation returned the *first*
+   * two-letter country code it found. A sanctioned entity usually carries
+   * several countries (jurisdiction of incorporation, nationality, address),
+   * and the order in the OpenSanctions payload has nothing to do with FATF
+   * relevance — so an entity registered in a blacklisted jurisdiction but
+   * listed with another country first was never FATF-boosted.
+   *
+   * The candidates are now ranked by FATF relevance (blacklist > greylist >
+   * not listed) and the original order is used as the tie-breaker.
    */
-  private pickPrimaryCountry(countries: string[]): string | undefined {
+  private pickPrimaryCountry(
+    countries: string[],
+    fatfMap: Map<string, FATFCountry>,
+  ): string | undefined {
     if (!countries || countries.length === 0) return undefined;
+
+    const candidates: string[] = [];
     for (const c of countries) {
-      const trimmed = c.trim();
-      if (trimmed.length === 2) return trimmed.toUpperCase();
-      // Attempt to convert common names — caller should pass iso2 but handle gracefully
-      const normalised = COUNTRY_NAME_TO_ISO2[trimmed.toLowerCase()];
-      if (normalised) return normalised;
+      const trimmed = (c || '').trim();
+      if (!trimmed) continue;
+      const iso2 = /^[A-Za-z]{2}$/.test(trimmed)
+        ? trimmed.toUpperCase()
+        : countryNameToIso2(trimmed);
+      if (iso2) candidates.push(iso2);
     }
-    return undefined;
+    if (candidates.length === 0) return undefined;
+
+    const rank = (iso2: string): number => {
+      const listType = fatfMap.get(iso2)?.listType;
+      if (listType === 'blacklist') return 0;
+      if (listType === 'greylist') return 1;
+      return 2;
+    };
+
+    let best = candidates[0];
+    let bestRank = rank(best);
+    for (const iso2 of candidates) {
+      const r = rank(iso2);
+      if (r < bestRank) {
+        best = iso2;
+        bestRank = r;
+      }
+    }
+    return best;
   }
 
   /**
@@ -145,52 +181,5 @@ export class AddressEnricher {
   }
 }
 
-/** Minimal country-name → ISO2 map for common FATF entries.
- * [Audit-Fix #19] This hardcoded mapping is intentionally minimal — it covers FATF-listed
- * jurisdictions only. For complete country name → ISO2 conversion, consider using the
- * well-maintained `i18n-iso-countries` npm package which supports 300+ country codes
- * and multiple naming conventions (ISO 3166-1 alpha-2/alpha-3, official names, etc.).
- * Install: `npm install i18n-iso-countries`
- */
-const COUNTRY_NAME_TO_ISO2: Record<string, string> = {
-  'north korea': 'KP',
-  'dprk': 'KP',
-  'korea, democratic people\'s republic of': 'KP',
-  'iran': 'IR',
-  'iran (islamic republic of)': 'IR',
-  'myanmar': 'MM',
-  'burma': 'MM',
-  'algeria': 'DZ',
-  'angola': 'AO',
-  'bolivia': 'BO',
-  'bolivia, plurinational state of': 'BO',
-  'bosnia and herzegovina': 'BA',
-  'bulgaria': 'BG',
-  'cameroon': 'CM',
-  'côte d\'ivoire': 'CI',
-  'ivory coast': 'CI',
-  'congo, democratic republic of the': 'CD',
-  'dr congo': 'CD',
-  'haiti': 'HT',
-  'iraq': 'IQ',
-  'kenya': 'KE',
-  'kuwait': 'KW',
-  'lao pdr': 'LA',
-  'laos': 'LA',
-  'lebanon': 'LB',
-  'monaco': 'MC',
-  'namibia': 'NA',
-  'nepal': 'NP',
-  'papua new guinea': 'PG',
-  'south sudan': 'SS',
-  'syria': 'SY',
-  'syrian arab republic': 'SY',
-  'venezuela': 'VE',
-  'venezuela, bolivarian republic of': 'VE',
-  'vietnam': 'VN',
-  'virgin islands (british)': 'VG',
-  'british virgin islands': 'VG',
-  'yemen': 'YE',
-};
 
 export default AddressEnricher;

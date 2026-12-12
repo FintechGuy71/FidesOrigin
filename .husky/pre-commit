@@ -1,11 +1,27 @@
-#!/bin/sh
-# [LINT-HOOK-01 Fix] Graceful fallback when node_modules is incomplete
-# Prevents commit failures due to missing dependencies (e.g., chalk)
-if [ ! -d "node_modules/chalk" ] || [ ! -d "node_modules/lint-staged" ]; then
-  echo "⚠️  Warning: lint-staged dependencies missing (node_modules incomplete)."
-  echo "   Run 'pnpm install' or 'npm install' to restore full dev dependencies."
-  echo "   Skipping pre-commit lint for now."
-  exit 0
+#!/usr/bin/env bash
+# [P2 修复] 旧实现（#!/bin/sh）有三重缺陷：
+#   (a) node_modules 不完整时 exit 0 —— fail-open，所有 pre-commit 检查被静默跳过；
+#   (b) `npx lint-staged` 在本地未安装时会从 npm registry 下载并执行；
+#   (c) 从不调用仓库自己的密钥守卫 scripts/pre-commit（它只能手工 cp 到 .git/hooks）。
+# 现在：先跑仓库守卫，再要求本地已安装的 lint-staged，任何一步不满足都拒绝提交。
+
+set -e
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+if [ ! -f "scripts/pre-commit" ]; then
+  echo "❌ scripts/pre-commit 缺失 —— 拒绝提交（fail-closed）"
+  exit 1
 fi
 
-npx lint-staged
+# scripts/pre-commit 依赖 bash 扩展（read -r -d "" 与进程替换 < <(...)）
+bash scripts/pre-commit
+
+if [ ! -x "node_modules/.bin/lint-staged" ]; then
+  echo "❌ node_modules/.bin/lint-staged 未安装 —— 请先运行 pnpm install"
+  echo "   （旧实现此时 exit 0 静默放行；现在 fail-closed）"
+  exit 1
+fi
+
+node_modules/.bin/lint-staged

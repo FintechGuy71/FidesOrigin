@@ -29,6 +29,8 @@ contract GuardedComplianceEngine is IAssetCompliance {
     event GuardEnabled(bool enabled);
     
     error Unauthorized();
+    /// @dev [AUDIT 2026-12-07] 零地址 guard 会让 checkGuardWithAmount 静默 fail-open。
+    error InvalidGuard();
     error GuardBlocked(address from, address to, uint256 riskScore, string reason);
     
     modifier onlyAdmin() {
@@ -36,7 +38,12 @@ contract GuardedComplianceEngine is IAssetCompliance {
         _;
     }
     
+    /// @dev [AUDIT 2026-12-07] 原构造器不校验 _guard：零地址 guard 配合
+    ///      guardEnabled = true 会让 checkGuardWithAmount 首行直接
+    ///      `return (Decision.ALLOW, "Guard disabled")`，即未配置 guard 的引擎
+    ///      静默放行一切，与 setFallbackFailClosed 默认 fail-closed 的语义自相矛盾。
     constructor(address _guard, address _fallback) {
+        if (_guard == address(0)) revert InvalidGuard();
         admin = msg.sender;
         guard = IPreTransactionGuard(_guard);
         fallbackEngine = _fallback;
@@ -172,6 +179,9 @@ contract GuardedComplianceEngine is IAssetCompliance {
     // ============ 管理函数 ============
     
     function setGuard(address _guard) external onlyAdmin {
+        // [AUDIT 2026-12-07] 与构造器一致：零地址会让 checkGuardWithAmount 静默
+        // 返回 ALLOW（fail-open）。要停用 guard 请用 setGuardEnabled(false)。
+        if (_guard == address(0)) revert InvalidGuard();
         guard = IPreTransactionGuard(_guard);
         emit GuardSet(_guard);
     }
@@ -215,13 +225,17 @@ contract GuardedComplianceEngine is IAssetCompliance {
             tier: tier,
             tags: tags,
             lastUpdated: r.assessmentTime,
-            isSanctioned: r.riskScore >= 100
+            isSanctioned: r.sanctioned
         });
     }
     
     function isSanctioned(address account) external view override returns (bool) {
         IPreTransactionGuard.RiskAssessment memory r = guard.assessAddress(account);
-        return r.riskScore >= 100;
+        // [P1-9 FIX] 原实现返回 r.riskScore >= 100：受制裁地址的真实风险分可以低于 100
+        //      （RiskRegistry 的 sanctioned 位与 riskScore 相互独立），于是受制裁地址被
+        //      报告为"未受制裁"——与同一产品的 BLOCK 判定路径自相矛盾。
+        //      改用 guard 显式返回的 sanctioned 标志。
+        return r.sanctioned;
     }
     
     function getRiskTier(address account) external view override returns (RiskTier) {

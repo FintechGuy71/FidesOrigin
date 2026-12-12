@@ -39,7 +39,11 @@ class RedisDistributedLock {
       end
     `;
     const result = await this.redis.eval(luaScript, 1, key, token);
-    this.locks.delete(lockName);
+    // [P3 修复] 旧实现无条件清本地簿记：CAS 失败（锁已过期并被他人持有）时
+    // 本地仍以为已释放，与 Redis 实际状态分叉。只有真正删掉 key 才清本地记录。
+    if (result === 1) {
+      this.locks.delete(lockName);
+    }
     return result === 1;
   }
 

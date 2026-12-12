@@ -78,7 +78,9 @@ contract CompliantSmartWallet is CompliantSmartWalletBase {
      * @notice 签名执行 (支持离线签名授权)
      * @dev 钱包owner用私钥签名操作，relayer可代为提交并支付gas
      * @dev 使用 salt 替代全局递增 nonce，支持离线批量签名与并发提交
-     * @dev [HIGH-6 FIX] opHash 现在包含 walletNonce，即使 salt 碰撞也能防止跨实例重放
+     * @dev [AUDIT 2026-12-07 03-P2-10] opHash 不含 walletNonce：离线批量签名与并发提交
+     *      依赖 salt 去重，walletNonce 进入载荷会让任何先执行的 op 作废其余预签名。
+     *      跨钱包重放已由 hash 里的 address(this) 防住，同钱包重放由 executedOps 防住。
      * @param op 操作参数
      * @param signature 离线签名 (EIP-191)
      * @param deadline 签名过期时间戳
@@ -96,8 +98,12 @@ contract CompliantSmartWallet is CompliantSmartWalletBase {
         // [H-01] 修复：加入 block.chainid 防止跨链重放
         // [M-01] 修复：使用 abi.encode 替代 abi.encodePacked 防止哈希碰撞
         // [M-02] 修复：使用 salt 替代 signatureNonce 支持离线批量签名
-        // [HIGH-6 FIX] 加入 walletNonce 防止同 owner + 同 salt 的跨钱包重放攻击
-        uint256 currentNonce = walletNonce;
+        // [AUDIT 2026-12-07 03-P2-10] 移除 walletNonce：它会让离线预签名的多个 op
+        //      互相作废，与本合约文档承诺的「salt 替代全局递增 nonce，支持离线批量
+        //      签名与并发提交」直接冲突；同 owner + 同 salt 的跨钱包重放已由哈希里的
+        //      address(this) 覆盖。唯一性改由 salt + executedOps[opHash] 保证。
+        // [AUDIT 2026-12-07 03-P3-2] 补入 op.chainId：IWalletCompliance.Operation 把它
+        //      声明为「目标链ID (跨链操作)」，却不受签名保护，持有签名者可任意改写。
         bytes32 opHash = keccak256(abi.encode(
             block.chainid,
             address(this),
@@ -107,9 +113,9 @@ contract CompliantSmartWallet is CompliantSmartWalletBase {
             keccak256(op.data),
             op.token,
             op.tokenAmount,
+            op.chainId,
             salt,
-            deadline,
-            currentNonce
+            deadline
         ));
 
         if (executedOps[opHash]) revert OperationAlreadyExecuted();
@@ -121,8 +127,9 @@ contract CompliantSmartWallet is CompliantSmartWalletBase {
         if (signer == address(0) || signer != owner) revert InvalidSignature();
 
         executedOps[opHash] = true;
-        // [HIGH-6 FIX] 递增钱包 nonce，确保下一次签名的 opHash 必然不同
-        walletNonce = currentNonce + 1;
+        // [AUDIT 2026-12-07 03-P2-10] walletNonce 退化为纯执行计数：不再进入签名载荷，
+        //      因此不再影响任何签名的有效性；保留变量与自增只为 ABI 稳定与链下索引。
+        walletNonce += 1;
 
         // [Info] 修复：触发事件供链下索引器追踪
         emit OperationExecuted(opHash, signer, salt);

@@ -46,6 +46,10 @@ abstract contract RiskOracleStorage {
     }
 
     mapping(bytes32 => RequestInfo) public requestInfo;
+
+    /// @notice [P1-5 FIX] 请求 ID -> 目标地址。Chainlink 回调只携带 requestId,
+    ///         没有目标地址就无法把解码出的风险分写回对应地址的风险档案。
+    mapping(bytes32 => address) public requestTargets;
     bytes32[] public allRequestIds;
     bytes32 public lastRequestId;
 
@@ -55,10 +59,20 @@ abstract contract RiskOracleStorage {
     uint256 public requestCount;
     uint256 public deferredCount;
 
+    /// @dev [AUDIT 2026-12-07] 字段顺序必须与本合约状态变量的声明顺序严格一致。
+    ///      _requestLedger() 用 assembly 把 ledger.slot 指向 allRequestIds.slot，
+    ///      因此 struct 第 N 个字段就是 allRequestIds 之后第 N 个状态变量的槽位：
+    ///      ids→allRequestIds、last→lastRequestId、head→allRequestIdsHead、
+    ///      count→requestCount、deferred→deferredCount。
+    ///      原实现把 head 与 last 写反，使 head 读写 lastRequestId、last 读写
+    ///      allRequestIdsHead：lastRequestId() 公共 getter 永远返回 0，环形缓冲
+    ///      写指针仅因「无人直接写 lastRequestId」才碰巧正确。
+    ///      本次只调整 struct 字段顺序（类型定义，非状态变量），不改变任何已声明
+    ///      状态变量的槽位，对已部署合约的存储布局零影响。
     struct RequestLedger {
         bytes32[] ids;
-        uint256 head;
         bytes32 last;
+        uint256 head;
         uint256 count;
         uint256 deferred;
     }
@@ -261,6 +275,9 @@ abstract contract RiskOracleStorage {
     error MaxDataSourcesExceeded();
     error InvalidScore();
     error InsufficientStake(address oracle, uint256 actualStake, uint256 requiredStake);
+    /// @dev [AUDIT 2026-12-07 02-P2-4] 显式传入 DON 源码属管理员级操作：
+    ///      操作员只能使用 setFunctionsSource 配置的源码或内置默认源。
+    error InlineSourceOverrideRequiresAdmin();
 
     // ============ Modifiers ============
 

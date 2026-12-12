@@ -1,11 +1,24 @@
-#!/bin/sh
+#!/bin/bash
 # FidesOrigin pre-commit hook — prevent secret leakage
 # Install: cp scripts/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+#
+# [AUDIT FIX 2026-12-09] 需要 bash：下面的 read -r -d '' 与进程替换 < <(...) 都是 bash 扩展。
+# 旧实现用 `for file in $STAGED_FILES`（未加引号展开）：文件名含空格时被拆成多个词，
+# `git show ":$file"` 找不到对象，循环体静默跳过 —— 带空格路径里的私钥可以蒙混过关。
+# 用 -z + read -r -d '' 可以正确处理空格、换行与被 git 引号转义的路径。
+# 另：必须是进程替换而不是 `git ... | while read` —— 管道的 while 跑在子 shell 里，
+# 循环体内的 exit 1 只会退出子 shell，钩子会变成假成功。
 
 set -e
 
 # ── 1. Check for .env files in staging area ──
-STAGED_ENV=$(git diff --cached --name-only | grep -E '\.env$|\.env\.' || true)
+# [AUDIT FIX 2026-12-09] 旧正则 `\.env$|\.env\.` 会匹配 .env.example / .env.db.example 这类模板。
+# 中间版本改成「只拦 .env / .env.*local」，但根 .gitignore 实际忽略的是
+# .env / .env.local / .env.*.local / *.env.* / .env.glm52 —— 那样会漏掉 .env.glm52。
+# 现在改为「先拦下所有 .env 变体，再放行已知安全的模板后缀」。
+STAGED_ENV=$(git diff --cached --name-only \
+    | grep -E '(^|/)\.env($|\.[A-Za-z0-9_.-]+$)' \
+    | grep -vE '\.(example|template|sample|dist)$' || true)
 if [ -n "$STAGED_ENV" ]; then
     echo "
 🚨 SECURITY ERROR: Attempting to commit .env file(s):"
@@ -20,19 +33,25 @@ if [ -n "$STAGED_ENV" ]; then
 fi
 
 # ── 2. Check for common secret patterns in staged files ──
-STAGED_FILES=$(git diff --cached --name-only)
-if [ -z "$STAGED_FILES" ]; then
-    exit 0
+# [AUDIT FIX 2026-12-09] 旧实现把 staged 列表存进 $STAGED_FILES 再未加引号展开；
+# 现在直接用 git diff --cached --name-only -z 流式读取，不再需要这个变量。
+# 同时保留 fail-closed：git diff 本身失败时必须拒绝提交，不能静默放行。
+if ! git diff --cached --name-only -z > /dev/null 2>&1; then
+    echo "❌ Cannot read the staged file list (git diff failed) — refusing to pass." >&2
+    exit 1
 fi
 
 # Patterns to reject (private keys, API keys, passwords)
 PATTERNS='(private[_-]?key|api[_-]?key|secret[_-]?key|password)\s*[:=]\s*["'\''0-9a-zA-Z]{20,}'
 
 # Only check text files
-for file in $STAGED_FILES; do
+while IFS= read -r -d '' file; do
     # Skip binary files and already-known safe patterns
     case "$file" in
-        *.example|*.template|*.md|*.lock|*.json)
+        # [AUDIT FIX 2026-12-09] 不再跳过 *.json —— 私钥最常出现的地方正是
+        # ethers keystore / hardhat artifact / deployments/*.json / .keeper-state.json。
+        # 注意：0x+64hex 也会匹配交易哈希，届时用 --no-verify 并人工确认。
+        *.example|*.template)
             continue
             ;;
     esac
@@ -46,12 +65,15 @@ for file in $STAGED_FILES; do
         echo "   .git/info/exclude or use --no-verify (not recommended)."
         exit 1
     fi
-done
+done < <(git diff --cached --name-only -z)
 
 # ── 3. Check for high-entropy hex strings (private keys) ──
-for file in $STAGED_FILES; do
+while IFS= read -r -d '' file; do
     case "$file" in
-        *.example|*.template|*.md|*.lock|*.json)
+        # [AUDIT FIX 2026-12-09] 不再跳过 *.json —— 私钥最常出现的地方正是
+        # ethers keystore / hardhat artifact / deployments/*.json / .keeper-state.json。
+        # 注意：0x+64hex 也会匹配交易哈希，届时用 --no-verify 并人工确认。
+        *.example|*.template)
             continue
             ;;
     esac
@@ -64,6 +86,6 @@ for file in $STAGED_FILES; do
         echo "   Use environment variables or a secure secret manager instead."
         exit 1
     fi
-done
+done < <(git diff --cached --name-only -z)
 
 echo "✅ Pre-commit security checks passed."

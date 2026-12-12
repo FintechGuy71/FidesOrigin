@@ -9,6 +9,34 @@ export interface RiskProfile {
   timestamp: number;
 }
 
+/**
+ * Partial risk profile used by queue-driven writes.
+ *
+ * [Audit 2026-12-07 #12 P1] The queue payload only carried
+ * {address, score, tier, chain}. The subscriber rebuilt a full profile with
+ * isSanctioned:false and tags:[], and RiskRegistry._updateRiskProfileInternal
+ * has overwrite semantics (profile.sanctioned = sanctioned; delete
+ * profile.tags). Every queued write therefore silently cleared the on-chain
+ * sanction flag and tags — an OFAC-SDN address could be de-sanctioned without
+ * any trace.
+ *
+ * Patch semantics: an absent isSanctioned/tags means "keep the on-chain
+ * value"; only an explicitly carried value overwrites it.
+ */
+export interface RiskProfilePatch {
+  address: string;
+  riskScore: number;
+  tier: RiskTier;
+  tags?: string[];
+  isSanctioned?: boolean;
+  source: string;
+  confidence: number;
+  timestamp: number;
+}
+
+/** Profile shape accepted by the on-chain write path. */
+export type PublishableProfile = RiskProfile | RiskProfilePatch;
+
 export enum RiskTier {
   UNKNOWN = 0,
   LOW = 1,
@@ -62,6 +90,16 @@ export interface MonitorConfig {
   metricsPath: string;
   healthPath: string;
   alertWebhook?: string;
+  /**
+   * Interface the monitoring HTTP server binds to.
+   * [Audit 2026-12-07 #12 P3] The endpoint exposed env/pid/uptime/oracle
+   * balance without authentication on every network interface. Default is
+   * loopback; set MONITOR_HOST=0.0.0.0 (plus MONITOR_AUTH_TOKEN) when a
+   * scraper reaches the pod from outside.
+   */
+  host: string;
+  /** Optional bearer token required on every monitoring endpoint. */
+  authToken?: string;
 }
 
 export interface ClusterConfig {

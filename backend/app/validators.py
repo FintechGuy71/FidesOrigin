@@ -13,6 +13,11 @@ ETH_ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
 # 交易哈希正则（严格校验）
 TX_HASH_RE = re.compile(r"^0x[a-fA-F0-9]{64}$")
 
+# [AUDIT FIX 2026-12-08] 邮箱格式：原实现只检查 '@' 存在且域名含 '.'，
+# 因此 '@b.com'（本地部分为空）、'a@'、'a b@c.com' 都会被判为合法并入库。
+# 这里要求：恰好一个 '@'、本地部分非空且无空白、域名含点且点后有非点字符。
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s.]+$")
+
 # 链类型白名单
 SUPPORTED_CHAINS = {
     "ethereum", "sepolia", "bsc", "polygon", "arbitrum", "optimism", "base",
@@ -196,15 +201,15 @@ def validate_email(email: Optional[str]) -> Optional[str]:
         return None
     
     email = email.strip().lower()
-    
-    # 基本格式检查
-    if "@" not in email or "." not in email.split("@")[-1]:
-        raise ValidationException("Invalid email format", field="email")
-    
+
     # 长度检查
     if len(email) > 254:
         raise ValidationException("Email too long", field="email")
-    
+
+    # 基本格式检查
+    if not _EMAIL_RE.match(email):
+        raise ValidationException("Invalid email format", field="email")
+
     return email
 
 

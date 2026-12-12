@@ -27,17 +27,31 @@ interface BenchmarkConfig {
   iterationsPerBatch: number;
   outputPath: string;
   dryRun: boolean;
+  /**
+   * [Audit 2026-12-08 P1] Write random isSanctioned=true profiles.
+   * Off by default: fabricating sanctions inside a LIVE RiskRegistry pollutes
+   * the on-chain sanctionedAddresses list (PolicyEngine consumes it).
+   */
+  randomSanctions: boolean;
 }
 
 const DEFAULT_CONFIG: BenchmarkConfig = {
   rpcUrl: process.env.RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com',
   chainId: parseInt(process.env.CHAIN_ID || '11155111'),
-  riskRegistryAddress: process.env.RISK_REGISTRY_ADDRESS || '0x7ead67622f6A47318a55502634A429eF9dC5cebc',
+  // [Audit 2026-12-08 P1] The hard-coded contract address is gone: with an
+  // unset RISK_REGISTRY_ADDRESS the benchmark silently targeted a live
+  // RiskRegistry deployment on the default RPC.
+  riskRegistryAddress: process.env.RISK_REGISTRY_ADDRESS || '',
   batchSizes: [1, 5, 10, 20, 50, 100],
   sampleAddresses: 100,
   iterationsPerBatch: 3,
-  outputPath: path.join(__dirname, 'benchmark-report.csv'),
-  dryRun: false,
+  // [Audit 2026-12-08 P3] The report used to land in dist/scripts/ (the build
+  // output) instead of the working directory.
+  outputPath: path.join(process.cwd(), 'benchmark-report.csv'),
+  // [Audit 2026-12-08 P1] Dry run is the DEFAULT. Writing to the chain
+  // requires the explicit --live switch.
+  dryRun: true,
+  randomSanctions: false,
 };
 
 // ── Benchmark Result Types ────────────────────────────────────────────
@@ -80,6 +94,17 @@ class BenchmarkRunner {
 
   constructor(config: Partial<BenchmarkConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
+    if (!this.config.riskRegistryAddress) {
+      throw new Error(
+        'No RiskRegistry address configured. Pass --contract <address> or set RISK_REGISTRY_ADDRESS. ' +
+          'The benchmark must never guess a contract address.'
+      );
+    }
+    if (!ethers.isAddress(this.config.riskRegistryAddress)) {
+      throw new Error(
+        `Invalid RiskRegistry address: "${this.config.riskRegistryAddress}"`
+      );
+    }
     this.provider = new JsonRpcProvider(this.config.rpcUrl, this.config.chainId);
     this.contract = new Contract(
       this.config.riskRegistryAddress,
@@ -164,7 +189,11 @@ class BenchmarkRunner {
         const batchAddrs = addresses.slice(0, batchSize);
         const riskScores = batchAddrs.map(() => Math.floor(Math.random() * 100));
         const tiers = batchAddrs.map(() => Math.floor(Math.random() * 5));
-        const sanctioned = batchAddrs.map(() => Math.random() > 0.8);
+        // [Audit 2026-12-08 P1] Random sanctions are only written when the
+        // operator explicitly asks for them (--random-sanctions).
+        const sanctioned = batchAddrs.map(() =>
+          this.config.randomSanctions ? Math.random() > 0.8 : false
+        );
 
         const startTime = Date.now();
         let gasUsed = BigInt(0);
@@ -533,32 +562,70 @@ class BenchmarkRunner {
 
 // ── CLI Entrypoint ────────────────────────────────────────────────────
 
+/** Parse a strictly positive integer CLI value. */
+function positiveInt(value: string, flag: string): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`${flag} expects a positive integer, got "${value}"`);
+  }
+  return parsed;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const config: Partial<BenchmarkConfig> = {};
+  let live = false;
 
-  for (let i = 0; i < args.length; i += 2) {
-    switch (args[i]) {
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    const value = (): string => {
+      const next = args[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        throw new Error(`Missing value for ${flag}`);
+      }
+      i += 1;
+      return next;
+    };
+    switch (flag) {
       case '--rpc':
-        config.rpcUrl = args[i + 1];
+        config.rpcUrl = value();
         break;
       case '--contract':
-        config.riskRegistryAddress = args[i + 1];
+        config.riskRegistryAddress = value();
         break;
       case '--batch-sizes':
-        config.batchSizes = args[i + 1].split(',').map(Number);
+        config.batchSizes = value()
+          .split(',')
+          .map((part) => positiveInt(part.trim(), '--batch-sizes'));
         break;
       case '--iterations':
-        config.iterationsPerBatch = parseInt(args[i + 1]);
+        config.iterationsPerBatch = positiveInt(value(), '--iterations');
         break;
       case '--output':
-        config.outputPath = args[i + 1];
+        config.outputPath = value();
         break;
       case '--dry-run':
-        config.dryRun = true;
-        i -= 1; // no value for this flag
+        live = false;
         break;
+      case '--live':
+        // [Audit 2026-12-08 P1] The only way to send transactions.
+        live = true;
+        break;
+      case '--random-sanctions':
+        // [Audit 2026-12-08 P1] Fabricating isSanctioned=true profiles.
+        config.randomSanctions = true;
+        break;
+      default:
+        throw new Error(`Unknown flag: ${flag}`);
     }
+  }
+
+  if (live) {
+    config.dryRun = false;
+    console.log('═══════════════════════════════════════════════════════');
+    console.log('  LIVE MODE — the benchmark will WRITE to the chain.');
+    console.log('  It will create real risk profiles and spend real gas.');
+    console.log('═══════════════════════════════════════════════════════');
   }
 
   const runner = new BenchmarkRunner(config);

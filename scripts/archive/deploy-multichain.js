@@ -1,3 +1,8 @@
+// [P2-7 Fix] Archived deploy scripts are inert by default: they can deploy
+// contracts and send live-chain transactions, so they refuse to run unless
+// the operator opts in explicitly with ALLOW_ARCHIVED_DEPLOY=1.
+require('./archived-deploy-guard.js').assertArchivedDeployAllowed();
+
 /**
  * @title Multi-Chain Deployment Script
  * @notice Deploy FidesOrigin contracts to multiple chains
@@ -17,6 +22,12 @@
 const { ethers, network } = require('hardhat');
 const fs = require('fs');
 const path = require('path');
+
+// [P2-8 Fix] Resolve repository paths from the package root. These scripts
+// live in scripts/archive/, so path.join(__dirname, '..') resolved to
+// scripts/ and the deployment records were written to the wrong place.
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
 
 async function deployFidesOrigin() {
   const [deployer] = await ethers.getSigners();
@@ -38,12 +49,28 @@ async function deployFidesOrigin() {
     await mockRouter.waitForDeployment();
     routerAddress = await mockRouter.getAddress();
     console.log(`MockChainlinkRouter deployed: ${routerAddress}`);
+  } else {
+    // [P3-6 Fix] The oracle used to be deployed with routerAddress =
+    // ethers.ZeroAddress on every non-local network, which produces an
+    // unusable oracle that can never receive a Chainlink callback. Fail
+    // closed instead: the real router address has to be supplied.
+    const configuredRouter = process.env.ROUTER_ADDRESS || process.env.CHAINLINK_ROUTER_ADDRESS;
+    if (!configuredRouter || configuredRouter === ethers.ZeroAddress) {
+      console.error(
+        `❌ Refusing to deploy RiskOracle on ${network.name} without a Chainlink router address.\n` +
+        `   Set ROUTER_ADDRESS (or CHAINLINK_ROUTER_ADDRESS) to the deployed router.\n` +
+        `   Deploying with ${ethers.ZeroAddress} would create an oracle that can never be called.`
+      );
+      process.exit(1);
+    }
+    routerAddress = configuredRouter;
+    console.log(`Using Chainlink router: ${routerAddress}`);
   }
 
   // 2. Deploy RiskOracle (constructor: router, donId, subscriptionId, riskRegistry)
   const RiskOracle = await ethers.getContractFactory('RiskOracle');
   const riskOracle = await RiskOracle.deploy(
-    routerAddress,                       // router (mock for local, ZeroAddress for production without Chainlink)
+    routerAddress,                       // router (mock for local, configured for live networks)
     ethers.encodeBytes32String('local'), // donId
     0,                                   // subscriptionId
     await riskRegistry.getAddress()
@@ -111,7 +138,7 @@ async function deployFidesOrigin() {
     },
   };
 
-  const deploymentsDir = path.join(__dirname, '..', 'deployments');
+  const deploymentsDir = path.join(REPO_ROOT, 'deployments');
   if (!fs.existsSync(deploymentsDir)) {
     fs.mkdirSync(deploymentsDir, { recursive: true });
   }

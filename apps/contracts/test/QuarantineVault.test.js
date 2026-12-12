@@ -3,24 +3,14 @@ const { expect } = require('chai');
 const { ethers } = require('hardhat');
 const { time } = require('@nomicfoundation/hardhat-network-helpers');
 
-// Helper: check if a transaction reverts with a specific error message
-async function expectRevert(promise, expectedMessage) {
-  try {
-    await promise;
-    expect.fail(`Expected revert with "${expectedMessage}" but transaction succeeded`);
-  } catch (error) {
-    if (error.message.includes(expectedMessage) || error.shortMessage?.includes(expectedMessage)) {
-      return;
-    }
-    if (error.message.includes('Expected revert') || error.message.includes('transaction succeeded')) {
-      throw error;
-    }
-    // Some errors come from EVM with different formatting
-    if (!error.message.includes('reverted') && !error.message.includes(expectedMessage)) {
-      expect.fail(`Unexpected error: ${error.message}. Expected: ${expectedMessage}`);
-    }
-  }
-}
+// [AUDIT 2026-12-07 P1] 已移除 expectRevert 弱断言辅助函数。
+// 原实现的兜底分支只在错误信息既不含 "reverted" 也不含期望文本时才失败，而 Hardhat/EDR
+// 的 revert 信息一律含 "reverted"，因此任何 revert 原因都能通过 —— 本文件 40 处负向断言
+// 实际只验证了"发生了 revert"，无法区分 InvalidAddress / InvalidAmount /
+// AccessControlUnauthorizedAccount 等不同错误。
+// 现全部改用 hardhat-ethers-chai-matchers 的精确匹配：
+//   - custom error：.to.be.revertedWithCustomError(vault, 'ErrorName')（按 selector 精确匹配）
+//   - require 字符串：.to.be.revertedWith('...')（精确比对 Error(string) 的 reason）
 
 // Helper: find parsed event from receipt
 function findEvent(receipt, contract, eventName) {
@@ -149,31 +139,27 @@ describe('QuarantineVault', function () {
     });
 
     it('should reject deposit with zero address owner', async function () {
-      await expectRevert(
-        vault.deposit(ethers.ZeroAddress, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash),
-        'InvalidAddress'
-      );
+      await expect(
+        vault.deposit(ethers.ZeroAddress, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash)
+      ).to.be.revertedWithCustomError(vault, 'InvalidAddress');
     });
 
     it('should reject deposit with zero address token', async function () {
-      await expectRevert(
-        vault.deposit(user1.address, ethers.ZeroAddress, ethers.parseEther('100'), ethers.ZeroHash),
-        'InvalidAddress'
-      );
+      await expect(
+        vault.deposit(user1.address, ethers.ZeroAddress, ethers.parseEther('100'), ethers.ZeroHash)
+      ).to.be.revertedWithCustomError(vault, 'InvalidAddress');
     });
 
     it('should reject deposit with zero amount', async function () {
-      await expectRevert(
-        vault.deposit(user1.address, testUSD.target, 0, ethers.ZeroHash),
-        'InvalidAmount'
-      );
+      await expect(
+        vault.deposit(user1.address, testUSD.target, 0, ethers.ZeroHash)
+      ).to.be.revertedWithCustomError(vault, 'InvalidAmount');
     });
 
     it('should reject deposit without QUARANTINE_ROLE', async function () {
-      await expectRevert(
-        vault.connect(attacker).deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash)
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
 
     it('should track total quarantined per token', async function () {
@@ -242,15 +228,14 @@ describe('QuarantineVault', function () {
     });
 
     it('should handle length mismatch', async function () {
-      await expectRevert(
+      await expect(
         vault.batchDeposit(
           [user1.address],
           [testUSD.target, testUSD.target],
           [ethers.parseEther('100')],
           [ethers.ZeroHash]
-        ),
-        'Length mismatch'
-      );
+        )
+      ).to.be.revertedWith('Length mismatch');
     });
 
     it('should reject batch exceeding MAX_BATCH_SIZE', async function () {
@@ -259,34 +244,31 @@ describe('QuarantineVault', function () {
       const amounts = Array(101).fill(ethers.parseEther('1'));
       const reasons = Array(101).fill(ethers.ZeroHash);
 
-      await expectRevert(
-        vault.batchDeposit(owners, tokens, amounts, reasons),
-        'Batch too large'
-      );
+      await expect(
+        vault.batchDeposit(owners, tokens, amounts, reasons)
+      ).to.be.revertedWith('Batch too large');
     });
 
     it('should reject batch deposit with zero address owner', async function () {
-      await expectRevert(
+      await expect(
         vault.batchDeposit(
           [ethers.ZeroAddress],
           [testUSD.target],
           [ethers.parseEther('100')],
           [ethers.ZeroHash]
-        ),
-        'InvalidAddress'
-      );
+        )
+      ).to.be.revertedWithCustomError(vault, 'InvalidAddress');
     });
 
     it('should reject batch deposit with zero amount', async function () {
-      await expectRevert(
+      await expect(
         vault.batchDeposit(
           [user1.address],
           [testUSD.target],
           [0],
           [ethers.ZeroHash]
-        ),
-        'InvalidAmount'
-      );
+        )
+      ).to.be.revertedWithCustomError(vault, 'InvalidAmount');
     });
   });
 
@@ -329,25 +311,22 @@ describe('QuarantineVault', function () {
     });
 
     it('should reject legacy release with non-zero to address', async function () {
-      await expectRevert(
-        vault.release(recordId, user2.address),
-        'Use releaseFunds for owner return'
-      );
+      await expect(
+        vault.release(recordId, user2.address)
+      ).to.be.revertedWith('Use releaseFunds for owner return');
     });
 
     it('should reject releasing already released record', async function () {
       await vault.releaseFunds(recordId);
-      await expectRevert(
-        vault.releaseFunds(recordId),
-        'AlreadyReleased'
-      );
+      await expect(
+        vault.releaseFunds(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AlreadyReleased');
     });
 
     it('should reject release without RELEASE_ROLE', async function () {
-      await expectRevert(
-        vault.connect(attacker).releaseFunds(recordId),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).releaseFunds(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
 
     it('should update stats on release', async function () {
@@ -427,10 +406,9 @@ describe('QuarantineVault', function () {
 
     it('should reject batch exceeding MAX_BATCH_SIZE', async function () {
       const ids = Array(101).fill(recordId1);
-      await expectRevert(
-        vault.batchReleaseFunds(ids),
-        'Batch too large'
-      );
+      await expect(
+        vault.batchReleaseFunds(ids)
+      ).to.be.revertedWith('Batch too large');
     });
   });
 
@@ -471,33 +449,29 @@ describe('QuarantineVault', function () {
 
     it('should prevent release of frozen funds', async function () {
       await vault.freezePermanently(recordId);
-      await expectRevert(
-        vault.releaseFunds(recordId),
-        'AlreadyFrozen'
-      );
+      await expect(
+        vault.releaseFunds(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AlreadyFrozen');
     });
 
     it('should reject freeze without EMERGENCY_ROLE', async function () {
-      await expectRevert(
-        vault.connect(attacker).freezePermanently(recordId),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).freezePermanently(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
 
     it('should reject freeze of already released record', async function () {
       await vault.releaseFunds(recordId);
-      await expectRevert(
-        vault.freezePermanently(recordId),
-        'AlreadyReleased'
-      );
+      await expect(
+        vault.freezePermanently(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AlreadyReleased');
     });
 
     it('should reject freeze of already frozen record', async function () {
       await vault.freezePermanently(recordId);
-      await expectRevert(
-        vault.freezePermanently(recordId),
-        'AlreadyFrozen'
-      );
+      await expect(
+        vault.freezePermanently(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AlreadyFrozen');
     });
   });
 
@@ -515,18 +489,16 @@ describe('QuarantineVault', function () {
       await vault.emergencyPause();
       expect(await vault.isEmergencyPaused()).to.be.true;
 
-      await expectRevert(
-        vault.deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash),
-        'EmergencyPausedError'
-      );
+      await expect(
+        vault.deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash)
+      ).to.be.revertedWithCustomError(vault, 'EmergencyPausedError');
     });
 
     it('should pause contract and block releases', async function () {
       await vault.emergencyPause();
-      await expectRevert(
-        vault.releaseFunds(recordId),
-        'EmergencyPausedError'
-      );
+      await expect(
+        vault.releaseFunds(recordId)
+      ).to.be.revertedWithCustomError(vault, 'EmergencyPausedError');
     });
 
     it('should emit EmergencyPaused and ContractPaused events', async function () {
@@ -538,18 +510,16 @@ describe('QuarantineVault', function () {
     });
 
     it('should reject pause without EMERGENCY_ROLE', async function () {
-      await expectRevert(
-        vault.connect(attacker).emergencyPause(),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).emergencyPause()
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
 
     it('should enforce cooldown before unpause', async function () {
       await vault.emergencyPause();
-      await expectRevert(
-        vault.emergencyUnpause(),
-        'EmergencyCooldownActive'
-      );
+      await expect(
+        vault.emergencyUnpause()
+      ).to.be.revertedWithCustomError(vault, 'EmergencyCooldownActive');
     });
 
     it('should unpause after cooldown and restore operations', async function () {
@@ -573,10 +543,9 @@ describe('QuarantineVault', function () {
     it('should reject unpause without EMERGENCY_ROLE', async function () {
       await vault.emergencyPause();
       await time.increase(3601);
-      await expectRevert(
-        vault.connect(attacker).emergencyUnpause(),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).emergencyUnpause()
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
   });
 
@@ -604,10 +573,9 @@ describe('QuarantineVault', function () {
     });
 
     it('should reject governanceUnlock by attacker', async function () {
-      await expectRevert(
-        vault.connect(attacker).governanceUnlock(recordId),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).governanceUnlock(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
   });
 
@@ -632,24 +600,25 @@ describe('QuarantineVault', function () {
     });
 
     it('should revert legacy direct withdrawETH (F-10 R2)', async function () {
-      await expectRevert(
-        vault.withdrawETH(user1.address),
-        'QV: use proposeWithdrawETH + executeWithdrawETH (timelock)'
-      );
+      await expect(
+        vault.withdrawETH(user1.address)
+      ).to.be.revertedWith('QV: use proposeWithdrawETH + executeWithdrawETH (timelock)');
     });
 
     it('should reject withdrawETH by attacker', async function () {
-      await expectRevert(
-        vault.connect(attacker).withdrawETH(user1.address),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).withdrawETH(user1.address)
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
   });
 
   // ========== Role Management ==========
   describe('Role Management', function () {
-    // TODO: fix contract bug - all role management functions require DEFAULT_ADMIN_ROLE,
-    // which is permanently renounced in constructor. These functions are dead code.
+    // [AUDIT 2026-12-07 05-P3] 原 TODO 声称 DEFAULT_ADMIN_ROLE 在构造器中被永久放弃、
+    // 角色管理函数全是死代码。该说法与合约相反：QuarantineVault 构造器
+    // （QuarantineVault.sol:153-162，L-05 FIX）刻意为 msg.sender 保留 DEFAULT_ADMIN_ROLE，
+    // 合约注释明确写着 "Previously renounced, but that made all grant/revokeRole functions
+    // dead code"。因此本 describe 的角色管理函数是活代码，正例与负例都在真实覆盖它们。
 
     it('should grant and revoke quarantine role', async function () {
       await vault.grantQuarantineRole(user1.address, 'test');
@@ -681,14 +650,30 @@ describe('QuarantineVault', function () {
 
     it('should reject role management by non-DEFAULT_ADMIN_ROLE', async function () {
       // Attacker does not have DEFAULT_ADMIN_ROLE
-      await expectRevert(vault.connect(attacker).grantQuarantineRole(user1.address, 'test'), 'AccessControlUnauthorizedAccount');
-      await expectRevert(vault.connect(attacker).revokeQuarantineRole(user1.address, 'test'), 'AccessControlUnauthorizedAccount');
-      await expectRevert(vault.connect(attacker).grantAuditorRole(user1.address, 'test'), 'AccessControlUnauthorizedAccount');
-      await expectRevert(vault.connect(attacker).revokeAuditorRole(user1.address, 'test'), 'AccessControlUnauthorizedAccount');
-      await expectRevert(vault.connect(attacker).grantReleaseRole(user1.address, 'test'), 'AccessControlUnauthorizedAccount');
-      await expectRevert(vault.connect(attacker).revokeReleaseRole(user1.address, 'test'), 'AccessControlUnauthorizedAccount');
-      await expectRevert(vault.connect(attacker).grantEmergencyRole(user1.address, 'test'), 'AccessControlUnauthorizedAccount');
-      await expectRevert(vault.connect(attacker).revokeEmergencyRole(user1.address, 'test'), 'AccessControlUnauthorizedAccount');
+      await expect(
+        vault.connect(attacker).grantQuarantineRole(user1.address, 'test')
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
+      await expect(
+        vault.connect(attacker).revokeQuarantineRole(user1.address, 'test')
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
+      await expect(
+        vault.connect(attacker).grantAuditorRole(user1.address, 'test')
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
+      await expect(
+        vault.connect(attacker).revokeAuditorRole(user1.address, 'test')
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
+      await expect(
+        vault.connect(attacker).grantReleaseRole(user1.address, 'test')
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
+      await expect(
+        vault.connect(attacker).revokeReleaseRole(user1.address, 'test')
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
+      await expect(
+        vault.connect(attacker).grantEmergencyRole(user1.address, 'test')
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
+      await expect(
+        vault.connect(attacker).revokeEmergencyRole(user1.address, 'test')
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
   });
 
@@ -703,24 +688,21 @@ describe('QuarantineVault', function () {
     });
 
     it('should reject deposit by non-QUARANTINE_ROLE', async function () {
-      await expectRevert(
-        vault.connect(attacker).deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash)
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
 
     it('should reject freeze by non-EMERGENCY_ROLE', async function () {
-      await expectRevert(
-        vault.connect(attacker).freezePermanently(recordId),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).freezePermanently(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
 
     it('should reject release by non-RELEASE_ROLE', async function () {
-      await expectRevert(
-        vault.connect(attacker).releaseFunds(recordId),
-        'AccessControlUnauthorizedAccount'
-      );
+      await expect(
+        vault.connect(attacker).releaseFunds(recordId)
+      ).to.be.revertedWithCustomError(vault, 'AccessControlUnauthorizedAccount');
     });
 
     it('should allow release by non-originalOwner with RELEASE_ROLE', async function () {
@@ -749,26 +731,23 @@ describe('QuarantineVault', function () {
   describe('Edge Cases', function () {
     it('should reject release of non-existent record', async function () {
       const fakeId = ethers.keccak256(ethers.toUtf8Bytes('nonexistent'));
-      await expectRevert(
-        vault.releaseFunds(fakeId),
-        'RecordNotFound'
-      );
+      await expect(
+        vault.releaseFunds(fakeId)
+      ).to.be.revertedWithCustomError(vault, 'RecordNotFound');
     });
 
     it('should reject freeze of non-existent record', async function () {
       const fakeId = ethers.keccak256(ethers.toUtf8Bytes('nonexistent'));
-      await expectRevert(
-        vault.freezePermanently(fakeId),
-        'RecordNotFound'
-      );
+      await expect(
+        vault.freezePermanently(fakeId)
+      ).to.be.revertedWithCustomError(vault, 'RecordNotFound');
     });
 
     it('should handle deposit during emergency pause', async function () {
       await vault.emergencyPause();
-      await expectRevert(
-        vault.deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash),
-        'EmergencyPausedError'
-      );
+      await expect(
+        vault.deposit(user1.address, testUSD.target, ethers.parseEther('100'), ethers.ZeroHash)
+      ).to.be.revertedWithCustomError(vault, 'EmergencyPausedError');
     });
 
     it('should handle release during emergency pause', async function () {
@@ -777,10 +756,9 @@ describe('QuarantineVault', function () {
       const rid = await vault.allRecordIds(0);
 
       await vault.emergencyPause();
-      await expectRevert(
-        vault.releaseFunds(rid),
-        'EmergencyPausedError'
-      );
+      await expect(
+        vault.releaseFunds(rid)
+      ).to.be.revertedWithCustomError(vault, 'EmergencyPausedError');
     });
 
     it('should handle batch release during emergency pause with BatchReleaseFailed event', async function () {
@@ -822,10 +800,9 @@ describe('QuarantineVault', function () {
       expect(await vault.allRecordIds(0)).to.not.equal(ethers.ZeroHash);
       expect(await vault.allRecordIds(1)).to.not.equal(ethers.ZeroHash);
       expect(await vault.allRecordIds(2)).to.not.equal(ethers.ZeroHash);
-      await expectRevert(
-        vault.allRecordIds(3),
-        'Index out of bounds'
-      );
+      await expect(
+        vault.allRecordIds(3)
+      ).to.be.revertedWith('Index out of bounds');
     });
 
     it('should get stats', async function () {

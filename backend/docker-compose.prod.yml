@@ -8,7 +8,7 @@ name: fidesorigin
 services:
   # ---------------- PostgreSQL 16 ----------------
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
     container_name: fidesorigin-postgres
     restart: unless-stopped
     # [K3-Audit Fix] Force SSL for database connections in production
@@ -43,7 +43,7 @@ services:
 
   # ---------------- Redis ----------------
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: fidesorigin-redis
     restart: unless-stopped
     # [K3-Audit Fix] Enable Redis TLS in production
@@ -85,6 +85,19 @@ services:
       REDIS_HOST: redis
       # For external managed PostgreSQL, set DATABASE_URL explicitly with the
       # provider's verified TLS parameters. The bundled server uses DB_HOST/DB_*.
+      # [P0 FIX 2026-12-08] 受信任主机白名单：app/main.py 的 TrustedHostMiddleware
+      # 只接受硬编码的 fidesorigin.com 列表 + ALLOWED_HOSTS 追加项；不设置时，
+      # 运维自有域名的所有请求（含 /health）都会被 400 拒绝。逗号分隔。
+      # 用 :? 让 compose 在变量缺失时**直接报错**，而不是静默上线一个处处 400 的部署。
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS must be set to your domain(s), comma separated}
+      # [P1 FIX 2026-12-08] 可信代理网段：nginx→backend 拓扑下不声明时，
+      # X-Forwarded-For 不会被采纳 → 所有客户端共用一个 60 req/min 限流桶
+      # （一个客户端即可耗尽全站配额）。
+      # 必须是 JSON 数组（与 backend/.env.example 的写法一致）；写成逗号分隔的
+      # 字符串会让应用启动失败。
+      # 172.16.0.0/12 覆盖本文件 networks 中定义的 172.28.0.0/16；
+      # 若改用自定义网段，请同步修改这里的值与 networks.ipam.subnet。
+      TRUSTED_PROXIES: '["172.16.0.0/12"]'
     depends_on:
       postgres:
         condition: service_healthy
@@ -120,9 +133,47 @@ services:
         reservations:
           memory: 512M
 
+  # ---------------- Alembic 迁移（一次性，profile 门控） ----------------
+  # [AUDIT 2026-12-09 P2] 原实现没有迁移服务：deploy.sh 先 `up -d` 让 backend
+  # 开始对外服务，再在已运行的 backend 容器里 exec alembic upgrade head ——
+  # schema 变更落在实时流量之下，且没有迁移前备份。
+  # 本服务由 deploy.sh 在 backend 启动之前用 `run --rm` 调用：
+  #   docker compose -f docker-compose.prod.yml up -d postgres redis
+  #   docker compose -f docker-compose.prod.yml --profile migration run --rm migration
+  #   docker compose -f docker-compose.prod.yml up -d
+  # 挂在 profiles: [migration] 下，普通的 `up -d` 不会启动它。
+  migration:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: fidesorigin-migration
+    command: alembic upgrade head
+    restart: 'no'
+    env_file:
+      - .env
+    environment:
+      # 与 backend 一致：Docker 网络内用服务名；迁移走异步 URL（alembic/env.py
+      # 用 create_async_engine + settings.DATABASE_URL，不读 DATABASE_URL_SYNC）。
+      DB_HOST: postgres
+      REDIS_HOST: redis
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?ALLOWED_HOSTS must be set to your domain(s), comma separated}
+      TRUSTED_PROXIES: '["172.16.0.0/12"]'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - fidesorigin-network
+    profiles:
+      - migration
+
   # ---------------- Nginx Reverse Proxy ----------------
   nginx:
-    image: nginx:1.25-alpine
+    image: nginx:1.25-alpine@sha256:516475cc129da42866742567714ddc681e5eed7b9ee0b9e9c015e464b4221a00
     container_name: fidesorigin-nginx
     restart: unless-stopped
     ports:
@@ -130,13 +181,23 @@ services:
       - '443:443'
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./ssl:/etc/nginx/ssl:ro # Mount SSL certificates (optional)
+      # [P0 FIX 2026-12-08] TLS 证书**不是可选**（原注释写着 optional，实际是
+      # 强制项）：nginx 的 ssl_certificate 缺失时容器直接拒绝启动（fail-closed，
+      # 不会退化成明文 HTTP 对外提供服务）。
+      # 宿主机路径可配置：.env 中 SSL_CERT_FILE / SSL_KEY_FILE
+      #   （默认 ./ssl/cert.pem 与 ./ssl/key.pem）；
+      # 容器内路径固定为 nginx.conf 中引用的 /etc/nginx/ssl/{cert,key}.pem。
+      - ${SSL_CERT_FILE:-./ssl/cert.pem}:/etc/nginx/ssl/cert.pem:ro
+      - ${SSL_KEY_FILE:-./ssl/key.pem}:/etc/nginx/ssl/key.pem:ro
       - nginx_cache:/var/cache/nginx
     depends_on:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ['CMD', 'wget', '--quiet', '--tries=1', '--spider', 'http://localhost/health']
+      # [P0 FIX 2026-12-08] 80 端口只做 ACME 挑战与 301 跳转；探测 /health 会被
+      # 重定向到 HTTPS（证书与 localhost 不匹配 → wget 失败 → 容器永远 unhealthy）。
+      # 改探测 :80 上不跳转的 /nginx-health。
+      test: ['CMD', 'wget', '--quiet', '--tries=1', '--spider', 'http://localhost/nginx-health']
       interval: 30s
       timeout: 10s
       retries: 3

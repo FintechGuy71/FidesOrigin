@@ -165,21 +165,36 @@ contract WalletComplianceFacet is BaseFacet, IWalletCompliance {
         return (uint8(ts), IAssetCompliance.RiskTier(tt), "Standard");
     }
 
+    /// @dev [AUDIT 2026-12-07] 原实现是 `external pure`，无条件返回全零 WalletPolicy：
+    ///      调用方把「零值」读成「无任何限制」（fail-open），而权威存储其实在
+    ///      PolicyEngine.walletPolicies（PolicyEngine.sol:141，setter 见 :774）。
+    ///      改为读真实存储；PolicyEngine 未接线或该钱包未启用策略时 revert（fail-closed）。
     function getWalletPolicy(
-        address
-    ) external pure returns (WalletPolicy memory) {
+        address wallet
+    ) external view returns (WalletPolicy memory) {
+        LibComplianceStorage.AppStorage storage s = LibComplianceStorage
+            .diamondStorage();
+        require(address(s.policyEngine) != address(0), "PolicyEngine not set");
+        PolicyEngine.WalletPolicy memory p = s.policyEngine.getWalletPolicy(wallet);
+        // 两个 WalletPolicy 并非同一类型：PolicyEngine 用 bool blockUnknownToken 与
+        // address[] whitelistedContracts，IWalletCompliance 用 bool blockUnknownTokens 与
+        // bytes32[] whitelistedContracts。必须逐成员映射，地址左补零成 bytes32。
+        bytes32[] memory whitelisted = new bytes32[](p.whitelistedContracts.length);
+        for (uint256 i = 0; i < p.whitelistedContracts.length; i++) {
+            whitelisted[i] = bytes32(uint256(uint160(p.whitelistedContracts[i])));
+        }
         return
             WalletPolicy(
-                0,
-                0,
-                0,
-                0,
-                false,
-                false,
-                false,
-                new address[](0),
-                new address[](0),
-                new bytes32[](0)
+                p.maxTxValue,
+                p.maxTokenTxAmount,
+                p.dailyEthLimit,
+                p.dailyTokenLimit,
+                p.blockContractCalls,
+                p.blockUnknownToken,
+                p.requireWhitelist,
+                p.allowedDex,
+                p.blockedContracts,
+                whitelisted
             );
     }
 

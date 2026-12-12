@@ -1,9 +1,18 @@
-const { ethers } = require('ethers');
 const fs = require('fs');
 const path = require('path');
 
+// [P1-9 Fix] 依赖统一走 scripts/lib/deps.js 的回退解析：
+// 仓库根没有 node_modules，ethers/dotenv 只存在于 apps/contracts/node_modules，
+// 直接 require('ethers') 会 MODULE_NOT_FOUND —— keeper 从仓库根根本起不来，
+// 定时巡检与 cron 看门狗因此从未真正运行过。
+const { requireDep } = require('./lib/deps');
+const { ethers } = requireDep('ethers');
+// [P1-5 Fix] ASN.1 / 签名转换的规范实现（见 scripts/lib/asn1.js，有离线单元测试覆盖）
+const asn1 = require('./lib/asn1');
+const { assertExpectedChain, assertContractCode } = require('./lib/ops');
+
 // Load environment variables
-require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+requireDep('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 /**
  * @title QuarantineKeeper
@@ -33,24 +42,38 @@ const CONFIG = {
     batchInterval: parseInt(process.env.BATCH_INTERVAL) || 300000, // [L-06 Fix] separate batch interval (default 5min)
     batchSize: parseInt(process.env.BATCH_SIZE) || 50,
     maxPendingTx: parseInt(process.env.MAX_PENDING_TX) || 5,
+    // 高风险阈值：与 scripts/init-db.sql 的 v_high_risk_addresses（risk_score >= 75）
+    // 及 backend 风险分级保持一致，可按部署环境覆盖。
+    highRiskScore: Number(process.env.HIGH_RISK_SCORE ?? 75),
 };
 
 // ABI 片段
 const FIDES_COMPLIANCE_ABI = [
     'function isBlacklisted(address account) view returns (bool)',
-    'function getRiskProfile(address account) view returns (uint8 level, uint256 score, string[] tags, uint256 lastUpdated, address updatedBy, bytes32 reasonHash, bool exists)',
+    // FidesCompliance.getRiskProfile 返回三元组 (riskScore, isSanctioned, lastUpdated)，
+    // 见 apps/contracts/contracts/FidesCompliance.sol:343-346。旧的 7 元组声明无法解码，
+    // 会让每一次风险检查都抛错。
+    'function getRiskProfile(address account) view returns (uint256 riskScore, bool isSanctioned, uint256 lastUpdated)',
     'function isWhitelisted(address account) view returns (bool)',
 ];
 
+// 钱包真实接口见 apps/contracts/contracts/examples/CompliantSmartWalletBase.sol：
+//   quarantineAssets(address,uint256,string)      :811  onlyOperator
+//   releaseQuarantinedAssets(address,uint256,bytes32) :873  onlyOperator
+//   autoQuarantineEnabled :69 / quarantineThreshold :72 / frozenBalances :75 /
+//   availableBalances :86 / operator :89 / fidesCompliance :38 / quarantineVault :41
+// 旧声明里的 quarantineFunds(address,uint256,string) 与 getFundStatus(address) 在钱包上
+// 并不存在（quarantineFunds 只在 QuarantineVault 上，且签名是 4 参数），调用必然 revert。
 const WALLET_ABI = [
-    'function quarantineFunds(address token, uint256 amount, string reason)',
+    'function quarantineAssets(address token, uint256 amount, string reason) returns (bytes32)',
+    'function releaseQuarantinedAssets(address token, uint256 amount, bytes32 recordId)',
     'function fidesCompliance() view returns (address)',
     'function quarantineVault() view returns (address)',
+    'function operator() view returns (address)',
     'function autoQuarantineEnabled() view returns (bool)',
     'function quarantineThreshold() view returns (uint256)',
     'function frozenBalances(address token) view returns (uint256)',
     'function availableBalances(address token) view returns (uint256)',
-    'function getFundStatus(address token) view returns (uint256 total, uint256 available, uint256 frozen, uint256 pending)',
     'event Transfer(address indexed from, address indexed to, uint256 value)',
 ];
 
@@ -125,6 +148,10 @@ class QuarantineKeeper {
         this.provider = new ethers.JsonRpcProvider(CONFIG.rpcUrl);
         const network = await this.provider.getNetwork();
         console.log(`🔗 Connected to ${network.name} (chainId: ${network.chainId})`);
+
+        // [P2 Fix] 只记录链 id 不够：必须在任何写操作前断言链，否则 RPC_URL 配错就会把
+        // 测试网操作变成主网操作。默认 Sepolia，可用 EXPECTED_CHAIN_ID 覆盖。
+        await assertExpectedChain(this.provider);
         
         // [M-04 Fix] Resolve signer: prefer KMS/Vault, fallback to plaintext env var (dev only)
         if (CONFIG.kmsProvider && CONFIG.kmsKeyId) {
@@ -153,10 +180,15 @@ class QuarantineKeeper {
         
         // 初始化合规引擎
         const fidesAddress = process.env.FIDES_COMPLIANCE;
-        if (fidesAddress) {
-            this.fidesCompliance = new ethers.Contract(fidesAddress, FIDES_COMPLIANCE_ABI, this.provider);
-            console.log(`📋 FidesCompliance: ${fidesAddress}`);
+        if (!fidesAddress) {
+            // 没有合规合约就无法判定污染；继续运行只会让每次风险检查都失败，
+            // 或（配合旧的 fail-closed 分支）把每一笔入账都当成污染资金。
+            throw new Error('FIDES_COMPLIANCE is required: the keeper cannot assess risk without it.');
         }
+        this.fidesCompliance = new ethers.Contract(fidesAddress, FIDES_COMPLIANCE_ABI, this.provider);
+        console.log(`📋 FidesCompliance: ${fidesAddress}`);
+        // [P2 Fix] 地址格式合法不代表那里有合约；无代码时后续每次风险检查都会以不透明 revert 失败。
+        await assertContractCode(this.provider, fidesAddress, 'FIDES_COMPLIANCE');
         
         // 获取当前区块
         const currentBlock = await this.provider.getBlockNumber();
@@ -194,16 +226,21 @@ class QuarantineKeeper {
                         return this._kmsSign(kmsClient, keyId, msgHash, address);
                     },
                     signTransaction: async (tx) => {
-                        const populated = await ethers.Transaction.from(tx).populate();
+                        // [P1-5 Fix] 原实现是 `ethers.Transaction.from(tx).populate()`：
+                        //   1) ethers v6 的 Transaction 根本没有 populate() 方法 —— 必然 TypeError；
+                        //   2) 即使有，得到的也不是「已填充」的交易，
+                        //      其 unsignedHash / serialized 都不可用。
+                        // 现在自己补齐 nonce / chainId / 手续费 / gasLimit，
+                        // 再用 Transaction.from({ ..., signature }) 构造**已签名**交易
+                        // （signature 走构造入参，而不是给实例属性赋值）。
+                        const populated = await this._populateTransaction(tx);
                         const unsignedHash = populated.unsignedHash;
                         const flatSig = await this._kmsSign(kmsClient, keyId, unsignedHash, address);
-                        const sig = ethers.Signature.from({
-                            r: flatSig.slice(0, 66),
-                            s: '0x' + flatSig.slice(66, 130),
-                            v: parseInt(flatSig.slice(130, 132), 16),
+                        const signed = ethers.Transaction.from({
+                            ...populated,
+                            signature: ethers.Signature.from(flatSig),
                         });
-                        populated.signature = sig;
-                        return populated.serialized;
+                        return signed.serialized;
                     },
                     sendTransaction: async (tx) => {
                         const serialized = await signer.signTransaction(tx);
@@ -272,64 +309,27 @@ class QuarantineKeeper {
 
     /**
      * Derive Ethereum address from SPKI public key (shared helper)
+     *
+     * [P1-5 Fix] 原实现读完外层 SEQUENCE 的长度后，用「内容长度」推进游标，
+     * 于是越过 AlgorithmIdentifier，对真实的 AWS KMS P-256 公钥（91 字节 SPKI）
+     * 必然抛 "Invalid AlgorithmIdentifier" —— KMS 签名路径完全不可用。
+     * 现在统一交给 scripts/lib/asn1.js 的规范实现（有离线单元测试覆盖）。
      */
     _deriveAddressFromPublicKey(publicKey) {
-        const buf = Buffer.from(publicKey);
-        let offset = 0;
-
-        // Parse outer SEQUENCE
-        if (buf[offset++] !== 0x30) {
-            throw new Error('Invalid SPKI: expected SEQUENCE');
-        }
-        const seqLen = this._readAsn1Length(buf, offset);
-        offset += this._asn1LengthSize(buf, offset);
-        offset += seqLen; // skip over the whole sequence (we just need the key inside)
-
-        // Actually, let's do a simpler approach: find the EC point directly
-        // Reset and parse properly
-        return this._deriveAddressFromSPKI(buf);
+        return this._deriveAddressFromSPKI(Buffer.from(publicKey));
     }
 
     _deriveAddressFromSPKI(buf) {
-        let offset = 0;
-        if (buf[offset++] !== 0x30) throw new Error('Invalid SPKI');
-        offset += this._readAsn1Length(buf, offset);
-
-        if (buf[offset++] !== 0x30) throw new Error('Invalid AlgorithmIdentifier');
-        const algoLen = this._readAsn1Length(buf, offset);
-        offset += this._asn1LengthSize(buf, offset) + algoLen;
-
-        if (buf[offset++] !== 0x03) throw new Error('Invalid BIT STRING');
-        const bitStrLen = this._readAsn1Length(buf, offset);
-        offset += this._asn1LengthSize(buf, offset);
-        const unusedBits = buf[offset++];
-        if (unusedBits !== 0) throw new Error('Invalid unused bits');
-
-        const ecPoint = buf.subarray(offset, offset + bitStrLen - 1);
-        if (ecPoint.length !== 65 || ecPoint[0] !== 0x04) {
-            throw new Error(`Invalid EC point: ${ecPoint.length} bytes`);
-        }
-
-        const pubKeyNoPrefix = ecPoint.subarray(1);
-        const hash = ethers.keccak256(pubKeyNoPrefix);
-        return '0x' + hash.substring(26);
+        const pubKey = asn1.parseSpkiPublicKey(buf);
+        return asn1.ethereumAddressFromPublicKey(pubKey);
     }
 
     _readAsn1Length(buf, offset) {
-        const firstByte = buf[offset];
-        if ((firstByte & 0x80) === 0) return firstByte;
-        const numBytes = firstByte & 0x7f;
-        let length = 0;
-        for (let i = 0; i < numBytes; i++) {
-            length = (length << 8) | buf[offset + 1 + i];
-        }
-        return length;
+        return asn1.readLength(buf, offset);
     }
 
     _asn1LengthSize(buf, offset) {
-        const firstByte = buf[offset];
-        if ((firstByte & 0x80) === 0) return 1;
-        return 1 + (firstByte & 0x7f);
+        return asn1.lengthSize(buf, offset);
     }
 
     /**
@@ -351,63 +351,85 @@ class QuarantineKeeper {
         return this._derToRSV(Buffer.from(response.Signature), msgHash, address);
     }
 
+    /**
+     * 把 KMS 返回的 DER 签名转成 65 字节扁平签名（r || s || v）。
+     *
+     * [P1-5 Fix] 原实现用「内容长度」推进游标（与 SPKI 同一个错误），
+     * 解不出 r/s。现在统一交给 scripts/lib/asn1.js：显式跳过长度八位组，
+     * s 归一化为低值（EIP-2），恢复 id 通过尝试 27/28 并比对恢复出的地址确定
+     * （KMS 的 ECDSA 签名不带恢复位）。
+     */
     _derToRSV(derSig, msgHash, address) {
-        let offset = 0;
-        if (derSig[offset++] !== 0x30) throw new Error('Invalid DER: expected SEQUENCE');
-        offset += this._readAsn1Length(derSig, offset);
+        return asn1.derToFlatSignature(derSig, msgHash, address);
+    }
 
-        if (derSig[offset++] !== 0x02) throw new Error('Invalid DER: expected INTEGER for r');
-        const rLen = this._readAsn1Length(derSig, offset);
-        offset += this._asn1LengthSize(derSig, offset);
-        let rStart = offset;
-        if (derSig[rStart] === 0x00 && rLen > 32) rStart++;
-        const r = derSig.subarray(rStart, rStart + Math.min(rLen, 32));
-        offset += rLen;
+    /**
+     * 补齐一笔交易的必填字段，返回可签名的 ethers.Transaction。
+     *
+     * [P1-5 Fix] ethers v6 里 populateTransaction() 是 AbstractSigner 的方法，
+     * 且返回对象的形态不适合在这里直接改写，因此自己补齐
+     * nonce / chainId / 手续费 / gasLimit，再用 Transaction.from() 构造。
+     *
+     * @param {object} tx
+     * @returns {Promise<object>} ethers.Transaction 实例
+     */
+    async _populateTransaction(tx) {
+        const network = await this.provider.getNetwork();
+        const request = { ...tx };
 
-        if (derSig[offset++] !== 0x02) throw new Error('Invalid DER: expected INTEGER for s');
-        const sLen = this._readAsn1Length(derSig, offset);
-        offset += this._asn1LengthSize(derSig, offset);
-        let sStart = offset;
-        if (derSig[sStart] === 0x00 && sLen > 32) sStart++;
-        const s = derSig.subarray(sStart, sStart + Math.min(sLen, 32));
+        request.chainId = tx.chainId !== undefined && tx.chainId !== null
+            ? tx.chainId
+            : network.chainId;
+        request.nonce = tx.nonce !== undefined && tx.nonce !== null
+            ? tx.nonce
+            : await this.provider.getTransactionCount(this.address, 'pending');
 
-        const rHex = '0x' + r.toString('hex').padStart(64, '0');
-        const sHex = '0x' + s.toString('hex').padStart(64, '0');
-        const halfN = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141') / BigInt(2);
-        const sVal = BigInt(sHex);
-        const sNormalized = sVal > halfN
-            ? '0x' + (BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141') - sVal).toString(16).padStart(64, '0')
-            : sHex;
+        const feeData = await this.provider.getFeeData();
+        const hasEip1559 = tx.maxFeePerGas !== undefined && tx.maxFeePerGas !== null;
 
-        for (let v = 27; v <= 28; v++) {
-            try {
-                const pubKey = ethers.SigningKey.recoverPublicKey(msgHash, { r: rHex, s: sNormalized, v });
-                const recovered = '0x' + ethers.keccak256('0x' + pubKey.slice(4)).slice(26);
-                if (recovered.toLowerCase() === address.toLowerCase()) {
-                    return rHex + sNormalized.slice(2) + v.toString(16).padStart(2, '0');
-                }
-            } catch { /* try next v */ }
+        if (hasEip1559 || tx.type === 2) {
+            request.type = 2;
+            request.maxPriorityFeePerGas = tx.maxPriorityFeePerGas !== undefined && tx.maxPriorityFeePerGas !== null
+                ? tx.maxPriorityFeePerGas
+                : (feeData.maxPriorityFeePerGas !== undefined ? feeData.maxPriorityFeePerGas : 0);
+            request.maxFeePerGas = tx.maxFeePerGas !== undefined && tx.maxFeePerGas !== null
+                ? tx.maxFeePerGas
+                : (feeData.maxFeePerGas !== undefined ? feeData.maxFeePerGas : 0);
+            delete request.gasPrice;
+        } else {
+            request.type = tx.type !== undefined && tx.type !== null ? tx.type : 0;
+            request.gasPrice = tx.gasPrice !== undefined && tx.gasPrice !== null
+                ? tx.gasPrice
+                : feeData.gasPrice;
+            delete request.maxFeePerGas;
+            delete request.maxPriorityFeePerGas;
         }
-        throw new Error('Unable to determine signature recovery ID');
+
+        request.gasLimit = tx.gasLimit !== undefined && tx.gasLimit !== null
+            ? tx.gasLimit
+            : await this.provider.estimateGas({ ...request, from: this.address });
+
+        return ethers.Transaction.from(request);
     }
 
     /**
      * 检查地址风险等级
      */
     async checkRisk(address) {
-        if (!this.fidesCompliance) return { isBlacklisted: false, isHighRisk: false };
-        
         try {
             const [isBlacklisted, profile] = await Promise.all([
                 this.fidesCompliance.isBlacklisted(address),
                 this.fidesCompliance.getRiskProfile(address),
             ]);
-            
+
+            const riskScore = Number(profile.riskScore);
             return {
                 isBlacklisted,
-                isHighRisk: profile.level >= 4, // HIGH or BLACKLIST
-                riskLevel: profile.level,
-                riskScore: profile.score,
+                // FidesCompliance.isBlacklisted() 已按 maxRiskScoreForBlock 判定阻断；
+                // 这里用独立阈值识别「高风险但未达阻断线」的发送方。
+                isHighRisk: riskScore >= CONFIG.highRiskScore,
+                riskScore,
+                isSanctioned: profile.isSanctioned,
             };
         } catch (e) {
             // [High Fix] Fail-closed: if risk check fails, treat as high risk rather than safe
@@ -429,31 +451,39 @@ class QuarantineKeeper {
             return [];
         }
         
-        const threshold = await wallet.quarantineThreshold();
-        const quarantined = [];
-        
-        for (const tokenAddress of tokenAddresses) {
-            // 获取资金状态
-            const status = await wallet.getFundStatus(tokenAddress);
-            const pendingRisk = status[3]; // pendingRisk
-            
-            if (pendingRisk === 0n) continue;
-            
-            // 检查阈值
-            if (threshold > 0n && pendingRisk < threshold) {
-                console.log(`⏭️ Below threshold: ${pendingRisk} < ${threshold}`);
-                this.state.stats.totalSkipped++;
-                continue;
-            }
-            
-            quarantined.push({
-                token: tokenAddress,
-                amount: pendingRisk,
-                wallet: walletAddress,
-            });
+        // quarantineAssets / releaseQuarantinedAssets 都是 onlyOperator（:172）。
+        // 签名者不是 operator 时每一笔隔离交易都会 revert —— 这才是「自动隔离永远不生效」
+        // 的真实运行期配置错误，必须显式告警。
+        const operator = await wallet.operator();
+        if (operator.toLowerCase() !== this.signer.address.toLowerCase()) {
+            console.error(
+                `❌ Keeper ${this.signer.address} is not the operator of ${walletAddress} ` +
+                `(operator=${operator}); quarantineAssets() would always revert. ` +
+                'Call setOperator(keeper) on the wallet.'
+            );
+            this.state.stats.errors++;
+            return [];
         }
-        
-        return quarantined;
+
+        const threshold = await wallet.quarantineThreshold();
+        console.log(`   auto-quarantine threshold: ${threshold}`);
+
+        // 钱包合约没有暴露「待隔离风险金额」这类状态：frozenBalances 是**已经**隔离的金额，
+        // availableBalances 是可用余额，二者都不是 pendingRisk。旧实现读取不存在的
+        // getFundStatus()，每次调用都抛错，批量巡检因此完全失效。污染资金的判定只能来自
+        // Transfer 事件 + 发送方风险（startPollingListener）；批量巡检退化为配置校验，
+        // 不伪造隔离金额。
+        for (const tokenAddress of tokenAddresses) {
+            const [frozen, available] = await Promise.all([
+                wallet.frozenBalances(tokenAddress),
+                wallet.availableBalances(tokenAddress),
+            ]);
+            console.log(
+                `   ${walletAddress} token=${tokenAddress} frozen=${frozen} available=${available}`
+            );
+        }
+
+        return [];
     }
 
     /**
@@ -467,6 +497,10 @@ class QuarantineKeeper {
         
         try {
             const wallet = new ethers.Contract(walletAddress, WALLET_ABI, this.signer);
+
+            // [P2 Fix] 广播前确认两个目标地址上确有合约代码，避免把注定 revert 的交易发出去。
+            await assertContractCode(this.provider, walletAddress, 'wallet');
+            await assertContractCode(this.provider, token, 'token');
             
             // 获取代币信息
             const tokenContract = new ethers.Contract(token, ERC20_ABI, this.provider);
@@ -485,7 +519,9 @@ class QuarantineKeeper {
             // 发送交易
             // [P2 Fix] gasLimit 从环境变量读取，默认 500000
             const gasLimit = parseInt(process.env.GAS_LIMIT) || 500000;
-            const tx = await wallet.quarantineFunds(token, amount, reason, {
+            // 钱包上的隔离入口是 quarantineAssets（:811，onlyOperator）；
+            // quarantineFunds(address,uint256,string) 在钱包上不存在。
+            const tx = await wallet.quarantineAssets(token, amount, reason, {
                 gasLimit,
             });
             
@@ -533,6 +569,7 @@ class QuarantineKeeper {
                 return;
             }
             pollLock.locked = true;
+            let pendingRetry = false;
             try {
                 const currentBlock = await this.provider.getBlockNumber();
                 const fromBlock = Math.max(this.state.lastBlock, currentBlock - 10); // 最近 10 个区块
@@ -568,6 +605,27 @@ class QuarantineKeeper {
                         // 检查是否已处理
                         const txHash = log.transactionHash;
                         if (this.state.processedTx.has(txHash)) continue;
+
+                        this.state.stats.totalChecked++;
+
+                        // 检查发送方风险。
+                        // 风险检查失败（RPC 抖动、节点限流、ABI 不匹配）时**不隔离**：旧实现把
+                        // 失败当成「黑名单 + 高风险」，等于任何一次节点故障都会冻结所有普通用户
+                        // 的入账。正确做法是保留该 tx 未处理，下一轮重新扫描。
+                        let risk;
+                        try {
+                            risk = await this.checkRisk(from);
+                        } catch (riskErr) {
+                            console.error(
+                                `⚠️ Risk check failed for ${from} (tx ${txHash}): ${riskErr.message}. ` +
+                                'Skipping this transfer; it stays unprocessed and will be retried.'
+                            );
+                            this.state.stats.errors++;
+                            pendingRetry = true;
+                            continue;
+                        }
+
+                        // 只有在风险判定成功后才标记为已处理，避免瞬时故障永久丢事件。
                         this.state.processedTx.add(txHash);
                         // [High Fix] Prune old entries when set exceeds cap
                         if (this.state.processedTx.size > MAX_PROCESSED_TX) {
@@ -578,21 +636,7 @@ class QuarantineKeeper {
                                 this.state.processedTx.delete(val);
                             }
                         }
-                        
-                        this.state.stats.totalChecked++;
-                        
-                        // 检查发送方风险
-                        let risk;
-                        try {
-                            risk = await this.checkRisk(from);
-                        } catch (riskErr) {
-                            // [L-07 Fix] FAIL-CLOSED: if risk check fails, treat as HIGH RISK and quarantine
-                            // rather than skipping (which would let a potentially contaminated transfer through)
-                            console.warn(`⚠️ Risk check failed for ${from}: ${riskErr.message}. ` +
-                                         `Treating as HIGH RISK (fail-closed).`);
-                            risk = { isBlacklisted: true, isHighRisk: true, riskLevel: 99, riskScore: 999 };
-                        }
-                        
+
                         if (risk.isBlacklisted || risk.isHighRisk) {
                             console.log(`\n🚨 CONTAMINATED TRANSFER DETECTED!`);
                             console.log(`   From: ${from} ${risk.isBlacklisted ? '[BLACKLIST]' : '[HIGH RISK]'}`);
@@ -606,7 +650,9 @@ class QuarantineKeeper {
                     }
                 }
                 
-                this.state.lastBlock = currentBlock + 1;
+                // 有事件因风险检查失败而未处理时，不推进 lastBlock，下一轮重扫同一区间；
+                // 否则该笔转账会被永久跳过（lastBlock 已越过它的区块）。
+                this.state.lastBlock = pendingRetry ? fromBlock : currentBlock + 1;
                 
             } catch (e) {
                 console.warn('⚠️ Polling error:', e.message);

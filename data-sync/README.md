@@ -179,6 +179,71 @@ curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id
 跨轮次比对、主源故障后备三项机制在生产会静默失效。注意 `permissions.actions: write`
 不可省 —— 缺它时 save 步骤**不报错**只打印一次 warning，缓存静默不落盘。
 
+### 4d. 部署形态、签名器守卫与数据库（本地 compose / 生产 PostgreSQL）
+
+#### 部署形态
+
+| 形态 | 入口 | 签名方式 | 数据库 |
+|---|---|---|---|
+| 本地 / 开发 | `docker compose up --build`（`data-sync/docker-compose.yml`） | 明文私钥（需双重 opt-in，见下） | 默认 SQLite（`DATABASE_URL` 覆盖） |
+| 生产（CI 日更） | `.github/workflows/daily-sanctions-sync.yml` | **AWS KMS**（`KMS_PROVIDER=aws`） | 由 CI 步骤决定 |
+| 生产（自建容器） | `docker compose` + `DB_PROVIDER=postgres` | **AWS KMS** | PostgreSQL（`prisma/postgres/`） |
+
+> `data-sync/docker-compose.yml` 是**开发/本地编排**（`build: .`、postgres 兜底弱口令、
+> 宿主机目录绑定、无任何 KMS 变量）；生产路径是 GitHub Actions 或显式配置 KMS 的自建容器。
+
+#### 明文私钥守卫（packages/shared 双重显式 opt-in）
+
+`packages/shared` 的明文私钥签名器需要**同时**满足两个条件，缺一即抛错（fail-closed）：
+
+1. `NODE_ENV ∈ {development, test}`（**未设置一律按生产处理** —— `prod` / `Production` 同样被拒）
+2. `ALLOW_LOCAL_SIGNER=true`（或调用方显式传 `allowLocalSigner: true`）
+
+生产请改用 KMS：`KMS_PROVIDER=aws` + `AWS_KMS_KEY_ID`，并**不要**设置 `SYNC_PRIVATE_KEY` / `PRIVATE_KEY`。
+
+本地 compose 已显式补上 `NODE_ENV=development` + `ALLOW_LOCAL_SIGNER=true`（此前只注入私钥而没有 `NODE_ENV`，
+容器里的同步服务会被判为生产环境并被守卫拒绝 —— data-sync 起不来）。
+
+#### 数据库：SQLite（默认）与 PostgreSQL（生产）
+
+Prisma 要求 datasource `provider` 是字面量，且**迁移历史按 provider 锁定**（`migration_lock.toml`）。
+因此仓库里有两套彼此独立的 schema + 迁移集：
+
+```
+prisma/schema.prisma          + prisma/migrations/           → SQLite（本地 / CI / 单机）
+prisma/postgres/schema.prisma + prisma/postgres/migrations/  → PostgreSQL（生产）
+```
+
+生产 PostgreSQL 引导（此前文档承诺的路径【根本跑不通】：迁移被锁在 sqlite，
+`prisma migrate deploy` 对 `postgresql://` 直接报 provider mismatch，生产库建不出来）：
+
+```bash
+cd data-sync
+
+# 1) 生成/刷新 PostgreSQL 那套 schema + 迁移集（从 canonical schema 派生，勿手改）
+node scripts/switch-db.js postgres
+
+# 2) 迁移与 schema 一致性校验（SQLite 影子库实跑 + PostgreSQL 静态表覆盖检查）
+npm run db:verify-migrations
+
+# 3) 建库（迁移历史按 provider 锁定，必须带 --schema）
+export DATABASE_URL="postgresql://user:password@host:5432/fidesorigin?schema=public&sslmode=require"
+npx prisma migrate deploy --schema prisma/postgres/schema.prisma
+
+# 4) 生成与 provider 绑定的客户端（sqlite 生成的客户端连不上 postgresql://）
+npx prisma generate --schema prisma/postgres/schema.prisma
+#    容器：docker compose build --build-arg DB_PROVIDER=postgres
+```
+
+> 两份 schema 的模型定义必须完全一致（仅 datasource 块不同）：
+> `scripts/switch-db.js` 负责派生，`scripts/verify-migrations.js` 负责校验。
+
+#### 容器内的可写目录
+
+compose 以 `read_only: true` 运行，只有 `/tmp`（tmpfs）、`./logs`、`./cache`（制裁名单缓存）
+与 `/app/data`（SQLite 文件）可写。`sanctions-sync.js` 的缓存目录是 `./cache/sanctions`，
+**必须**落在可写挂载点上，否则「源故障时的静态快照后备」会静默失效。
+
 ### 5. 触发 Chainlink Functions
 
 ```bash

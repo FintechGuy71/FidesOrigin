@@ -2,7 +2,6 @@ import {
   ComplianceCheck,
   HoldRecord,
   OperationLog,
-  ProtocolStats,
   DailyStats,
   HourlyStats,
   DailyStatsAddress,
@@ -17,6 +16,7 @@ import {
 } from '../../generated/ComplianceEngine/ComplianceEngine';
 import { BigInt, log } from '@graphprotocol/graph-ts';
 import { bytes32ToString } from './shared/bytes32';
+import { getOrCreateProtocolStats } from './shared/protocolStats';
 
 function getDecision(isCompliant: boolean): string {
   return isCompliant ? 'ALLOW' : 'BLOCK';
@@ -55,22 +55,6 @@ function toUtcHourString(timestamp: BigInt): string {
   const hour = (ts % 86400) / 3600;
   const hourStr = hour < 10 ? '0' + hour.toString() : hour.toString();
   return dateStr + '-' + hourStr;
-}
-
-function getOrCreateStats(): ProtocolStats {
-  let stats = ProtocolStats.load('stats');
-  if (!stats) {
-    stats = new ProtocolStats('stats');
-    stats.totalComplianceChecks = BigInt.zero();
-    stats.totalBlocked = BigInt.zero();
-    stats.totalFlagged = BigInt.zero();
-    stats.totalHeld = BigInt.zero();
-    stats.totalAllowed = BigInt.zero();
-    stats.totalSanctioned = 0;
-    stats.totalFundsHeld = BigInt.zero();
-    stats.lastUpdated = BigInt.zero();
-  }
-  return stats;
 }
 
 function getOrCreateDailyStats(timestamp: BigInt): DailyStats {
@@ -123,7 +107,7 @@ function trackUniqueAddress(dateStr: string, addr: string, timestamp: BigInt): v
 }
 
 function updateStatsForDecision(decision: string, timestamp: BigInt): void {
-  const stats = getOrCreateStats();
+  const stats = getOrCreateProtocolStats();
   stats.totalComplianceChecks = stats.totalComplianceChecks.plus(BigInt.fromI32(1));
   if (decision == 'BLOCK') {
     stats.totalBlocked = stats.totalBlocked.plus(BigInt.fromI32(1));
@@ -167,10 +151,12 @@ export function handleComplianceCheckPerformed(event: ComplianceCheckPerformed):
   const check = new ComplianceCheck(id);
   check.operator = event.transaction.from.toHexString();
   check.from = event.params.addr.toHexString();
-  check.to = '';
-  check.amount = BigInt.fromI32(0);
+  /* [P2-8 FIX] ComplianceCheckPerformed 事件只有 addr 一个地址，没有 to / amount / reason。
+     原实现写 `to = ''`（被索引字段写成常量空串 → 该索引失效，所有该类记录在 to 索引上
+     互相覆盖）、`amount = 0`、`reason = checkType`（同一个 bytes32 同时写进两个字段）。
+     这三个字段在 schema 中已改为可空，这里留 null —— 事件里没有的信息不编造。
+     TransactionBlocked 事件仍会写入真实的 to / amount / reason。 */
   check.decision = decision;
-  check.reason = bytes32ToString(event.params.checkType);
   check.riskScore = event.params.riskScore;
   check.checkType = bytes32ToString(event.params.checkType);
   check.timestamp = event.block.timestamp;
@@ -247,7 +233,7 @@ export function handleTransactionQuarantined(event: TransactionQuarantined): voi
   hold.released = false;
   hold.save();
 
-  const stats = getOrCreateStats();
+  const stats = getOrCreateProtocolStats();
   stats.totalFundsHeld = stats.totalFundsHeld.plus(event.params.amount);
   stats.lastUpdated = event.block.timestamp;
   stats.save();
@@ -279,7 +265,7 @@ export function handleQuarantineReleased(event: QuarantineReleased): void {
     hold.releasedBy = event.params.operator.toHexString();
     hold.save();
 
-    const stats = getOrCreateStats();
+    const stats = getOrCreateProtocolStats();
     if (stats.totalFundsHeld.ge(hold.amount)) {
       stats.totalFundsHeld = stats.totalFundsHeld.minus(hold.amount);
     } else {

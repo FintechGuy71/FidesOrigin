@@ -8,6 +8,12 @@ require('dotenv').config();
 
 const API_KEY = process.env.CHAINALYSIS_API_KEY;
 
+// [FIX 2026-12-08 P1] 密钥缺失时明确报错并退出；不打印密钥长度/前后缀。
+if (!API_KEY) {
+  console.error('未配置 CHAINALYSIS_API_KEY 环境变量，无法测试。');
+  process.exit(1);
+}
+
 async function testReactorWithDetails() {
   console.log('🔍 深度测试 Reactor API\n');
   
@@ -54,9 +60,7 @@ async function testReactorWithDetails() {
 
 async function checkAPIKeyInfo() {
   console.log('\n\n🔍 检查API Key信息\n');
-  console.log(`Key长度: ${API_KEY.length}`);
-  console.log(`Key前缀: ${API_KEY.slice(0, 4)}...`);
-  console.log(`Key后缀: ...${API_KEY.slice(-4)}`);
+  console.log('Key: [REDACTED]');
   
   // 尝试访问Reactor主页获取信息
   try {
@@ -101,4 +105,8 @@ async function main() {
   console.log('   - 使用现有的OFAC和开源数据源');
 }
 
-main().catch(console.error);
+// [FIX 2026-12-09 P2] 入口失败必须以非 0 退出码结束（此前 .catch(console.error) → exit 0）
+main().catch((error) => {
+  console.error('❌ Chainalysis Reactor 深度测试失败:', error);
+  process.exit(1);
+});

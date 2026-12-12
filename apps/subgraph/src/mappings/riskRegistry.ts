@@ -2,7 +2,6 @@ import {
   RiskProfile,
   RiskProfileUpdate,
   SanctionedAddress,
-  ProtocolStats,
 } from '../../generated/schema';
 import {
   RiskProfileUpdated,
@@ -13,22 +12,7 @@ import {
 import { ethereum, BigInt, Address, Bytes, log, store } from '@graphprotocol/graph-ts';
 import { getRiskTier } from './shared/riskTier';
 import { bytes32ToString } from './shared/bytes32';
-
-function getOrCreateStats(): ProtocolStats {
-  let stats = ProtocolStats.load('stats');
-  if (!stats) {
-    stats = new ProtocolStats('stats');
-    stats.totalComplianceChecks = BigInt.zero();
-    stats.totalBlocked = BigInt.zero();
-    stats.totalFlagged = BigInt.zero();
-    stats.totalHeld = BigInt.zero();
-    stats.totalAllowed = BigInt.zero();
-    stats.totalSanctioned = 0;
-    stats.totalFundsHeld = BigInt.zero();
-    stats.lastUpdated = BigInt.zero();
-  }
-  return stats;
-}
+import { getOrCreateProtocolStats } from './shared/protocolStats';
 
 /**
  * 解码链上 bytes32[] 标签为可读字符串数组（跳过空槽位、去重、排序保证确定性）。
@@ -59,7 +43,9 @@ function decodeTagList(rawTags: Array<Bytes>): Array<string> {
 }
 
 export function handleRiskProfileUpdated(event: RiskProfileUpdated): void {
-  const accountAddr = event.params.account;
+  // [P1-FIX] 合约事件首参名为 addr（RiskRegistry.sol:106-111），旧 ABI 写成 account，
+  // codegen 因此生成 params.account；改用真实参数名后这里必须同步。
+  const accountAddr = event.params.addr;
   const account = accountAddr.toHexString();
   // [AUDIT-FIX] 事件签名对齐合约后 riskScore 为 BigInt（原 uint8 误写导致该 handler
   // 从未被链上事件触发过），直接赋值，不再经 BigInt.fromI32 转换。
@@ -83,7 +69,11 @@ export function handleRiskProfileUpdated(event: RiskProfileUpdated): void {
   const registry = RiskRegistry.bind(event.address);
   const profileResult = registry.try_getRiskProfile(accountAddr);
   if (!profileResult.reverted) {
-    profile.tags = decodeTagList(profileResult.value.tags);
+    // [P1-FIX] getRiskProfile 在链上返回 5 个独立返回值 (uint8,uint8,bytes32[],uint256,bool)，
+    // 旧 ABI 误写为单个 tuple，codegen 生成的是 tuple 结构的 .tags 属性。
+    // 按真实 ABI 重生成后 codegen 生成 RiskRegistry__getRiskProfileResult，
+    // 成员以 getXxx() 访问器暴露，tags 对应 getTags()。
+    profile.tags = decodeTagList(profileResult.value.getTags());
   } else {
     log.warning(
       '[handleRiskProfileUpdated] getRiskProfile reverted for {} — keeping existing tags',
@@ -104,7 +94,7 @@ export function handleRiskProfileUpdated(event: RiskProfileUpdated): void {
       // （riskRegistry 测试 handleRiskProfileUpdated/creates SanctionedAddress 捕获）
       sanctioned.save();
 
-      const stats = getOrCreateStats();
+      const stats = getOrCreateProtocolStats();
       stats.totalSanctioned += 1;
       stats.lastUpdated = event.block.timestamp;
       stats.save();
@@ -117,7 +107,7 @@ export function handleRiskProfileUpdated(event: RiskProfileUpdated): void {
       sanctioned.addedBy = event.transaction.from.toHexString();
       sanctioned.save();
 
-      const stats = getOrCreateStats();
+      const stats = getOrCreateProtocolStats();
       stats.totalSanctioned += 1;
       stats.lastUpdated = event.block.timestamp;
       stats.save();
@@ -129,7 +119,7 @@ export function handleRiskProfileUpdated(event: RiskProfileUpdated): void {
       sanctioned.removedAt = event.block.timestamp;
       sanctioned.save();
 
-      const stats = getOrCreateStats();
+      const stats = getOrCreateProtocolStats();
       if (stats.totalSanctioned > 0) {
         stats.totalSanctioned -= 1;
       } else {
@@ -165,7 +155,8 @@ export function handleRiskProfileUpdated(event: RiskProfileUpdated): void {
 }
 
 export function handleAddressTagged(event: AddressTagged): void {
-  const account = event.params.account.toHexString();
+  // [P1-FIX] 同上：合约 AddressTagged 的首参数名为 addr（RiskRegistry.sol:122）。
+  const account = event.params.addr.toHexString();
   // [FIX] 原为 event.params.tag.toHexString() —— 存成 0x4f4641435f... 十六进制串，
   // 前端 tags.join() 显示乱码。链上 tags 是 ethers.encodeBytes32String 编码的短字符串
   // （如 "OFAC_SDN_ADVANCED"），必须解码回 ASCII 才可读、才能与后端库 tags 对齐。
@@ -214,7 +205,12 @@ export function handleRiskProfileRemoved(event: RiskProfileRemoved): void {
   const account = event.params.addr.toHexString();
   const profile = RiskProfile.load(account);
   if (profile) {
-    // 物理删除档案实体；审计痕迹由链上事件本身承载
+    /* [P2-7 FIX] 仍然物理删除父实体（保持 riskProfiles 计数与 riskProfile(id)
+       查询语义不变 —— apps/web/lib/live-metrics.ts 按 riskProfiles 计数，
+       apps/web/components/legacy/AddressCheck.tsx 按 id 单查）。
+       原缺陷是 RiskProfileUpdate.account 为非空实体引用（RiskProfile!），父实体删除后
+       历史审计行形成悬空引用。现 schema 已把 account 改为普通字符串并移除
+       RiskProfile.updates 反查（@derivedFrom 依赖实体引用）→ 审计轨迹不再依赖父实体存活。 */
     store.remove('RiskProfile', account);
   }
   const sanctioned = SanctionedAddress.load(account);
@@ -223,7 +219,7 @@ export function handleRiskProfileRemoved(event: RiskProfileRemoved): void {
     sanctioned.removedAt = event.block.timestamp;
     sanctioned.save();
 
-    const stats = getOrCreateStats();
+    const stats = getOrCreateProtocolStats();
     if (stats.totalSanctioned > 0) stats.totalSanctioned -= 1;
     stats.lastUpdated = event.block.timestamp;
     stats.save();

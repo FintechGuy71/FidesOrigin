@@ -62,15 +62,20 @@ const RISK_TIERS = Object.freeze({
 });
 
 /**
- * 全站展示分级阈值 —— 与 packages/shared/src/constants RISK_THRESHOLDS 逐值一致。
- * 后端引擎、前端、SDK 均以此为准。
+ * 全站展示分级阈值 —— 【注意】与 packages/shared/src/constants RISK_THRESHOLDS 并不逐值一致：
+ *   shared 是 5 档（unknown 0-29 / low 30-49 / medium 50-79 / high 80-94 / critical 95-100），
+ *   本表是 4 档（LOW 0-49 = shared 的 unknown + low 合并）。
+ *   差异只落在 score 0-29：data-sync 写 risk_level='LOW'，按 shared 常量计算的消费方得到 'unknown'。
+ *   以哪一侧为准属待决策项（N35），本轮只如实记录，不擅自改阈值。
+ * 后端引擎、前端、SDK 在 data-sync 侧以本表为准。
  *
  * [FIX 2026-10-02] 原为 30/70/90，与链上 tier 阈值（30/50/80/95）不一致，
  * 导致同一 score 两端给不同档位（scam 75 → 链上 MEDIUM 不阻断 / 展示 HIGH）。
  * 按决策「展示对齐链上、不升合约」改为与 RISK_TIERS 相同的档位边界；
  * 展示层无 UNKNOWN，故链上 UNKNOWN(0-29)+LOW(30-49) 合并为展示 LOW(0-49)。
- * ⚠️ 本表必须与 packages/shared RISK_THRESHOLDS 逐值一致
- *    （test/provenance.test.js 有断言锁定）。
+ * ⚠️ 本表与 packages/shared RISK_THRESHOLDS 的档位边界（50/80/95）一致，但【不是】逐值一致：
+ *    shared 另有 unknown {0-29} 且 low 从 30 起，本表把 unknown+low 合并为 LOW {0-49}。
+ *    test/provenance.test.js 的断言只锁定本表自身，并未真读 packages/shared（见 N36）。
  */
 const SHARED_RISK_THRESHOLDS = Object.freeze({
   LOW:      Object.freeze({ min: 0,  max: 49 }),
@@ -132,6 +137,54 @@ const TAG_VOCABULARY = Object.freeze({
   INTERNAL:               { tag: 'INTERNAL',               category: 'sanction' },
   SCAM_SNIFFER:           { tag: 'SCAM_SNIFFER',           category: 'risk' },
   SCAM_SNIFFER_STATIC:    { tag: 'SCAM_SNIFFER_STATIC',    category: 'risk' },
+
+  // --- 适配器来源标识（src/adapters/* 实际产出） ---
+  // [FIX 2026-12-08] 这些 source 字符串此前不在受控词表内 → provenance 每条都告警
+  // 「source not in controlled vocabulary」；且 categoryOfSource 对未知来源一律按
+  // sanction 处理 —— Etherscan / Community / OpenSource 属于【风险情报】，
+  // 被误判成 sanction 会产出 sanctioned marker（后端满分硬封），
+  // 违反 D-2 决策「风险情报不得当制裁写链」。故显式入表并给出正确类别。
+  OFAC_SDN:               { tag: 'OFAC_SDN',               category: 'sanction' },
+  OFAC_SDN_FALLBACK:      { tag: 'OFAC_SDN_FALLBACK',      category: 'sanction' },
+  Etherscan:              { tag: 'Etherscan',              category: 'risk' },
+  Community:              { tag: 'Community',              category: 'risk' },
+  OpenSource:             { tag: 'OpenSource',             category: 'risk' },
+  EthereumScamDB:         { tag: 'EthereumScamDB',         category: 'risk' },
+  MetaMask_Phishing:      { tag: 'MetaMask_Phishing',      category: 'risk' },
+
+  // 低置信标记：来源是自由文本正则抓取，未经结构化名单（如 idType="Digital Currency
+  // Address"）交叉验证。原 [Audit-Fix #2] 的 low_confidence 字段是 no-op（恒 false），
+  // 现提升为受控标签，使低置信在 provenance / riskGrading / 链上 tags 中均可见。
+  LOW_CONFIDENCE:         { tag: 'low_confidence',         category: 'risk' },
+});
+
+/**
+ * 来源 → 权威性（official | aggregator | security-vendor）。
+ *
+ * [FIX 2026-12-08] provenance 原先用「抓取管道」的 sourceId 决定 authority，
+ * 导致本地静态快照（STATIC_CACHE）被标成 authority=official —— 审计轨迹谎报来源权威性。
+ * 现按【记录自身的来源】判定。
+ */
+const SOURCE_AUTHORITY = Object.freeze({
+  OFAC_SDN_ADVANCED:       'official',
+  OFAC_SDN_ADVANCED_STATIC: 'official',
+  OFAC_SDN:                'official',
+  OFAC_SDN_FALLBACK:       'official',
+  STATIC_CACHE:            'official',
+  STATIC_SNAPSHOT:         'official',
+  LOCAL_CACHE:             'official',
+  HMT_OFSI:                'official',
+  HMT_OFSI_STATIC:         'official',
+  OPEN_SANCTIONS:          'aggregator',
+  OPEN_SANCTIONS_STATIC:   'aggregator',
+  Chainalysis:             'security-vendor',
+  SCAM_SNIFFER:            'security-vendor',
+  SCAM_SNIFFER_STATIC:     'security-vendor',
+  Etherscan:               'security-vendor',
+  Community:               'security-vendor',
+  OpenSource:              'aggregator',
+  EthereumScamDB:          'security-vendor',
+  MetaMask_Phishing:       'security-vendor',
 });
 
 /** 受控词表反查：tag 字符串 → 定义 */
@@ -156,6 +209,50 @@ const MAX_BYTES32_STRING_LEN = 31;
 function categoryOfSource(source) {
   const def = TAG_BY_STRING[String(source || '')];
   return def ? def.category : 'sanction';
+}
+
+/**
+ * 判断一条记录是否为「低置信」（自由文本正则抓取，而非结构化名单交叉验证）。
+ *
+ * 支持三种承载方式：
+ *   - entry.low_confidence === true
+ *   - entry.lowConfidence === true
+ *   - entry.metadata.low_confidence === true（metadata 可以是对象或 JSON 字符串）
+ *
+ * [FIX 2026-12-08] 之前适配器虽然写了 low_confidence 字段，但下游无人读取，
+ * 等价于 no-op —— 正则抓到的任意 0x+40hex 都被当作已核验的 OFAC 制裁地址入库。
+ */
+function isLowConfidence(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (entry.low_confidence === true || entry.lowConfidence === true) return true;
+
+  let meta = entry.metadata;
+  if (typeof meta === 'string') {
+    try { meta = JSON.parse(meta); } catch { return false; }
+  }
+  if (meta && typeof meta === 'object') {
+    return meta.low_confidence === true || meta.lowConfidence === true;
+  }
+  return false;
+}
+
+/**
+ * 由一组来源推导 category（sanction | risk）。
+ *
+ * 与 tagsForEntry 使用【完全相同】的判定：任一来源为制裁 → 整体按制裁（更严）处理。
+ * [FIX 2026-12-08] provenance 原先只按 srcs[0] 判定，riskGrading 按「制裁优先」判定，
+ * 同一条记录在两个字段里得到两个不同分类 → 后端两个引擎给出不同的分数/封禁结论。
+ */
+function categoryOfSources(sources) {
+  const list = Array.isArray(sources) ? sources : (sources ? [sources] : []);
+  if (list.length === 0) return 'sanction';
+  let category = null;
+  for (const s of list) {
+    const c = categoryOfSource(s);
+    if (c === 'sanction') return 'sanction'; // 制裁优先（更严）
+    if (!category) category = c;
+  }
+  return category || 'sanction';
 }
 
 /**
@@ -184,12 +281,17 @@ function tagsForEntry(entry) {
   if (!category) category = 'sanction';
   set.add(category === 'risk' ? TAG_VOCABULARY.SCAM.tag : TAG_VOCABULARY.SANCTIONED.tag);
 
+  // 低置信标记：让 low_confidence 在下游可见（标签集 → 本地存储/链上 tags）
+  if (isLowConfidence(entry)) set.add(TAG_VOCABULARY.LOW_CONFIDENCE.tag);
+
   // 确定性排序（字典序），保证同一输入永远产出同一标签序列 —— 幂等比对的前提
   const sorted = [...set].sort();
 
   if (sorted.length > MAX_TAGS_PER_ADDRESS) {
     // 超限时优先保留 marker（sanctioned/scam）与前 N-1 个来源，确保引擎仍能命中
-    const markers = sorted.filter((t) => TAG_BY_STRING[t] && TAG_BY_STRING[t].marker);
+    const markers = sorted.filter(
+      (t) => TAG_BY_STRING[t] && (TAG_BY_STRING[t].marker || t === TAG_VOCABULARY.LOW_CONFIDENCE.tag)
+    );
     const rest = sorted.filter((t) => !markers.includes(t));
     return [...markers, ...rest].slice(0, MAX_TAGS_PER_ADDRESS).sort();
   }
@@ -242,6 +344,7 @@ module.exports = {
   SHARED_RISK_THRESHOLDS,
   TAG_VOCABULARY,
   TAG_BY_STRING,
+  SOURCE_AUTHORITY,
   MAX_TAGS_PER_ADDRESS,
   MAX_BYTES32_STRING_LEN,
   scoreToTier,
@@ -249,5 +352,7 @@ module.exports = {
   grade,
   tagsForEntry,
   categoryOfSource,
+  categoryOfSources,
+  isLowConfidence,
   checkBytes32Safe,
 };

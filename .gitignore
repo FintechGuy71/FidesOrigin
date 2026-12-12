@@ -28,6 +28,8 @@ apps/web/.lighthouseci/
 
 # Testing & Coverage
 /coverage/
+# Playwright 运行产物（.last-run.json 等）不入库
+test-results/
 
 # Framework
 /.next/
@@ -112,6 +114,14 @@ data-publisher/synced-addresses.json
 .env.glm52
 *.env.*
 .env
+# [P3 修复] gitignore 的 `*` 也匹配前导点 → `*.env.*` 会连 .env.example /
+# .env.db.example / .env.local.example 这些模板一起忽略，新克隆的仓库里一个模板都没有。
+!.env.example
+!.env.*.example
+
+# [P2 修复] 审计回滚快照是完整源码副本（.audit-backup-20261207/），不应入库，
+# 也不应被根级 tsconfig / vitest / eslint 的通配扫到（会产生重复 type root 与重复测试）。
+/.audit-backup-*/
 
 # [INFO-2 FIX] 运行时产物与内部开发文件（不入库）
 data-sync/logs/

@@ -45,11 +45,7 @@ warn_unused_configs = true
 ignore_missing_imports = true
 show_error_codes = true
 
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "session"
-markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-]
+# [AUDIT 2026-12-09 P3] 原此处有第二份 pytest 配置（[tool.pytest.ini_options]，
+# asyncio_default_fixture_loop_scope = "session"）。pytest.ini 优先级高于
+# pyproject.toml，该块从未生效，且与 pytest.ini 的 "function" 静默冲突 ——
+# 维护者改这里不会有任何效果。pytest.ini 是唯一来源。

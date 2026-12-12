@@ -352,7 +352,13 @@ contract FidesOriginTimelock is TimelockController {
     }
 
     /**
-     * @notice 获取当前有效延迟期
+     * @notice 紧急模式下「新调度紧急操作」的延迟期；非紧急模式返回标准延迟
+     * @dev [AUDIT 2026-12-07 01-P3-3] 本函数只描述 scheduleEmergency() 路径：紧急操作
+     *      固定使用 EMERGENCY_DELAY（4 小时），且仅在 emergencyMode 为真时才允许调度
+     *      （见 scheduleEmergency 的 `if (!emergencyMode) revert`）。
+     *      标准 schedule() 路径不受 emergencyMode 影响 —— [K3 CRITICAL FIX] 已移除
+     *      getMinDelay() 的紧急模式覆写，getMinDelay() 恒返回 MIN_DELAY（2 天）。
+     *      因此不要把本返回值理解成「进入紧急模式后标准时间锁缩短到 4 小时」。
      */
     function getEffectiveDelay() external view returns (uint256) {
         return emergencyMode ? EMERGENCY_DELAY : MIN_DELAY;

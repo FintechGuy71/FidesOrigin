@@ -4,10 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { AuditLogger } = require('../src/index');
 
 test('audit flush writes a failed database batch once without requeue duplication', async () => {
-  const dir = fs.mkdtempSync(path.join(process.cwd(), '.test-audit-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fides-audit-'));
   const database = {
     auditLog: { createMany: async () => { throw new Error('database offline'); } },
   };
@@ -25,7 +26,7 @@ test('audit flush writes a failed database batch once without requeue duplicatio
 });
 
 test('audit buffer stays bounded and flush waits for the active batch', async () => {
-  const dir = fs.mkdtempSync(path.join(process.cwd(), '.test-audit-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fides-audit-'));
   let finish;
   const database = {
     auditLog: { createMany: () => new Promise(resolve => { finish = resolve; }) },

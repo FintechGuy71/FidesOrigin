@@ -68,6 +68,13 @@ describe('MempoolWatcher reconnect lifecycle', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(mocks.providers).toHaveLength(1);
     expect(original.destroy).toHaveBeenCalledOnce();
-    expect(watcher.getStats()).toEqual({ providers: 0, cachedTxs: 0, running: false });
+    expect(watcher.getStats()).toEqual({
+      providers: 0,
+      cachedTxs: 0,
+      running: false,
+      queuedTxs: 0,
+      inflightTxs: 0,
+      droppedTxs: 0,
+    });
   });
 });

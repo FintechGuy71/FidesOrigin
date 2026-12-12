@@ -1,10 +1,17 @@
-import axios from 'axios';
 import { ethers, AbstractSigner, Contract } from 'ethers';
 import fs from 'fs';
 import path from 'path';
 import logger from './logger';
 import { config } from './config';
-import { isValidEthAddress, normalizeAddress } from './address-utils';
+// [Audit 2026-12-07 #08 P2] 上游抓取走 SSRF 守卫（响应体上限 + 逐跳重定向复检）。
+import { safeAxiosGet, safeAxiosGetRaw } from './safe-http';
+import {
+  isValidEthAddress,
+  normalizeAddress,
+  stringToBytes32,
+  truncateUtf8,
+  BYTES32_MAX_BYTES,
+} from './address-utils';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -118,7 +125,15 @@ const SCAM_SOURCE: SourceData = {
   tag: 'scamsniffer-phishing',
 };
 
-const BATCH_MAX = 100; // Contract limit
+const BATCH_MAX = 100; // Contract limit (RiskRegistry.BATCH_MAX_SIZE)
+/** 单笔交易 gas 上限（5M）。超过则对半缩小批次后重试。 */
+const MAX_GAS_LIMIT = 5000000n;
+/** 批次之间的间隔（ms），避免连续打满 RPC。 */
+const BATCH_DELAY_MS = 2000;
+/** 国家标签前缀 country: 占用的字节数。 */
+const COUNTRY_TAG_PREFIX = 'country:';
+/** 标签编码失败时的兜底标签。 */
+const FALLBACK_TAG = 'unknown-tag';
 // [C3-fix] Use /app/data (K8s PVC mount) instead of __dirname (readOnlyRootFilesystem)
 // Fallback to local dev path if DATA_DIR env not set
 const DATA_DIR = process.env.DATA_DIR || '/app/data';
@@ -273,6 +288,13 @@ function buildEntityMap(entities: FTMEntity[]): FTMEntityMap {
   }
 
   // Second pass: build reverse references
+  //
+  // [Audit 2026-12-07 #08 P2] The membership test used Array.includes for every
+  // candidate edge, which is O(n²) in the number of entities (the OFAC SDN
+  // export has ~800 entities with several reference properties each). A Set per
+  // target makes the lookup O(1); the insertion order is preserved, so the
+  // resulting arrays are identical to the previous implementation.
+  const reverseRefSets = new Map<string, Set<string>>();
   for (const ent of entities) {
     const props = ent.properties || {};
     for (const [_key, val] of Object.entries(props)) {
@@ -281,14 +303,18 @@ function buildEntityMap(entities: FTMEntity[]): FTMEntityMap {
       for (const ref of refs) {
         const refId = typeof ref === 'string' ? ref : ref?.id;
         if (refId && typeof refId === 'string' && byId.has(refId)) {
-          const existing = reverseRefs.get(refId) || [];
-          if (!existing.includes(ent.id)) {
-            existing.push(ent.id);
-            reverseRefs.set(refId, existing);
+          let set = reverseRefSets.get(refId);
+          if (!set) {
+            set = new Set<string>();
+            reverseRefSets.set(refId, set);
           }
+          set.add(ent.id);
         }
       }
     }
+  }
+  for (const [refId, set] of reverseRefSets) {
+    reverseRefs.set(refId, Array.from(set));
   }
 
   return { byId, reverseRefs };
@@ -431,6 +457,9 @@ function extractWalletAddress(entity: FTMEntity): string | undefined {
   return undefined;
 }
 
+/** Hard cap for an upstream OFAC/OpenSanctions response body (bytes). */
+const MAX_UPSTREAM_BYTES = 256 * 1024 * 1024;
+
 // ─── Data Fetchers ───────────────────────────────────────────────────────────
 
 /**
@@ -462,8 +491,14 @@ export async function fetchOfacAddresses(options: FetchOptions = {}): Promise<En
 
   // ─── Attempt 2: Full FTM with optional last_seen filter ───────────────────
   logger.info(`Fetching OFAC SDN from ${OFAC_SOURCE.url}${incremental ? ` (incremental, last ${days} days)` : ''}`);
-  const resp = await axios.get(OFAC_SOURCE.url, { responseType: 'text', timeout: 120000 });
-  const entities = parseFTMResponse(resp.data as string);
+  // [Audit 2026-12-07 #08 P2] 之前是裸 axios.get：没有响应体上限，重定向不复检。
+  const body = await safeAxiosGet<string>(OFAC_SOURCE.url, {
+    responseType: 'text',
+    timeout: 120000,
+    // The full OFAC FTM export is ~49 MB — the default 32 MiB cap is too low.
+    maxContentLength: MAX_UPSTREAM_BYTES,
+  });
+  const entities = parseFTMResponse(body);
   logger.info(`OFAC FTM parsed: ${entities.length} total entities`);
 
   const map = buildEntityMap(entities);
@@ -507,13 +542,13 @@ export async function fetchOfacAddresses(options: FetchOptions = {}): Promise<En
  */
 async function fetchOfacDelta(): Promise<EnrichedAddress[]> {
   logger.info(`Fetching OFAC delta from ${OFAC_DELTA_URL}`);
-  const resp = await axios.get(OFAC_DELTA_URL, {
+  const body = await safeAxiosGet<string>(OFAC_DELTA_URL, {
     responseType: 'text',
     timeout: 30000,
-    validateStatus: s => s === 200,
+    maxContentLength: MAX_UPSTREAM_BYTES,
   });
 
-  const entities = parseFTMResponse(resp.data as string);
+  const entities = parseFTMResponse(body);
   if (entities.length === 0) return [];
 
   const map = buildEntityMap(entities);
@@ -540,30 +575,82 @@ async function fetchOfacDelta(): Promise<EnrichedAddress[]> {
   return enriched;
 }
 
+export interface ScamSnifferFetchOptions {
+  /** 失败后的重试次数（默认 2）。 */
+  retries?: number;
+  /** 重试基础间隔（ms），按次数指数退避（默认 1000）。 */
+  retryDelayMs?: number;
+}
+
 /**
- * Fetch ScamSniffer phishing addresses.
- * ScamSniffer does not provide country data; returns empty country.
- * Validates all addresses with strict Ethereum format checks.
+ * 拉取 ScamSniffer 钓鱼地址列表（含重试）。
+ *
+ * [AUDIT FIX 2026-12-08 P1] 原实现只发一次请求，且对任何非数组响应都直接
+ * 返回空数组 —— 上游 404 / 500 / 返回错误页都会被记成「本次没有新地址」，
+ * runBatchSync 随后照常推进 state.lastSync，故障被彻底掩盖。
+ * 现在：只接受 HTTP 200 + 数组响应，其余一律当作故障重试并向上抛出。
  */
-export async function fetchScamSnifferAddresses(): Promise<EnrichedAddress[]> {
+export async function fetchScamSnifferAddresses(
+  options: ScamSnifferFetchOptions = {}
+): Promise<EnrichedAddress[]> {
+  const retries = options.retries ?? 2;
+  const retryDelayMs = options.retryDelayMs ?? 1000;
+
+  let lastError: Error | undefined;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fetchScamSnifferOnce();
+    } catch (err) {
+      lastError = err as Error;
+      if (attempt < retries) {
+        const delay = retryDelayMs * Math.pow(2, attempt);
+        logger.warn(
+          `ScamSniffer fetch failed (attempt ${attempt + 1}/${retries + 1}), retrying in ${delay}ms`,
+          { error: lastError.message }
+        );
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  }
+  throw lastError || new Error(`ScamSniffer fetch failed`);
+}
+
+/**
+ * 单次拉取 ScamSniffer 并校验响应形状。
+ * 任何异常都必须抛出 —— 调用方据此判定「源故障」，绝不能当成空结果。
+ */
+async function fetchScamSnifferOnce(): Promise<EnrichedAddress[]> {
   logger.info(`Fetching ScamSniffer from ${SCAM_SOURCE.url}`);
-  const resp = await axios.get(SCAM_SOURCE.url, { timeout: 30000 });
+  // [Audit 2026-12-07 #08 P2] 之前是裸 axios.get：没有响应体上限，重定向不复检。
+  const resp = await safeAxiosGetRaw(SCAM_SOURCE.url, {
+    timeout: 30000,
+    maxContentLength: MAX_UPSTREAM_BYTES,
+    // [AUDIT FIX 2026-12-08 P1] 显式只接受 200：上游返回 404/500 时不能把
+    // 错误页当成正常数据继续处理。
+    validateStatus: (status: number) => status === 200,
+  });
+
+  // 双重保险：即使 validateStatus 被绕过（例如测试替身），也显式检查状态码。
+  if (resp.status !== undefined && resp.status !== 200) {
+    throw new Error(`ScamSniffer returned HTTP ${resp.status}`);
+  }
 
   if (!Array.isArray(resp.data)) {
-    logger.warn('ScamSniffer response is not an array, skipping');
-    return [];
+    throw new Error(
+      `ScamSniffer response is not an array (type: ${typeof resp.data}) — upstream failure`
+    );
   }
 
   const rawAddrs: string[] = resp.data;
   const validAddrs: string[] = [];
 
   for (const a of rawAddrs) {
-    if (typeof a !== 'string') continue;
+    if (typeof a !== `string`) continue;
     const norm = normalizeAddress(a);
     if (norm) {
       validAddrs.push(norm);
     } else if (a.trim()) {
-      logger.debug('Skipping invalid ScamSniffer address', { address: a.trim().slice(0, 50) });
+      logger.debug(`Skipping invalid ScamSniffer address`, { address: a.trim().slice(0, 50) });
     }
   }
 
@@ -577,22 +664,252 @@ export async function fetchScamSnifferAddresses(): Promise<EnrichedAddress[]> {
     entityId: `scam-${addr.slice(2, 10)}`,
   }));
 
-  logger.info(`ScamSniffer ETH addresses fetched: ${enriched.length} valid (filtered ${rawAddrs.length - deduped.length} invalid/duplicate)`);
+  logger.info(
+    `ScamSniffer ETH addresses fetched: ${enriched.length} valid (filtered ${rawAddrs.length - deduped.length} invalid/duplicate)`
+  );
   return enriched;
 }
 
 // ─── Batch Publisher ─────────────────────────────────────────────────────────
 
 /**
- * Publish addresses in batches of 100 using batchUpdateRiskProfiles.
- * Returns per-address success/failure tracking so the caller can decide
- * which addresses to mark as synced and which to retry.
+ * 单个标签的字节安全编码。
+ *
+ * [AUDIT FIX 2026-12-08 P1] 超长标签（例如 OFAC 的超长国家名）必须被截断，
+ * 而不是让 encodeBytes32String 抛错 —— 抛错会被批次级 catch 吞掉，
+ * 结果是整批最多 100 个地址一起失败。
  */
-async function publishBatches(
+function encodeTagSafely(tag: string): string {
+  try {
+    return stringToBytes32(tag);
+  } catch (err) {
+    logger.warn("Failed to encode tag - falling back to a generic tag", {
+      tag: String(tag).slice(0, 60), error: (err as Error).message?.slice(0, 120)
+    });
+    return stringToBytes32(FALLBACK_TAG);
+  }
+}
+
+/**
+ * 取回交易所在区块的时间戳。
+ *
+ * 合约把 profile.lastUpdated 写成 uint32(block.timestamp)，
+ * 因此「本次是否真的写入」= lastUpdated >= 该区块的时间戳。
+ */
+async function resolveMinedTimestamp(
+  provider: ethers.Provider | undefined,
+  receipt: { blockNumber?: number | null; getBlock?: () => Promise<{ timestamp?: number }> } | null
+): Promise<number | null> {
+  if (!receipt) return null;
+  if (provider && receipt.blockNumber !== undefined && receipt.blockNumber !== null) {
+    try {
+      const block = await provider.getBlock(receipt.blockNumber);
+      if (block && typeof block.timestamp === "number") return Number(block.timestamp);
+    } catch (err) {
+      logger.warn("Failed to resolve the mined block timestamp by block number", {
+        error: (err as Error).message?.slice(0, 120)
+      });
+    }
+  }
+  if (typeof receipt.getBlock === "function") {
+    try {
+      const block = await receipt.getBlock();
+      if (block && typeof block.timestamp === "number") return Number(block.timestamp);
+    } catch (err) {
+      logger.warn("Failed to resolve the mined block timestamp from the receipt", {
+        error: (err as Error).message?.slice(0, 120)
+      });
+    }
+  }
+  return null;
+}
+
+/**
+ * 发布一个批次（最多 BATCH_MAX 个地址）。
+ *
+ * 返回 retrySmaller=true 表示该批次对 gas 上限来说太大，调用方应缩小批次重试。
+ */
+async function publishChunk(
+  registry: Contract,
+  chunk: {
+    addresses: string[];
+    riskScores: number[];
+    tiers: number[];
+    sanctioned: boolean[];
+    tags: string[][];
+  },
+  dryRun: boolean,
+  provider?: ethers.Provider
+): Promise<{ succeeded: string[]; failed: string[]; retrySmaller: boolean }> {
+  const succeeded: string[] = [];
+  const failed: string[] = [];
+
+  if (dryRun) {
+    succeeded.push(...chunk.addresses);
+    return { succeeded, failed, retrySmaller: false };
+  }
+
+  try {
+    // [AUDIT FIX 2026-12-08 P1] 标签逐个做字节安全编码：
+    // 单个超长标签不得让整批地址一起失败。
+    const encodedTags = chunk.tags.map(tags => tags.map(t => encodeTagSafely(t)));
+
+    let estimatedGas: bigint;
+    try {
+      estimatedGas = await registry.batchUpdateRiskProfiles.estimateGas(
+        chunk.addresses,
+        chunk.riskScores,
+        chunk.tiers,
+        chunk.sanctioned,
+        encodedTags
+      );
+    } catch (err) {
+      logger.warn(`Batch gas estimation failed (size: ${chunk.addresses.length})`, {
+        error: (err as Error).message?.slice(0, 120)
+      });
+      if (chunk.addresses.length > 1) {
+        return { succeeded, failed, retrySmaller: true };
+      }
+      failed.push(...chunk.addresses);
+      return { succeeded, failed, retrySmaller: false };
+    }
+
+    const gasLimit = (estimatedGas * 120n) / 100n; // 20% buffer
+    if (gasLimit > MAX_GAS_LIMIT) {
+      logger.warn(`Gas limit ${gasLimit} exceeds maximum ${MAX_GAS_LIMIT}; splitting the batch`, {
+        size: chunk.addresses.length
+      });
+      if (chunk.addresses.length > 1) {
+        return { succeeded, failed, retrySmaller: true };
+      }
+      failed.push(...chunk.addresses);
+      return { succeeded, failed, retrySmaller: false };
+    }
+
+    const tx = await registry.batchUpdateRiskProfiles(
+      chunk.addresses,
+      chunk.riskScores,
+      chunk.tiers,
+      chunk.sanctioned,
+      encodedTags,
+      { gasLimit }
+    );
+    // [P1-Fix] Add timeout to prevent infinite hanging on tx.wait()
+    // [AUDIT FIX 2026-12-08 P1] 超时定时器必须在竞速结束后清理：否则每个批次都会
+    // 留下一个挂起的 120s 定时器，Node 事件循环无法退出（jest worker 被强制结束）。
+    let receipt: ethers.TransactionReceipt | null = null;
+    let timeoutHandle: NodeJS.Timeout | undefined;
+    try {
+      receipt = await Promise.race([
+        tx.wait(1),
+        new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(
+            () => reject(new Error("Transaction confirmation timeout after 120s")),
+            120_000
+          );
+        }),
+      ]);
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
+
+    // receipt can be null if the network drops the tx before confirmation
+    if (!receipt) {
+      logger.error(`Batch tx receipt is null (network timeout?): ${tx.hash.slice(0, 16)}...`);
+      failed.push(...chunk.addresses);
+      return { succeeded, failed, retrySmaller: false };
+    }
+
+    if (receipt.status !== 1) {
+      logger.error(`Batch tx reverted: ${tx.hash.slice(0, 16)}...`);
+      failed.push(...chunk.addresses);
+      return { succeeded, failed, retrySmaller: false };
+    }
+
+    // [AUDIT FIX 2026-12-08 P1] 校验必须以「本次交易所在区块的时间戳」为基准。
+    // 原实现只判断 lastUpdated > 0：任何历史上写过的地址都永久满足该条件，
+    // 合约因 1 小时频率限制而跳过的地址也会被误判为已发布；
+    // 且 getRiskProfile 抛错（RPC 故障）时同样被记成成功。
+    const minedAt = await resolveMinedTimestamp(provider, receipt);
+    if (minedAt === null) {
+      logger.error("Cannot resolve the mined block timestamp - treating the batch as unverified", {
+        blockNumber: receipt.blockNumber
+      });
+      failed.push(...chunk.addresses);
+      return { succeeded, failed, retrySmaller: false };
+    }
+
+    const verifiedSuccess: string[] = [];
+    const contractSkipped: string[] = [];
+    const unverified: string[] = [];
+
+    for (const addr of chunk.addresses) {
+      try {
+        // getRiskProfile returns: (riskScore, tier, tags, lastUpdated, isSanctioned)
+        const profile = await registry.getRiskProfile(addr);
+        const lastUpdated = profile && profile[3] ? Number(profile[3]) : 0;
+        if (lastUpdated >= minedAt) {
+          verifiedSuccess.push(addr);
+        } else {
+          // 陈旧状态 / 合约跳过（频率限制等）→ 本次并未写入，需要重试
+          contractSkipped.push(addr);
+        }
+      } catch (err) {
+        // [AUDIT FIX 2026-12-08 P1] RPC 读取失败不能算成功：算作未验证并重试
+        unverified.push(addr);
+        logger.warn("Failed to verify the on-chain profile", {
+          address: addr,
+          error: (err as Error).message?.slice(0, 120)
+        });
+      }
+    }
+
+    if (contractSkipped.length > 0) {
+      logger.warn(`Contract skipped ${contractSkipped.length} addresses (likely duplicates or no changes)`, {
+        skipped: contractSkipped.slice(0, 10)
+      });
+      // Mark skipped addresses as failed so they will be retried on next sync
+      failed.push(...contractSkipped);
+    }
+    if (unverified.length > 0) {
+      logger.warn(`${unverified.length} addresses could not be verified on-chain; they will be retried`, {
+        unverified: unverified.slice(0, 10)
+      });
+      failed.push(...unverified);
+    }
+    succeeded.push(...verifiedSuccess);
+
+    logger.info(
+      `Batch published: ${tx.hash.slice(0, 16)}... (${verifiedSuccess.length} verified, ` +
+      `${contractSkipped.length} skipped, ${unverified.length} unverified)`
+    );
+  } catch (e: any) {
+    logger.error(
+      `Batch publish failed: ${(e as Error).message?.slice(0, 120)} (size: ${chunk.addresses.length})`,
+      { error: (e as Error).message?.slice(0, 120), batchSize: chunk.addresses.length }
+    );
+    failed.push(...chunk.addresses);
+  }
+
+  return { succeeded, failed, retrySmaller: false };
+}
+
+/**
+ * 把一批地址发布到链上（批次大小自适应）。
+ *
+ * [AUDIT FIX 2026-12-08 P1] 原实现固定 100 地址一批：gas 估算超过 5M 上限时
+ * 直接抛错，异常被批次级 catch 吞掉后整批（最多 100 个地址）全部标记失败，
+ * 而错误信息只是让运维手工「Reduce batch size」—— 没有任何自动兜底。
+ * 现在批次大小自适应：估算超限时对半缩小并重试同一段地址，最小到 1 个地址。
+ *
+ * @param provider 用于取回出块时间戳（校验本次写入），可选
+ */
+export async function publishBatches(
   wallet: AbstractSigner,
   registry: Contract,
   batch: AddressBatch,
-  dryRun: boolean
+  dryRun: boolean,
+  provider?: ethers.Provider
 ): Promise<{
   success: number;
   failed: number;
@@ -607,137 +924,74 @@ async function publishBatches(
   const succeededAddresses: string[] = [];
   const failedAddresses: string[] = [];
 
-  for (let i = 0; i < total; i += BATCH_MAX) {
-    const end = Math.min(i + BATCH_MAX, total);
-    const batchAddrs = batch.addresses.slice(i, end);
-    const batchScores = batch.riskScores.slice(i, end);
-    const batchTiers = batch.tiers.slice(i, end);
-    const batchSanc = batch.sanctioned.slice(i, end);
+  // [P1-fix] 先整体过滤非法地址：单个非法地址不应污染整批的失败计数
+  const validAddresses: string[] = [];
+  const validScores: number[] = [];
+  const validTiers: number[] = [];
+  const validSanctioned: boolean[] = [];
+  const validTags: string[][] = [];
+  const invalidAddresses: string[] = [];
 
-    logger.info(
-      `Publishing batch ${Math.floor(i / BATCH_MAX) + 1} (${batchAddrs.length} addresses)`,
-      { batchIndex: Math.floor(i / BATCH_MAX) + 1, batchSize: batchAddrs.length }
-    );
-
-    if (dryRun) {
-      logger.info(`DRY_RUN: skipped batch of ${batchAddrs.length} addresses`);
-      succeededAddresses.push(...batchAddrs);
+  for (let i = 0; i < total; i++) {
+    const addr = batch.addresses[i];
+    if (!isValidEthAddress(addr)) {
+      invalidAddresses.push(addr);
       continue;
     }
+    validAddresses.push(addr);
+    validScores.push(batch.riskScores[i]);
+    validTiers.push(batch.tiers[i]);
+    validSanctioned.push(batch.sanctioned[i]);
+    validTags.push(batch.tags[i] ?? []);
+  }
 
-    try {
-      // [P1-fix] Pre-validate all addresses to prevent single invalid address from reverting entire batch
-      const validIndices: number[] = [];
-      const invalidAddresses: string[] = [];
-      for (let idx = 0; idx < batchAddrs.length; idx++) {
-        const addr = batchAddrs[idx];
-        if (isValidEthAddress(addr)) {
-          validIndices.push(idx);
-        } else {
-          invalidAddresses.push(addr);
-        }
-      }
-      if (invalidAddresses.length > 0) {
-        logger.warn(`Skipping ${invalidAddresses.length} invalid addresses in batch`, {
-          invalidAddresses: invalidAddresses.slice(0, 5),
-          batchIndex: Math.floor(i / BATCH_MAX) + 1,
-        });
-        failedAddresses.push(...invalidAddresses);
-      }
-      if (validIndices.length === 0) {
-        continue; // no valid addresses to publish
-      }
+  if (invalidAddresses.length > 0) {
+    logger.warn(`Skipping ${invalidAddresses.length} invalid addresses in batch`, {
+      invalidAddresses: invalidAddresses.slice(0, 5)
+    });
+    failedAddresses.push(...invalidAddresses);
+  }
 
-      // Filter batch to only valid addresses
-      const validAddrs = validIndices.map(idx => batchAddrs[idx]);
-      const validScores = validIndices.map(idx => batchScores[idx]);
-      const validTiers = validIndices.map(idx => batchTiers[idx]);
-      const validSanc = validIndices.map(idx => batchSanc[idx]);
-      const batchTags = batch.tags.slice(i, end);
-      const validTags = validIndices.map(idx => batchTags[idx]).map(tagArr =>
-        tagArr.map(t => ethers.encodeBytes32String(t))
-      );
+  // 起始批次大小取运维配置（BATCH_SIZE），但不得超过合约硬上限 BATCH_MAX_SIZE = 100。
+  let chunkSize = Math.max(1, Math.min(BATCH_MAX, config.publisher.batchSize));
+  let offset = 0;
+  let batchIndex = 0;
 
-      // Dynamic gas estimation with 20% buffer and 5M hard cap
-      const estimatedGas = await registry.batchUpdateRiskProfiles.estimateGas(
-        validAddrs,
-        validScores,
-        validTiers,
-        validSanc,
-        validTags
-      );
-      const gasLimit = (estimatedGas * 120n) / 100n; // 20% buffer
-      const maxGasLimit = 5000000n;
-      if (gasLimit > maxGasLimit) {
-        throw new Error(`Gas limit ${gasLimit} exceeds maximum ${maxGasLimit}. Reduce batch size.`);
-      }
-      const tx = await registry.batchUpdateRiskProfiles(
-        validAddrs,
-        validScores,
-        validTiers,
-        validSanc,
-        validTags,
-        { gasLimit }
-      );
-      // [P1-Fix] Add timeout to prevent infinite hanging on tx.wait()
-      const receipt = await Promise.race([
-        tx.wait(1),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Transaction confirmation timeout after 120s')), 120_000)
-        ),
-      ]);
+  while (offset < validAddresses.length) {
+    const size = Math.min(chunkSize, validAddresses.length - offset);
+    batchIndex += 1;
+    const chunk = {
+      addresses: validAddresses.slice(offset, offset + size),
+      riskScores: validScores.slice(offset, offset + size),
+      tiers: validTiers.slice(offset, offset + size),
+      sanctioned: validSanctioned.slice(offset, offset + size),
+      tags: validTags.slice(offset, offset + size),
+    };
 
-      // receipt can be null if the network drops the tx before confirmation
-      if (!receipt) {
-        logger.error(`Batch tx receipt is null (network timeout?): ${tx.hash.slice(0, 16)}...`);
-        failedAddresses.push(...validAddrs);
-        continue;
-      }
+    logger.info(
+      `Publishing batch ${batchIndex} (${chunk.addresses.length} addresses)`,
+      { batchIndex, batchSize: chunk.addresses.length, chunkSize }
+    );
 
-      if (receipt.status === 1) {
-        // [P1-fix] Contract may skip some addresses internally (e.g., duplicates, no changes).
-        // Verify by calling getRiskProfile for each address to confirm on-chain update.
-        const verifiedSuccess: string[] = [];
-        const contractSkipped: string[] = [];
-        for (const addr of validAddrs) {
-          try {
-            // getRiskProfile returns: (riskScore, tier, tags, lastUpdated, isSanctioned)
-            const profile = await registry.getRiskProfile(addr);
-            if (profile && profile[3] && Number(profile[3]) > 0) {
-              verifiedSuccess.push(addr);
-            } else {
-              contractSkipped.push(addr);
-            }
-          } catch {
-            // If verification call fails, conservatively assume success (tx was mined)
-            verifiedSuccess.push(addr);
-          }
-        }
-        if (contractSkipped.length > 0) {
-          logger.warn(`Contract skipped ${contractSkipped.length} addresses (likely duplicates or no changes)`, {
-            skipped: contractSkipped.slice(0, 10),
-            batchIndex: Math.floor(i / BATCH_MAX) + 1,
-          });
-          // Mark skipped addresses as failed so they will be retried on next sync
-          failedAddresses.push(...contractSkipped);
-        }
-        succeededAddresses.push(...verifiedSuccess);
-        logger.info(`Batch published: ${tx.hash.slice(0, 16)}... (${verifiedSuccess.length} verified, ${contractSkipped.length} skipped)`);
-      } else {
-        failedAddresses.push(...validAddrs);
-        logger.error(`Batch tx reverted: ${tx.hash.slice(0, 16)}...`);
-      }
-    } catch (e: any) {
-      logger.error(
-        `Batch publish failed: ${(e as Error).message?.slice(0, 120)} (size: ${batchAddrs.length})`,
-        { error: (e as Error).message?.slice(0, 120), batchSize: batchAddrs.length }
-      );
-      failedAddresses.push(...batchAddrs);
+    const outcome = await publishChunk(registry, chunk, dryRun, provider);
+
+    if (outcome.retrySmaller && size > 1) {
+      chunkSize = Math.max(1, Math.floor(size / 2));
+      logger.warn("Batch is too large for the gas limit - retrying with a smaller chunk", {
+        from: size,
+        to: chunkSize,
+        batchIndex
+      });
+      continue; // 同一段地址用更小的批次重试
     }
 
+    succeededAddresses.push(...outcome.succeeded);
+    failedAddresses.push(...outcome.failed);
+    offset += size;
+
     // Small delay between batches
-    if (i + BATCH_MAX < total) {
-      await new Promise(r => setTimeout(r, 2000));
+    if (offset < validAddresses.length) {
+      await new Promise(resolve => setTimeout(resolve, BATCH_DELAY_MS));
     }
   }
 
@@ -747,6 +1001,20 @@ async function publishBatches(
     succeededAddresses,
     failedAddresses,
   };
+}
+
+/**
+ * 构造国家标签（bytes32 安全）。
+ *
+ * [AUDIT FIX 2026-12-08 P1] 上游 country 是自由文本，长度不受控；
+ * 必须为 country: 前缀预留字节预算，否则整批地址会因单条超长标签而失败。
+ */
+export function buildCountryTag(country: string): string {
+  const normalized = String(country ?? "")
+    .toLowerCase()
+    .replace(/\s+/g, "_");
+  const budget = BYTES32_MAX_BYTES - COUNTRY_TAG_PREFIX.length;
+  return `${COUNTRY_TAG_PREFIX}${truncateUtf8(normalized, budget)}`;
 }
 
 // ─── Main Sync ───────────────────────────────────────────────────────────────
@@ -825,9 +1093,11 @@ export async function runBatchSync(options: BatchSyncOptions = {}): Promise<{
       riskScores: ofacCandidates.map(() => OFAC_SOURCE.riskScore),
       tiers: ofacCandidates.map(() => OFAC_SOURCE.tier),
       sanctioned: ofacCandidates.map(() => OFAC_SOURCE.sanctioned),
-      tags: ofacCandidates.map(e => [OFAC_SOURCE.tag, `country:${e.country.toLowerCase().replace(/\s+/g, '_')}`]),
+      // [AUDIT FIX 2026-12-08 P1] country 是自由文本（如 "Korea, Democratic People's Republic of"），
+      // 必须按字节预算截断：否则整条 country: 标签会超过 31 字节而无法编码。
+      tags: ofacCandidates.map(e => [OFAC_SOURCE.tag, buildCountryTag(e.country)]),
     };
-    const { success, failed, succeededAddresses, failedAddresses } = await publishBatches(wallet, registry, batch, dryRun);
+    const { success, failed, succeededAddresses, failedAddresses } = await publishBatches(wallet, registry, batch, dryRun, provider);
     totalPublished += success;
     totalFailed += failed;
     results[OFAC_SOURCE.id] = success;
@@ -886,7 +1156,7 @@ export async function runBatchSync(options: BatchSyncOptions = {}): Promise<{
       sanctioned: scamCandidates.map(() => SCAM_SOURCE.sanctioned),
       tags: scamCandidates.map(() => [SCAM_SOURCE.tag]),
     };
-    const { success, failed, succeededAddresses, failedAddresses } = await publishBatches(wallet, registry, batch, dryRun);
+    const { success, failed, succeededAddresses, failedAddresses } = await publishBatches(wallet, registry, batch, dryRun, provider);
     totalPublished += success;
     totalFailed += failed;
     results[SCAM_SOURCE.id] = success;

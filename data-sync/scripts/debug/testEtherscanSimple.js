@@ -7,16 +7,24 @@ require('dotenv').config();
 
 const API_KEY = process.env.ETHERSCAN_API_KEY;
 
+// [FIX 2026-12-08 P1] 密钥缺失时明确报错并退出（此前 API_KEY.slice 抛 TypeError，
+//   诊断脚本在【最需要它的时候】正好崩掉）；
+//   同时不再打印任何密钥片段（前 4 位 + 后 4 位会把密钥空间砍掉一大半）。
+if (!API_KEY) {
+  console.error('未配置 ETHERSCAN_API_KEY 环境变量，无法测试。');
+  process.exit(1);
+}
+
 async function testAPI() {
   console.log('测试 Etherscan API...');
-  console.log(`API Key: ${API_KEY.slice(0, 4)}...${API_KEY.slice(-4)}\n`);
+  console.log('API Key: [REDACTED]\n');
   
   try {
     const response = await axios.get('https://api.etherscan.io/api', {
       params: {
         module: 'account',
         action: 'balance',
-        address: '0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb',
+        address: '0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee',
         tag: 'latest',
         apikey: API_KEY,
       },

@@ -4,28 +4,88 @@ import {
   RiskCheckOptions,
   ApiError,
   UseRiskCheckOptions,
-  UseRiskCheckReturn
+  UseRiskCheckReturn,
+  ClientOptions,
+  FidesOriginClient
 } from '../types';
+// The class is only needed to build a client; the public type of a client
+// instance is the structural interface from ../types.
+import { FidesOriginClient as FidesOriginClientImpl } from '../client';
+import { FidesOriginError } from '../error';
+
+/**
+ * Merge an external AbortSignal with the hook's own cancellation signal.
+ * Aborting either one aborts the merged signal.
+ */
+function combineSignals(...signals: (AbortSignal | undefined | null)[]): AbortSignal {
+  const controller = new AbortController();
+  const abort = (reason?: unknown) => {
+    if (!controller.signal.aborted) {
+      controller.abort(reason);
+    }
+  };
+  for (const sig of signals) {
+    if (!sig) continue;
+    if (sig.aborted) {
+      abort((sig as { reason?: unknown }).reason);
+      break;
+    }
+    sig.addEventListener('abort', () => abort((sig as { reason?: unknown }).reason), { once: true });
+  }
+  return controller.signal;
+}
+
+/** Normalize any thrown value into the documented `ApiError` shape. */
+function toApiError(error: unknown): ApiError {
+  if (error instanceof FidesOriginError) {
+    return {
+      code: error.code,
+      message: error.message,
+      details: error.context ? { context: error.context } : undefined,
+      status: error.status,
+    };
+  }
+  const apiError = error as ApiError;
+  return {
+    code: apiError?.code || 'UNKNOWN_ERROR',
+    message: apiError?.message || 'An error occurred',
+    details: apiError?.details,
+    status: apiError?.status,
+  };
+}
+
+/**
+ * Shallow comparison of plain client options — used to avoid rebuilding the
+ * client when the caller passes a fresh object literal on every render.
+ */
+function isSameClientOptions(a: ClientOptions | undefined, b: ClientOptions | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((key) => (a as Record<string, unknown>)[key] === (b as Record<string, unknown>)[key]);
+}
 
 /**
  * React Hook for risk assessment
- * 
+ *
  * Provides reactive risk checking with polling support
- * 
+ *
  * @example
  * ```tsx
  * import { useRiskCheck } from '@fidesorigin/sdk/react';
- * 
+ *
  * function RiskIndicator({ address }: { address: string }) {
  *   const { data, loading, error, refetch } = useRiskCheck(address, {
  *     client,
  *     pollInterval: 30000 // Refresh every 30 seconds
  *   });
- * 
+ *
  *   if (loading) return <Spinner />;
  *   if (error) return <Error message={error.message} />;
  *   if (!data) return null;
- * 
+ *
  *   return (
  *     <div className={`risk-${data.risk.level}`}>
  *       Risk Level: {data.risk.level}
@@ -37,13 +97,15 @@ import {
  */
 export function useRiskCheck(
   address: string | null | undefined,
-  options: UseRiskCheckOptions & RiskCheckOptions
+  options: UseRiskCheckOptions & RiskCheckOptions = {}
 ): UseRiskCheckReturn {
   const {
     client,
+    options: clientOptions,
     pollInterval = 0,
     enabled = true,
-    ...riskOptions
+    signal,
+    chain,
   } = options;
 
   const [state, setState] = useState<{
@@ -56,70 +118,111 @@ export function useRiskCheck(
     data: null
   });
 
-  const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const signalRef = useRef<AbortSignal | undefined>(signal);
+  signalRef.current = signal;
+
+  // [P2-10] client 为可选：未传入时用 options 构造；构造失败不会在渲染期抛错，
+  // 而是以 hook 错误状态暴露。
+  const [activeClient, setActiveClient] = useState<FidesOriginClient | null>(client ?? null);
+  const [clientError, setClientError] = useState<ApiError | null>(null);
+  const clientOptionsRef = useRef<ClientOptions | undefined>(undefined);
+
+  useEffect(() => {
+    if (client) {
+      clientOptionsRef.current = undefined;
+      setActiveClient((previous) => (previous === client ? previous : client));
+      setClientError(null);
+      return;
+    }
+    if (clientOptionsRef.current && isSameClientOptions(clientOptionsRef.current, clientOptions)) {
+      return;
+    }
+    clientOptionsRef.current = clientOptions;
+    try {
+      setActiveClient(new FidesOriginClientImpl(clientOptions ?? {}));
+      setClientError(null);
+    } catch (error) {
+      setActiveClient(null);
+      setClientError(toApiError(error));
+    }
+  }, [client, clientOptions]);
+
+  // [P0-1] 卸载后不再 setState
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const fetchRisk = useCallback(async () => {
-    if (!address || !enabled) return;
+    if (!address || !enabled || !activeClient) return;
 
     // Cancel previous request
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
-    abortControllerRef.current = new AbortController();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    // [P2-9] 外部 signal 与内部取消信号合并，两者任一触发都会真正取消请求
+    const requestSignal = combineSignals(signalRef.current, controller.signal);
 
     setState(prev => ({ ...prev, loading: true, error: null }));
 
     // [AUDIT FIX 2026-09-18 R3-M15] 请求令牌 + abort 检查：address 快速切换时
     // 旧响应后到会覆盖新 address 的状态。
-    const myController = abortControllerRef.current;
     try {
-      const result = await client.getAddressRisk(address);
-      if (myController.signal.aborted) return; // 已被更新的请求取代
-      
+      const result = await activeClient.getAddressRisk(address, {
+        signal: requestSignal,
+        chain,
+      });
+      // 已被更新的请求取代 / 组件已卸载 → 不再写入状态
+      if (requestSignal.aborted || !mountedRef.current) return;
+
       setState({
         loading: false,
         error: null,
         data: result
       });
     } catch (err) {
-      if (myController.signal.aborted) return;
-      const error = err as ApiError;
-      
+      if (requestSignal.aborted || !mountedRef.current) return;
+      const error = toApiError(err);
+
       setState({
         loading: false,
-        error: {
-          code: error.code || 'UNKNOWN_ERROR',
-          message: error.message || 'An error occurred',
-          details: error.details
-        },
+        error,
         data: null
       });
     }
-  }, [address, client, enabled, ...Object.values(riskOptions)]);
+  }, [address, activeClient, enabled, chain]);
 
   const clear = useCallback(() => {
     if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
+      clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
-    
+
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
 
-    setState({
-      loading: false,
-      error: null,
-      data: null
-    });
+    if (mountedRef.current) {
+      setState({
+        loading: false,
+        error: null,
+        data: null
+      });
+    }
   }, []);
 
   // Initial fetch
   useEffect(() => {
     if (enabled && address) {
-      fetchRisk();
+      void fetchRisk();
     }
 
     return () => {
@@ -151,7 +254,7 @@ export function useRiskCheck(
 
   return {
     loading: state.loading,
-    error: state.error,
+    error: state.error ?? clientError,
     data: state.data,
     refetch: fetchRisk,
     clear
@@ -160,17 +263,17 @@ export function useRiskCheck(
 
 /**
  * React Hook for batch risk assessment
- * 
+ *
  * @example
  * ```tsx
  * import { useBatchRiskCheck } from '@fidesorigin/sdk/react';
- * 
+ *
  * function RiskList({ addresses }: { addresses: string[] }) {
  *   const { data, loading, error } = useBatchRiskCheck(addresses, { client });
- * 
+ *
  *   if (loading) return <Spinner />;
  *   if (error) return <Error message={error.message} />;
- * 
+ *
  *   return (
  *     <ul>
  *       {data?.results.map(risk => (
@@ -192,7 +295,16 @@ export function useBatchRiskCheck(
   data: { results: AddressRisk[]; failed: string[] } | null;
   refetch: () => Promise<void>;
 } {
-  const { client, chain, detailed } = options;
+  const { client, options: clientOptions, chain, detailed } = options;
+
+  // [R4] addresses 是数组：调用方传内联字面量（最常见写法）时每次渲染都是新引用，
+  // 直接进 useCallback 依赖会让 fetchRisk 每次渲染换身份 → 下面的 effect 重跑 →
+  // fetchRisk() → setState → 重渲染 → 无限请求循环（与单地址 hook 的 P2-4 同类，
+  // 单地址版已改为稳定基元，批量版此前未同步）。改为按内容派生稳定键，
+  // 数组本体走 ref。
+  const addressKey = addresses.join(',');
+  const addressesRef = useRef(addresses);
+  addressesRef.current = addresses;
 
   const [state, setState] = useState<{
     loading: boolean;
@@ -204,17 +316,52 @@ export function useBatchRiskCheck(
     data: null
   });
 
+  const mountedRef = useRef(true);
+  const [activeClient, setActiveClient] = useState<FidesOriginClient | null>(client ?? null);
+  const [clientError, setClientError] = useState<ApiError | null>(null);
+  const clientOptionsRef = useRef<ClientOptions | undefined>(undefined);
+
+  useEffect(() => {
+    if (client) {
+      clientOptionsRef.current = undefined;
+      setActiveClient((previous) => (previous === client ? previous : client));
+      setClientError(null);
+      return;
+    }
+    if (clientOptionsRef.current && isSameClientOptions(clientOptionsRef.current, clientOptions)) {
+      return;
+    }
+    clientOptionsRef.current = clientOptions;
+    try {
+      setActiveClient(new FidesOriginClientImpl(clientOptions ?? {}));
+      setClientError(null);
+    } catch (error) {
+      setActiveClient(null);
+      setClientError(toApiError(error));
+    }
+  }, [client, clientOptions]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const fetchRisk = useCallback(async () => {
-    if (!addresses.length) return;
+    const currentAddresses = addressesRef.current;
+    if (!activeClient || !currentAddresses.length) return;
 
     setState(prev => ({ ...prev, loading: true, error: null }));
 
     try {
-      const result = await client.checkBatchAddresses({
-        addresses,
+      const result = await activeClient.checkBatchAddresses({
+        addresses: currentAddresses,
         chain,
         detailed
       });
+
+      if (!mountedRef.current) return;
 
       setState({
         loading: false,
@@ -225,27 +372,25 @@ export function useBatchRiskCheck(
         }
       });
     } catch (err) {
-      const error = err as ApiError;
+      if (!mountedRef.current) return;
+      const error = toApiError(err);
       setState({
         loading: false,
-        error: {
-          code: error.code || 'UNKNOWN_ERROR',
-          message: error.message || 'An error occurred'
-        },
+        error,
         data: null
       });
     }
-  }, [addresses, client, chain, detailed]);
+  }, [activeClient, addressKey, chain, detailed]);
 
   useEffect(() => {
-    if (addresses.length > 0) {
-      fetchRisk();
+    if (addressesRef.current.length > 0) {
+      void fetchRisk();
     }
-  }, [addresses.join(','), fetchRisk]);
+  }, [addressKey, fetchRisk]);
 
   return {
     loading: state.loading,
-    error: state.error,
+    error: state.error ?? clientError,
     data: state.data,
     refetch: fetchRisk
   };
@@ -253,7 +398,7 @@ export function useBatchRiskCheck(
 
 /**
  * React Hook for risk level display
- * 
+ *
  * Returns human-readable labels and colors for risk levels
  */
 export function useRiskDisplay() {

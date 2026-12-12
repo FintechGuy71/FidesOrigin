@@ -16,6 +16,12 @@ const joi = require('joi');
  *   本文件的 highRisk/grayRisk 是「高/灰」二元分类（另一套语义），与上述 4 档
  *   LOW/MEDIUM/HIGH/CRITICAL 不是同一维度，不可混用；若将来启用本 schema，
  *   务必先与权威源对齐再消费。
+ *
+ * ⚠️ [2026-12-12 补充] 接线前必须先解决两处硬冲突，否则 loadConfig() 会在启动时直接抛错：
+ *   1) ConfigSchema.database.url 只接受 postgresql / mysql URI，而本项目默认数据库是 SQLite
+ *      （prisma/schema.prisma 的 datasource provider = "sqlite"），默认配置必然校验失败；
+ *   2) 上述 highRisk / grayRisk 二元阈值与权威 4 档阈值不是同一维度。
+ *   因此本模块保持未接线状态；删除被本机安全策略禁止。
  */
 
 /**

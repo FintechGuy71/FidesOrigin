@@ -1,5 +1,9 @@
 require('@nomicfoundation/hardhat-ethers');
-require('@nomicfoundation/hardhat-chai-matchers');
+// [AUDIT 2026-12-07 03-P3-5] 原实现 require('@nomicfoundation/hardhat-chai-matchers')，
+// 该包既未在 package.json 声明，也不在 apps/contracts/node_modules 或工作区根
+// node_modules 中（实测两者均不存在），因此本回退配置在本工作区一加载就
+// MODULE_NOT_FOUND。改为已声明且已安装的 @nomicfoundation/hardhat-ethers-chai-matchers。
+require('@nomicfoundation/hardhat-ethers-chai-matchers');
 // [WORKAROUND] @openzeppelin/hardhat-upgrades requires @openzeppelin/upgrades-core which
 // is a pnpm workspace dependency. In npm-only environments, the transitive deps don't resolve.
 // Now enabled since we are in a pnpm workspace:

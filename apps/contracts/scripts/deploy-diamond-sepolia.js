@@ -17,9 +17,21 @@
 
 const { ethers } = require('./lib/hardhat-runtime.cjs');
 
-// Existing contracts on Sepolia (ignored on local Hardhat — fresh mocks are deployed)
-const RISK_REGISTRY_SEPOLIA = "0x7a41abE5B170085fDe9d4e0a3BaD47A70bAC52bc";
-const POLICY_ENGINE_SEPOLIA = "0x87089F67A61F9643796AE154663A6a9F21196b38";
+// [AUDIT FIX 2026-12-07] 依赖地址必须来自唯一注册表，不能硬编码。
+// 旧值正是 packages/config/deployments.json 中 deprecated 段的 v2.1 代代理
+// （RiskRegistry_v2.1_proxy / PolicyEngine_v2.1_proxy）；用它接线会让新部署的 Diamond
+// 读取已废弃合约的过期或空数据，进而给出错误的合规判定。
+const fs = require("fs");
+const path = require("path");
+const DEPLOYMENTS_REGISTRY = JSON.parse(
+    fs.readFileSync(
+        path.join(__dirname, "..", "..", "..", "packages", "config", "deployments.json"),
+        "utf8"
+    )
+);
+const SEPOLIA_CURRENT = DEPLOYMENTS_REGISTRY.networks.sepolia.current;
+const RISK_REGISTRY_SEPOLIA = SEPOLIA_CURRENT.RiskRegistry;
+const POLICY_ENGINE_SEPOLIA = SEPOLIA_CURRENT.PolicyEngine;
 
 // ─── helpers ───────────────────────────────────────────────────────────
 
@@ -67,6 +79,21 @@ async function main() {
   await require('./lib/hardhat-runtime.cjs').initializeHardhat();
     const [signer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
+    // [AUDIT FIX 2026-12-07] 旧代码只按 isLocal 分支、完全不校验链：hardhat.config.ts
+    // 一旦新增 network profile，脚本就会在任意链上用已废弃依赖部署 Diamond。
+    const ALLOWED_CHAIN_IDS = new Set([31337n, 11155111n]);
+    if (!ALLOWED_CHAIN_IDS.has(network.chainId)) {
+        throw new Error(
+            `Refusing to deploy the Diamond on chainId=${network.chainId}. ` +
+            "Allowed: 31337 (local hardhat), 11155111 (Sepolia)."
+        );
+    }
+    if (network.chainId !== 31337n && process.env.CONFIRM_DIAMOND_DEPLOY !== String(network.chainId)) {
+        throw new Error(
+            `Refusing to deploy on chainId=${network.chainId} without explicit confirmation. ` +
+            `Set CONFIRM_DIAMOND_DEPLOY=${network.chainId} to proceed.`
+        );
+    }
     const isLocal = network.chainId === 31337n;
 
     console.log("═══════════════════════════════════════");
@@ -114,8 +141,6 @@ async function main() {
     ];
     const facetAddresses = {};
     const facetArtifacts = {}; // cache artifacts
-
-    const fs = require("fs");
 
     for (const name of facetNames) {
         const Factory = await ethers.getContractFactory(name);

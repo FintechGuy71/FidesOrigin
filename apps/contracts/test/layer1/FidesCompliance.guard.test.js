@@ -88,16 +88,24 @@ describe("FidesCompliance Guard Integration", function () {
   it("should allow transaction when Guard disabled", async () => {
     // Enable then disable
     await fidesCompliance.enableGuard(await guard.getAddress());
+    // [AUDIT 2026-12-07 P1] 先在 Guard 开启时断言同一笔交易会被阻断，
+    // 证明下面 Guard 关闭后的 true 不是恒真。
+    const [blockedAllowed] = await fidesCompliance.previewTransaction(
+      user1.address, sanctioned.address, 100, ethers.ZeroAddress, 0
+    );
+    expect(blockedAllowed).to.be.false;
+
     await fidesCompliance.disableGuard();
     
     expect(await fidesCompliance.guardEnabled()).to.be.false;
     
-    // Should allow even sanctioned address when disabled
-    const [allowed] = await fidesCompliance.previewTransaction(
+    // [AUDIT 2026-12-07 P1] 原用例把 allowed 解构出来后直接丢弃，整条用例没有任何断言。
+    // 现补上真实断言：Guard 关闭时同一笔（被 Guard 标记为制裁的）交易必须被放行。
+    const [allowed, riskScore] = await fidesCompliance.previewTransaction(
       user1.address, sanctioned.address, 100, ethers.ZeroAddress, 0
     );
-    // Note: RiskRegistry may still block, but Guard won't
-    // This just verifies Guard is not interfering
+    expect(allowed).to.be.true;
+    expect(riskScore).to.equal(0n);
   });
 
   it("should return Guard stats", async () => {

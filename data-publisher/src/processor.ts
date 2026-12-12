@@ -1,11 +1,17 @@
 import { RawRiskData, RiskProfile, RiskTier } from './types';
 // [FIX 2026-10-02] 分级阈值单一事实源（别名导入，避免与本类同名方法混淆）
-import { scoreToTier as chainScoreToTier } from './riskTier';
+import { scoreToTier as chainScoreToTier, tierToScoreFloor } from './riskTier';
+// [Audit 2026-12-07 #08 P3] tags 最终要写进 bytes32（ethers.encodeBytes32String
+// 上限 31 字节），这里按字节而不是按数量裁剪。
+import { truncateUtf8, BYTES32_MAX_BYTES } from './address-utils';
 import logger from './logger';
 
 /**
  * Data Processor - deduplicates, scores, and validates raw risk data
  */
+/** Maximum number of tags kept on a merged profile. */
+const MAX_TAGS = 10;
+
 export class DataProcessor {
   /**
    * Process raw data into normalized risk profiles
@@ -96,11 +102,20 @@ export class DataProcessor {
 
       const avgScore = totalWeight > 0 ? Math.round(totalScore / totalWeight) : 0;
 
+      // [Audit 2026-12-07 #08 P2] 之前合并记录是「加权平均分 + 各来源 tier 的最大值」，
+      // 两者可以互相矛盾（例如平均分 40、tier 取到 CRITICAL）。这样的记录写上链之后，
+      // 按 score 分级的下游读出 MEDIUM、按 tier 分级的下游读出 CRITICAL，
+      // 同一个地址在两条链路上得到相反的结论。
+      // 现在把分数抬到与 tier 一致的下界：score 永远不会低于自己 tier 的阈值，
+      // tier 仍然是所有来源里最严重的那个（不降低风险）。
+      const mergedTier = isSanctioned ? RiskTier.CRITICAL : maxTier;
+      const consistentScore = Math.max(avgScore, tierToScoreFloor(mergedTier));
+
       merged.push({
         address,
         source: sources.join('+'),
-        riskScore: avgScore,
-        tier: maxTier,
+        riskScore: consistentScore,
+        tier: mergedTier,
         tags: Array.from(allTags),
         isSanctioned,
         reason: `Merged from ${records.length} sources: ${sources.join(', ')}`,
@@ -148,9 +163,22 @@ export class DataProcessor {
     if (item.isSanctioned && !tags.includes('sanctioned')) {
       tags.push('sanctioned');
     }
-    const truncatedTags = tags.slice(0, 10); // Max 10 tags
-    if (tags.length > 10) {
-      logger.warn(`Tags truncated for ${address}: ${tags.slice(10).join(', ')}`);
+    // [Audit 2026-12-07 #08 P3] 之前只限制了 tag 的【个数】（10 个），没有限制
+    // 【字节长度】。下游 publisher / fatf-publisher 用 encodeBytes32String 写链，
+    // 超过 31 字节会直接抛错 → 该地址被记为 failed 并静默丢弃。
+    // 现在每个 tag 按 UTF-8 字节截到 31 字节（与 bytes32 上限一致）。
+    const truncatedTags: string[] = [];
+    for (const tag of tags) {
+      if (truncatedTags.length >= MAX_TAGS) break;
+      const bounded = truncateUtf8(tag, BYTES32_MAX_BYTES).trim();
+      if (!bounded) continue;
+      if (bounded !== tag) {
+        logger.warn(`Tag truncated for ${address}: ${tag} → ${bounded}`);
+      }
+      truncatedTags.push(bounded);
+    }
+    if (tags.length > MAX_TAGS) {
+      logger.warn(`Tags truncated for ${address}: ${tags.slice(MAX_TAGS).join(', ')}`);
     }
 
     return {

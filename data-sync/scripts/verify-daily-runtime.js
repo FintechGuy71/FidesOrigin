@@ -9,6 +9,10 @@ const { diffAgainstChain } = require('../src/chainProfileSync');
 
 const APP = path.resolve(__dirname, '..');
 const ZERO = '0x0000000000000000000000000000000000000000';
+// [FIX 2026-12-09 P2] chain id 不再硬编码：provider 构造时把 11155111 当既定网络传入，
+//   再配 staticNetwork:true，ethers 就完全不做探测 —— 把 RPC_URL 指到别的链时，
+//   事后验收会拿另一条链的状态给出 pass/fail 结论，而不是失败。
+const CHAIN_ID = Number(process.env.CHAIN_ID) || 11155111;
 const SANCTIONED = '0x252a8bd2319d8a555b872990601221b3a2053bce';
 const SCAM = '0x101ce0cedd142f199c9ef61739ae59b6611a0fc0';
 
@@ -24,7 +28,19 @@ async function fetchJson(url, timeoutMs = 60000) {
 
 async function checkChain(summary) {
   const rpcUrl = process.env.RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com';
-  const provider = new ethers.JsonRpcProvider(rpcUrl, 11155111, { staticNetwork: true });
+  // 先用不带 network 的探针向节点实取 chainId，不符立即抛错（该检查项记为失败）。
+  // 错误信息刻意不含 RPC URL —— URL 可能带 API key。
+  const probe = new ethers.JsonRpcProvider(rpcUrl);
+  let detectedChainId;
+  try {
+    detectedChainId = Number((await probe.getNetwork()).chainId);
+  } finally {
+    probe.destroy();
+  }
+  if (detectedChainId !== CHAIN_ID) {
+    throw new Error(`RPC chain id mismatch: expected ${CHAIN_ID}, got ${detectedChainId}`);
+  }
+  const provider = new ethers.JsonRpcProvider(rpcUrl, CHAIN_ID, { staticNetwork: true });
   const riskAddress = process.env.RISK_REGISTRY_ADDRESS || process.env.RISK_REGISTRY_CONTRACT;
   if (!riskAddress) throw new Error('RISK_REGISTRY_ADDRESS is required for daily verification');
   const merkleAddress = process.env.MERKLE_REGISTRY_ADDRESS || '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B';
@@ -58,9 +74,9 @@ async function checkChain(summary) {
 async function checkPublic() {
   const base = process.env.PUBLIC_API_BASE || 'https://fidesorigin.com/api/v1/public';
   const [sanctioned, scam, zero, stats] = await Promise.all([
-    fetchJson(`${base}/risk-check?address=${SANCTIONED}&chainId=11155111`),
-    fetchJson(`${base}/risk-check?address=${SCAM}&chainId=11155111`),
-    fetchJson(`${base}/risk-check?address=${ZERO}&chainId=11155111`),
+    fetchJson(`${base}/risk-check?address=${SANCTIONED}&chainId=${CHAIN_ID}`),
+    fetchJson(`${base}/risk-check?address=${SCAM}&chainId=${CHAIN_ID}`),
+    fetchJson(`${base}/risk-check?address=${ZERO}&chainId=${CHAIN_ID}`),
     fetchJson(`${base}/stats`),
   ]);
   const pass = sanctioned.risk_score === 100 && scam.risk_score === 75 && zero.risk_score === 0

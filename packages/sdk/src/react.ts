@@ -43,7 +43,7 @@ interface BatchRiskAPIResponse {
   errors?: BatchRiskErrorResponse[];
 }
 
-export interface UseRiskCheckState {
+export interface UseRiskCheckByOptionsState {
   /** Risk assessment result */
   data: RiskCheckResult | null;
   /** Loading state */
@@ -52,7 +52,7 @@ export interface UseRiskCheckState {
   error: FidesOriginError | null;
 }
 
-export interface UseRiskCheckActions {
+export interface UseRiskCheckByOptionsActions {
   /** Execute risk check */
   check: (address: string, chain: Chain) => Promise<void>;
   /** Reset state */
@@ -61,7 +61,7 @@ export interface UseRiskCheckActions {
   refetch: () => Promise<void>;
 }
 
-export interface UseRiskCheckResult extends UseRiskCheckState, UseRiskCheckActions {}
+export interface UseRiskCheckByOptionsResult extends UseRiskCheckByOptionsState, UseRiskCheckByOptionsActions {}
 
 // [P2 Fix] Deep-equal comparison for options, avoiding JSON.stringify quirks
 function isOptionsEqual(a: ClientOptions, b: ClientOptions): boolean {
@@ -130,14 +130,22 @@ function resolveChainId(chain: Chain): number {
   return id;
 }
 
-export function useRiskCheck(options: ClientOptions = {}): UseRiskCheckResult {
+export function useRiskCheckByOptions(options: ClientOptions = {}): UseRiskCheckByOptionsResult {
   const clientRef = useRef<FidesOriginClient | null>(null);
   const optionsRef = useRef(options);
-  const [state, setState] = useState<UseRiskCheckState>({
+  const [state, setState] = useState<UseRiskCheckByOptionsState>({
     data: null,
     loading: false,
     error: null,
   });
+  // [P0-1] 卸载后不再 setState
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Re-create client when options change
   useEffect(() => {
@@ -160,9 +168,13 @@ export function useRiskCheck(options: ClientOptions = {}): UseRiskCheckResult {
       const result = await clientRef.current!.checkRisk({ address, chainId: resolveChainId(chain) });
       // [High Fix] Discard stale responses from earlier requests
       if (requestId !== requestIdRef.current) return;
+      // [P0-1] 组件已卸载 → 不再 setState
+      if (!mountedRef.current) return;
       setState({ data: result, loading: false, error: null });
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
+      // [P0-1] 组件已卸载 → 不再 setState
+      if (!mountedRef.current) return;
       const error = err instanceof FidesOriginError
         ? err
         : new FidesOriginError(
@@ -174,7 +186,7 @@ export function useRiskCheck(options: ClientOptions = {}): UseRiskCheckResult {
   }, []);
 
   const reset = useCallback(() => {
-    setState({ data: null, loading: false, error: null });
+    if (mountedRef.current) setState({ data: null, loading: false, error: null });
     queryRef.current = null;
   }, []);
 
@@ -192,7 +204,7 @@ export function useRiskCheck(options: ClientOptions = {}): UseRiskCheckResult {
   };
 }
 
-export interface UseBatchRiskCheckState {
+export interface UseBatchRiskCheckByOptionsState {
   /** Risk assessment results */
   data: RiskCheckResult[];
   /** Loading state */
@@ -203,14 +215,14 @@ export interface UseBatchRiskCheckState {
   errors: Array<{ address: string; error: string }>;
 }
 
-export interface UseBatchRiskCheckActions {
+export interface UseBatchRiskCheckByOptionsActions {
   /** Execute batch risk check */
   check: (addresses: string[], chainId: string | number) => Promise<void>;
   /** Reset state */
   reset: () => void;
 }
 
-export interface UseBatchRiskCheckResult extends UseBatchRiskCheckState, UseBatchRiskCheckActions {}
+export interface UseBatchRiskCheckByOptionsResult extends UseBatchRiskCheckByOptionsState, UseBatchRiskCheckByOptionsActions {}
 
 /**
  * useBatchRiskCheck - React hook for batch address risk assessment
@@ -235,15 +247,23 @@ export interface UseBatchRiskCheckResult extends UseBatchRiskCheckState, UseBatc
  * }, []);
  * ```
  */
-export function useBatchRiskCheck(options: ClientOptions = {}): UseBatchRiskCheckResult {
+export function useBatchRiskCheckByOptions(options: ClientOptions = {}): UseBatchRiskCheckByOptionsResult {
   const clientRef = useRef<FidesOriginClient | null>(null);
   const optionsRef = useRef(options);
-  const [state, setState] = useState<UseBatchRiskCheckState>({
+  const [state, setState] = useState<UseBatchRiskCheckByOptionsState>({
     data: [],
     loading: false,
     error: null,
     errors: [],
   });
+  // [P0-1] 卸载后不再 setState
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Re-create client when options change
   useEffect(() => {
@@ -265,6 +285,8 @@ export function useBatchRiskCheck(options: ClientOptions = {}): UseBatchRiskChec
       const typedResult = result as unknown as BatchRiskAPIResponse;
       // [High Fix] Discard stale responses from earlier requests
       if (requestId !== requestIdRef.current) return;
+      // [P0-1] 组件已卸载 → 不再 setState
+      if (!mountedRef.current) return;
       setState({
         data: typedResult.results.map((r: BatchRiskItem) => ({
           address: r.address || '',
@@ -286,6 +308,8 @@ export function useBatchRiskCheck(options: ClientOptions = {}): UseBatchRiskChec
       });
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
+      // [P0-1] 组件已卸载 → 不再 setState
+      if (!mountedRef.current) return;
       const error = err instanceof FidesOriginError
         ? err
         : new FidesOriginError(
@@ -297,7 +321,7 @@ export function useBatchRiskCheck(options: ClientOptions = {}): UseBatchRiskChec
   }, []);
 
   const reset = useCallback(() => {
-    setState({ data: [], loading: false, error: null, errors: [] });
+    if (mountedRef.current) setState({ data: [], loading: false, error: null, errors: [] });
   }, []);
 
   return {
@@ -307,7 +331,7 @@ export function useBatchRiskCheck(options: ClientOptions = {}): UseBatchRiskChec
   };
 }
 
-export interface UseComplianceCheckState {
+export interface UseComplianceCheckByOptionsState {
   /** Compliance check results */
   data: RiskCheckResult | null;
   /** Loading state */
@@ -316,14 +340,14 @@ export interface UseComplianceCheckState {
   error: FidesOriginError | null;
 }
 
-export interface UseComplianceCheckActions {
+export interface UseComplianceCheckByOptionsActions {
   /** Execute compliance check */
   check: (address: string, chain: Chain) => Promise<void>;
   /** Reset state */
   reset: () => void;
 }
 
-export interface UseComplianceCheckResult extends UseComplianceCheckState, UseComplianceCheckActions {}
+export interface UseComplianceCheckByOptionsResult extends UseComplianceCheckByOptionsState, UseComplianceCheckByOptionsActions {}
 
 /**
  * useComplianceCheck - React hook for compliance checking
@@ -331,14 +355,22 @@ export interface UseComplianceCheckResult extends UseComplianceCheckState, UseCo
  * @param options - SDK client options
  * @returns Compliance check state and actions
  */
-export function useComplianceCheck(options: ClientOptions = {}): UseComplianceCheckResult {
+export function useComplianceCheckByOptions(options: ClientOptions = {}): UseComplianceCheckByOptionsResult {
   const clientRef = useRef<FidesOriginClient | null>(null);
   const optionsRef = useRef(options);
-  const [state, setState] = useState<UseComplianceCheckState>({
+  const [state, setState] = useState<UseComplianceCheckByOptionsState>({
     data: null,
     loading: false,
     error: null,
   });
+  // [P0-1] 卸载后不再 setState
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Re-create client when options change
   useEffect(() => {
@@ -358,9 +390,13 @@ export function useComplianceCheck(options: ClientOptions = {}): UseComplianceCh
       const result = await clientRef.current!.checkRisk({ address, chainId: resolveChainId(chain) });
       // [High Fix] Discard stale responses from earlier requests
       if (requestId !== requestIdRef.current) return;
+      // [P0-1] 组件已卸载 → 不再 setState
+      if (!mountedRef.current) return;
       setState({ data: result, loading: false, error: null });
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
+      // [P0-1] 组件已卸载 → 不再 setState
+      if (!mountedRef.current) return;
       const error = err instanceof FidesOriginError
         ? err
         : new FidesOriginError(
@@ -372,7 +408,7 @@ export function useComplianceCheck(options: ClientOptions = {}): UseComplianceCh
   }, []);
 
   const reset = useCallback(() => {
-    setState({ data: null, loading: false, error: null });
+    if (mountedRef.current) setState({ data: null, loading: false, error: null });
   }, []);
 
   return {
@@ -382,4 +418,4 @@ export function useComplianceCheck(options: ClientOptions = {}): UseComplianceCh
   };
 }
 
-export default useRiskCheck;
+export default useRiskCheckByOptions;

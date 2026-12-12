@@ -1,7 +1,18 @@
+// [P2-7 Fix] Archived deploy scripts are inert by default: they can deploy
+// contracts and send live-chain transactions, so they refuse to run unless
+// the operator opts in explicitly with ALLOW_ARCHIVED_DEPLOY=1.
+require('./archived-deploy-guard.js').assertArchivedDeployAllowed();
+
 const hre = require('hardhat');
 const { upgrades } = hre;
 const fs = require('fs');
 const path = require('path');
+
+// [P2-8 Fix] Resolve repository paths from the package root. These scripts
+// live in scripts/archive/, so path.join(__dirname, '..') resolved to
+// scripts/ and the deployment records were written to the wrong place.
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
 
 /**
  * FidesOrigin v0.2.1 Full Sepolia Deployment
@@ -164,7 +175,7 @@ async function main() {
 
   // 9. Save deployment
   console.log('\n💾 Saving deployment info...');
-  const deploymentsDir = path.join(__dirname, '..', 'deployments');
+  const deploymentsDir = path.join(REPO_ROOT, 'deployments');
   if (!fs.existsSync(deploymentsDir)) fs.mkdirSync(deploymentsDir, { recursive: true });
   
   const deploymentRecord = {

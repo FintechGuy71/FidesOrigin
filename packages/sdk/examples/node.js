@@ -9,7 +9,10 @@
  */
 
 // Import the SDK (CommonJS)
-const { FidesOriginClient, fides, isRisky, isSafe, getRiskLabel, getRiskColor } = require('../dist/cjs/index.js');
+// [Audit 2026-12-07 #18 P3] 构建由 tsup 产出 dist/index.js（CJS）/dist/index.mjs（ESM），
+// 并不存在 dist/cjs/ 与 dist/esm/ 目录 —— 旧路径来自早已废弃的 rollup.config.mjs，
+// 示例一运行就 MODULE_NOT_FOUND。
+const { FidesOriginClient, fides, isRisky, isSafe, getRiskLabel, getRiskColor } = require('../dist/index.js');
 
 // Or using ESM:
 // import { FidesOriginClient, fides, isRisky, isSafe, getRiskLabel, getRiskColor } from '@fidesorigin/sdk';
@@ -110,7 +113,7 @@ async function main() {
     });
     
     // Risk statistics
-    const { RiskAssessor } = require('../dist/cjs/index.js');
+    const { RiskAssessor } = require('../dist/index.js');
     const assessor = new RiskAssessor(client);
     
     // Count by risk level
@@ -144,7 +147,7 @@ async function main() {
     }
     
     // Create a rule using the builder
-    const { RulesManager, RuleTemplates } = require('../dist/cjs/index.js');
+    const { RulesManager, RuleTemplates } = require('../dist/index.js');
     const rulesManager = new RulesManager(client);
     
     console.log('\n📝 Available Rule Templates:');

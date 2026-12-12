@@ -1,8 +1,10 @@
 {
-  "extends": ["//"],
+  "extends": "//",
   "tasks": {
     "build": {
-      "outputs": []
+      "outputs": [
+        "dist/**"
+      ]
     }
   }
 }

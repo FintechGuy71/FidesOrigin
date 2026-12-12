@@ -1,4 +1,4 @@
-# [High Fix #55] K8s RBAC — least-privilege role for fidesorigin-data-publisher
+# [High Fix #55] K8s RBAC - least-privilege role for fidesorigin-data-publisher
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -15,16 +15,18 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames:
-      - "fidesorigin-publisher-keys"
+      - "fidesorigin-publisher-config"
+      - "fidesorigin-redis"
       - "fidesorigin-cloud-keys"
       - "fidesorigin-vault-keys"
     verbs: ["get"]
-  # Allow updating own configmaps (for leader election / coordination)
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: ["fidesorigin-publisher-leader"]
-    verbs: ["update", "patch"]
+  # NOTE: the previous "configmaps/update on fidesorigin-publisher-leader" rule
+  # (leader election through the Kubernetes API) was removed: no code in
+  # data-publisher performs leader election through the API server. Replica
+  # coordination uses the Redis-backed ClusterCoordinator
+  # (data-publisher/src/cluster-coordinator.ts), which needs no Kubernetes
+  # permissions at all.
   # Allow reading pods (for self-monitoring)
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list"]
+    verbs: ["get"]

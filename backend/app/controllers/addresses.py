@@ -2,8 +2,11 @@
 FidesOrigin 地址 Controller（重构版）
 API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
+import os
+import time
 from datetime import datetime, timezone
 from typing import List, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,14 +15,21 @@ from app.core.di import get_db, get_risk_engine, get_container
 from app.core.exceptions import (
     ConflictException,
     NotFoundException,
+    RateLimitException,
     ValidationException,
 )
+
+# [AUDIT FIX 2026-12-09 P1] 举报端点每用户每分钟上限（端点级，叠加在全局限流之上）
+REPORT_RATE_LIMIT_PER_MINUTE = 5
 from app.core.logging import get_logger
 from app.schemas import (
     AddressRiskDetailResponse,
     BatchRiskCheckRequestModel,
     BatchRiskCheckResponseModel,
     BatchRiskCheckResultItem,
+    AddressReportAdminItem,
+    AddressReportReviewRequest,
+    AddressReportReviewResponse,
     AddressRiskReportRequest,
     AddressRiskReportResponse,
     AddressRiskResponse,
@@ -34,13 +44,22 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/address", tags=["地址风险"])
 
 
-from app.core.security import get_current_user
+from app.core.security import get_current_admin_user, get_current_user, get_rate_limiter
 
 
 
 # [AUDIT FIX 2026-09-18 R3-H8] SDK batchCheckRisk 以 POST 请求
 # /api/v1/address/search，而后端仅有 GET /search（搜索语义完全不同）→ 405。
 # 新增语义正确的批量端点。
+
+# [AUDIT FIX 2026-12-08 P1] 批量风险查询的请求级 deadline。
+# 公共 RPC 的 eth_call 跑在风险请求路径内，RPC 慢/死时串行 100 个地址会占用
+# worker 约 100×10s ≈ 17 分钟。现在整个批次共享一个总时间预算：超时后剩余
+# 地址直接返回 unknown 占位（并记告警），单个请求不再长期占用 worker。
+BATCH_RISK_DEADLINE_SECONDS = float(
+    os.environ.get("BATCH_RISK_DEADLINE_SECONDS", "20")
+)
+
 _CHAIN_ID_TO_NAME = {
     1: "ethereum",
     11155111: "sepolia",
@@ -79,9 +98,33 @@ async def batch_check_addresses(
 
     results: List[BatchRiskCheckResultItem] = []
     summary = {"total": 0, "highRisk": 0, "mediumRisk": 0, "lowRisk": 0}
+    # [AUDIT FIX 2026-12-08 P1] 整个批次共享一个 deadline
+    deadline = time.monotonic() + BATCH_RISK_DEADLINE_SECONDS
 
     for raw_address in payload.addresses:
         address = validate_address(raw_address)
+        if time.monotonic() >= deadline:
+            # [AUDIT FIX 2026-12-08 P1] 批次超时：剩余地址降级为 unknown 占位，
+            # 不再继续等待外部 RPC。
+            logger.warning(
+                "batch_check_deadline_exceeded",
+                chain=chain,
+                deadline_seconds=BATCH_RISK_DEADLINE_SECONDS,
+            )
+            # [AUDIT FIX 2026-12-09 P2] 占位等级必须与 RiskLevel 枚举同大小写（"UNKNOWN"）。
+            # 原实现写小写 "unknown"，与成功路径的 risk_level.value（大写）不一致，
+            # 客户端按枚举 switch 时会漏掉降级条目。summary 计数本就同时兼容两种写法。
+            results.append(BatchRiskCheckResultItem(
+                address=address,
+                chain=chain,
+                risk_score=0.0,
+                risk_level="UNKNOWN",
+                risk_factors=[],
+                timestamp=datetime.now(timezone.utc).isoformat(),
+            ))
+            summary["total"] += 1
+            summary["unknownRisk"] = summary.get("unknownRisk", 0) + 1
+            continue
         try:
             risk_score, risk_level, risk_factors = await engine.calculate_address_risk(
                 address, chain
@@ -113,7 +156,7 @@ async def batch_check_addresses(
                 address=address,
                 chain=chain,
                 risk_score=0.0,
-                risk_level="unknown",
+                risk_level="UNKNOWN",
                 risk_factors=[],
                 timestamp=datetime.now(timezone.utc).isoformat(),
             ))
@@ -227,6 +270,14 @@ async def report_address(
     """
     address = validate_address(address)
     
+    # [AUDIT FIX 2026-12-09 P1] 举报端点此前无端点级限流：全局中间件只有
+    #   60 req/min/IP，而每个请求都要 create_report + increment_report_count 两次写库。
+    #   加按用户维度的端点级限流（每分钟 5 次）。
+    if not await get_rate_limiter().is_allowed(
+        f"report:{current_user}", limit=REPORT_RATE_LIMIT_PER_MINUTE
+    ):
+        raise RateLimitException(retry_after=60)
+    
     repo = get_container().get_address_repository(db)
     
     # 检查是否已存在相同的上报
@@ -316,7 +367,9 @@ async def search_addresses(
     risk_level: Optional[str] = Query(default=None, description="风险等级过滤"),
     min_score: float = Query(default=0.0, ge=0, le=100, description="最小风险评分"),
     max_score: float = Query(default=100.0, ge=0, le=100, description="最大风险评分"),
-    page: int = Query(default=1, ge=1, description="页码"),
+    # [AUDIT FIX 2026-12-08] page 加上限：原先只有 ge=1，offset=(page-1)*page_size
+    # 可任意大，单条查询即可让数据库扫描并丢弃海量行（深分页 DoS）。
+    page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
     db: AsyncSession = Depends(get_db),
     current_user: str = Depends(get_current_user)
@@ -347,4 +400,129 @@ async def search_addresses(
         page_size=page_size,
         pages=pages,
         items=[AddressRiskResponse.model_validate(item) for item in items]
+    )
+
+
+# ==================== 管理员：举报审核 ====================
+# [AUDIT FIX 2026-12-08 P1] 举报闭环。提交端点 POST /{address}/report 写死
+# status="pending"，而全仓没有任何一处能把它改成 confirmed / rejected →
+# ReportedAddressStrategy（risk_engine_service.py:91）的 `status == "confirmed"`
+# 永远为 0：无论多少用户举报，举报规则永不触发，社区风险情报对风险分零贡献。
+# 以下两个端点补上审核员侧的闭环；风险引擎的判据按产品决策保持不变。
+#
+# 路由形状刻意避开 `/{address}` 单段路径：现有路由为 /batch-check、/{address}/risk、
+# /{address}/report、/{address}/events、/search，`/reports`（1 段）与
+# `/reports/{id}/review`（3 段）都不会与它们冲突。
+# 注意 security.request_signature_middleware 的 sensitive_paths 含
+# "/api/v1/address/report"，因此 /reports 下的**所有方法**都要求请求签名 ——
+# 对管理员端点而言这是期望行为（与 /api/v1/rules 一致）。
+# 另：apps/api 网关只代理风险查询路径，不代理本组端点；运维需直连后端调用。
+
+
+@router.get(
+    "/reports",
+    response_model=PaginatedResponse,
+    summary="管理员：举报列表",
+    description="分页列出举报记录，支持按状态 / 地址 / 链过滤（需 admin 角色）",
+    responses={
+        200: {"description": "成功获取举报列表"},
+        400: {"model": ErrorResponse, "description": "过滤参数非法"},
+        401: {"model": ErrorResponse, "description": "未授权或非管理员"},
+        429: {"model": ErrorResponse, "description": "请求过于频繁"},
+    },
+)
+async def list_address_reports(
+    # 参数名避开模块级 `status`（fastapi.status），用 alias 保持查询串仍为 ?status=
+    status_filter: Optional[str] = Query(
+        default=None,
+        alias="status",
+        description="状态过滤：pending / confirmed / rejected",
+    ),
+    address: Optional[str] = Query(default=None, description="按被举报地址精确过滤"),
+    chain: Optional[str] = Query(default=None, description="按链过滤"),
+    page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
+    page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
+    db: AsyncSession = Depends(get_db),
+    current_admin: str = Depends(get_current_admin_user),
+):
+    """管理员查看举报队列。
+
+    - **status**: pending / confirmed / rejected
+    - **address**: 被举报地址（大小写不敏感，库内统一小写）
+    - **chain**: 链名
+    """
+    repo = get_container().get_address_repository(db)
+    total, items = await repo.list_reports(
+        status=status_filter,
+        address=address,
+        chain=chain,
+        page=page,
+        page_size=page_size,
+    )
+
+    pages = (total + page_size - 1) // page_size
+
+    return PaginatedResponse(
+        total=total,
+        page=page,
+        page_size=page_size,
+        pages=pages,
+        items=[AddressReportAdminItem.model_validate(item) for item in items],
+    )
+
+
+@router.post(
+    "/reports/{report_id}/review",
+    response_model=AddressReportReviewResponse,
+    summary="管理员：审核举报",
+    description="把一条 pending 举报审核为 confirmed 或 rejected（需 admin 角色）",
+    responses={
+        200: {"description": "审核成功"},
+        400: {"model": ErrorResponse, "description": "审核结论非法"},
+        401: {"model": ErrorResponse, "description": "未授权或非管理员"},
+        404: {"model": ErrorResponse, "description": "举报记录不存在"},
+        409: {"model": ErrorResponse, "description": "该记录已审核，不可重复审核"},
+        422: {"model": ErrorResponse, "description": "请求体校验失败"},
+        429: {"model": ErrorResponse, "description": "请求过于频繁"},
+    },
+)
+async def review_address_report(
+    report_id: UUID,
+    review: AddressReportReviewRequest,
+    db: AsyncSession = Depends(get_db),
+    current_admin: str = Depends(get_current_admin_user),
+):
+    """审核一条举报。
+
+    - **report_id**: 举报记录 UUID
+    - **decision**: confirmed（确认举报）/ rejected（驳回）
+    - **note**: 审核备注（可选）
+
+    仅允许从 pending 转移；已审核的记录再次提交返回 409。
+    """
+    repo = get_container().get_address_repository(db)
+    report = await repo.review_report(
+        report_id=report_id,
+        decision=review.decision,
+        reviewer=current_admin,
+        note=review.note,
+    )
+
+    logger.info(
+        "address_report_reviewed",
+        report_id=str(report.id),
+        address=report.address,
+        decision=report.status,
+        reviewer=current_admin,
+    )
+
+    return AddressReportReviewResponse(
+        id=report.id,
+        address=report.address,
+        chain=report.chain,
+        status=report.status,
+        reviewed_by=report.reviewed_by,
+        reviewed_at=report.reviewed_at,
+        review_note=report.review_note,
+        message="举报已审核",
     )

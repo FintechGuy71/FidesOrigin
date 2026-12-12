@@ -9,9 +9,9 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.lock_manager import DistributedLockManager, get_lock_manager
+from app.core.lock_manager import DistributedLockManager, get_lock_manager, reset_lock_manager
 from app.core.logging import get_logger
-from app.core.message_queue import MessageQueue, get_message_queue
+from app.core.message_queue import MessageQueue, get_message_queue, reset_message_queue
 from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
@@ -91,19 +91,23 @@ class DIContainer:
         # [AUDIT FIX 2026-09-24 B15] 懒创建的 lock_manager / message_queue 持有
         # 各自的 Redis 连接，原 shutdown 从不关闭它们 → 优雅停机时连接泄漏。
         # 两者是模块级单例，关闭一次即可。
-        if self._lock_manager:
-            try:
-                await self._lock_manager.close()
-            except Exception as e:
-                logger.warning("lock_manager_close_error", error=str(e))
-            self._lock_manager = None
+        #
+        # [AUDIT FIX 2026-12-08 P2] 原实现只在容器自己创建过实例时才关闭，
+        # 但 services/risk_sync_service.py:61-62 直接使用模块级
+        # get_lock_manager() / get_message_queue()，容器的 _lock_manager /
+        # _message_queue 始终是 None → 这两个 Redis 连接池从不关闭。
+        # 现在无条件关闭模块级单例（reset_* 会 close() 并清空全局引用）。
+        try:
+            await reset_lock_manager()
+        except Exception as e:
+            logger.warning("lock_manager_close_error", error=str(e))
+        self._lock_manager = None
 
-        if self._message_queue:
-            try:
-                await self._message_queue.close()
-            except Exception as e:
-                logger.warning("message_queue_close_error", error=str(e))
-            self._message_queue = None
+        try:
+            await reset_message_queue()
+        except Exception as e:
+            logger.warning("message_queue_close_error", error=str(e))
+        self._message_queue = None
 
         self._alert = None
         self._ws_manager = None

@@ -1,21 +1,44 @@
 /**
  * Etherscan 静态标记地址导入
  * 不依赖API，直接导入已知的Etherscan标签地址
+ *
+ * [FIX 2026-12-08 P1] 修复：
+ *   1) 制裁条目统一取自规范地址表（src/adapters/canonicalAddresses.js）：
+ *      原列表里 Tornado Cash Router 只有 39 个 hex（永远无法入库）、
+ *      10 ETH / 1000 ETH 池是笔误变体、0.1 ETH 池是伪造地址、
+ *      且同一批池合约被标成 GRAYLIST/85（与其它脚本的 BLACKLIST/100 冲突 ——
+ *      谁最后跑谁说了算）；
+ *   2) 审计日志改用 prisma.syncLog（此前模型不存在 → TypeError → 进程仍 0 退出）；
+ *   3) 入口失败以非 0 退出码结束。
  */
 
 const { PrismaClient } = require('@prisma/client');
+require('dotenv').config();
+
+const {
+  CANONICAL_SANCTIONED_ADDRESSES,
+} = require('../src/adapters/canonicalAddresses');
+
 const prisma = new PrismaClient();
 
-// Etherscan已标记的地址列表（基于公开标签）
+// [FIX 2026-12-09 P2] --dry-run：不连库、不写库、不写审计日志，只报告影响面。
+//   此前批量写库既无 dry-run 也无确认/快照。
+const DRY_RUN = process.argv.includes('--dry-run');
+
+/**
+ * Etherscan 已标记的地址列表。
+ * 制裁条目一律来自规范地址表（分类/分值随规范表 = BLACKLIST/100）；
+ * 其余为公开标签的【非制裁】合约，仅作白名单/参考。
+ */
 const ETHERSCAN_TAGGED_ADDRESSES = [
-  // ========== Tornado Cash ==========
-  { address: '0x722122df12d4e14e13ac3b6895a86e84145b6967', name: 'Tornado Cash', category: 'BLACKLIST', riskScore: 100, tags: ['Tornado Cash', 'Mixer', 'OFAC'] },
-  { address: '0xdd4c48c0b24039969fc16d1cdf626eab821d3384', name: 'Tornado Cash Router', category: 'BLACKLIST', riskScore: 100, tags: ['Tornado Cash', 'Router', 'OFAC'] },
-  { address: '0xd90e2f925da8c4f35b3c9f9b8b0e4f8a5f5f5f5', name: 'Tornado Cash Proxy', category: 'BLACKLIST', riskScore: 100, tags: ['Tornado Cash', 'Proxy', 'OFAC'] },
-  { address: '0x47ce0c6ed5b0ce3d3a51fdb1c52dc66a7c3c2936', name: 'Tornado Cash 100 ETH', category: 'GRAYLIST', riskScore: 85, tags: ['Tornado Cash', 'Pool', '100 ETH'] },
-  { address: '0x910cbd523d972eb0a6f4cae4618ad62622b39dbf', name: 'Tornado Cash 10 ETH', category: 'GRAYLIST', riskScore: 85, tags: ['Tornado Cash', 'Pool', '10 ETH'] },
-  { address: '0xa160cdab225685da1d56aa342ad8841c3b53f291', name: 'Tornado Cash 1 ETH', category: 'GRAYLIST', riskScore: 85, tags: ['Tornado Cash', 'Pool', '1 ETH'] },
-  { address: '0xdf231d99ff8b6c6cbf4e9b9e9c4b5b9c9b9b9b9b', name: 'Tornado Cash 0.1 ETH', category: 'GRAYLIST', riskScore: 85, tags: ['Tornado Cash', 'Pool', '0.1 ETH'] },
+  // ========== 受制裁条目（规范地址表，唯一权威来源） ==========
+  ...CANONICAL_SANCTIONED_ADDRESSES.map((entry) => ({
+    address: entry.address,
+    name: entry.entity,
+    category: entry.category || 'BLACKLIST',
+    riskScore: Number.isFinite(entry.riskScore) ? entry.riskScore : 100,
+    tags: entry.tags || ['OFAC', 'SDN', 'Sanctioned'],
+  })),
   
   // ========== 交易所 - 白名单 ==========
   { address: '0x3f5ce5fbfe3e9af3971dd833d26ba9b5c936f0be', name: 'Binance Hot Wallet', category: 'WHITELIST', riskScore: 0, tags: ['Binance', 'Exchange', 'Hot Wallet'] },
@@ -40,7 +63,8 @@ const ETHERSCAN_TAGGED_ADDRESSES = [
   
   // ========== 已知风险地址 ==========
   { address: '0x098b716b8aaf21512996dc57eb0615e2383e2f96', name: 'Phishing Contract', category: 'BLACKLIST', riskScore: 100, tags: ['Phishing', 'Scam', 'Malicious'] },
-  { address: '0x9d5e8a8b6f5a7c4d3e2f1a0b9c8d7e6f5a4b3c2d', name: 'Known Scam', category: 'BLACKLIST', riskScore: 100, tags: ['Scam', 'Fraud'] },
+  // [FIX 2026-12-08] 移除伪造字面量 0x9d5e8a8b6f5a7c4d3e2f1a0b9c8d7e6f5a4b3c2d
+  //   （"Known Scam" 无可核验来源，不得以 100 分黑名单入库 —— 会误封无辜地址）
 ];
 
 async function importStaticAddresses() {
@@ -49,10 +73,21 @@ async function importStaticAddresses() {
   console.log('╚════════════════════════════════════════╝\n');
   
   console.log(`准备导入: ${ETHERSCAN_TAGGED_ADDRESSES.length} 个地址\n`);
+
+  // [FIX 2026-12-09 P2] dry-run 提前返回：完全不碰数据库
+  if (DRY_RUN) {
+    console.log('🧪 [DRY-RUN] 未连接数据库、未写库、未写审计日志');
+    for (const item of ETHERSCAN_TAGGED_ADDRESSES) {
+      console.log(`   ${item.category.padEnd(10)} ${item.riskScore}  ${item.address}  ${item.name}`);
+    }
+    await prisma.$disconnect();
+    return;
+  }
   
   let newCount = 0;
   let updatedCount = 0;
   let errorCount = 0;
+  const errorDetails = [];
   
   for (const item of ETHERSCAN_TAGGED_ADDRESSES) {
     try {
@@ -95,21 +130,28 @@ async function importStaticAddresses() {
       
     } catch (error) {
       errorCount++;
+      errorDetails.push({ address: item.address, error: error.message });
       console.error(`❌ 错误 ${item.address}:`, error.message);
     }
   }
   
-  // 记录同步日志
-  await prisma.syncLog.create({
-    data: {
-      source: 'Etherscan_Static',
-      addressesCount: ETHERSCAN_TAGGED_ADDRESSES.length,
-      newCount: newCount,
-      updatedCount: updatedCount,
-      status: errorCount > 0 ? 'PARTIAL' : 'SUCCESS',
-      details: JSON.stringify({ errors: errorCount }),
-    },
-  });
+  // 记录同步日志（prisma.syncLog）
+  let logged = true;
+  try {
+    await prisma.syncLog.create({
+      data: {
+        source: 'Etherscan_Static',
+        addressesCount: ETHERSCAN_TAGGED_ADDRESSES.length,
+        newCount: newCount,
+        updatedCount: updatedCount,
+        status: errorCount > 0 ? 'PARTIAL' : 'SUCCESS',
+        details: JSON.stringify({ errors: errorCount, errorDetails }),
+      },
+    });
+  } catch (error) {
+    logged = false;
+    console.error('❌ 审计日志写入失败（prisma.syncLog）:', error.message);
+  }
   
   // 打印统计
   const stats = await prisma.riskAddress.aggregate({
@@ -142,6 +184,20 @@ async function importStaticAddresses() {
   await prisma.$disconnect();
   
   console.log('\n✅ Etherscan 静态数据导入完成！');
+
+  // [FIX 2026-12-08 P1] 失败必须以非 0 退出码结束
+  if (!logged) {
+    console.error('❌ 审计日志写入失败 —— 整轮失败');
+    process.exit(1);
+  }
+  if (errorCount > 0) {
+    console.error(`❌ ${errorCount} 条导入失败 —— 整轮失败`);
+    process.exit(1);
+  }
 }
 
-importStaticAddresses().catch(console.error);
+// [FIX 2026-12-08 P1] 入口必须以非 0 退出码结束（此前是 importStaticAddresses().catch(console.error)）
+importStaticAddresses().catch((error) => {
+  console.error('❌ Etherscan 静态导入失败:', error);
+  process.exit(1);
+});

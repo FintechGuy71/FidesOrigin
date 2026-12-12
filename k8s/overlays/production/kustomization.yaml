@@ -1,0 +1,23 @@
+# k8s/overlays/production/kustomization.yaml
+#
+# 生产 overlay：在基线之上只做一件事 —— 把 DRY_RUN 与 FATF_DRY_RUN 翻成 "false"。
+#
+# 应用：kubectl apply -k k8s/overlays/production
+# 不要用 `kubectl apply -k k8s/` —— 那是基线，DRY_RUN 仍为 "true"。
+#
+# 验证状态：本文件由审计轮次补齐，**未在真实集群验证**（本机无 kubectl、无 kustomize）。
+# YAML 结构已用 js-yaml 解析校验；kustomize 的 patches + target 语义按其公开文档编写。
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../..
+
+patches:
+  - path: configmap-patch.yaml
+    target:
+      group: ""
+      version: v1
+      kind: ConfigMap
+      name: fidesorigin-config

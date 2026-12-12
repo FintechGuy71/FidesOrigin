@@ -300,9 +300,9 @@ contract QuarantineVault is AccessControl, ReentrancyGuard {
     function getRecordIdsPaginated(uint256 offset, uint256 limit) external view returns (bytes32[] memory page) {
         uint256 total = recordIdList.length;
         if (offset >= total) return new bytes32[](0);
-        uint256 end = offset + limit;
-        if (end > total) end = total;
-        page = new bytes32[](end - offset);
+        // [AUDIT 2026-12-07] 同 ComplianceViews：避免 offset + limit 溢出 panic(0x11)。
+        uint256 available = total - offset;
+        page = new bytes32[](limit < available ? limit : available);
         for (uint256 i = 0; i < page.length; i++) {
             page[i] = recordIdList[offset + i];
         }
@@ -512,7 +512,15 @@ contract QuarantineVault is AccessControl, ReentrancyGuard {
             (bool ok, bytes memory retData) = record.token.call(
                 abi.encodeCall(IERC20.transfer, (record.originalOwner, record.amount))
             );
-            if (!ok || (retData.length > 0 && !abi.decode(retData, (bool)))) {
+            // [AUDIT 2026-12-07] 原条件对任何非空 retData 直接 abi.decode(retData,(bool))：
+            // 长度不是 32 字节时（例如返回 1 字节或 64 字节的非标 ERC20）解码 revert，
+            // 整批释放连同已成功的条目一起回滚，与上文「单条失败 emit+continue」的语义矛盾。
+            // 改为只接受 0 长度（无返回值即成功）或恰好 32 字节且为 true。
+            bool transferOk = ok && (
+                retData.length == 0 ||
+                (retData.length == 32 && abi.decode(retData, (bool)))
+            );
+            if (!transferOk) {
                 emit BatchReleaseFailed(recordId, "TransferFailed");
                 continue;
             }

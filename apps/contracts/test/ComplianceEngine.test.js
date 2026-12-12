@@ -79,13 +79,36 @@ describe('ComplianceEngine', function () {
     });
 
     it('should release quarantine', async function () {
+      // [AUDIT 2026-12-07 P1] 原用例把唯一一条断言包在 if 条件里：隔离列表为空时
+      // 整条用例一条断言都不执行也照样算 passing。现改为无条件执行并断言释放结果。
       await complianceEngine.connect(operator).quarantineTransaction(user1.address, user2.address, 100, issuer.address, 'Test');
-      const quarantineId = (await complianceEngine.getQuarantineListLength() > 0) ? await complianceEngine.quarantineList(0) : ethers.ZeroHash;
-      if (quarantineId !== ethers.ZeroHash) {
-        await complianceEngine.connect(operator).releaseQuarantine(quarantineId);
-        const record = await complianceEngine.getQuarantineRecord(quarantineId);
-        expect(record.released).to.be.true;
-      }
+      expect(await complianceEngine.getQuarantineListLength()).to.equal(1);
+
+      const quarantineId = await complianceEngine.quarantineList(0);
+      expect(quarantineId).to.not.equal(ethers.ZeroHash);
+
+      const before = await complianceEngine.getQuarantineRecord(quarantineId);
+      expect(before.released).to.be.false;
+      expect(before.from).to.equal(user1.address);
+      expect(before.to).to.equal(user2.address);
+      expect(before.operator).to.equal(operator.address);
+
+      await complianceEngine.connect(operator).releaseQuarantine(quarantineId);
+
+      const record = await complianceEngine.getQuarantineRecord(quarantineId);
+      expect(record.released).to.be.true;
+      // 释放不会新增隔离记录
+      expect(await complianceEngine.getQuarantineListLength()).to.equal(1);
+
+      // 重复释放必须失败
+      await expect(
+        complianceEngine.connect(operator).releaseQuarantine(quarantineId)
+      ).to.be.revertedWithCustomError(complianceEngine, 'AlreadyReleased');
+
+      // 释放不存在的隔离记录必须失败
+      await expect(
+        complianceEngine.connect(operator).releaseQuarantine(ethers.ZeroHash)
+      ).to.be.revertedWithCustomError(complianceEngine, 'QuarantineNotFound');
     });
   });
 

@@ -826,6 +826,14 @@ contract FidesCompliance is Initializable, AccessControlUpgradeable, PausableUpg
         if (block.timestamp < setTime + SETTER_DELAY) {
             revert TooEarly(setTime + SETTER_DELAY);
         }
+        // [AUDIT 2026-12-07] propose 时的交叉校验用的是「当前值」，两个提案都通过
+        //   后再依次 execute 就会把不变式打破（例：min 提案 90 合法于 max=95，
+        //   max 提案 50 合法于 min=20，两者都 execute 后 min=90 > max=50）。
+        //   execute 时必须对「即将写入的值」重新做一次交叉校验。
+        require(
+            pendingMinRiskScoreForQuarantine < maxRiskScoreForBlock,
+            "Must be less than maxRiskScoreForBlock"
+        );
         uint256 old = minRiskScoreForQuarantine;
         minRiskScoreForQuarantine = pendingMinRiskScoreForQuarantine;
         delete pendingMinRiskScoreForQuarantine;
@@ -850,6 +858,11 @@ contract FidesCompliance is Initializable, AccessControlUpgradeable, PausableUpg
         if (block.timestamp < setTime + SETTER_DELAY) {
             revert TooEarly(setTime + SETTER_DELAY);
         }
+        // [AUDIT 2026-12-07] 同 executeMinRiskScoreForQuarantine：execute 时重新交叉校验。
+        require(
+            pendingMaxRiskScoreForBlock > minRiskScoreForQuarantine,
+            "Must be greater than minRiskScoreForQuarantine"
+        );
         uint256 old = maxRiskScoreForBlock;
         maxRiskScoreForBlock = pendingMaxRiskScoreForBlock;
         delete pendingMaxRiskScoreForBlock;

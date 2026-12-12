@@ -7,6 +7,10 @@ const xml2js = require('xml2js');
 const { scoreToTier } = require('../src/merkleBuilder');
 const { syncProfilesToChain } = require('../src/chainProfileSync');
 const { tagsForEntry } = require('../src/riskGrading');
+// [FIX 2026-12-09 P2] 提取/去重逻辑抽成模块级纯函数并导出，
+//   使 test/csv.test.js 能直接断言产品代码（此前测试在用例内复刻了一份实现，
+//   产品代码完全坏掉测试也照样绿）。sanctions-sync 无顶层副作用，可安全模块级引入。
+const { extractCryptoAddresses } = require('../sanctions-sync');
 const {
   SOURCE_REGISTRY,
   getSource,
@@ -14,6 +18,25 @@ const {
   compareWithPrevious,
   writeProvenance,
 } = require('../src/provenance');
+
+/**
+ * [FIX 2026-12-09 P2] EVM 地址提取正则 —— 带 token 边界。
+ *
+ * 原实现 `/0x[a-fA-F0-9]{40}/g` 匹配任意 40-hex 窗口：一个 `0x`+64hex 的交易哈希 /
+ * bytes32 会被截成前 40 位，当成制裁地址写链（误封一个真实钱包）。现加尾部边界：
+ * 下一个字符不能是十六进制。
+ *
+ * 刻意【不加】前置 lookbehind `(?<![0-9a-fA-F])`：报告建议的写法会把 `ffff0x<40hex>`
+ * 这类前面紧邻十六进制字符的真实地址一并拒掉（制裁漏报），而前置边界并不解决被报告的
+ * 截断缺陷 —— `0x` 之后的十六进制串里不可能再出现 `x`，截断只可能发生在尾部。
+ *
+ * 第二个分支 `(?=0x)` 保留「两个地址首尾相接、中间无分隔符」时的第一个地址：
+ * `0x<40hex>0x<40hex>` 的第一个地址后一个字符是 `0`，会被第一分支的边界拒掉；
+ * 不补这一支就会漏掉它。
+ */
+const EVM_ADDRESS_RE = /0x[a-fA-F0-9]{40}(?![0-9a-fA-F])|0x[a-fA-F0-9]{40}(?=0x)/g;
+/** 同上，非全局版（用于单值提取）。 */
+const EVM_ADDRESS_SINGLE_RE = /0x[a-fA-F0-9]{40}(?![0-9a-fA-F])|0x[a-fA-F0-9]{40}(?=0x)/;
 
 /**
  * [P1-7 FIX] 从 SDN_ADVANCED.XML 结构化提取 EVM 制裁地址。
@@ -30,20 +53,92 @@ function extractEvmAddresses(xml) {
     typeNameById.set(m[1], m[2].trim());
   }
   // 2. 逐 Feature 块过滤提取
+  // [FIX 2026-12-09 P2] 原实现 `xml.split(/<Feature\s/i)` 会把 ~200MB 全文物化成一个
+  //   「每块一个子串」的数组，同时原文仍存活；块内再 `chunk.match(/…/g)` 又物化一层匹配
+  //   数组。现改为 exec 循环只记偏移、块内地址直接进 Set，不再产生中间数组。
   const out = new Set();
-  const chunks = xml.split(/<Feature\s/i);
-  for (let i = 1; i < chunks.length; i++) {
-    const chunk = chunks[i];
+  const marks = [];
+  const featureRe = /<Feature\s/gi;
+  let fm;
+  while ((fm = featureRe.exec(xml)) !== null) {
+    marks.push(fm.index, fm.index + fm[0].length);
+  }
+  const addrRe = new RegExp(EVM_ADDRESS_RE.source, 'g');
+  for (let i = 0; i < marks.length; i += 2) {
+    const chunk = xml.slice(marks[i + 1], i + 2 < marks.length ? marks[i + 2] : xml.length);
     const gt = chunk.indexOf('>');
     if (gt < 0) continue;
     const idMatch = chunk.slice(0, gt).match(/FeatureTypeID="(\d+)"/);
     if (!idMatch) continue;
     const name = typeNameById.get(idMatch[1]) || '';
     if (!name.startsWith('Digital Currency Address')) continue;
-    const m = chunk.match(/0x[a-fA-F0-9]{40}/g);
-    if (m) for (const a of m) out.add(a.toLowerCase());
+    addrRe.lastIndex = 0;
+    let am;
+    while ((am = addrRe.exec(chunk)) !== null) out.add(am[0].toLowerCase());
   }
   return [...out];
+}
+
+/**
+ * 从 OpenSanctions targets.simple.csv 全文提取 EVM 地址（正则 + 大小写归一 + 去重）。
+ *
+ * [FIX 2026-12-09 P2] 原实现内联在 fetchOpenSanctions() 里，测试只能在用例内
+ *   复刻同一份正则与 Set 去重逻辑 —— 产品代码坏掉测试也照样通过。
+ *   现抽为纯函数并导出，测试直接断言它。
+ *
+ * @param {string} text CSV 全文
+ * @returns {string[]} 全小写、首次出现顺序、去重后的地址
+ */
+function extractOpenSanctionsAddresses(text) {
+  // [FIX 2026-12-09 P2] 原实现 `String(text).match(/…/g)` 会把 68MB CSV 里每一次出现都
+  //   物化成一个字符串数组（再叠加全文本身）。改为 exec 循环直接进 Set / 结果数组；
+  //   同时改用带 token 边界的 EVM_ADDRESS_RE（见其定义处的说明）。
+  const source = String(text);
+  const seen = new Set();
+  const out = [];
+  const re = new RegExp(EVM_ADDRESS_RE.source, 'g');
+  let m;
+  while ((m = re.exec(source)) !== null) {
+    const addr = m[0].toLowerCase();
+    if (seen.has(addr)) continue;
+    seen.add(addr);
+    out.push(addr);
+  }
+  return out;
+}
+
+/**
+ * 从 HMT/OFSI 记录提取 EVM 地址（列名兼容新旧表头 + 别名行去重）。
+ *
+ * [FIX 2026-12-09 P2] 同上：原实现内联在 fetchHMT() 里，测试复刻了一份 seen 去重。
+ *
+ * 只消费 crypto.ethereum：本管道是 EVM 链上数据管道，链上 RiskRegistry / Merkle leaf
+ * 只编码 0x 地址；OFSI 名单里的 BTC / TRON / LTC 地址不在管辖范围内（有意为之）。
+ *
+ * @param {Array<Record<string,string>>} records parseCSV 解析出的行
+ * @returns {string[]} 全小写、首次出现顺序、去重后的地址
+ */
+function extractHmtAddresses(records) {
+  const seen = new Set();
+  const out = [];
+  for (const r of records) {
+    const remarks = r['Other Information'] || '';
+    const fullAddress = [
+      r['Address Line 1'] || r['Address 1'], r['Address Line 2'] || r['Address 2'],
+      r['Address Line 3'] || r['Address 3'], r['Address Line 4'] || r['Address 4'],
+      r['Address Line 5'] || r['Address 5'], r['Address Line 6'] || r['Address 6'],
+      r['Address Postal Code'] || r['Post/Zip Code'], r['Address Country'] || r['Country'],
+    ].filter(Boolean).join(', ');
+
+    const crypto = extractCryptoAddresses(`${remarks} ${fullAddress}`);
+    for (const raw of (crypto.ethereum || [])) {
+      const addr = raw.toLowerCase();
+      if (seen.has(addr)) continue;
+      seen.add(addr);
+      out.push(addr);
+    }
+  }
+  return out;
 }
 
 // Load environment variables from .env file
@@ -69,6 +164,8 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const CONFIG = {
   chainalysisApiKey: process.env.CHAINALYSIS_API_KEY,
   rpcUrl: process.env.RPC_URL || 'https://rpc.sepolia.org',
+  // [FIX 2026-12-09 P2] chain id 走 env（默认 Sepolia 11155111），init() 会向节点实取并断言。
+  chainId: Number(process.env.CHAIN_ID) || 11155111,
   privateKey: process.env.SYNC_PRIVATE_KEY || process.env.PRIVATE_KEY,
   riskRegistryAddress: process.env.RISK_REGISTRY_ADDRESS || process.env.RISK_REGISTRY_CONTRACT,
   // MerkleRiskRegistry（v3.1.0 现役）：管道建树后推根上链
@@ -112,13 +209,24 @@ const MERKLE_REGISTRY_ABI = [
 ];
 
 class DailySyncService {
-  constructor() {
+  /**
+   * @param {{signerFactory?: (ctx: {providerInstance: unknown}) => unknown}} [options]
+   *   signerFactory 仅供测试注入签名器；不传时 resolveSigner() 的行为与修复前逐字一致。
+   */
+  constructor(options = {}) {
+    // [FIX 2026-12-09 P2] 允许注入签名器工厂，使「日常管道确实解析并使用签名器」
+    //   这条安全属性可被行为测试断言（此前只能断言源码里出现某个字符串）。
+    this.signerFactory = typeof options.signerFactory === 'function' ? options.signerFactory : null;
     this.riskDatabase = new Map(); // address -> { riskScore, tier, tags, source }
     this.provider = null;
     this.wallet = null;
     this.contract = null;
     // [P1-1] OFAC 主源（SDN_ADVANCED）是否成功产出：false 时禁止下架 diff（防数据源故障被误判为大面积下架）
     this.primarySourceOk = false;
+    // [FIX 2026-12-09 P3] Chainalysis 缓存与本地兜底数据集的健康位（进 summary.sourceHealth，
+    //   复用既有告警路径）。localCacheOk 默认 true：主源健康时根本不读本地兜底，不算降级。
+    this.chainalysisOk = false;
+    this.localCacheOk = true;
     // [HMT 接入] 次源（OFSI）健康位。下架 diff 的公式是「链上全集 − 今日名单」，
     // 因此**任一**参与源当天抓取失败，其独有地址都会落进"下架集"被清零。
     // HMT 独有 2 个地址（OFAC 未覆盖），一旦 HMT 某天挂掉就会被误删、次日又加回，
@@ -136,25 +244,65 @@ class DailySyncService {
     });
   }
 
+  /**
+   * 解析签名器。
+   *
+   * [FIX 2026-12-09 P2] 从 init() 抽出，行为逐字不变，
+   *   但使「生产拒绝明文私钥」与「KMS 分支解析出签名器」两条安全属性可被单元测试直接断言。
+   *   注入 signerFactory 时直接使用该工厂（生产路径不传此参数，不受影响）。
+   *
+   * @returns {Promise<unknown|null>}
+   */
+  async resolveSigner() {
+    if (this.signerFactory) {
+      return this.signerFactory({ providerInstance: this.provider });
+    }
+    if (CONFIG.privateKey) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('Plaintext private keys are forbidden in production; configure AWS KMS instead');
+      }
+      return new ethers.Wallet(CONFIG.privateKey, this.provider);
+    }
+    if (process.env.KMS_PROVIDER === 'aws' || process.env.AWS_KMS_KEY_ID) {
+      const { createSigner } = require('../../packages/shared/dist/index.js');
+      return createSigner({ providerInstance: this.provider });
+    }
+    return null;
+  }
+
   async init(dryRun = false) {
     console.log('🚀 DailySync initializing...');
     
     const rpcUrls = (process.env.RPC_URLS || CONFIG.rpcUrl)
       .split(',').map(value => value.trim()).filter(Boolean);
-    const providers = rpcUrls.map(url => new ethers.JsonRpcProvider(url, 11155111));
+    if (rpcUrls.length === 0) {
+      throw new Error('RPC_URLS / RPC_URL 未解析出任何可用节点');
+    }
+    // [FIX 2026-12-09 P2] chain id 断言：原先把 11155111 硬编码进 provider 构造，
+    //   ethers 会把它当作既定网络 —— 既不探测也不报不匹配。运维把 RPC_URL 指到别的链时，
+    //   管道会照常写入，并在事后拿另一条链的状态做验收。
+    //   现用不带 network 的探针向节点实取 chainId，与 CHAIN_ID 不符立即失败。
+    //   错误信息刻意不含 RPC URL —— URL 可能带 API key。
+    const probe = new ethers.JsonRpcProvider(rpcUrls[0]);
+    let detectedChainId;
+    try {
+      detectedChainId = Number((await probe.getNetwork()).chainId);
+    } finally {
+      probe.destroy();
+    }
+    if (detectedChainId !== CONFIG.chainId) {
+      throw new Error(
+        `RPC chain id mismatch: expected ${CONFIG.chainId} (CHAIN_ID), got ${detectedChainId}. `
+        + 'Refusing to run against a different network.'
+      );
+    }
+    console.log(`⛓️  Chain id verified: ${detectedChainId}`);
+    const providers = rpcUrls.map(url => new ethers.JsonRpcProvider(url, CONFIG.chainId));
     this.provider = providers.length > 1
-      ? new ethers.FallbackProvider(providers, 11155111, { quorum: 1 })
+      ? new ethers.FallbackProvider(providers, CONFIG.chainId, { quorum: 1 })
       : providers[0];
     
-    if (CONFIG.privateKey) {
-      if (process.env.NODE_ENV === 'production') {
-        throw new Error('Plaintext private keys are forbidden in production; configure AWS KMS instead');
-      }
-      this.wallet = new ethers.Wallet(CONFIG.privateKey, this.provider);
-    } else if (process.env.KMS_PROVIDER === 'aws' || process.env.AWS_KMS_KEY_ID) {
-      const { createSigner } = require('../../packages/shared/dist/index.js');
-      this.wallet = await createSigner({ providerInstance: this.provider });
-    }
+    this.wallet = await this.resolveSigner();
 
     if (!dryRun && (CONFIG.riskRegistryAddress || CONFIG.merkleRegistryAddress) && !this.wallet) {
       throw new Error('No signing capability configured; refusing to report skipped writes as a successful sync');
@@ -312,7 +460,7 @@ class DailySyncService {
       });
 
       const {
-        parseCSV, findHeaderLine, HMT_KNOWN_COLUMNS, extractCryptoAddresses,
+        parseCSV, findHeaderLine, HMT_KNOWN_COLUMNS,
       } = require('../sanctions-sync');
 
       const headerLine = findHeaderLine(text.split('\n'), HMT_KNOWN_COLUMNS);
@@ -331,28 +479,15 @@ class DailySyncService {
       // OFSI 名单里的 BTC / TRON / LTC 地址（extractCryptoAddresses 也能提取，但属
       // 非 EVM 形态）不在本管道的管辖范围内，故按设计不接入。若未来需要多链，
       // 应走独立的非 EVM 通道，而非复用这里的 EVM 抓取器。
-      const seen = new Set();
-      for (const r of records) {
-        const remarks = r['Other Information'] || '';
-        const fullAddress = [
-          r['Address Line 1'] || r['Address 1'], r['Address Line 2'] || r['Address 2'],
-          r['Address Line 3'] || r['Address 3'], r['Address Line 4'] || r['Address 4'],
-          r['Address Line 5'] || r['Address 5'], r['Address Line 6'] || r['Address 6'],
-          r['Address Postal Code'] || r['Post/Zip Code'], r['Address Country'] || r['Country'],
-        ].filter(Boolean).join(', ');
-
-        const crypto = extractCryptoAddresses(`${remarks} ${fullAddress}`);
-        for (const raw of (crypto.ethereum || [])) {
-          const addr = raw.toLowerCase();
-          if (seen.has(addr)) continue;
-          seen.add(addr);
-          addresses.push({
-            address: addr,
-            source: 'HMT_OFSI',
-            riskScore: 100,
-            reason: 'UK OFSI Sanctioned',
-          });
-        }
+      // [FIX 2026-12-09 P2] 提取 + 列名兼容 + 别名行去重统一走模块级纯函数
+      //   extractHmtAddresses()（测试直接断言该函数，不再复刻实现）。
+      for (const addr of extractHmtAddresses(records)) {
+        addresses.push({
+          address: addr,
+          source: 'HMT_OFSI',
+          riskScore: 100,
+          reason: 'UK OFSI Sanctioned',
+        });
       }
 
       // 落盘静态后备快照（健康位已置，说明本次产出可信）
@@ -437,12 +572,9 @@ class DailySyncService {
         inactivityMs: 60000, maxDurationMs: 15 * 60 * 1000, attempts: 3,
       });
 
-      const matches = text.match(/0x[a-fA-F0-9]{40}/g) || [];
-      const seen = new Set();
-      for (const raw of matches) {
-        const addr = raw.toLowerCase();
-        if (seen.has(addr)) continue;
-        seen.add(addr);
+      // [FIX 2026-12-09 P2] 正则提取 + 大小写归一 + 去重统一走模块级纯函数
+      //   extractOpenSanctionsAddresses()（测试直接断言该函数，不再复刻实现）。
+      for (const addr of extractOpenSanctionsAddresses(text)) {
         addresses.push({
           address: addr,
           source: 'OPEN_SANCTIONS',
@@ -526,10 +658,12 @@ class DailySyncService {
       });
 
       // address.json 是 JSON 字符串数组，元素即 0x 地址；直接正则提取兜底（防格式变化）
-      const matches = response.data.match(/0x[a-fA-F0-9]{40}/g) || [];
+      // [FIX 2026-12-09 P2] exec 循环 + token 边界（同 extractOpenSanctionsAddresses）。
       const seen = new Set();
-      for (const raw of matches) {
-        const addr = raw.toLowerCase();
+      const addrRe = new RegExp(EVM_ADDRESS_RE.source, 'g');
+      let rawMatch;
+      while ((rawMatch = addrRe.exec(String(response.data))) !== null) {
+        const addr = rawMatch[0].toLowerCase();
         if (seen.has(addr)) continue;
         seen.add(addr);
         addresses.push({
@@ -584,7 +718,9 @@ class DailySyncService {
 
   extractCryptoAddress(str) {
     if (!str) return null;
-    const ethMatch = str.match(/0x[a-fA-F0-9]{40}/);
+    // [FIX 2026-12-09 P2] 带 token 边界（见 EVM_ADDRESS_RE 定义处）：避免把 `0x`+64hex
+    //   令牌的前 40 位当成地址。
+    const ethMatch = str.match(EVM_ADDRESS_SINGLE_RE);
     if (ethMatch) return ethMatch[0].toLowerCase();
     const tronMatch = str.match(/T[a-zA-Z0-9]{33}/);
     if (tronMatch) return tronMatch[0];
@@ -604,11 +740,36 @@ class DailySyncService {
    *
    * @param {string} sourceId SOURCE_REGISTRY 中的 id
    * @param {Array} items 抓取产出
+   * @param {object} [options] { fetchOk, error } —— fetchOk=false 表示本源抓取【抛错】
    * @returns {Array} 通过校验的记录（保留原字段 + 补充 tier/tags/provenance）
    */
-  validateSource(sourceId, items) {
+  validateSource(sourceId, items, options) {
+    // [FIX 2026-12-08 P1] options.fetchOk === false 表示本源抓取抛错：
+    //   此时「空结果」是【抓取失败】，不是「抓到了 0 条」。
+    //   旧实现里失败源照样走校验/比对/落盘 → accepted=0 写进 provenance 基线 →
+    //   下一轮 previous=0 → 跌落检测被永久禁用；下架 diff 也会误判成大面积下架。
+    const opts = options || {};
+    const fetchOk = opts.fetchOk !== false;
     const def = getSource(sourceId) || {};
     const fetchedAt = new Date().toISOString();
+
+    if (!fetchOk) {
+      console.error(`   ❌ ${sourceId}: 抓取失败 —— 本轮结果不可信，跳过校验与基线比对（不写入 accepted=0 的基线）`);
+      this.lastProvenanceSummary = this.lastProvenanceSummary || {};
+      this.lastProvenanceSummary[sourceId] = {
+        input: 0,
+        accepted: 0,
+        rejected: 0,
+        duplicates: 0,
+        warnings: [],
+        previousCount: null,
+        consistencyOk: false,
+        fetchOk: false,
+        error: opts.error || null,
+      };
+      return [];
+    }
+
     const { accepted, rejected, warnings, stats } = validateBatch(items, { sourceId, fetchedAt });
 
     // 跨轮次一致性比对：产出骤降可能意味着源故障或解析器退化
@@ -632,7 +793,9 @@ class DailySyncService {
     }
 
     // 落盘溯源记录（供下一轮比对 + 审计）
-    writeProvenance(sourceId, {
+    // [FIX 2026-12-08 P1] 写入结果必须被检查：返回值此前被直接丢弃 →
+    //   审计缺口在日志里毫无痕迹（跨轮次比对也随之失效）。
+    const provenanceResult = writeProvenance(sourceId, {
       ...stats,
       consistency: { previous: cmp.previous, warnings: cmp.warnings },
       rejectedSamples: rejected.slice(0, 10).map((r) => ({
@@ -640,6 +803,11 @@ class DailySyncService {
         issues: r.issues,
       })),
     }, CONFIG.provenanceDir);
+    if (!provenanceResult) {
+      console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：未配置 provenanceDir —— 跨轮次比对与审计不可用`);
+    } else if (provenanceResult.error) {
+      console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：${provenanceResult.error} —— 跨轮次比对与审计不可用`);
+    }
 
     // 累积到本轮汇总（summary.provenance 消费，审计"不遗漏/不重复"）
     this.lastProvenanceSummary = this.lastProvenanceSummary || {};
@@ -679,14 +847,31 @@ class DailySyncService {
   // ========== 2. 加载本地缓存 ==========
   loadLocalCache() {
     const cacheFile = path.join(CONFIG.cacheDir, 'risk-database.json');
-    if (!fs.existsSync(cacheFile)) return [];
-    
+    if (!fs.existsSync(cacheFile)) {
+      this.localCacheOk = false;
+      return [];
+    }
+
+    // [FIX 2026-12-09 P1] 其余兜底都有新鲜度上限（OFAC 24h、各快照 48h），
+    // 唯独本地兜底数据集没有；CI 会跨轮次恢复该文件，可能任意旧。
+    // 主源故障时用过期名单写链并发布 Merkle 根 → 已下架地址复活，且运行仍 exit 0。
+    const LOCAL_CACHE_MAX_AGE_MS = Number(process.env.LOCAL_CACHE_MAX_AGE_MS) || 48 * 60 * 60 * 1000;
     try {
+      const ageMs = Date.now() - fs.statSync(cacheFile).mtimeMs;
+      if (ageMs > LOCAL_CACHE_MAX_AGE_MS) {
+        console.warn(
+          `   ⚠️ Local cache is stale (${Math.round(ageMs / 3600000)}h > ${Math.round(LOCAL_CACHE_MAX_AGE_MS / 3600000)}h) — refusing to use it as fallback`
+        );
+        this.localCacheOk = false;
+        return [];
+      }
       const data = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
       console.log(`   📦 Local cache: ${data.length} addresses`);
+      this.localCacheOk = Array.isArray(data) && data.length > 0;
       return data;
     } catch (e) {
       console.warn('   ⚠️ Failed to load local cache');
+      this.localCacheOk = false;
       return [];
     }
   }
@@ -694,12 +879,17 @@ class DailySyncService {
   // ========== 3. 加载 Chainalysis 缓存 ==========
   loadChainalysisCache() {
     const cacheFile = path.join(CONFIG.cacheDir, 'chainalysis-sanctions.json');
-    if (!fs.existsSync(cacheFile)) return [];
+    if (!fs.existsSync(cacheFile)) {
+      this.chainalysisOk = false;
+      console.warn('   ⚠️ Chainalysis cache missing — screening coverage reduced');
+      return [];
+    }
     
     try {
       const data = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
       const entries = Array.isArray(data) ? data : Object.values(data).flat();
       console.log(`   🔗 Chainalysis cache: ${entries.length} addresses`);
+      this.chainalysisOk = entries.length > 0;
       return entries.map(e => ({
         address: (e.address || e).toLowerCase(),
         source: 'Chainalysis',
@@ -708,6 +898,7 @@ class DailySyncService {
       }));
     } catch (e) {
       console.warn('   ⚠️ Failed to load Chainalysis cache');
+      this.chainalysisOk = false;
       return [];
     }
   }
@@ -785,7 +976,7 @@ class DailySyncService {
   // 原实现使用 @openzeppelin/merkle-tree 的 StandardMerkleTree —— 其 leaf 为
   // 单哈希 keccak256(abi.encode(...)) 且内部节点带排序/前缀，与仓库内合约的
   // 双哈希类型化 leaf + MerkleProof.verify 完全不兼容（链上永远验证不过）。
-  buildMerkleTree(addresses) {
+  buildMerkleTree(addresses, dryRun = false) {
     console.log('\n🌲 Building Merkle Tree...');
 
     const { buildMerkleTree: buildTree, dumpTree } = require('../src/merkleBuilder');
@@ -794,12 +985,17 @@ class DailySyncService {
     console.log(`   Root: ${tree.root}`);
     console.log(`   Leaves: ${tree.count}`);
 
+    // [FIX 2026-12-09 P1] dry-run 不得覆盖线上状态：
+    //   merkle-root-latest.txt 会被 CI 当作「当前根」发布（workflow），而 dry-run 从未上链；
+    //   覆盖它等于发布一个从未与链上核对过的根。演练一律写到 *.dryrun.* 旁路文件。
+    const suffix = dryRun ? '.dryrun' : '';
+
     // 保存树到缓存
-    const treeFile = path.join(CONFIG.cacheDir, 'merkle-tree.json');
+    const treeFile = path.join(CONFIG.cacheDir, `merkle-tree${suffix}.json`);
     fs.writeFileSync(treeFile, dumpTree(tree));
 
     // 保存根到单独文件（供脚本读取）
-    const rootFile = path.join(CONFIG.cacheDir, 'merkle-root-latest.txt');
+    const rootFile = path.join(CONFIG.cacheDir, `merkle-root-latest${suffix}.txt`);
     fs.writeFileSync(rootFile, tree.root);
 
     return tree;
@@ -970,9 +1166,27 @@ class DailySyncService {
       return { dryRun: true, delisted: delisted.length, addresses: delisted };
     }
 
+    // [FIX 2026-12-09 P2] 下架逐地址走 updateRiskProfile，而该入口没有频率预检：
+    //   RiskRegistry._updateRiskProfileInternal 对 1 小时内已更新过的地址直接 revert
+    //   UpdateTooFrequent（合约只有批量入口会预检并 emit BatchUpdateSkipped）。
+    //   调度器自身重试间隔是 15 分钟、本地调度还能与 CI cron 重叠 → 两轮落在同一小时内时
+    //   整笔下架 revert，地址继续留在链上制裁名单里，且整轮 exit 1。
+    //   现先读 lastUpdated，落在窗口内的地址跳过并显式记入 summary（下一轮会重试）。
+    const MIN_UPDATE_INTERVAL_S = 3600; // RiskRegistry.MIN_UPDATE_INTERVAL = 1 hours
+    const nowS = Math.floor(Date.now() / 1000);
     const results = [];
+    const rateLimited = [];
     for (const addr of delisted) {
       try {
+        const profile = await this.contract.getRiskProfile(addr);
+        const lastUpdated = Number(profile[3]);
+        // 合约用 block.timestamp 判定（>= 本地时间），这里取本地时间只会更保守。
+        if (lastUpdated > 0 && nowS - lastUpdated < MIN_UPDATE_INTERVAL_S) {
+          const retryInSeconds = MIN_UPDATE_INTERVAL_S - (nowS - lastUpdated);
+          console.warn(`      ⏳ Skipped ${addr}: inside the 1h on-chain update rate limit (retry in ${retryInSeconds}s)`);
+          rateLimited.push({ address: addr, lastUpdated, retryInSeconds });
+          continue;
+        }
         const tx = await this.contract.updateRiskProfile(addr, 0, 0, [], false);
         const receipt = await tx.wait();
         if (receipt.status !== 1) throw new Error(`Delist transaction reverted: ${receipt.hash}`);
@@ -986,16 +1200,22 @@ class DailySyncService {
 
     let postWriteRemaining = [];
     let verificationError = null;
+    // 频率限制被跳过的地址本来就该仍留在链上，不能算作「写后核对失败」。
+    const rateLimitedSet = new Set(rateLimited.map(item => item.address));
     try {
       const remaining = await this.contract.getSanctionedAddresses();
       const remainingSet = new Set(remaining.map(a => a.toLowerCase()));
-      postWriteRemaining = delisted.filter(addr => remainingSet.has(addr));
+      postWriteRemaining = delisted.filter(addr => remainingSet.has(addr) && !rateLimitedSet.has(addr));
     } catch (e) {
       verificationError = e.message;
     }
     return {
       delisted: delisted.length,
-      addresses: delisted,
+      // [FIX 2026-12-09 P2] addresses 只含本轮真正对链上发起下架的地址：
+      //   push-to-backend-db 用它清零后端库，若把被跳过的地址也传过去，
+      //   会出现「链上仍制裁、后端库已清零」的不一致。
+      addresses: delisted.filter(addr => !rateLimitedSet.has(addr)),
+      rateLimited,
       results,
       postWriteRemaining,
       verificationError,
@@ -1004,10 +1224,12 @@ class DailySyncService {
   }
 
   // ========== 7. 保存最终数据库 ==========
-  saveDatabase(addresses) {
-    const dbFile = path.join(CONFIG.cacheDir, 'risk-database.json');
+  saveDatabase(addresses, dryRun = false) {
+    // [FIX 2026-12-09 P1] risk-database.json 是主源故障时的后备数据集；
+    // dry-run 用降级抓取结果覆盖它，会让下一轮真跑拿到未经核对的名单。
+    const dbFile = path.join(CONFIG.cacheDir, dryRun ? 'risk-database.dryrun.json' : 'risk-database.json');
     fs.writeFileSync(dbFile, JSON.stringify(addresses, null, 2));
-    console.log(`\n💾 Database saved: ${addresses.length} entries`);
+    console.log(`\n💾 Database saved${dryRun ? ' (dry-run, 未覆盖线上缓存)' : ''}: ${addresses.length} entries`);
   }
 
   // ========== 8. 写日志 ==========
@@ -1040,19 +1262,27 @@ class DailySyncService {
       if (typeof fn !== 'function') {
         // 注册表声明了不存在的方法：明确报错而非静默跳过（否则"漏采"不可见）
         console.error(`   ❌ SOURCE_REGISTRY 声明的方法不存在: ${src.id}.${src.method}`);
-        fetched[src.id] = [];
+        fetched[src.id] = this.validateSource(src.id, [], {
+          fetchOk: false,
+          error: `method not found: ${src.method}`,
+        });
         continue;
       }
       let raw = [];
+      // [FIX 2026-12-08 P1] 记录抓取是否成功：失败源不能被当成「抓到了 0 条」
+      let fetchOk = true;
+      let fetchError = null;
       try {
         raw = (await fn.call(this)) || [];
       } catch (e) {
         // 单源抓取异常不阻断其余源（各 fetcher 内部已多有兜底，此处为最外层防线）
+        fetchOk = false;
+        fetchError = e.message;
         console.error(`   ❌ ${src.id} fetch threw: ${e.message}`);
       }
       // 1b. 逐源可信度校验（来源标识/时间戳/字段完整性/分级一致/标签规范 + 跨轮次比对）
       //     校验不通过的条目在此被剔除并计入 provenance.rejected，不进入后续写链/入库。
-      fetched[src.id] = this.validateSource(src.id, raw);
+      fetched[src.id] = this.validateSource(src.id, raw, { fetchOk, error: fetchError });
     }
 
     // [P1-1] 主源健康时昨日快照不参与合并——它就是昨天的合并结果，
@@ -1082,19 +1312,35 @@ class DailySyncService {
     }
     
     // 3. 构建 Merkle Tree
-    const tree = this.buildMerkleTree(merged);
+    const tree = this.buildMerkleTree(merged, dryRun);
     
     // 4. 所有链上写操作与 data-publisher 共用同一把 Redis 所有权锁。
     let chainResult;
     let merkleResult;
     let delistResult;
+    // [FIX 2026-12-09 P1] 未配置 REDIS_URL 时 ChainWriteLock.acquire() 返回 false 并照常执行回调，
+    // 与 data-publisher 的链上写入完全没有互斥（nonce 竞争 + 撞合约 1 小时限流 → 静默跳过）。
+    // 真实写入必须强制持锁，缺锁直接失败；dry-run 不发交易，无需锁。
     const { ChainWriteLock } = require('../src/services/chainWriteLock');
-    const chainWriteLock = new ChainWriteLock();
-    await chainWriteLock.runExclusive(async () => {
-      chainResult = await this.syncToChain(merged, dryRun);
-      merkleResult = await this.syncMerkleRoot(tree, dryRun);
-      delistResult = await this.syncDelisted(merged, dryRun);
-    });
+    const chainWriteLock = new ChainWriteLock({ required: !dryRun });
+    try {
+      await chainWriteLock.runExclusive(async () => {
+        chainResult = await this.syncToChain(merged, dryRun);
+        merkleResult = await this.syncMerkleRoot(tree, dryRun);
+        delistResult = await this.syncDelisted(merged, dryRun);
+      });
+    } catch (lockError) {
+      // [FIX 2026-12-09 P2-18] 锁在临界区【完成后】丢失：链上写入已经发生，
+      // 绝不能当成「写入失败」自动重跑（第二次提交会被合约 1 小时限流跳过，
+      // 造成本地库与链上不一致）。这里显式标注并原样抛出，由上层决定人工对账。
+      if (lockError && lockError.code === 'CHAIN_WRITE_LOCK_LOST') {
+        console.error(
+          '   ❌ 链上写锁在临界区【完成后】丢失：本次链上写入已成功提交。' +
+          '禁止自动重试 —— 请用 tx hash 与链上状态人工对账。'
+        );
+      }
+      throw lockError;
+    }
 
     // 最后一次读取覆盖档案写入、Merkle 更新和下架之后的最终状态。
     let finalStateDiffCount = null;
@@ -1112,6 +1358,11 @@ class DailySyncService {
     const backendDbResults = [];
     let backendDbError = null;
     if (!dryRun) {
+      // [FIX 2026-12-09 P2] 记录后端库 URL 来自哪个变量（只记变量名，绝不记值）。
+      const backendUrlSource = process.env.BACKEND_DATABASE_URL
+        ? 'BACKEND_DATABASE_URL'
+        : (process.env.DATABASE_URL_SYNC_VALUE ? 'DATABASE_URL_SYNC_VALUE' : '(none)');
+      console.log(`   🗄️  Backend DB URL source: ${backendUrlSource}`);
       const { pushToBackendDb } = require('./push-to-backend-db');
       try {
         backendDbResults.push(await pushToBackendDb(merged, delistResult.addresses || []));
@@ -1123,7 +1374,7 @@ class DailySyncService {
     }
 
     // 5. 保存
-    this.saveDatabase(merged);
+    this.saveDatabase(merged, dryRun);
     
     // 6. 汇总
     //    stats.sources 由注册表驱动 —— 新增源自动出现在汇总里，不会漏统计。
@@ -1160,6 +1411,11 @@ class DailySyncService {
         hmt: this.hmtSourceOk,
         openSanctions: this.openSanctionsOk,
         scamSniffer: this.scamSnifferOk,
+        // [FIX 2026-12-09 P3] chainalysis 与本地兜底此前没有健康位：loadChainalysisCache()
+        //   缺文件 / 解析失败时静默返回 []，筛查覆盖悄悄下降，唯一痕迹是日志里的
+        //   stats.chainalysis === 0 —— 既有告警路径永远看不到。
+        chainalysis: this.chainalysisOk,
+        localCache: this.localCacheOk,
       },
       // 区分候选数、合约实际更新数、跳过数和写后回读结果，避免把 status=1 误报为业务成功。
       chainDiff: {
@@ -1191,15 +1447,40 @@ class DailySyncService {
     if (delistResult && delistResult.ok === false) {
       await sendAlert(`Delist verification failed: ${(delistResult.postWriteRemaining || []).length} addresses remain`);
     }
+    if (delistResult && Array.isArray(delistResult.rateLimited) && delistResult.rateLimited.length > 0) {
+      await sendAlert(
+        `Delist skipped ${delistResult.rateLimited.length} addresses inside the 1h on-chain update rate limit; `
+        + 'they stay sanctioned on-chain and will be retried on the next run'
+      );
+    }
     if (backendDbError) await sendAlert(`Backend DB sync failed: ${backendDbError}`);
+    // [FIX 2026-12-09 P2] 「跳过后端库」此前只是 summary 里的 status:'skipped'，
+    //   既不告警也不影响退出码 —— 密钥缺失时后端库静默停止刷新，而每日任务照常 success。
+    if (summary.backendDb.status === 'skipped') {
+      await sendAlert(
+        'Backend DB sync was skipped: BACKEND_DATABASE_URL / DATABASE_URL_SYNC_VALUE is not configured. '
+        + 'The chain advanced but the backend database was not refreshed.'
+      );
+    }
     if (unhealthySources.length > 0) {
       await sendAlert(`Risk data sources unhealthy: ${unhealthySources.join(', ')}; delisting protection remains active`);
     }
     // 同步日志写入前完成独立的只读验收，报告与本次汇总使用同一文件。
-    const { verifyDailyRuntime } = require('./verify-daily-runtime');
-    summary.runtimeVerification = await verifyDailyRuntime(summary);
-    if (!summary.runtimeVerification.pass) {
-      await sendAlert('Daily runtime verification failed; inspect runtimeVerification.checks in the sync log');
+    // [AUDIT FIX 2026-12-08 P1] dry-run 时链上什么都没推，verifyDailyRuntime 会拿
+    // 「未推送的 root」去和链上比对，必然失败并让 main() 以 exit 1 结束 ——
+    // 也就是说 --dry-run 永远不可能成功。dry-run 下跳过该验收。
+    if (dryRun) {
+      summary.runtimeVerification = {
+        pass: null,
+        skipped: true,
+        reason: 'dry-run: nothing was pushed on-chain, so the chain/public/local comparison is meaningless',
+      };
+    } else {
+      const { verifyDailyRuntime } = require('./verify-daily-runtime');
+      summary.runtimeVerification = await verifyDailyRuntime(summary);
+      if (!summary.runtimeVerification.pass) {
+        await sendAlert('Daily runtime verification failed; inspect runtimeVerification.checks in the sync log');
+      }
     }
     this.writeLog(summary);
     
@@ -1298,4 +1579,12 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { DailySyncService };
+module.exports = {
+  DailySyncService,
+  // [FIX 2026-12-09 P2] 导出纯提取函数，供 test/csv.test.js 断言产品代码
+  extractOpenSanctionsAddresses,
+  extractHmtAddresses,
+  // [FIX 2026-12-09 P2] OFAC XML 提取器同样导出：它是唯一被审查点名「整体物化 +
+  //   无 token 边界」的主源解析器，不导出就只能靠测试复刻实现来断言。
+  extractEvmAddresses,
+};

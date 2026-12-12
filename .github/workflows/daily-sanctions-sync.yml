@@ -44,7 +44,11 @@ jobs:
         run: |
           pnpm install --ignore-scripts --frozen-lockfile --filter @fidesorigin/shared...
           pnpm --filter @fidesorigin/shared run build
-          cd data-sync && npm ci --ignore-scripts
+          # [AUDIT 2026-12-09 P1] 原为 `npm ci --ignore-scripts`：`--ignore-scripts` 会跳过
+          #   Prisma 的 postinstall（prisma generate），node_modules/.prisma/client 不生成，
+          #   测试里任何 prisma.<model> 调用都在**运行时**失败而不是构建期失败。
+          cd data-sync && npm ci
+          npx prisma generate
 
       # [FIX] 持久化 data-sync/cache —— 此前该目录被 .gitignore 排除，CI 每次全新
       # checkout 都是空目录，导致三个机制在生产实际失效：
@@ -75,6 +79,9 @@ jobs:
       # （防 CSV 表头偏移、空行语义错位这类"静默丢数据"回归直接污染生产）
       - name: Run data-sync tests
         working-directory: data-sync
+        # [AUDIT 2026-12-09 P1] 测试步此前未导出 DATABASE_URL，Prisma 客户端无法定位库。
+        env:
+          DATABASE_URL: file:./prisma/data/riskdb.sqlite
         run: npm test
 
       - name: Run daily sync

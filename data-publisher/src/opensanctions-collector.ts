@@ -1,6 +1,7 @@
-import axios from 'axios';
 import { normalizeAddress } from './address-utils';
 import logger from './logger';
+// [Audit 2026-12-07 #08 P3] 上游抓取走 SSRF 守卫（响应体上限 + 逐跳重定向复检）。
+import { safeAxiosGetRaw } from './safe-http';
 
 /**
  * A single crypto-related sanctions entry from OpenSanctions.
@@ -30,6 +31,42 @@ const CSV_URL = 'https://data.opensanctions.org/datasets/latest/us_ofac_sdn/targ
 
 /** Request timeout (49MB file). */
 const FETCH_TIMEOUT = 120_000;
+
+/** Hard cap for the streamed FTM JSON download (bytes). */
+const MAX_FTM_BYTES = 256 * 1024 * 1024;
+
+/** Hard cap for the streamed CSV download (bytes). */
+const MAX_CSV_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Heuristic currency guess from a raw address string.
+ *
+ * [Audit 2026-12-07 #08 P3] The function used to live on the class and was
+ * only ever handed an *already normalised* address. It is now a module-level
+ * helper that accepts the raw value, so it returns BTC/ZEC/DASH/LTC correctly
+ * when called directly.
+ *
+ * ⚠️ 本模块里的调用点仍然【全部】只会拿到 EVM 地址，因此非 EVM 分支在这些
+ * 调用点上依旧不可达 —— 实测（探针 C）：
+ *   extractCryptoFromFTM({cryptoAddress:['1A1zP1…']})  → []（BTC 地址被丢弃）
+ *   extractCryptoFromFTM({cryptoAddress:['1A1z…', evm]}) → 只剩 evm，currency 'ETH'
+ *   parseCryptoField('1A1z…;0x…;t1…')                 → 只剩 0x…，currency 'ETH'
+ *   parseCryptoField('[{"address":"1A1z…","currency":"BTC"}]') → 只剩 0x…
+ * 原因是每个调用点都先过 normalizeAddress()，而它只接受 /^0x[0-9a-f]{40}$/。
+ * 结论：OpenSanctionsEntry.currency 实际上恒为 'ETH'，OFAC 名下的 BTC/XMR/LTC
+ * 钱包被静默丢弃（上游自带的 currency 字段也一并丢失）。整条 FATF 链路
+ * （fatf-scheduler / fatf-publisher）本来就只发布 0x 地址，所以链上无影响；
+ * 若要真正支持多链，必须先放宽 normalizeAddress 并让下游按链分流。
+ */
+export function guessCurrency(rawAddress: string): string {
+  const a = String(rawAddress || '').trim().toLowerCase();
+  if (a.startsWith('0x') && a.length === 42) return 'ETH';
+  if (a.startsWith('bc1') || a.startsWith('1') || a.startsWith('3')) return 'BTC';
+  if (a.startsWith('t1')) return 'ZEC';
+  if (a.startsWith('d') || a.startsWith('x')) return 'DASH';
+  if (a.startsWith('l') || a.startsWith('m')) return 'LTC';
+  return 'UNKNOWN';
+}
 
 /**
  * OpenSanctionsCollector — downloads structured OFAC SDN data from OpenSanctions.org
@@ -88,15 +125,24 @@ export class OpenSanctionsCollector {
   private async collectFromFTM(): Promise<OpenSanctionsEntry[]> {
     logger.info('OpenSanctionsCollector: fetching FTM JSON...', { url: this.ftmUrl });
 
-    const response = await axios.get(this.ftmUrl, {
+    // [Audit 2026-12-07 #08 P3] 之前是裸 axios.get（无 SSRF 守卫、无体积上限）。
+    // [2026-12-12] safe-http 的默认 maxContentLength 是 32 MiB，会在 ~49 MB 的 FTM 流中途掐断
+    // （实测报 "maxContentLength size of 33554432 exceeded"），主路径必然失败并退回不含加密
+    // 地址的 CSV，FATF 管线因此每次都 skipped。这里显式改用 MAX_FTM_BYTES；流式 byteCount 仍把关。
+    const response = await safeAxiosGetRaw(this.ftmUrl, {
       timeout: this.timeout,
       responseType: 'stream',
       maxRedirects: 3,
-      validateStatus: s => s === 200,
+      maxContentLength: MAX_FTM_BYTES,
     });
 
     const stream = response.data as import('stream').Readable;
     const results: OpenSanctionsEntry[] = [];
+    // [2026-12-12] us_ofac_sdn 的 FTM 导出不含 properties.cryptoAddress；加密地址是独立的
+    // CryptoWallet 实体（properties.publicKey + currency + holder）。先流式收集钱包与 holder，
+    // 流结束后再统一解析成 entry（holder 提供名称 / 国家 / 制裁项目）。
+    const holders = new Map<string, { name: string; type: string; countries: string[]; programs: string[] }>();
+    const wallets: { id: string; address: string; holder?: string }[] = [];
     let byteCount = 0;
 
     // Use readline for memory-efficient line-by-line parsing
@@ -105,6 +151,12 @@ export class OpenSanctionsCollector {
 
     for await (const line of rl) {
       byteCount += Buffer.byteLength(line, 'utf8');
+      // [Audit 2026-12-07 #08 P3] 上游体积上限：防止异常大的响应耗尽内存。
+      if (byteCount > MAX_FTM_BYTES) {
+        rl.close();
+        stream.destroy();
+        throw new Error(`OpenSanctions FTM download exceeded ${MAX_FTM_BYTES} bytes`);
+      }
 
       // Try JSON Lines format first (one object per line)
       const trimmed = line.trim();
@@ -114,6 +166,28 @@ export class OpenSanctionsCollector {
         try {
           const entity = JSON.parse(clean);
           if (entity && typeof entity === 'object') {
+            const entProps = entity.properties ?? {};
+            if (entity.schema === 'CryptoWallet') {
+              const rawAddr = String((entProps.publicKey ?? [])[0] ?? entity.caption ?? '');
+              const normAddr = normalizeAddress(rawAddr);
+              if (normAddr) {
+                wallets.push({ id: entity.id ?? '', address: normAddr, holder: (entProps.holder ?? [])[0] });
+              }
+            } else if (
+              typeof entity.id === 'string' &&
+              (entity.schema === 'Person' ||
+                entity.schema === 'Organization' ||
+                entity.schema === 'Company' ||
+                entity.schema === 'LegalEntity')
+            ) {
+              holders.set(entity.id, {
+                name: entity.caption ?? 'Unknown',
+                type: entity.schema,
+                countries: this.extractCountriesFromFTM(entity),
+                programs: this.extractProgramsFromFTM(entity),
+              });
+            }
+
             const cryptoAddresses = this.extractCryptoFromFTM(entity);
             if (cryptoAddresses.length > 0) {
               results.push({
@@ -131,6 +205,19 @@ export class OpenSanctionsCollector {
           // Ignore non-JSON-lines fragments in the streamed dataset.
         }
       }
+    }
+
+    for (const w of wallets) {
+      const h = w.holder ? holders.get(w.holder) : undefined;
+      results.push({
+        id: w.id,
+        name: h?.name ?? 'Unknown',
+        type: h?.type ?? 'CryptoWallet',
+        countries: h?.countries ?? [],
+        cryptoAddresses: [{ currency: this.guessCurrency(w.address), address: w.address }],
+        sanctionsPrograms: h?.programs ?? [],
+        dataSource: 'OpenSanctions-OFAC-SDN',
+      });
     }
 
     logger.info('OpenSanctionsCollector: FTM JSON streamed', {
@@ -153,16 +240,44 @@ export class OpenSanctionsCollector {
 
     logger.info('OpenSanctionsCollector: fetching CSV fallback...', { url: this.csvUrl });
 
-    const response = await axios.get(this.csvUrl, {
+    // [Audit 2026-12-07 #08 P3] 之前用 responseType:'text' 把整个响应体读进内存，
+    // 并用可预测的文件名 opensanctions-${Date.now()}.csv 落盘：
+    // 同一毫秒内并发的运行会互相覆盖，攻击者也可以预先创建同名文件做符号链接劫持。
+    // 现在：流式下载 → 以 'wx' 模式创建随机名临时文件 → 边写边统计字节数。
+    const { pipeline } = await import('stream/promises');
+    const { randomUUID } = await import('crypto');
+    const { Transform } = await import('stream');
+
+    const response = await safeAxiosGetRaw(this.csvUrl, {
       timeout: this.timeout,
-      responseType: 'text',
+      responseType: 'stream',
       maxRedirects: 3,
-      validateStatus: s => s === 200,
     });
 
-    // Write to a temp file then stream-parse (csv-parser needs a stream)
-    const tmpFile = path.join(os.tmpdir(), `opensanctions-${Date.now()}.csv`);
-    fs.writeFileSync(tmpFile, response.data);
+    const tmpFile = path.join(os.tmpdir(), `opensanctions-${randomUUID()}.csv`);
+    let byteCount = 0;
+    const limiter = new Transform({
+      transform(chunk: Buffer, _encoding: string, callback: (err?: Error | null, data?: Buffer) => void) {
+        byteCount += chunk.length;
+        if (byteCount > MAX_CSV_BYTES) {
+          callback(new Error(`OpenSanctions CSV download exceeded ${MAX_CSV_BYTES} bytes`));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+
+    try {
+      await pipeline(
+        response.data as import('stream').Readable,
+        limiter,
+        // 'wx' fails when the file already exists — no symlink/overwrite attack.
+        fs.createWriteStream(tmpFile, { flags: 'wx' }),
+      );
+    } catch (err) {
+      fs.unlink(tmpFile, () => {});
+      throw err;
+    }
 
     return new Promise<OpenSanctionsEntry[]>((resolve, reject) => {
       const results: OpenSanctionsEntry[] = [];
@@ -226,13 +341,13 @@ export class OpenSanctionsCollector {
         const addr = typeof item === 'string' ? item : item?.value ?? item?.address ?? '';
         const norm = normalizeAddress(addr);
         if (norm) {
-          result.push({ currency: this.guessCurrency(norm), address: norm });
+          result.push({ currency: this.guessCurrency(addr), address: norm });
         }
       }
     } else if (typeof cryptoProp === 'string' && cryptoProp) {
       const norm = normalizeAddress(cryptoProp);
       if (norm) {
-        result.push({ currency: this.guessCurrency(norm), address: norm });
+        result.push({ currency: this.guessCurrency(cryptoProp), address: norm });
       }
     }
 
@@ -243,7 +358,7 @@ export class OpenSanctionsCollector {
         const addr = w?.address ?? w?.value ?? '';
         const norm = normalizeAddress(addr);
         if (norm) {
-          result.push({ currency: w?.currency ?? this.guessCurrency(norm), address: norm });
+          result.push({ currency: w?.currency ?? this.guessCurrency(addr), address: norm });
         }
       }
     }
@@ -297,16 +412,13 @@ export class OpenSanctionsCollector {
 
   /**
    * Heuristic currency guess from address format.
-   * Only called after address has been validated.
+   * [Audit 2026-12-07 #08 P3] Delegates to the module-level helper. Note that
+   * every caller only reaches this after normalizeAddress() has accepted the
+   * value, so in practice only the ETH branch fires here — see the note on the
+   * module-level guessCurrency.
    */
   private guessCurrency(address: string): string {
-    const a = address.trim().toLowerCase();
-    if (a.startsWith('0x') && a.length === 42) return 'ETH';
-    if (a.startsWith('bc1') || (a.startsWith('1') || a.startsWith('3'))) return 'BTC';
-    if (a.startsWith('t1')) return 'ZEC';
-    if (a.startsWith('d') || a.startsWith('x')) return 'DASH';
-    if (a.startsWith('l') || a.startsWith('m')) return 'LTC';
-    return 'UNKNOWN';
+    return guessCurrency(address);
   }
 
   /**

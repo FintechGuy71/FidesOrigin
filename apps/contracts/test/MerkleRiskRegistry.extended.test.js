@@ -437,9 +437,29 @@ describe('MerkleRiskRegistry Extended Tests', function () {
         });
         
         it('should not allow external modification of history', async function () {
-            const history = await registry.getMerkleRootHistory();
-            // history is memory copy, modifications don't affect storage
-            expect(history.length).to.equal(1);
+            // [AUDIT 2026-12-07 P1] 原用例只读历史并断言 length === 1，从未尝试任何修改，
+            // 而且该长度依赖同 describe 内前一个用例的执行顺序。现改为：先做一次根更新，
+            // 再篡改返回的副本，最后重新读取链上状态证明未被篡改。
+            const newRoot = ethers.keccak256(ethers.toUtf8Bytes('history mutation root'));
+            await registry.updateMerkleRoot(newRoot);
+
+            // getMerkleRootHistory 返回的是 ethers Result（不可扩展），先拷贝成普通数组再篡改
+            const observed = Array.from(await registry.getMerkleRootHistory());
+            const observedLength = observed.length; // 在本用例内观测到的长度
+            expect(observedLength).to.equal(2);
+            expect(observed[0]).to.equal(merkleRoot);
+            expect(observed[1]).to.equal(newRoot);
+
+            // 篡改返回的副本（历史是内存拷贝，修改不应影响链上状态）
+            observed[0] = ethers.ZeroHash;
+            observed.push(ethers.ZeroHash);
+
+            const after = await registry.getMerkleRootHistory();
+            expect(after.length).to.equal(observedLength);
+            expect(after[0]).to.equal(merkleRoot);
+            expect(after[1]).to.equal(newRoot);
+            expect(after[0]).to.not.equal(ethers.ZeroHash);
+            expect(await registry.merkleRoot()).to.equal(newRoot);
         });
     });
     
@@ -481,12 +501,39 @@ describe('MerkleRiskRegistry Extended Tests', function () {
             }
         });
         
-        it('should estimate gas for state-changing operations', async function () {
-            // Only state-changing functions consume gas
-            const newRoot = ethers.keccak256(ethers.toUtf8Bytes('gas test root'));
-            
-            const gasEstimate = await registry.updateMerkleRoot.estimateGas(newRoot);
-            expect(gasEstimate).to.be.lt(100000); // Should be reasonable
+        it('keeps root-update gas flat once the history ring buffer is full', async function () {
+            this.timeout(120000);
+            // [AUDIT 2026-12-07 05-P2] 原断言是硬编码上限 `< 100000`，对编译器设置
+            // （viaIR + solc 0.8.26）、历史条目数量与 EDR 的 gas 计费都敏感 —— 一次
+            // 例行配置变更就能让套件变红，而它并不验证任何行为属性。
+            // 改为相对比较，并且必须真正进入覆写分支才有意义：只有两次写入时
+            // merkleRootHistory.length 始终 < MAX_HISTORY，两次都走 push 分支，
+            // MerkleRiskRegistry.sol:145-160 的 else 覆写分支完全没被覆盖。
+            // 因此先把历史填满到 MAX_HISTORY，再比较「覆写分支」与「push 分支」的成本，
+            // 并断言长度不再增长——这才是环形缓冲真正要保证的性质。
+            const MAX_HISTORY = Number(await registry.MAX_HISTORY());
+
+            // push 分支基准（构造器已 push 1 条，此处再写 1 条）。
+            const pushEstimate = await registry.updateMerkleRoot.estimateGas(
+                ethers.keccak256(ethers.toUtf8Bytes('gas seed 0'))
+            );
+
+            // 历史初始长度为 1，再写 MAX_HISTORY - 1 条即填满。
+            for (let i = 1; i < MAX_HISTORY; i++) {
+                await registry.updateMerkleRoot(
+                    ethers.keccak256(ethers.toUtf8Bytes('gas seed ' + i))
+                );
+            }
+            expect(await registry.getMerkleRootHistory()).to.have.length(MAX_HISTORY);
+
+            // 长度已满，下一次写入走 merkleRootHistory[historyIndex % MAX_HISTORY] = newRoot。
+            const overwriteRoot = ethers.keccak256(ethers.toUtf8Bytes('gas overwrite'));
+            const overwriteEstimate = await registry.updateMerkleRoot.estimateGas(overwriteRoot);
+            await registry.updateMerkleRoot(overwriteRoot);
+
+            // 环形缓冲语义：长度不得再增长；覆写不应比 push 更贵。
+            expect(await registry.getMerkleRootHistory()).to.have.length(MAX_HISTORY);
+            expect(overwriteEstimate).to.be.lte(pushEstimate + 20000n);
         });
     });
     

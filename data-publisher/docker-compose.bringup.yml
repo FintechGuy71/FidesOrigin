@@ -1,0 +1,57 @@
+# data-publisher/docker-compose.bringup.yml
+#
+# 首次启动验证用的 overlay —— 不修改出厂 docker-compose.yml。
+#
+# 用法：
+#   docker compose -f docker-compose.yml -f docker-compose.bringup.yml up -d
+#
+# 出厂 docker-compose.yml 是生产姿态，不提供任何明文私钥路径（生产必须走 KMS）。
+# 本 overlay 把明文私钥路径加回来，并把姿态切到 development、显式 opt-in
+# 明文签名。[2026-12-12 用户定义] 本版本不在乎安全：管理员私钥兼做 publisher/oracle，
+# DRY_RUN / FATF_DRY_RUN=false —— 会在 Sepolia 测试网真实写链。
+# 仅用于测试网验证，**不要用于主网**。
+# 详见 findings/67。
+
+secrets:
+  publisher_private_key:
+    environment: PUBLISHER_PRIVATE_KEY
+  oracle_private_key:
+    environment: ORACLE_PRIVATE_KEY
+  fatf_oracle_private_key:
+    environment: FATF_ORACLE_PRIVATE_KEY
+
+services:
+  data-publisher:
+    # 出厂 Dockerfile 默认用索引摘要 node:22-alpine@sha256:4e5e4d77...，
+    # 而本机只载入了 amd64 平台清单，索引摘要不在本地。bring-up 改用本地 tag，
+    # 避免 BuildKit 再去 registry 解析。生产构建不要用这个覆盖。
+    build:
+      args:
+        BASE_IMAGE: node:22-alpine
+    environment:
+      NODE_ENV: development
+      ALLOW_LOCAL_SIGNER: "true"
+      DRY_RUN: "false"
+      FATF_DRY_RUN: "false"
+      REDIS_URL: redis://redis:6379
+      # 本机网络直连 treasury.gov 超时（容器内实测 ETIMEDOUT），经主机代理可达（实测 200）。
+      # 只设 HTTPS_PROXY：数据源都是 https，而 healthcheck 走 http://127.0.0.1，
+      # 不设 HTTP_PROXY 就不会让 busybox wget 把健康检查也丢给代理。
+      HTTPS_PROXY: http://host.docker.internal:7897
+      NO_PROXY: redis,localhost,127.0.0.1
+      # OpenSanctions API 需要密钥（config.ts:192），而单张终端卡片只能注入一个 secret，
+      # bring-up 期间先停用该数据源；拿到 OPENSANCTIONS_API_KEY 后改回 true。
+      OPENSANCTIONS_ENABLED: "false"
+      PUBLISHER_PRIVATE_KEY_FILE: /run/secrets/publisher_private_key
+      ORACLE_PRIVATE_KEY_FILE: /run/secrets/oracle_private_key
+      FATF_ORACLE_PRIVATE_KEY_FILE: /run/secrets/fatf_oracle_private_key
+    secrets:
+      - publisher_private_key
+      - oracle_private_key
+      - fatf_oracle_private_key
+
+  # 出厂 compose 已内置 redis 服务（按 k8s/redis.yaml 的索引摘要固定）。
+  # 本机只载入了 linux/amd64 清单 sha256:a2c8f9d7…6df36，索引摘要不在本地，
+  # 所以这里把 image 覆盖成本地 tag，避免 compose 去 registry 解析。生产不要用这个覆盖。
+  redis:
+    image: redis:7.2-alpine

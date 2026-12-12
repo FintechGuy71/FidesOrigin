@@ -45,6 +45,24 @@ export function scoreToTier(score: number): RiskTier {
   return RiskTier.UNKNOWN;
 }
 
+/**
+ * tier → 该 tier 的分数下界（与上面 scoreToTier 的阈值一致）。
+ *
+ * [Audit 2026-12-07 #08 P3] 此前链上写入的 tier 与 score 由各调用方各自映射，
+ * fatf-publisher 用的是 100/80/60，而阈值是 30/50/80/95 —— tier=HIGH 却写 score=60
+ * 的记录会让下游按 score 分级时读出 MEDIUM。下界表保证 score 永远不会低于
+ * 自己 tier 的阈值。
+ */
+export function tierToScoreFloor(tier: RiskTier): number {
+  switch (tier) {
+    case RiskTier.CRITICAL: return 95;
+    case RiskTier.HIGH: return 80;
+    case RiskTier.MEDIUM: return 50;
+    case RiskTier.LOW: return 30;
+    default: return 0;
+  }
+}
+
 /** tier 数字 → 名称（与合约枚举一致，UNKNOWN=0） */
 export function tierToName(tier: number): string {
   switch (tier) {

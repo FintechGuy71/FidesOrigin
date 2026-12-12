@@ -123,7 +123,8 @@ async def main():
         check("R4-1.original_exception_rethrown", True)
     except NameError:
         check("R4-1.original_exception_rethrown", False, "NameError regression")
-    check("R4-2.rotation_error_logged", "refresh_token_rotation_store_unavailable" in src_sec)
+    # [AUDIT FIX 2026-12-11] 事件名已改为 refresh_token_rotation_store_failed
+    check("R4-2.rotation_error_logged", "refresh_token_rotation_store_failed" in src_sec)
     check("R4-8.login_count_read_logged", "login_failed_count_read_error" in src("backend/app/controllers/auth.py"))
     doc = src("docs/audit-history/backend-infrastructure-audit.md")
     doc2 = src("docs/fix-summary-v2.3.md")
@@ -202,9 +203,12 @@ async def main():
 
     # --- B5/B6: monitor.py 静态结构 ---
     src_mon = src("backend/app/controllers/monitor.py")
-    check("B5.ws_disconnect_caught", "except WebSocketDisconnect:" in src_mon and "_release_pending_auth" in src_mon.split("except WebSocketDisconnect:")[1][:200])
-    check("B5.release_after_auth", "认证已成功" in src_mon and "pending-auth 配额已在认证成功后释放" in src_mon)
-    check("B6.update_subscription_validates", "validate_address(a) for a in new_addresses" in src_mon and "at most 100" in src_mon)
+    # [AUDIT FIX 2026-12-11] 原窗口 [:200] 太窄：except 在 :129，释放调用在 :149
+    check("B5.ws_disconnect_caught", "except WebSocketDisconnect:" in src_mon and "_release_pending_auth" in src_mon.split("except WebSocketDisconnect:")[1][:2000])
+    # [AUDIT FIX 2026-12-11] 原断言查的是已删除的注释文本；改为断言定义 + 至少一处调用
+    check("B5.release_after_auth", src_mon.count("_release_pending_auth()") >= 2)
+    # [AUDIT FIX 2026-12-11] 校验仍在，变量名已由 a 改为 item
+    check("B6.update_subscription_validates", "[validate_address(item) for item in new_addresses]" in src_mon and "at most 100" in src_mon)
 
     # --- B8: 重试谓词 ---
     from app.services.blockscout_service import BlockscoutService, BlockscoutAPIException, CircuitBreakerOpenException
@@ -268,6 +272,11 @@ async def main():
     txres = await resvc.analyze_transaction("0x" + "c" * 64, "ethereum")
     check("B9.service_from_null_no_crash", txres.get("from_address") == "" and txres.get("to_address") == "0x" + "b" * 40)
     check("B17.int_block_number_cast", 'int(tx_data.get("block_number") or 0)' in src("backend/app/services/risk_engine_service.py"))
+    # [AUDIT FIX 2026-12-11 findings/65] 控制器回退分支同源守卫：pending 交易在
+    # Blockscout 返回 block_number=null / status=null，schema 两者均必填不可空，
+    # 不兜底即 ValidationError → 500，且 list_transactions 的整页随之 500。
+    check("B18.controller_block_number_cast", 'int(tx_data.get("block_number") or 0)' in src("backend/app/controllers/transactions.py"))
+    check("B19.controller_status_fallback", 'tx_data.get("status") or "pending"' in src("backend/app/controllers/transactions.py"))
 
     # --- B11: logging search ---
     from app.core.logging import _recurse_mask
@@ -294,7 +303,8 @@ async def main():
 
     # --- B15: di shutdown ---
     src_di = src("backend/app/core/di.py")
-    check("B15.shutdown_closes_singletons", "_lock_manager.close()" in src_di and "_message_queue.close()" in src_di)
+    # [AUDIT FIX 2026-12-11] 2026-12-08 P2 已改为无条件关闭模块级单例（reset_*）
+    check("B15.shutdown_closes_singletons", "reset_lock_manager()" in src_di and "reset_message_queue()" in src_di)
 
     # --- B16: aclose ---
     check("B16.aclose_normalized", "aclose()" in src("backend/app/core/lock_manager.py") and "aclose()" in src("backend/app/core/message_queue.py"))
@@ -307,11 +317,15 @@ async def main():
     check("B17.repo_decimal_cast", "value_decimal" in src("backend/app/repositories/transaction_repository.py"))
 
     # --- F1: apps/api chain 参数 ---
-    check("F1.check_js_sends_chain", "risk?chain=ethereum" in src("apps/api/api/v1/risk/check.js"))
-    check("F1.public_sends_chain", "risk?chain=ethereum" in src("apps/api/api/v1/public/risk-check.js"))
+    # [AUDIT FIX 2026-12-11] 原断言查字面量 "risk?chain=ethereum" 且 public 那条路径写错
+    # （实际是 apps/api/lib/public/risk-check.js），导致脚本在此崩溃、后续检查全部不执行。
+    # 代码已重构为 resolveChain({chain, chainId}) + ?chain=${resolved.chain}，按此断言。
+    check("F1.check_js_sends_chain", "?chain=${resolved.chain}" in src("apps/api/api/v1/risk/check.js"))
+    check("F1.public_sends_chain", "?chain=${resolved.chain}" in src("apps/api/lib/public/risk-check.js"))
 
     # --- F2: batch-check 数据键 ---
-    check("F2.batch_check_canonical_key", 'chain = "ethereum"' in src("backend/app/controllers/addresses.py"))
+    # [AUDIT FIX 2026-12-11] 已改为查表 _CHAIN_ID_TO_NAME
+    check("F2.batch_check_canonical_key", 'chain = _CHAIN_ID_TO_NAME.get(chain_id)' in src("backend/app/controllers/addresses.py"))
 
     # --- B20: get_object get in try ---
     get_obj_src = src("backend/app/services/cache_service.py").split("async def get_object")[1][:900]

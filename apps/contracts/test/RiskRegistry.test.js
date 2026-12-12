@@ -1,6 +1,6 @@
 require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const {ethers, network} = require('hardhat');
+const {ethers} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 
 /**
@@ -152,8 +152,8 @@ describe('RiskRegistry', function () {
       await riskRegistry.connect(oracle).updateRiskProfile(user1.address, 100, 4, [], true);
 
       // Advance time past MIN_UPDATE_INTERVAL (1 hour)
-      await network.provider.send('evm_increaseTime', [3601]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [3601]);
+      await ethers.provider.send('evm_mine');
 
       await riskRegistry.connect(oracle).updateRiskProfile(user1.address, 50, 2, [], false);
 

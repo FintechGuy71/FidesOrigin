@@ -286,6 +286,8 @@ contract PolicyEngine is Initializable, AccessControlUpgradeable, UUPSUpgradeabl
         returns (bytes32 proposalId)
     {
         require(newImplementation != address(0), "Zero address");
+        // [P1-4 FIX] 防升级到无代码地址永久砖化 UUPS 代理（见 RiskRegistry 同名修复）。
+        require(newImplementation.code.length > 0, "Not a contract");
         proposalId = keccak256(abi.encode(newImplementation, _currentChainId()));
         upgradeProposals[proposalId] = block.timestamp + upgradeTimelockDelay;
         emit UpgradeProposed(proposalId, newImplementation, upgradeProposals[proposalId]);
@@ -307,6 +309,8 @@ contract PolicyEngine is Initializable, AccessControlUpgradeable, UUPSUpgradeabl
         onlyRole(ADMIN_ROLE)
         override
     {
+        // [P1-4 FIX] 执行时复核代码存在，防止提案后被 selfdestruct。
+        require(newImplementation.code.length > 0, "Not a contract");
         bytes32 proposalId = keccak256(abi.encode(newImplementation, _currentChainId()));
         uint256 executeAfter = upgradeProposals[proposalId];
         if (executeAfter == 0) revert UpgradeNotProposed(proposalId);
@@ -429,6 +433,20 @@ contract PolicyEngine is Initializable, AccessControlUpgradeable, UUPSUpgradeabl
 
         if (address(complianceEngine) == address(0)) revert EngineNotSet();
 
+        return _collectMatchingRules(addr, riskScore);
+    }
+
+    /**
+     * @notice [P1-2 FIX] 规则集匹配 —— evaluatePolicy 与执行路径共用的唯一实现
+     * @dev 原实现中规则扫描只存在于 evaluatePolicy，而 evaluatePolicy 在整个仓库中
+     *      没有任何调用方 → createRule / activateRule / rulesHash 全部惰性：
+     *      RULE_MANAGER_ROLE 创建的 BLOCK 规则永远不会阻断任何交易，
+     *      createPolicyVersion 记录的 rulesHash 也只是"无执行效果的配置"背书。
+     *      现在同一份扫描逻辑被 _evaluateTransfer（唯一的执行路径）复用。
+     */
+    function _collectMatchingRules(address addr, uint256 riskScore)
+        internal view returns (ActionType[] memory actions, bool requiresKYC, bool requiresAML)
+    {
         // H-04: 地址感知短路
         if (whitelisted[addr]) {
             return (new ActionType[](0), false, false);
@@ -465,6 +483,43 @@ contract PolicyEngine is Initializable, AccessControlUpgradeable, UUPSUpgradeabl
         actions = new ActionType[](actionCount);
         for (uint256 i = 0; i < actionCount; i++) {
             actions[i] = tempActions[i];
+        }
+    }
+
+    /// @notice [P1-2 FIX] 规则动作严重度排序：BLOCK > QUARANTINE > REQUIRE_* > FLAG > ALLOW
+    function _actionSeverity(ActionType action) internal pure returns (uint256) {
+        if (action == ActionType.BLOCK) return 4;
+        if (action == ActionType.QUARANTINE) return 3;
+        if (action == ActionType.REQUIRE_KYC || action == ActionType.REQUIRE_AML) return 2;
+        if (action == ActionType.FLAG_FOR_REVIEW) return 1;
+        return 0;
+    }
+
+    /**
+     * @notice [P1-2 FIX] 执行路径上的规则判定：返回命中的最强动作
+     */
+    function _evaluateRuleSet(address addr, uint256 riskScore)
+        internal view returns (ActionType strongest, string memory reason)
+    {
+        (ActionType[] memory actions, , ) = _collectMatchingRules(addr, riskScore);
+        strongest = ActionType.ALLOW;
+        reason = "";
+        for (uint256 i = 0; i < actions.length; i++) {
+            if (_actionSeverity(actions[i]) > _actionSeverity(strongest)) {
+                strongest = actions[i];
+                if (actions[i] == ActionType.BLOCK) {
+                    reason = "Policy rule blocked transfer";
+                } else if (actions[i] == ActionType.QUARANTINE) {
+                    reason = "Policy rule requires quarantine";
+                } else if (actions[i] == ActionType.REQUIRE_KYC) {
+                    reason = "Policy rule requires KYC";
+                } else if (actions[i] == ActionType.REQUIRE_AML) {
+                    reason = "Policy rule requires AML";
+                } else if (actions[i] == ActionType.FLAG_FOR_REVIEW) {
+                    reason = "Policy rule flags for review";
+                }
+            }
+            if (strongest == ActionType.BLOCK) break;
         }
     }
 
@@ -555,9 +610,17 @@ contract PolicyEngine is Initializable, AccessControlUpgradeable, UUPSUpgradeabl
         }
 
         // H-01: 双向风险等级（取最大值）— getRiskScore 不存在，使用 getRiskLevel 推导
-        (, , , uint8 fromTier_, , ,,) = riskRegistry.getProfile(from);
-        (, , , uint8 toTier_, , ,,) = riskRegistry.getProfile(to);
+        (uint256 fromScore_, , , uint8 fromTier_, , ,,) = riskRegistry.getProfile(from);
+        (uint256 toScore_, , , uint8 toTier_, , ,,) = riskRegistry.getProfile(to);
         RiskRegistry.RiskTier tier = uint8(fromTier_) > uint8(toTier_) ? RiskRegistry.RiskTier(fromTier_) : RiskRegistry.RiskTier(toTier_);
+
+        // [P1-2 FIX] 规则集评估 —— RULE_MANAGER_ROLE 创建并激活的规则必须在执行路径生效。
+        //   BLOCK 规则优先级最高，直接阻断；其余动作在放行前把 ALLOW 降级为对应动作。
+        uint256 maxScore = fromScore_ > toScore_ ? fromScore_ : toScore_;
+        (ActionType ruleAction, string memory ruleReason) = _evaluateRuleSet(from, maxScore);
+        if (ruleAction == ActionType.BLOCK) {
+            return (ActionType.BLOCK, ruleReason);
+        }
 
         // M-03: 显式发行方策略启用标志
         // [F-21 FIX R2] 未显式配置策略的发行方：保守处理为人工复核，
@@ -590,6 +653,12 @@ contract PolicyEngine is Initializable, AccessControlUpgradeable, UUPSUpgradeabl
         }
         if (tier == RiskRegistry.RiskTier.MEDIUM && !policy.allowMediumRisk) {
             return (ActionType.FLAG_FOR_REVIEW, "Medium risk - hold for review");
+        }
+
+        // [P1-2 FIX] 命中的非阻断规则同样禁止放行
+        //   （QUARANTINE / REQUIRE_KYC / REQUIRE_AML / FLAG_FOR_REVIEW）。
+        if (ruleAction != ActionType.ALLOW) {
+            return (ruleAction, ruleReason);
         }
 
         // H-05: 统一返回 ActionType
@@ -712,6 +781,19 @@ contract PolicyEngine is Initializable, AccessControlUpgradeable, UUPSUpgradeabl
         emit WalletPolicySet(wallet);
     }
 
+    /// @notice [AUDIT 2026-12-07] 显式读取钱包策略。
+    /// @dev `walletPolicies` 虽是 public mapping，但 Solidity 自动生成的 getter 会
+    ///      省略结构体中的动态数组成员（allowedDex / blockedContracts /
+    ///      whitelistedContracts），外部因此拿不到完整策略 —— 这正是
+    ///      WalletComplianceFacet.getWalletPolicy 只能返回全零的原因。
+    ///      未启用策略时 revert，避免调用方把「零值」误读成「无任何限制」。
+    error WalletPolicyNotSet(address wallet);
+
+    function getWalletPolicy(address wallet) external view returns (WalletPolicy memory) {
+        if (!walletPolicyEnabled[wallet]) revert WalletPolicyNotSet(wallet);
+        return walletPolicies[wallet];
+    }
+
     function setDefaultIssuerPolicy(IssuerPolicy calldata policy) external onlyRole(ADMIN_ROLE) {
         defaultIssuerPolicy = policy;
     }
@@ -805,7 +887,14 @@ contract PolicyEngine is Initializable, AccessControlUpgradeable, UUPSUpgradeabl
             }));
         } else {
             // Buffer full: overwrite oldest entry (circular)
-            uint256 writeIdx = versionHistoryHead % MAX_HISTORY_VERSIONS;
+            // [AUDIT 2026-12-07 01-P2-2] 原实现用 `versionHistoryHead % MAX_HISTORY_VERSIONS`。
+            // initialize() 写入初始版本时并未递增 versionHistoryHead，因此缓冲写满时
+            // head == MAX_HISTORY_VERSIONS - 1，首次覆写命中 index MAX-1 —— 也就是刚写入的
+            // 最新一条版本记录被下一版直接覆盖，而最旧条目（index 0）要再等一轮才被覆写。
+            // 改用 `(newVersion - 1) % MAX`：version v 恒为第 v 条记录，索引与 head 无关，
+            // 既修正新部署，也自动纠正线上代理中已经偏移的 head。
+            // versionHistoryHead 仍保留递增以维持存储连续性，但不再参与索引计算。
+            uint256 writeIdx = (newVersion - 1) % MAX_HISTORY_VERSIONS;
             versionHistory[writeIdx] = PolicyVersion({
                 version: newVersion,
                 timestamp: block.timestamp,

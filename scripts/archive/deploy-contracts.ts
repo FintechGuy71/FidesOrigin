@@ -3,6 +3,28 @@ import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
 
+// [P2-7 Fix] Archived deploy scripts are inert by default: they can deploy
+// contracts and send live-chain transactions, so they refuse to run unless
+// the operator opts in explicitly with ALLOW_ARCHIVED_DEPLOY=1.
+//
+// The guard is inlined instead of imported: this file is TypeScript and is
+// executed with different module loaders (tsx / ts-node), so a CommonJS
+// require() of a shared helper is not portable here.
+if (process.env.ALLOW_ARCHIVED_DEPLOY !== '1') {
+  console.error(
+    '[archived] REFUSING TO RUN: this script can deploy contracts and send live-chain transactions.\n' +
+      '[archived] Set ALLOW_ARCHIVED_DEPLOY=1 to run it deliberately:\n' +
+      '[archived]   ALLOW_ARCHIVED_DEPLOY=1 npx tsx scripts/archive/deploy-contracts.ts --network sepolia'
+  );
+  process.exit(1);
+}
+
+// [P2-8 Fix] Resolve repository paths from the package root. This file lives
+// in scripts/archive/, so path.join(__dirname, '..') resolved to scripts/ and
+// the deployment records, the subgraph config and .env were written to the
+// wrong place - after the contracts were already deployed on chain.
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
 /**
  * FidesOrigin 合约部署脚本 (TypeScript)
  *
@@ -170,7 +192,7 @@ async function main() {
   }
 
   // Load previous deployment if exists
-  const deploymentsDir = path.join(__dirname, '..', 'deployments');
+  const deploymentsDir = path.join(REPO_ROOT, 'deployments');
   const deploymentFile = path.join(deploymentsDir, `${network}.json`);
 
   let previousDeployment: Record<string, any> = {};
@@ -366,7 +388,7 @@ async function updateSubgraphConfig(
   network: string,
   deployedContracts: Record<string, string>
 ): Promise<void> {
-  const subgraphConfigPath = path.join(__dirname, '..', 'subgraph', 'networks.json');
+  const subgraphConfigPath = path.join(REPO_ROOT, 'subgraph', 'networks.json');
 
   let config: Record<string, any> = {};
   if (fs.existsSync(subgraphConfigPath)) {
@@ -396,7 +418,7 @@ async function updateEnvFile(
   network: string,
   deployedContracts: Record<string, string>
 ): Promise<void> {
-  const envFile = path.join(__dirname, '..', '.env');
+  const envFile = path.join(REPO_ROOT, '.env');
 
   if (!fs.existsSync(envFile)) {
     console.log('⚠️  .env file not found, skipping env update');

@@ -5,6 +5,8 @@
  * This is the single source of truth for all SDK types.
  */
 
+import type { FidesOriginWebSocket } from '../websocket';
+
 // ============================================================================
 // Request / Input Types
 // ============================================================================
@@ -37,6 +39,8 @@ export interface RiskCheckInput {
   chainId: number | string;
   /** Transaction amount (optional) */
   amount?: string;
+  /** Abort signal used to cancel the in-flight request */
+  signal?: AbortSignal;
 }
 
 export interface BatchRiskCheckInput {
@@ -46,6 +50,8 @@ export interface BatchRiskCheckInput {
   chainId: number | string;
   /** Transaction amount (optional) */
   amount?: string;
+  /** Abort signal used to cancel the in-flight request */
+  signal?: AbortSignal;
 }
 
 export interface BatchRiskCheckRequest {
@@ -151,25 +157,40 @@ export interface BatchRiskCheckResponse {
   failed?: string[];
 }
 
+/**
+ * Dashboard statistics returned by `GET /api/v1/dashboard/summary`.
+ *
+ * The backend reports every metric as `{ value, change }`; `change` is the
+ * difference against the previous natural day and is `null` for metrics that
+ * cannot be compared historically (stock metrics).
+ */
 export interface DashboardStats {
-  /** Total addresses assessed */
-  totalAddresses: number;
-  /** High risk addresses count */
+  /** HIGH/CRITICAL risk events raised today (backend `today_blocked.value`) */
+  todayBlocked: number;
+  /** Difference against the previous day (backend `today_blocked.change`) */
+  todayBlockedChange: number | null;
+  /** Addresses currently at HIGH/CRITICAL risk (backend `risk_addresses.value`) */
+  riskAddresses: number;
+  /** Change against the previous day (backend `risk_addresses.change`) */
+  riskAddressesChange: number | null;
+  /** Share of non-high-risk addresses in percent (backend `compliance_rate.value`) */
+  complianceRate: number | null;
+  /** Change against the previous day (backend `compliance_rate.change`) */
+  complianceRateChange: number | null;
+  /** Transactions stored by the monitor (backend `monitored_transactions.value`) */
+  monitoredTransactions: number;
+  /** Change against the previous day (backend `monitored_transactions.change`) */
+  monitoredTransactionsChange: number | null;
+  /** Addresses currently flagged high risk (same source as `riskAddresses`) */
   highRiskCount: number;
-  /** Medium risk addresses count */
-  mediumRiskCount: number;
-  /** Low risk addresses count */
-  lowRiskCount: number;
-  /** Last update timestamp */
+  /** Server generated timestamp of the snapshot (backend `generated_at`) */
   lastUpdated: string;
-  /** Transactions blocked today (legacy field) */
-  todayBlocked?: number;
-  /** Total risk addresses detected (legacy field) */
-  riskAddresses?: number;
-  /** Compliance rate percentage (legacy field) */
-  complianceRate?: number;
-  /** Total monitored transactions (legacy field) */
-  monitoredTransactions?: number;
+  /** @deprecated Not provided by `/api/v1/dashboard/summary`. */
+  totalAddresses?: number;
+  /** @deprecated Not provided by `/api/v1/dashboard/summary`. */
+  mediumRiskCount?: number;
+  /** @deprecated Not provided by `/api/v1/dashboard/summary`. */
+  lowRiskCount?: number;
 }
 
 // ============================================================================
@@ -263,6 +284,8 @@ export interface RiskCheckOptions {
   includeEntities?: boolean;
   /** Include transaction statistics */
   includeStats?: boolean;
+  /** Abort signal used to cancel the in-flight request */
+  signal?: AbortSignal;
 }
 
 // ============================================================================
@@ -330,7 +353,7 @@ export interface Rule {
   description?: string;
   /** Rule status */
   status: RuleStatus;
-  /** Rule priority (higher = more important) */
+  /** Rule priority — LOWER value means MORE important (the backend orders ascending) */
   priority: number;
   /** Rule conditions */
   conditions: RuleCondition[];
@@ -376,13 +399,21 @@ export interface UpdateRuleRequest {
 }
 
 export interface RuleListOptions {
-  /** Filter by status */
-  status?: RuleStatus;
-  /** Page number (1-based) */
+  /** Only return active rules — backend `active_only` (defaults to true server-side) */
+  activeOnly?: boolean;
+  /** Filter by rule category — backend `category` */
+  category?: string;
+  /** Filter by rule type — backend `rule_type` */
+  ruleType?: string;
+  /** Page number (1-based) — backend `page` */
   page?: number;
-  /** Items per page */
+  /** Items per page (1-100) — backend `page_size` */
+  pageSize?: number;
+  /** @deprecated Legacy alias — mapped to `activeOnly` (true for 'active', false for 'inactive') */
+  status?: RuleStatus;
+  /** @deprecated Legacy alias for `pageSize` */
   limit?: number;
-  /** Items offset */
+  /** @deprecated Legacy alias — converted to `page` using the effective page size */
   offset?: number;
 }
 
@@ -429,11 +460,16 @@ export type WebSocketEventType =
   | 'disconnect'
   | 'error';
 
-export interface WebSocketMessage {
-  /** Event type */
-  event: WebSocketEventType;
+/**
+ * Canonical WebSocket frame — aligned with the backend wire format
+ * (`type` + `data` + `timestamp`). The `event` variant never existed on
+ * the wire and was removed.
+ */
+export interface WebSocketMessage<T = unknown> {
+  /** Message type (e.g. 'system', 'transaction', 'risk_alert', 'compliance_alert') */
+  type: string;
   /** Message payload */
-  data: unknown;
+  data: T;
   /** Timestamp */
   timestamp: string;
 }
@@ -507,7 +543,7 @@ export interface WebSocketConfig {
   url?: string;
   /** API key for authentication */
   apiKey?: string;
-  /** Auto reconnect on disconnect */
+  /** Auto reconnect on disconnect (defaults to true) */
   autoReconnect?: boolean;
   /** Reconnect interval in ms */
   reconnectInterval?: number;
@@ -515,6 +551,8 @@ export interface WebSocketConfig {
   maxReconnectAttempts?: number;
   /** Address subscription required by the backend monitor stream (1-100 items). */
   addresses?: string[];
+  /** Event types subscribed right after the server confirms the connection. */
+  subscriptions?: WebSocketEventType[];
   /** Client heartbeat interval in milliseconds. */
   heartbeatInterval?: number;
 }
@@ -524,15 +562,16 @@ export interface WebSocketConfig {
 // ============================================================================
 
 export interface UseRiskCheckOptions {
-  /** [AUDIT FIX 2026-09-18 R3-M15] 原类型无 client 字段但 hook 实现与文档示例
-      均从 options 解构 client → 按类型传参必 undefined。 */
+  /** Pre-built client. When omitted the hook builds one from `options`. */
   client?: FidesOriginClient;
-  /** SDK client options (will construct a new client) */
+  /** SDK client options — used to construct a client when `client` is omitted */
   options?: ClientOptions;
   /** Polling interval in milliseconds (0 to disable) */
   pollInterval?: number;
   /** Enable on mount */
   enabled?: boolean;
+  /** External abort signal — aborting it cancels the in-flight request */
+  signal?: AbortSignal;
 }
 
 export interface UseRiskCheckState {
@@ -571,7 +610,13 @@ export interface FidesOriginConfig {
   baseUrl?: string;
   /** API key for authentication */
   apiKey?: string;
-  /** Server-side HMAC secret required by direct FastAPI rule endpoints. */
+  /**
+   * Server-side HMAC secret. Required for **every** write (POST/PUT/PATCH/DELETE)
+   * under `/api/v1/` and for **all** methods on `/api/v1/rules` — the backend
+   * rejects unsigned requests with 401 "Request signature required"
+   * (backend/app/core/security.py:548-586). That includes `batchCheckRisk`,
+   * not just the rule endpoints.
+   */
   hmacSecret?: string;
   /** Custom retry configuration */
   retryConfig?: Partial<RetryConfig>;
@@ -581,11 +626,31 @@ export interface FidesOriginConfig {
   timeout?: number;
   /** Custom headers */
   headers?: Record<string, string>;
+  /**
+   * [R2] 发送一次性 `X-Request-Nonce` 并把 nonce 纳入 HMAC 签名串，启用后端的
+   * 防重放（Redis SET NX EX 300，backend/app/core/security.py:447-450、:611-620）。
+   *
+   * 默认关闭：早于 nonce 改造的后端按旧签名串验签，带 nonce 的请求会 401。
+   * 只在确认后端支持 nonce 时开启。开启后每次重试都会重新生成 nonce。
+   */
+  replayProtection?: boolean;
 }
 
-/** SDK client options (extends config with browser/timeout overrides) */
+/**
+ * Read-only view of the client configuration.
+ *
+ * Secrets are never returned in plaintext: the API key is sanitized and the
+ * HMAC secret is reduced to a boolean flag.
+ */
+export interface FidesOriginClientConfig extends Omit<FidesOriginConfig, 'apiKey' | 'hmacSecret'> {
+  /** Sanitized API key (first/last 4 characters only) */
+  apiKey?: string;
+  /** True when an HMAC secret is configured — the secret itself is never exposed */
+  hmacSecret?: boolean;
+}
+
+/** SDK client options (extends config with timeout overrides) */
 export type ClientOptions = FidesOriginConfig & {
-  allowBrowserUsage?: boolean;
   timeoutMs?: number;
 };
 
@@ -594,11 +659,14 @@ export type ClientOptions = FidesOriginConfig & {
 // ============================================================================
 
 export interface FidesOriginClient {
-  /** Client configuration */
-  readonly config: FidesOriginConfig;
+  /** Client configuration (secrets are sanitized) */
+  readonly config: FidesOriginClientConfig;
 
   /** Check single address risk */
   checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>;
+
+  /** Check single address risk and map it to the `AddressRisk` shape */
+  checkAddress(address: string, options?: RiskCheckOptions): Promise<AddressRisk>;
 
   /** Check multiple addresses */
   batchCheckRisk(input: BatchRiskCheckInput): Promise<BatchRiskCheckResult>;
@@ -607,7 +675,7 @@ export interface FidesOriginClient {
   checkBatchAddresses(input: { addresses: string[]; chain?: Chain; detailed?: boolean }): Promise<BatchRiskCheckResponse>;
 
   /** Get latest address risk snapshot */
-  getAddressRisk(address: string): Promise<AddressRisk>;
+  getAddressRisk(address: string, options?: { signal?: AbortSignal; chain?: Chain }): Promise<AddressRisk>;
 
   /** Get dashboard stats */
   getDashboardStats(): Promise<DashboardStats>;
@@ -628,25 +696,9 @@ export interface FidesOriginClient {
   createWebSocket(config?: WebSocketConfig): FidesOriginWebSocket;
 }
 
-export interface FidesOriginWebSocket {
-  /** WebSocket connection state */
-  isConnected(): boolean;
-
-  /** Connect to WebSocket */
-  connect(): Promise<void>;
-
-  /** Disconnect from WebSocket */
-  disconnect(): void;
-
-  /** Subscribe to events */
-  subscribe(eventTypes: WebSocketEventType[]): void;
-
-  /** Unsubscribe from events */
-  unsubscribe(eventTypes: WebSocketEventType[]): void;
-
-  /** Register event handler */
-  on(event: WebSocketEventType, handler: WebSocketEventHandler): void;
-
-  /** Remove event handler */
-  off(event: WebSocketEventType, handler: WebSocketEventHandler): void;
-}
+/**
+ * The WebSocket client is described by its implementation — the previous
+ * hand-written interface drifted from the class (different handler payload
+ * types), which made the class unassignable to the public interface.
+ */
+export type { FidesOriginWebSocket } from '../websocket';

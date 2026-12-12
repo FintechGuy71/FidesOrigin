@@ -1,0 +1,24 @@
+# k8s/overlays/production/configmap-patch.yaml
+#
+# 生产部署必须显式把两个开关翻成 "false"。依据：
+#   - k8s/configmap.yaml 头部「DRY-RUN SAFETY」段
+#   - k8s/README.md 第 3 节
+#
+# 基线 ConfigMap 故意保持 "true"：直接 `kubectl apply -k k8s/` 永远不会写链。
+# 本 overlay 只改这两个键，不改任何其他 ConfigMap 键。
+#
+# 应用：kubectl apply -k k8s/overlays/production
+#
+# 前置条件（缺一个 Pod 就起不来）：
+#   1. 4 个 Secret 已创建 —— 见 k8s/README.md 第 1 节
+#   2. 镜像摘要已解析   —— 见 k8s/README.md 第 2 节
+#      （未解析时 API server 拒绝占位符摘要，属 fail-closed）
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fidesorigin-config
+  namespace: fidesorigin
+data:
+  DRY_RUN: "false"
+  FATF_DRY_RUN: "false"

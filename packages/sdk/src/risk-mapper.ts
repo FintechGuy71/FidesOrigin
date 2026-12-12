@@ -5,6 +5,7 @@ import type {
   RiskCheckResult,
   RiskLevel,
 } from './types';
+import { FidesOriginError } from './error';
 
 const RISK_LEVELS = new Set<RiskLevel>(['low', 'medium', 'high', 'critical', 'unknown']);
 
@@ -16,6 +17,10 @@ export function normalizeRiskLevel(value: unknown): RiskLevel {
 }
 
 export function toAddressRisk(result: RiskCheckResult): AddressRisk {
+  // [P2-2] 空响应体（204 / 空 body）不得被解引用 —— 抛结构化的 SDK 错误
+  if (!result || typeof result !== 'object') {
+    throw new FidesOriginError('Empty response body for address risk', 'API_ERROR');
+  }
   const level = normalizeRiskLevel(result.risk_level ?? result.overallLevel);
   return {
     address: result.address,
@@ -35,6 +40,9 @@ export function toAddressRisk(result: RiskCheckResult): AddressRisk {
 }
 
 export function toBatchRiskCheckResponse(result: BatchRiskCheckResult): BatchRiskCheckResponse {
+  if (!result || !Array.isArray(result.results)) {
+    throw new FidesOriginError('Empty response body for batch risk', 'API_ERROR');
+  }
   return {
     results: result.results.map(toAddressRisk),
     ...(result.failed ? { failed: result.failed } : {}),

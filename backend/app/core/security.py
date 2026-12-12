@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.core.di import get_db
-from app.core.exceptions import AuthenticationException, RateLimitException
+from app.core.exceptions import AuthenticationException, RateLimitException, error_envelope
 from app.core.logging import get_logger
 from app.models import APIKey
 
@@ -41,7 +41,9 @@ JWT_REFRESH_EXPIRE_MINUTES = 10080  # 7 days
 class TokenData(BaseModel):
     """JWT Token 中携带的用户数据"""
     username: str
-    role: str = "admin"
+    # [AUDIT FIX 2026-12-08 P2] 不再默认 admin：任何未来签发的、没带 role
+    # 声明的 token 都不应自动获得管理员权限（默认提权 = 默认放行）。
+    role: str
 
 
 class Token(BaseModel):
@@ -273,7 +275,11 @@ async def get_current_user(
     获取当前认证用户（JWT 或 API Key 双模式）
 
     优先使用 JWT Bearer token，其次使用 X-API-Key。
-    返回用户名（JWT）或 API Key 字符串。
+    返回用户名（JWT）或稳定非机密标识（API Key → "apikey:<id>"）。
+
+    [AUDIT FIX 2026-12-08 P1] 原实现把**原始 API Key** 当身份返回。该值随后
+    被写进 RiskRule.created_by/updated_by、由 API 回显、并写进日志 ——
+    等于把凭据落库、泄露给任何已认证调用方、且让密钥无法安全轮换。
     """
     # 模式 1: JWT Bearer Token
     if token:
@@ -282,9 +288,11 @@ async def get_current_user(
 
     # 模式 2: API Key
     if api_key:
-        if not await verify_api_key(api_key, db):
+        record = await verify_api_key_record(api_key, db)
+        if record is None:
             raise AuthenticationException("Invalid or expired API key")
-        return api_key
+        # 稳定、非机密的调用方标识（记录本身不含原始密钥）
+        return f"apikey:{record.id}"
 
     raise AuthenticationException("Authentication required: provide JWT token or API key")
 
@@ -324,7 +332,10 @@ async def rotate_csrf_token(request: Request, response) -> str:
         CSRF_TOKEN_COOKIE,
         new_token,
         httponly=False,  # 需要 JS 读取
-        secure=True,  # [S-10 Fix] CSRF cookie must always be secure, even in dev/staging
+        # [AUDIT FIX 2026-12-08 P2] 生产环境必须 Secure；纯 HTTP 的开发/预发
+        # 环境若也强制 Secure，浏览器根本不保存该 Cookie，cookie 模式写请求
+        # 恒 401（见审查单元 06 的 CSRF P2）。
+        secure=_settings.is_production or request.url.scheme == "https",
         samesite="strict",
         max_age=86400  # 24小时
     )
@@ -356,7 +367,9 @@ async def csrf_protection_middleware(
                 CSRF_TOKEN_COOKIE,
                 csrf_token,
                 httponly=False,  # 需要 JS 读取
-                secure=True,  # [S-10 Fix] CSRF cookie must always be secure, even in dev/staging
+                # [AUDIT FIX 2026-12-08 P2] 生产环境必须 Secure；纯 HTTP 的
+                # 开发/预发环境允许非 Secure，否则浏览器不保存该 Cookie。
+                secure=_settings.is_production or request.url.scheme == "https",
                 samesite="strict",
                 max_age=86400  # 24小时
             )
@@ -380,13 +393,22 @@ async def csrf_protection_middleware(
         from fastapi.responses import JSONResponse
         return JSONResponse(
             status_code=401,
-            content={"error": {"code": "UNAUTHORIZED", "message": "CSRF token missing"}}
+            content=error_envelope({"code": "UNAUTHORIZED", "message": "CSRF token missing"})
         )
     
     # 常数时间比较防止时序攻击
     if not secrets.compare_digest(cookie_token, header_token):
         logger.warning("csrf_token_mismatch", path=request.url.path, method=request.method)
-        raise AuthenticationException("CSRF token mismatch")
+        # [AUDIT FIX 2026-12-08 P1] 同 rate limit：user middleware 在
+        # ExceptionMiddleware 之外，raise 只会变成 500。这里直接返回 401。
+        from fastapi.responses import JSONResponse
+        
+        return JSONResponse(
+            status_code=401,
+            content=error_envelope(
+                {"code": "UNAUTHORIZED", "message": "CSRF token mismatch"}
+            ),
+        )
     
     # [HIGH Fix #2] 验证通过，继续处理请求 — 不再每个请求后旋转 Token
     # Token 只在会话创建/登录时旋转一次，避免竞态条件
@@ -412,12 +434,20 @@ class RequestSigner:
         method: str,
         path: str,
         timestamp: str,
-        body: str = ""
+        body: str = "",
+        nonce: Optional[str] = None
     ) -> str:
         """生成请求签名
         [R3-L2] path 参数可携带 query string（path?query），签名覆盖面含 query。
+        [AUDIT FIX 2026-12-08 P2] nonce 纳入签名串，配合服务端 Redis 去重，
+        使同一签名在 ±300s 窗口内无法重放。
+        向后兼容：未携带 nonce 的老客户端（apps/api 代理、packages/sdk）沿用
+        旧签名串格式，不会被本次改动打断。
         """
-        message = f"{method}\n{path}\n{timestamp}\n{body}"
+        if nonce:
+            message = f"{method}\n{path}\n{timestamp}\n{nonce}\n{body}"
+        else:
+            message = f"{method}\n{path}\n{timestamp}\n{body}"
         signature = hmac.new(
             self.secret,
             message.encode(),
@@ -432,7 +462,8 @@ class RequestSigner:
         timestamp: str,
         signature: str,
         body: str = "",
-        max_age_seconds: int = 300  # 5分钟有效期
+        max_age_seconds: int = 300,  # 5分钟有效期
+        nonce: Optional[str] = None,
     ) -> bool:
         """
         验证请求签名
@@ -452,7 +483,7 @@ class RequestSigner:
             return False
         
         # 验证签名
-        expected = self.sign_request(method, path, timestamp, body)
+        expected = self.sign_request(method, path, timestamp, body, nonce)
         return secrets.compare_digest(expected, signature)
 
 
@@ -460,6 +491,43 @@ def get_request_signer() -> RequestSigner:
     """获取请求签名验证器"""
     _settings = get_settings()
     return RequestSigner(_settings.HMAC_SECRET or _settings.SECRET_KEY)
+
+
+# [AUDIT FIX 2026-12-08 P2] 请求签名防重放
+REQUEST_NONCE_PREFIX = "fidesorigin:req_nonce:"
+REQUEST_NONCE_TTL_SECONDS = 300
+
+
+async def _claim_request_nonce(nonce: str) -> bool:
+    """登记一次性 nonce，返回 True 表示这是首次使用。
+
+    [AUDIT FIX 2026-12-08 P2] 签名串纳入 nonce 后仍需服务端去重，否则
+    ±300s 窗口内的重放依然成立。这里用 Redis SET NX EX 300 实现。
+
+    Redis 不可用时保持既有行为（放行）并记 warning：去重失败只降级
+    "重放保护"这一步，签名本身的校验仍然生效；也不因 Redis 故障把所有
+    正常客户端拒掉（fail-closed）。
+    """
+    try:
+        from app.core.di import get_container
+        cache = get_container().cache
+
+        if not cache.is_connected:
+            raise ConnectionError("cache service not connected")
+
+        # 只存摘要，不存原始 nonce
+        digest = hashlib.sha256(nonce.encode()).hexdigest()
+        key = f"{REQUEST_NONCE_PREFIX}{digest}"
+        claimed = await cache.redis.set(
+            key,
+            "1",
+            nx=True,
+            ex=REQUEST_NONCE_TTL_SECONDS,
+        )
+        return bool(claimed)
+    except Exception as exc:
+        logger.warning("request_nonce_store_unavailable", error=str(exc))
+        return True
 
 
 async def request_signature_middleware(
@@ -472,6 +540,10 @@ async def request_signature_middleware(
     [M-6 Fix] 扩展保护范围：所有写操作端点（POST/PUT/PATCH/DELETE）到 /api/v1/* 路径
     以及原有敏感端点，均需验证请求签名以防止重放攻击
     """
+    # [AUDIT FIX 2026-12-08 P2] HMAC_ENABLED 此前是死配置（无任何读取方）
+    # → 运维无法关闭请求签名。现在真正生效。
+    if not get_settings().HMAC_ENABLED:
+        return await call_next(request)
     # 对 /api/v1/ 下的所有写操作端点验证签名
     is_api_write = (
         request.url.path.startswith("/api/v1/") and
@@ -500,13 +572,17 @@ async def request_signature_middleware(
     if (is_api_write or is_sensitive_path) and not is_public_write:
         timestamp = request.headers.get("X-Request-Timestamp")
         signature = request.headers.get("X-Request-Signature")
+        # [AUDIT FIX 2026-12-08 P2] nonce 纳入签名串 + 服务端去重（防重放）
+        nonce = request.headers.get("X-Request-Nonce")
         
         if not timestamp or not signature:
             logger.warning("request_signature_missing", path=request.url.path, method=request.method)
             from fastapi.responses import JSONResponse
             return JSONResponse(
                 status_code=401,
-                content={"error": {"code": "UNAUTHORIZED", "message": "Request signature required"}}
+                content=error_envelope(
+                    {"code": "UNAUTHORIZED", "message": "Request signature required"}
+                ),
             )
         
         # 读取请求体
@@ -520,12 +596,28 @@ async def request_signature_middleware(
         signer = get_request_signer()
         # [AUDIT FIX 2026-09-18 R3-L2] 原签名消息不含 query string → 可篡改 query
         path_with_query = request.url.path + (("?" + request.url.query) if request.url.query else "")
-        if not signer.verify(request.method, path_with_query, timestamp, signature, body):
+        if not signer.verify(
+            request.method, path_with_query, timestamp, signature, body, nonce=nonce or None
+        ):
             logger.warning("request_signature_invalid", path=request.url.path, method=request.method)
             from fastapi.responses import JSONResponse
             return JSONResponse(
                 status_code=401,
-                content={"error": {"code": "UNAUTHORIZED", "message": "Invalid request signature"}}
+                content=error_envelope(
+                    {"code": "UNAUTHORIZED", "message": "Invalid request signature"}
+                ),
+            )
+        
+        # [AUDIT FIX 2026-12-08 P2] 重放去重：同一 nonce 在 300s 窗口内只允许
+        # 使用一次（Redis SET NX EX 300）。
+        if nonce and not await _claim_request_nonce(nonce):
+            logger.warning("request_signature_replayed", path=request.url.path, method=request.method)
+            from fastapi.responses import JSONResponse
+            return JSONResponse(
+                status_code=401,
+                content=error_envelope(
+                    {"code": "UNAUTHORIZED", "message": "Request replay detected"}
+                ),
             )
     
     response = await call_next(request)
@@ -603,6 +695,9 @@ def sanitize_log_message(message: str) -> str:
 
 
 # ==================== 速率限制器 ====================
+
+# [AUDIT FIX 2026-12-08 P1] 429 响应的 Retry-After 秒数。
+RATE_LIMIT_RETRY_AFTER_SECONDS = 60
 
 
 class RateLimiter:
@@ -733,7 +828,11 @@ class RateLimiter:
 
             # [MEDIUM-3 FIX] 添加服务前缀防止多服务共享 Redis 时的 key 碰撞
             cache_key = f"fidesorigin:rate_limit:{key}"
-            count = await cache.get(cache_key)
+            # [AUDIT FIX 2026-12-08 P3] 原实现走 CacheService.get()，它优先返回
+            # L1 内存副本（默认 TTL 60s），而计数只在 Redis 里被 Lua INCR 更新
+            # → L1 副本陈旧或缺失，X-RateLimit-Remaining 长期不准（已被限流时
+            # 仍可能显示满额）。这里直读 Redis，绕开 L1。
+            count = await cache.redis.get(cache_key)
             
             if count is None:
                 return self.requests_per_minute
@@ -763,12 +862,15 @@ def get_rate_limiter() -> RateLimiter:
     return _rate_limiter
 
 
-async def verify_api_key(
+async def verify_api_key_record(
     api_key: str,
     db: AsyncSession
-) -> bool:
+) -> Optional[APIKey]:
     """
-    验证 API Key
+    验证 API Key 并返回对应的 APIKey 记录（失败返回 None）。
+
+    [AUDIT FIX 2026-12-08 P1] 新增返回记录版本：调用方需要一个稳定、非机密的
+    身份标识（apikey:<id>），而不是原始密钥本身。
     
     [CRITICAL Fix #5] 使用 HMAC-SHA256(pepper + key) 作为查找哈希，
     替代无盐 SHA-256，防止彩虹表攻击。
@@ -777,13 +879,13 @@ async def verify_api_key(
     防止时序攻击。
     """
     if not api_key:
-        return False
+        return None
     
     _settings = get_settings()
     pepper = _settings.API_KEY_PEPPER or _settings.SECRET_KEY
     if not pepper:
         logger.error("api_key_pepper_not_configured")
-        return False
+        return None
     
     try:
         # [CRITICAL Fix #5] 计算 HMAC-SHA256(pepper, api_key) 作为查找哈希
@@ -804,7 +906,7 @@ async def verify_api_key(
         
         if not key_record:
             logger.warning("api_key_invalid", api_key_prefix=api_key[:8] if len(api_key) > 8 else "")
-            return False
+            return None
         
         # [MEDIUM-1 FIX] key_hash 已废弃（原 unsalted SHA-256 存在安全风险），
         # 仅保留 key_lookup_hash（HMAC-SHA256）进行安全查找。
@@ -813,21 +915,25 @@ async def verify_api_key(
         # 检查是否过期
         if key_record.expires_at and key_record.expires_at < datetime.now(timezone.utc):
             logger.warning("api_key_expired", api_key_id=str(key_record.id))
-            return False
+            return None
         
         # [AUDIT FIX 2026-09-18 R3-H5] 原实现 request_count 终身单调递增却与
         # rate_limit（每分钟配额语义）比较 → 累计第 1001 次调用后 key 永久失效。
         # 改为滑动窗口限流（复用 RateLimiter 的 Redis 原子 INCR，每分钟窗口）。
         key_record.request_count += 1  # 仅作统计用途，不再参与配额判定
         if key_record.rate_limit > 0:
-            limiter = RateLimiter()
+            # [AUDIT FIX 2026-12-08 P2] 必须用共享单例 get_rate_limiter()。
+            # 原实现每次 new RateLimiter()，每个实例都带一个全新的空
+            # _local_cache —— Redis 不可用时降级到本地滑窗，窗口恒为空，
+            # per-key 配额静默失效（被盗 API Key 可无限调用）。
+            limiter = get_rate_limiter()
             if not await limiter.is_allowed(f"apikey:{key_record.id}", limit=key_record.rate_limit):
                 logger.warning(
                     "api_key_rate_limit_exceeded",
                     api_key_id=str(key_record.id),
                     rate_limit=key_record.rate_limit
                 )
-                return False
+                return None
         
         # [S-4 Fix] 更新最后使用时间 — 不调用 db.commit()，
         # 让请求级事务统一处理，避免破坏原子性
@@ -835,7 +941,7 @@ async def verify_api_key(
         # await db.commit()  # REMOVED — 请求级事务负责提交
         
         logger.info("api_key_verified", api_key_id=str(key_record.id), request_count=key_record.request_count)
-        return True
+        return key_record
         
     except Exception as e:
         # [M-EH-1 Fix] 不再捕获所有异常并返回 False（会掩盖系统错误如数据库连接失败）。
@@ -846,6 +952,18 @@ async def verify_api_key(
         # 却引用 type(e).__name__ → 触发 NameError，掩盖了真正的系统级异常。
         logger.error("api_key_verification_system_error", error_type=type(e).__name__)
         raise
+
+
+async def verify_api_key(
+    api_key: str,
+    db: AsyncSession
+) -> bool:
+    """验证 API Key（布尔版本，向后兼容）。
+
+    [AUDIT FIX 2026-12-08 P1] 新增兄弟函数 verify_api_key_record() 返回记录；
+    本函数保持布尔语义，避免破坏既有调用方（controllers/monitor.py 等）。
+    """
+    return await verify_api_key_record(api_key, db) is not None
 
 
 async def get_current_api_key(
@@ -916,6 +1034,13 @@ async def rate_limit_middleware(
     基于客户端 IP 和 API Key 的组合限流
     跳过健康检查端点
     """
+    _settings = get_settings()
+
+    # [AUDIT FIX 2026-12-08 P2] RATE_LIMIT_ENABLED 此前是死配置（无任何读取方）
+    # → 运维无法在事故中关闭限流。现在真正生效。
+    if not _settings.RATE_LIMIT_ENABLED:
+        return await call_next(request)
+
     # 跳过健康检查端点
     if request.url.path in ("/health", "/ready", "/"):
         return await call_next(request)
@@ -943,7 +1068,18 @@ async def rate_limit_middleware(
             path=request.url.path
         )
         
-        raise RateLimitException(retry_after=60)
+        # [AUDIT FIX 2026-12-08 P1] 不能在这里 raise：user middleware 位于
+        # ExceptionMiddleware 之外，异常只会命中 ServerErrorMiddleware →
+        # 客户端收到 500 而不是 429，且丢失 Retry-After 头。
+        from fastapi.responses import JSONResponse
+        
+        return JSONResponse(
+            status_code=429,
+            content=error_envelope(
+                {"code": "RATE_LIMITED", "message": "Rate limit exceeded"}
+            ),
+            headers={"Retry-After": str(RATE_LIMIT_RETRY_AFTER_SECONDS)},
+        )
     
     # 继续处理请求
     response = await call_next(request)

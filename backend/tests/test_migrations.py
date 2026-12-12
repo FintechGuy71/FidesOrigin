@@ -125,20 +125,26 @@ class TestMigrationDataIntegrity:
         async with migration_engine.connect() as conn:
             def get_fks(sync_conn):
                 inspector = inspect(sync_conn)
-                tables = inspector.get_table_names()
                 all_fks = {}
-                for table in tables:
-                    try:
-                        fks = inspector.get_foreign_keys(table)
-                        if fks:
-                            all_fks[table] = fks
-                    except Exception:
-                        pass
+                for table in inspector.get_table_names():
+                    fks = inspector.get_foreign_keys(table)
+                    if fks:
+                        all_fks[table] = fks
                 return all_fks
 
             fks = await conn.run_sync(get_fks)
-            # 记录外键信息用于审计
-            assert isinstance(fks, dict)
+            # [AUDIT 2026-12-09 P2] 原实现用 `except Exception: pass` 吞掉 inspect
+            # 错误，再断言 isinstance(fks, dict) —— 空字典也能通过，等于什么都没
+            # 断言。现在不吞异常，并断言确实建出了外键（address_relationships ->
+            # addresses 的两条，005_address_relationships.py:32-104）。
+            assert "address_relationships" in fks, sorted(fks)
+            rel_fks = fks["address_relationships"]
+            assert len(rel_fks) == 2, rel_fks
+            assert {fk["referred_table"] for fk in rel_fks} == {"addresses"}, rel_fks
+            assert {fk["constrained_columns"][0] for fk in rel_fks} == {
+                "source_address_id",
+                "target_address_id",
+            }, rel_fks
 
 
 class TestMigrationRollback:
@@ -171,7 +177,8 @@ class TestMigrationRollback:
             # 验证数据存在
             result = await conn.execute(text("SELECT COUNT(*) FROM risk_rules WHERE name = 'test_migration'"))
             count = result.scalar()
-            assert count >= 0
+            # [AUDIT 2026-12-09 P2] 原实现 assert count >= 0 对任何整数都成立。
+            assert count == 1
 
             # 删除测试数据
             await conn.execute(text("DELETE FROM risk_rules WHERE name = 'test_migration'"))
@@ -237,3 +244,44 @@ class TestMigrationPerformance:
             count = result.scalar()
             elapsed = time.time() - start
             assert elapsed < 1.0
+
+
+# ==================== [AUDIT 2026-12-09 P2] Alembic downgrade 链 ====================
+
+
+def test_alembic_downgrade_chain_renders_offline():
+    """`alembic downgrade head:base --sql` 必须能完整渲染（离线模式，不需要数据库）。
+
+    [AUDIT 2026-12-09 P2] 此前没有任何测试执行过 downgrade：
+    tests/test_audit2026_services.py 只跑 `alembic upgrade head`（真实库），
+    001-008 的 downgrade() 从未被执行过。离线渲染会调用链上每一个 downgrade()，
+    能捕获语法错误、引用不存在的表/列等问题。
+    """
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    backend_dir = Path(__file__).resolve().parent.parent
+    env = dict(os.environ)
+    env["TESTING"] = "true"
+    env["DATABASE_URL"] = TEST_DATABASE_URL
+    env.setdefault("SECRET_KEY", "test-secret-key-at-least-32-characters-long")
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "alembic.ini", "downgrade", "head:base", "--sql"],
+        cwd=str(backend_dir),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+    )
+    assert result.returncode == 0, (
+        "alembic downgrade head:base --sql 失败:\n" + result.stdout + "\n" + result.stderr
+    )
+    # 链必须真的回退到 base：每个 revision 都要出现一次 downgrade 记录。
+    for revision in ("008", "007", "006", "005", "004", "003", "002", "001", "000000000000"):
+        marker = "Running downgrade " + revision + " ->"
+        assert marker in result.stderr, (revision, result.stderr[-2000:])

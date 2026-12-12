@@ -1,11 +1,21 @@
-# Prometheus web configuration for basic authentication
-# [K3-Audit Fix] Mount this file as a Secret in K8s or a Docker secret in compose.
+# Prometheus web configuration.
 #
-# Generate a bcrypt password hash:
-#   htpasswd -nBC 12 "" | tr -d ':\n' | sed 's/$2y/$2a/'
-# Then paste the hash below after the username.
+# [Audit 2026-12-08 P2] This file used to declare
+#   basic_auth_users:
+#     prometheus: $2a$12$xxxx...   # PLACEHOLDER hash
+# while the scrape job in prometheus.yml sent NO credentials at all. Basic
+# auth was therefore mandatory for every endpoint and every scrape of the
+# publisher returned 401 — Prometheus collected nothing while the publisher
+# itself kept reporting "healthy" (a silent monitoring outage).
 #
-# WARNING: Do NOT commit real credentials. Use environment-specific secrets.
-
-basic_auth_users:
-  prometheus: $2a$12$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  # REPLACE with bcrypt hash
+# The Prometheus port is not published to the host (see docker-compose.yml);
+# it is only reachable on the internal fidesorigin network, so the web config
+# no longer enables basic auth.
+#
+# If the internal network is not trusted, enable basic auth here AND add the
+# matching credentials to the scrape job in prometheus.yml:
+#   basic_auth:
+#     username: prometheus
+#     password_file: /run/secrets/prometheus_password
+# and mount that secret into the Prometheus container.
+{}

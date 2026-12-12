@@ -3,13 +3,47 @@ info:
   title: FidesOrigin API
   description: |
     FidesOrigin Risk Assessment & Compliance API.
-    Provides address risk scoring, batch checks, dashboard statistics, and compliance rule management.
-  version: 1.0.0
+
+    This document describes the public surface of the apps/api Vercel gateway
+    (apps/api/api/** + apps/api/lib/**). The gateway is a thin proxy: CORS, rate
+    limiting, scoped API-key / admin-JWT authentication, input validation and HMAC
+    request signing, then forward to the FastAPI backend.
+
+    Every response schema below is therefore derived from the backend Pydantic
+    models (backend/app/schemas.py) and controllers
+    (backend/app/controllers/*.py), not from the gateway. The gateway returns the
+    backend body verbatim, with exactly two exceptions: GET /v1/rules reshapes the
+    upstream PaginatedResponse into {rules,total,page,limit}, and
+    POST /v1/risk/batch-check merges its own errors / failed arrays into the
+    upstream body.
+
+    Base URL note: the serverless functions live under /api/**, and
+    apps/api/vercel.json additionally rewrites /v1/:path* to /api/v1/:path*.
+    https://fidesorigin.com/api/v1/risk/check and
+    https://fidesorigin.com/v1/risk/check therefore reach the same handler.
+  version: 1.1.0
   contact:
     name: FidesOrigin Team
+
 servers:
   - url: https://fidesorigin.com/api
     description: Production same-origin gateway
+
+tags:
+  - name: Risk Assessment
+    description: Address risk scoring - single, batch and keyless public checks.
+  - name: Dashboard
+    description: Admin-only aggregated statistics and recent risk events.
+  - name: Compliance Rules
+    description: Risk rule CRUD, backed by PostgreSQL through the backend.
+  - name: Public Statistics
+    description: Keyless aggregate counters for the marketing site.
+  - name: Authentication
+    description: Admin session login / refresh / me / logout (httpOnly cookies).
+  - name: Contact
+    description: Marketing contact-form intake and admin storage receipts.
+  - name: Risk Sync
+    description: Internal risk-list sync endpoint (read-only, dedicated key).
 
 security:
   - BearerAuth: []
@@ -19,62 +53,50 @@ paths:
   /v1/risk/check:
     get:
       summary: Single Address Risk Check
-      description: Assess the risk level of a single blockchain address.
+      description: |
+        Assess the risk level of a single blockchain address.
+
+        The gateway validates the address, resolves chain / chainId, then proxies to
+        backend GET /api/v1/address/{address}/risk?chain=<name> and returns the
+        backend body verbatim (AddressRiskDetailResponse).
       operationId: checkRisk
       tags:
         - Risk Assessment
       parameters:
-        - name: address
-          in: query
-          required: true
-          schema:
-            type: string
-            pattern: '^0x[a-fA-F0-9]{40}$'
-          description: Ethereum address to assess
-        - name: chainId
-          in: query
-          required: false
-          schema:
-            type: integer
-            format: uint32
-            default: 11155111
-          description: Numeric EVM chain ID (chain names are not accepted)
-        - name: amount
-          in: query
-          required: false
-          schema:
-            type: string
-          description: Transaction amount (optional)
+        - $ref: '#/components/parameters/AddressQuery'
+        - $ref: '#/components/parameters/ChainNameQuery'
+        - $ref: '#/components/parameters/ChainIdQuery'
       responses:
         '200':
           description: Risk assessment result
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RiskCheckResult'
+                $ref: '#/components/schemas/AddressRiskDetail'
         '400':
-          description: Invalid input
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
-          description: Rate limited
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/risk/batch-check:
     post:
       summary: Batch Address Risk Check
-      description: Assess the risk level of multiple blockchain addresses in a single request.
+      description: |
+        Assess up to 100 blockchain addresses in a single request.
+
+        The gateway pre-validates every address, forwards only the valid ones to
+        backend POST /api/v1/address/batch-check (HMAC-signed), and merges its own
+        errors / failed arrays into the upstream response. The backend shares one
+        request-level deadline across the whole batch (BATCH_RISK_DEADLINE_SECONDS,
+        default 20s); addresses not reached before the deadline, and addresses whose
+        calculation raised, are returned as risk_level UNKNOWN placeholders with
+        risk_score 0 rather than failing the batch.
       operationId: batchCheckRisk
       tags:
         - Risk Assessment
@@ -92,97 +114,105 @@ paths:
               schema:
                 $ref: '#/components/schemas/BatchRiskCheckResult'
         '400':
-          description: Invalid input
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '429':
-          description: Rate limited
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/public/risk-check:
     get:
       summary: Public Address Risk Check (keyless)
       description: |
         Keyless, read-only risk check for public web pages (e.g. fidesorigin.com/address-check).
-        GET-only, strict rate limiting (global 60/min/IP + endpoint 20/min/IP), CORS-whitelisted origins.
+        GET-only, strict rate limiting (global 60/min/IP + endpoint 20/min/IP),
+        CORS-whitelisted origins.
+
+        Returns exactly the same body as GET /v1/risk/check - both proxy to the same
+        backend endpoint.
       operationId: publicRiskCheck
       tags:
         - Risk Assessment
       security: []
       parameters:
-        - name: address
-          in: query
-          required: true
-          schema:
-            type: string
-            pattern: '^0x[a-fA-F0-9]{40}$'
-          description: Ethereum address to assess
-        - name: chainId
-          in: query
-          required: false
-          schema:
-            type: string
-            default: '11155111'
-          description: Chain ID (defaults to Sepolia 11155111)
+        - $ref: '#/components/parameters/AddressQuery'
+        - $ref: '#/components/parameters/ChainNameQuery'
+        - $ref: '#/components/parameters/ChainIdQuery'
       responses:
         '200':
           description: Risk assessment result
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RiskCheckResult'
+                $ref: '#/components/schemas/AddressRiskDetail'
         '400':
-          description: Invalid input
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
         '429':
-          description: Rate limited
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/risk/address/{address}:
     get:
       summary: Get Address Risk Details
-      description: Retrieve the latest risk snapshot for a specific address.
+      description: |
+        Retrieve the latest risk snapshot for a specific address.
+
+        Identical to GET /v1/risk/check - same backend endpoint, same response body.
+        Kept as a separate route because the SDK calls the path form.
       operationId: getAddressRisk
       tags:
         - Risk Assessment
       parameters:
-        - name: address
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: '^0x[a-fA-F0-9]{40}$'
-          description: Ethereum address
+        - $ref: '#/components/parameters/AddressPath'
+        - $ref: '#/components/parameters/ChainNameQuery'
+        - $ref: '#/components/parameters/ChainIdQuery'
       responses:
         '200':
           description: Address risk details
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AddressRisk'
+                $ref: '#/components/schemas/AddressRiskDetail'
         '400':
-          description: Invalid address
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
-          description: Address not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /v1/dashboard/stats:
     get:
       summary: Dashboard Statistics
-      description: Retrieve aggregated risk statistics for the dashboard.
+      description: |
+        Aggregated risk statistics for the admin dashboard. Proxies to backend
+        GET /api/v1/dashboard/summary and returns the body verbatim.
+
+        Admin-only: requires a JWT with role=admin. Static API keys are rejected.
+        The backend caches the payload for 30 seconds.
       operationId: getDashboardStats
       tags:
         - Dashboard
+      security:
+        - AdminSession: []
+        - AccessCookie: []
       responses:
         '200':
           description: Dashboard statistics
@@ -191,12 +221,88 @@ paths:
               schema:
                 $ref: '#/components/schemas/DashboardStats'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/dashboard/events:
+    get:
+      summary: Recent Risk Events
+      description: |
+        The 20 most recent rows of risk_events, newest first. Proxies to backend
+        GET /api/v1/dashboard/events and returns the body verbatim.
+
+        amount is joined from transactions.value_usd via the event tx_hash; it is null
+        when the event has no transaction or the transaction has no USD value. The
+        backend hard-codes limit(20) and ignores query parameters, so the gateway
+        forwards none.
+      operationId: getDashboardEvents
+      tags:
+        - Dashboard
+      security:
+        - AdminSession: []
+        - AccessCookie: []
+      responses:
+        '200':
+          description: Recent risk events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardEvents'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/public/stats:
+    get:
+      summary: Public Aggregate Statistics (keyless)
+      description: |
+        Aggregate counters for the marketing site. Proxies to backend
+        GET /api/v1/public/stats and returns the body verbatim.
+
+        Exposes totals only - no address-level or event-level detail. GET-only, global
+        60/min/IP + endpoint 20/min/IP, CORS-whitelisted origins. Successful responses
+        carry Cache-Control: public, max-age=60, stale-while-revalidate=300; error
+        responses are no-store so a 5xx body is never cached at the edge.
+      operationId: getPublicStats
+      tags:
+        - Public Statistics
+      security: []
+      responses:
+        '200':
+          description: Public aggregate statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicStats'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/rules:
     get:
       summary: List Compliance Rules
-      description: Retrieve a paginated list of compliance rules.
+      description: |
+        Paginated list of risk rules. The gateway forwards active_only, page,
+        page_size, category and rule_type to backend GET /api/v1/rules/ and reshapes
+        the upstream PaginatedResponse into {rules, total, page, limit}.
+
+        status is a gateway-only convenience: inactive maps to active_only=false,
+        anything else (including active) maps to active_only=true.
       operationId: listRules
       tags:
         - Compliance Rules
@@ -208,6 +314,18 @@ paths:
             type: string
             enum: [active, inactive]
           description: Filter by rule status
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Filter by rule category (forwarded verbatim to the backend)
+        - name: rule_type
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/RuleType'
+          description: Filter by rule type (forwarded verbatim to the backend)
         - name: limit
           in: query
           required: false
@@ -224,7 +342,11 @@ paths:
             type: integer
             default: 0
             minimum: 0
-          description: Number of items to skip
+          description: |
+            Number of items to skip. The backend only supports page/page_size, so the
+            gateway converts offset to page = offset / limit + 1. offset must therefore
+            be an exact multiple of limit; any other value is rejected with 400
+            BAD_REQUEST instead of silently returning a different page.
       responses:
         '200':
           description: List of rules
@@ -232,12 +354,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RuleListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
     post:
       summary: Create Compliance Rule
-      description: Create a new compliance rule.
+      description: |
+        Create a new risk rule. Proxies to backend POST /api/v1/rules/ (HMAC-signed)
+        and returns the created rule verbatim with status 201.
+
+        Executable-rule gate. The backend risk engine has no generic condition
+        evaluator - each registered strategy interprets its own condition JSON. The
+        gateway therefore rejects any rule the engine cannot execute: name must be one
+        of the six registered strategies, or condition.always_apply must be true.
+        Anything else returns 400 NON_EXECUTABLE_RULE. Legacy conditions / actions
+        fields are rejected the same way.
+
+        Requires the write scope (RULES_ADMIN_API_KEY); the read key is rejected with
+        401.
       operationId: createRule
       tags:
         - Compliance Rules
@@ -255,28 +397,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/Rule'
         '400':
-          description: Invalid input
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/rules/{id}:
     get:
       summary: Get Compliance Rule
-      description: Retrieve a specific compliance rule by ID.
+      description: Proxies to backend GET /api/v1/rules/{id} and returns the rule verbatim.
       operationId: getRule
       tags:
         - Compliance Rules
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Rule ID
+        - $ref: '#/components/parameters/RuleIdPath'
       responses:
         '200':
           description: Rule details
@@ -284,28 +429,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Rule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
-          description: Rule not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
     put:
       summary: Update Compliance Rule
-      description: Update an existing compliance rule.
+      description: |
+        Update an existing rule. The gateway forwards both PUT and PATCH to backend
+        PATCH /api/v1/rules/{id} (HMAC-signed) and returns the updated rule verbatim.
+
+        Same executable-rule gate as POST /v1/rules, and same write-scope requirement.
       operationId: updateRule
       tags:
         - Compliance Rules
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Rule ID
+        - $ref: '#/components/parameters/RuleIdPath'
       requestBody:
         required: true
         content:
@@ -320,29 +468,34 @@ paths:
               schema:
                 $ref: '#/components/schemas/Rule'
         '400':
-          description: Invalid input
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
-          description: Rule not found
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
     patch:
       summary: Partially Update Compliance Rule
-      description: Partially update an existing compliance rule. Accepts the same body as PUT.
+      description: |
+        Identical to PUT /v1/rules/{id} - the gateway forwards both methods to backend
+        PATCH /api/v1/rules/{id}. The SDK sends PATCH.
       operationId: patchRule
       tags:
         - Compliance Rules
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Rule ID
+        - $ref: '#/components/parameters/RuleIdPath'
       requestBody:
         required: true
         content:
@@ -357,228 +510,659 @@ paths:
               schema:
                 $ref: '#/components/schemas/Rule'
         '400':
-          description: Invalid input
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
-          description: Rule not found
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
     delete:
       summary: Delete Compliance Rule
-      description: Delete a compliance rule by ID.
+      description: |
+        Delete a rule. Proxies to backend DELETE /api/v1/rules/{id} (HMAC-signed).
+        Returns 204 with an empty body on success. Requires the write scope.
       operationId: deleteRule
       tags:
         - Compliance Rules
+      parameters:
+        - $ref: '#/components/parameters/RuleIdPath'
+      responses:
+        '204':
+          description: Successfully deleted
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/auth/{action}:
+    parameters:
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [login, refresh, me, logout]
+        description: |
+          Auth action. Unknown values return 404 NOT_FOUND. me is GET-only; login,
+          refresh and logout are POST-only (405 otherwise).
+    get:
+      summary: Current Admin User (action=me)
+      description: |
+        Reads the httpOnly access_token cookie, forwards it to backend
+        GET /api/v1/auth/me for authoritative verification, and returns the backend
+        user info verbatim. Returns 401 UNAUTHORIZED when the cookie is absent.
+      operationId: authMe
+      tags:
+        - Authentication
+      security: []
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      summary: Login / Refresh / Logout
+      description: |
+        action=login - exchanges {username, password} for a backend JWT pair, stores
+        both tokens in httpOnly cookies and returns the backend body with access_token
+        and refresh_token stripped. Rate limited to 5/min/IP.
+
+        action=refresh - takes the refresh token from the httpOnly refresh_token
+        cookie (falling back to body.refresh_token for legacy clients), rotates it
+        through backend POST /api/v1/auth/refresh, and re-sets both cookies. Rate
+        limited to 5/min/IP.
+
+        action=logout - revokes the server-side refresh-token family when a refresh
+        cookie is present, clears both cookies, and returns {success: true}. The
+        request body is ignored. Rate limited to 30/min/IP.
+      operationId: authPost
+      tags:
+        - Authentication
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/LoginRequest'
+                - $ref: '#/components/schemas/RefreshRequest'
+                - type: object
+                  description: logout - body is ignored.
+      responses:
+        '200':
+          description: |
+            Login / refresh result (tokens stripped, cookies set) or {success: true}
+            for logout.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthTokenResult'
+                  - $ref: '#/components/schemas/LogoutResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '423':
+          description: |
+            Account locked after too many failed login attempts. Carries a Retry-After
+            header.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/contact:
+    post:
+      summary: Submit Contact Form
+      description: |
+        Marketing contact-form intake. Keyless, but rate limited to 5 submissions per
+        hour per IP. Forwards to backend POST /api/v1/contact.
+
+        website is a honeypot: when it is non-empty the backend silently discards the
+        submission and returns the same success message without receiptId /
+        receiptScope, so a bot cannot detect that it was filtered.
+      operationId: submitContact
+      tags:
+        - Contact
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactRequest'
+      responses:
+        '200':
+          description: Submission accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactSubmission'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/contact/{id}/receipt:
+    get:
+      summary: Contact Storage Receipt (admin)
+      description: |
+        Admin-only verification that a contact inquiry was stored. Returns storage
+        metadata only - never the submitter name, email, message or IP. It does not
+        claim email or webhook delivery; notificationDelivery is always not_observed.
+      operationId: getContactReceipt
+      tags:
+        - Contact
+      security:
+        - AdminSession: []
+        - AccessCookie: []
       parameters:
         - name: id
           in: path
           required: true
           schema:
             type: string
-          description: Rule ID
+            format: uuid
+          description: Contact inquiry UUID. A malformed UUID returns 400 BAD_REQUEST.
       responses:
-        '204':
-          description: Successfully deleted
+        '200':
+          description: Storage receipt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactReceipt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
-          description: Rule not found
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
+  /risk-sync:
+    get:
+      summary: Risk List Sync
+      description: |
+        Internal read-only sync endpoint. Merges the MetaMask eth-phishing-detect list
+        with a small preset list, de-duplicates by address (highest risk wins), caches
+        the result for one hour and returns at most 100 addresses.
+
+        Requires the dedicated RISK_SYNC_API_KEY - the rules admin key is not
+        accepted. If the key is not configured server-side the endpoint fails closed
+        with 503 SERVICE_MISCONFIGURED.
+
+        When the upstream list cannot be fetched the response is marked
+        source: degraded with degradedSources, instead of silently returning an empty
+        list.
+      operationId: riskSync
+      tags:
+        - Risk Sync
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['true', 'false']
+            default: 'false'
+          description: |
+            Bypass the one-hour cache. Guarded by a 60-second global cooldown, so
+            repeated refresh=true calls from an authenticated caller cannot amplify
+            outbound traffic.
+      responses:
+        '200':
+          description: Risk list snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskSyncResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
-      description: 'Bearer token API key (e.g., Bearer sk_xxx)'
+      description: |
+        Scoped API key sent as Authorization: Bearer <key>.
+        Read scope accepts RISK_SYNC_API_KEY or RULES_ADMIN_API_KEY; write scope
+        (all rule mutations) accepts only RULES_ADMIN_API_KEY.
     ApiKeyAuth:
       type: apiKey
       in: header
       name: X-API-Key
-      description: 'API key passed via X-API-Key header'
+      description: The same scoped API key, sent via the X-API-Key header.
+    AdminSession:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Admin JWT with role=admin, sent as Authorization: Bearer <jwt>.
+        Static API keys are not accepted on admin routes - the gateway extracts only
+        the cookie or the Bearer token.
+    AccessCookie:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: |
+        httpOnly session cookie set by POST /v1/auth/login. Mutually exclusive with
+        AdminSession. Cookie-authenticated state-changing requests must also carry
+        X-CSRF-Token matching the csrf_token cookie; every admin route is currently
+        GET-only, so the check is not yet exercised.
 
+  parameters:
+    AddressQuery:
+      name: address
+      in: query
+      required: true
+      schema:
+        type: string
+        pattern: '^0x[a-fA-F0-9]{40}$'
+      description: Ethereum address to assess
+    AddressPath:
+      name: address
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^0x[a-fA-F0-9]{40}$'
+      description: Ethereum address
+    ChainNameQuery:
+      name: chain
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/Chain'
+      description: |
+        Chain name, accepted for SDK clients that send ?chain=ethereum.
+        If both chain and chainId are supplied and disagree, the gateway returns 400
+        CHAIN_MISMATCH rather than silently picking one.
+    ChainIdQuery:
+      name: chainId
+      in: query
+      required: false
+      schema:
+        type: integer
+        enum: [1, 11155111, 10, 56, 137, 42161, 8453, 324, 59144]
+        default: 11155111
+      description: |
+        Numeric EVM chain ID. Only the nine chains the backend supports are accepted;
+        any other value returns 400 UNSUPPORTED_CHAIN. Chain names are not accepted in
+        this parameter. A plain decimal string (chainId=11155111) is also accepted on
+        the wire.
+    RuleIdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        # [Audit 2026-12-07 #15 P3] 路由要求正整数 id
+        # (api/v1/rules/[id].js:28 — /^\d+$/ 且 > 0)，
+        # 规格此前声明为 string → 客户端会按 UUID 之类的字符串发送，
+        # 然后被路由以 400 拒绝。
+        type: integer
+        format: int64
+        minimum: 1
+      description: Rule ID
+
+  responses:
+    BadRequest:
+      description: |
+        Invalid input. Gateway-generated codes include BAD_REQUEST, INVALID_ADDRESS,
+        INVALID_CHAIN_ID, UNSUPPORTED_CHAIN, CHAIN_MISMATCH and NON_EXECUTABLE_RULE.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: |
+        Missing or invalid credentials (UNAUTHORIZED). On admin routes the message is
+        Not authenticated; on API-key routes it is Missing API key, Invalid or missing
+        API key or Admin API key required for write operations.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Forbidden:
+      description: |
+        FORBIDDEN - the request carried a browser Origin / Referer outside the CORS
+        allow-list. Requests without an Origin header (server-side clients) are allowed
+        through and authenticated by API key instead. Cookie-authenticated
+        state-changing requests also fail here with CSRF_TOKEN_INVALID.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    NotFound:
+      description: Resource not found (NOT_FOUND from the gateway, or an upstream 404).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    MethodNotAllowed:
+      description: |
+        Wrong HTTP method for this route. Note the gateway reuses code BAD_REQUEST
+        with message Method not allowed for 405 responses.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Conflict:
+      description: Upstream conflict, e.g. a rule with the same name already exists.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    PayloadTooLarge:
+      description: |
+        Request body too large. The gateway rejects bodies over 1 MiB with
+        PAYLOAD_TOO_LARGE before they are forwarded; the backend independently enforces
+        its own larger limit with REQUEST_TOO_LARGE.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    UnprocessableEntity:
+      description: |
+        Backend Pydantic validation failure. FastAPI detail array is normalized into
+        details.detail.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    RateLimited:
+      description: |
+        Rate limit exceeded (RATE_LIMITED). details.retryAfter carries the number of
+        seconds to wait, and the response sets a Retry-After header. The global budget
+        is 60 requests/minute/IP; public and auth endpoints add their own stricter
+        per-endpoint budget.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Seconds until the current window resets
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    InternalServerError:
+      description: Unhandled gateway error (SERVER_ERROR, fixed message).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ServiceUnavailable:
+      description: |
+        The backend could not be reached, or the gateway is misconfigured. The gateway
+        proxy returns 503 (not 502) on a network failure or timeout, with message
+        Backend unavailable; a missing RISK_SYNC_API_KEY yields
+        SERVICE_MISCONFIGURED.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
   schemas:
     ApiError:
       type: object
+      description: |
+        The single error envelope for every gateway-generated and upstream-forwarded
+        failure. sendError / sendUpstreamError in apps/api/api/_lib/utils.js are the
+        only error exits, and normalizeErrorBody converts FastAPI detail shapes into
+        this form.
       required:
         - code
         - message
       properties:
         code:
           type: string
-          description: Error code
+          description: Stable machine-readable error code
         message:
           type: string
           description: Human-readable error message
         details:
           type: object
-          description: Additional error details
-        status:
-          type: integer
-          description: HTTP status code
+          additionalProperties: true
+          description: |
+            Optional structured context. On 429 it carries retryAfter; on 422 it
+            carries detail (the raw FastAPI validation array).
 
     RiskLevel:
       type: string
       enum: [LOW, MEDIUM, HIGH, CRITICAL, UNKNOWN]
+      description: |
+        Uppercase, matching app.models.RiskLevel. The risk endpoints serialise
+        risk_level.value, and the address_risks.risk_level column stores the same
+        uppercase strings.
+
+    EventStatus:
+      type: string
+      enum: [PENDING, CONFIRMED, FALSE_POSITIVE, UNDER_REVIEW]
+      description: Uppercase, matching app.models.EventStatus (risk_events.status).
 
     Chain:
       type: string
       enum: [ethereum, sepolia, polygon, bsc, arbitrum, optimism, base, zksync, linea]
+      description: |
+        Chain names accepted by both the gateway (CHAIN_ID_TO_NAME) and the backend
+        (_CHAIN_ID_TO_NAME).
 
-    AddressType:
-      type: string
-      enum: [wallet, contract, exchange, mixer, unknown]
-
-    RiskScore:
+    RiskFactor:
       type: object
+      description: One triggered risk rule and its contribution to the score.
       required:
+        - name
+        - weight
         - score
-        - level
-        - confidence
       properties:
+        name:
+          type: string
+          description: Rule name, e.g. sanctioned_list or scam_list.
+        weight:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Normalized weight, clamped to [0,1] at the model boundary.
         score:
           type: number
           minimum: 0
           maximum: 100
-        level:
+        description:
+          type: string
+          nullable: true
+
+    RiskEvent:
+      type: object
+      description: A row of risk_events, as returned inside AddressRiskDetail.recent_events.
+      required:
+        - id
+        - event_type
+        - severity
+        - address
+        - triggered_rules
+        - is_notified
+        - created_at
+      properties:
+        id:
+          type: integer
+          format: int64
+        event_type:
+          type: string
+        severity:
           $ref: '#/components/schemas/RiskLevel'
+        address:
+          type: string
+        tx_hash:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        details:
+          type: object
+          additionalProperties: true
+          nullable: true
+        triggered_rules:
+          type: array
+          items:
+            type: string
+        is_notified:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    AddressRiskDetail:
+      type: object
+      description: |
+        Backend AddressRiskDetailResponse. Returned verbatim by GET /v1/risk/check,
+        GET /v1/risk/address/{address} and GET /v1/public/risk-check - all three proxy
+        to the same backend endpoint GET /api/v1/address/{address}/risk.
+      required:
+        - id
+        - address
+        - chain
+        - risk_score
+        - risk_level
+        - risk_factors
+        - known_address
+        - status
+        - tags
+        - report_count
+        - transactions_count
+        - recent_events
+      properties:
+        id:
+          type: string
+          format: uuid
+        address:
+          type: string
+        chain:
+          $ref: '#/components/schemas/Chain'
+        risk_score:
+          type: number
+          minimum: 0
+          maximum: 100
+        risk_level:
+          $ref: '#/components/schemas/RiskLevel'
+        risk_factors:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskFactor'
+        known_address:
+          type: boolean
+          description: |
+            Whether an authoritative risk profile exists for this address - true when
+            any rule produced a factor or the row carries tags.
         confidence:
           type: number
           minimum: 0
           maximum: 1
-        category:
+          nullable: true
+          description: Evidence confidence. Currently always null.
+        status:
           type: string
-
-    RiskFlag:
-      type: object
-      required:
-        - id
-        - name
-        - category
-        - severity
-        - description
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        category:
-          type: string
-        severity:
-          $ref: '#/components/schemas/RiskLevel'
-        description:
-          type: string
-        metadata:
-          type: object
-
-    Entity:
-      type: object
-      required:
-        - id
-        - name
-        - category
-        - riskLevel
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        category:
-          type: string
-        riskLevel:
-          $ref: '#/components/schemas/RiskLevel'
-        description:
-          type: string
-
-    TransactionStats:
-      type: object
-      required:
-        - totalTransactions
-        - totalVolume
-      properties:
-        totalTransactions:
+          description: |
+            AddressRisk.status. Rows are created with RiskStatus.PENDING
+            (address_repository.py:219); the model declared domain is PENDING /
+            CONFIRMED / FALSE_POSITIVE / UNDER_REVIEW, but no code path currently
+            writes a value other than PENDING.
+        tags:
+          type: array
+          items:
+            type: string
+          description: Risk-list markers, e.g. OFAC, sanctioned, scam, SCAM_SNIFFER.
+        report_count:
           type: integer
-        totalVolume:
-          type: number
-        firstTransaction:
+          description: Number of community reports filed against this address.
+        first_seen_at:
           type: string
           format: date-time
-        lastTransaction:
+          nullable: true
+        last_updated_at:
           type: string
           format: date-time
-
-    AddressRisk:
-      type: object
-      required:
-        - address
-        - chain
-        - type
-        - risk
-        - flags
-        - assessedAt
-      properties:
-        address:
-          type: string
-        chain:
-          $ref: '#/components/schemas/Chain'
-        type:
-          $ref: '#/components/schemas/AddressType'
-        risk:
-          $ref: '#/components/schemas/RiskScore'
-        flags:
-          type: array
-          items:
-            $ref: '#/components/schemas/RiskFlag'
-        entities:
-          type: array
-          items:
-            $ref: '#/components/schemas/Entity'
-        stats:
-          $ref: '#/components/schemas/TransactionStats'
-        assessedAt:
+          nullable: true
+        created_at:
           type: string
           format: date-time
-
-    RiskCheckResult:
-      type: object
-      required:
-        - address
-        - chain
-        - overallScore
-        - overallLevel
-        - scores
-        - flags
-        - addressType
-        - timestamp
-      properties:
-        address:
-          type: string
-        chain:
-          $ref: '#/components/schemas/Chain'
-        overallScore:
-          type: number
-          minimum: 0
-          maximum: 100
-        overallLevel:
-          $ref: '#/components/schemas/RiskLevel'
-        scores:
+          nullable: true
+        transactions_count:
+          type: integer
+          description: Number of stored transactions involving this address.
+        recent_events:
           type: array
           items:
-            $ref: '#/components/schemas/RiskScore'
-        flags:
-          type: array
-          items:
-            $ref: '#/components/schemas/RiskFlag'
-        addressType:
-          $ref: '#/components/schemas/AddressType'
-        timestamp:
-          type: string
-          format: date-time
-        relatedEntities:
-          type: array
-          items:
-            $ref: '#/components/schemas/Entity'
-        transactionStats:
-          $ref: '#/components/schemas/TransactionStats'
+            $ref: '#/components/schemas/RiskEvent'
+          description: The five most recent risk events for this address.
 
     BatchRiskCheckRequest:
       type: object
@@ -587,54 +1171,154 @@ components:
       properties:
         addresses:
           type: array
+          minItems: 1
+          maxItems: 100
           items:
             type: string
             pattern: '^0x[a-fA-F0-9]{40}$'
-          maxItems: 100
+          description: |
+            Addresses to assess. Malformed entries do not fail the request: they are
+            reported in errors / failed and omitted from the backend call. If every
+            entry is malformed the gateway short-circuits with an empty results array,
+            the errors / failed arrays and no summary.
         chainId:
           oneOf:
             - type: integer
             - type: string
+              pattern: '^\d+$'
+          default: 11155111
+          description: |
+            Chain ID. Only the nine supported chains are accepted; the backend rejects
+            anything else with 400. Defaults to Sepolia.
         amount:
           type: string
-        includeDetails:
+          description: Reserved. Forwarded to the backend but not used by the risk engine.
+
+    BatchRiskCheckItem:
+      type: object
+      description: |
+        Backend BatchRiskCheckResultItem. Degraded entries (batch deadline exceeded or
+        per-address calculation failure) come back with risk_score 0, risk_level
+        UNKNOWN, an empty risk_factors array and known_address false.
+      required:
+        - address
+        - chain
+        - risk_score
+        - risk_level
+        - risk_factors
+        - known_address
+      properties:
+        address:
+          type: string
+        chain:
+          $ref: '#/components/schemas/Chain'
+        risk_score:
+          type: number
+          minimum: 0
+          maximum: 100
+        risk_level:
+          $ref: '#/components/schemas/RiskLevel'
+        risk_factors:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+          description: |
+            Serialized RiskFactor objects. Declared as free-form objects because the
+            backend dumps them with model_dump() rather than validating them.
+        known_address:
           type: boolean
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          nullable: true
+        timestamp:
+          type: string
+          nullable: true
+          description: ISO-8601 UTC timestamp of the calculation.
+
+    BatchRiskCheckSummary:
+      type: object
+      description: Per-level counts for the batch (Dict[str, int] upstream).
+      required:
+        - total
+        - highRisk
+        - mediumRisk
+        - lowRisk
+      properties:
+        total:
+          type: integer
+        highRisk:
+          type: integer
+          description: Entries with risk_level HIGH or CRITICAL.
+        mediumRisk:
+          type: integer
+        lowRisk:
+          type: integer
+        unknownRisk:
+          type: integer
+          description: |
+            Entries whose level is UNKNOWN, including degraded placeholders. The key is
+            only present when at least one such entry exists.
+      additionalProperties:
+        type: integer
+
+    BatchRiskCheckError:
+      type: object
+      required:
+        - address
+        - error
+      properties:
+        address:
+          type: string
+          description: The rejected address, exactly as submitted.
+        error:
+          type: string
 
     BatchRiskCheckResult:
       type: object
+      description: |
+        Upstream BatchRiskCheckResponseModel (results + summary) with the gateway
+        errors / failed arrays merged in.
       required:
         - results
       properties:
         results:
           type: array
           items:
-            $ref: '#/components/schemas/AddressRisk'
+            $ref: '#/components/schemas/BatchRiskCheckItem'
+        summary:
+          $ref: '#/components/schemas/BatchRiskCheckSummary'
         errors:
           type: array
           items:
-            type: object
-            properties:
-              address:
-                type: string
-              error:
-                type: string
+            $ref: '#/components/schemas/BatchRiskCheckError'
+          description: Present only when at least one submitted address was malformed.
         failed:
           type: array
           items:
             type: string
-
+          description: The same malformed addresses, as a flat list.
     DashboardMetric:
       type: object
+      description: |
+        One dashboard metric. [Audit 2026-12-09] 原声明用 oneOf [number, type: 'null']，
+        但 type: 'null' 在 OpenAPI 3.0.3 中非法（3.1 / JSON Schema 才有）→ 改用 nullable。
       required: [value, change]
       properties:
         value:
-          oneOf:
-            - type: number
-            - type: 'null'
+          type: number
+          nullable: true
+          description: |
+            Metric value. null when it cannot be computed from the current tables
+            (compliance_rate with no address_risks rows).
         change:
-          oneOf:
-            - type: number
-            - type: 'null'
+          type: number
+          nullable: true
+          description: |
+            Delta against the previous day. null for stock metrics that cannot be
+            reconstructed historically (risk_addresses, compliance_rate).
 
     DashboardStats:
       type: object
@@ -653,16 +1337,86 @@ components:
           type: string
           format: date-time
 
-    RuleStatus:
-      type: string
-      enum: [active, inactive]
+    DashboardEvent:
+      type: object
+      required:
+        - id
+        - type
+        - address
+        - risk
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+        type:
+          type: string
+          description: risk_events.event_type.
+        address:
+          type: string
+        amount:
+          type: number
+          nullable: true
+          description: |
+            USD value of the linked transaction, or null when the event has no tx_hash
+            or the transaction has no value_usd.
+        risk:
+          $ref: '#/components/schemas/RiskLevel'
+          description: risk_events.severity.
+        time:
+          type: string
+          format: date-time
+          nullable: true
+          description: risk_events.detected_at.
+        status:
+          $ref: '#/components/schemas/EventStatus'
+
+    DashboardEvents:
+      type: object
+      required: [events, total]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/DashboardEvent'
+          maxItems: 20
+        total:
+          type: integer
+          description: Number of events returned (at most 20).
+
+    PublicStats:
+      type: object
+      required:
+        [risk_addresses_total, risk_addresses_high, monitored_transactions, blocked_today, generated_at]
+      properties:
+        risk_addresses_total:
+          type: integer
+          description: Rows in address_risks.
+        risk_addresses_high:
+          type: integer
+          description: Rows in address_risks with risk_level HIGH or CRITICAL.
+        monitored_transactions:
+          type: integer
+          description: Rows in transactions.
+        blocked_today:
+          type: integer
+          description: HIGH/CRITICAL rows in risk_events detected since 00:00 UTC.
+        generated_at:
+          type: string
+          format: date-time
 
     RuleType:
       type: string
       enum: [PATTERN, THRESHOLD, ML_MODEL, MANUAL]
+      description: |
+        Stored uppercase (RiskRuleBase.validate_rule_type upper-cases the input).
+        On POST /v1/rules the gateway additionally accepts the legacy aliases custom,
+        sanctions and threat_intelligence (all mapped to PATTERN) and
+        transaction_monitoring (mapped to THRESHOLD).
 
     Rule:
       type: object
+      description: Backend RiskRuleResponse.
       required: [id, name, rule_type, category, is_active, priority, created_at, updated_at]
       properties:
         id:
@@ -672,6 +1426,7 @@ components:
           type: string
         description:
           type: string
+          nullable: true
         rule_type:
           $ref: '#/components/schemas/RuleType'
         category:
@@ -679,28 +1434,40 @@ components:
         condition:
           type: object
           additionalProperties: true
+          nullable: true
         risk_weight:
           type: number
-          minimum: 0
-          maximum: 10
+          nullable: true
+          description: |
+            Normalized rule weight. Write requests are constrained to 0..1, but
+            RiskRuleResponse does not re-validate, so rows written before that
+            tightening can still return values up to 10.
         risk_score_impact:
           type: number
           minimum: -100
           maximum: 100
+          nullable: true
         is_active:
           type: boolean
         priority:
           type: integer
           minimum: 1
           maximum: 1000
+          description: Lower values are evaluated first.
         tags:
           type: array
           items:
             type: string
+          nullable: true
         created_by:
           type: string
+          nullable: true
+          description: |
+            Audit principal. API-key callers are stored as apikey:<12-hex digest>;
+            values that look like an opaque token are redacted to *** on read.
         updated_by:
           type: string
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -731,9 +1498,16 @@ components:
           type: string
           minLength: 3
           maxLength: 100
+          description: |
+            Must be one of the six strategies the backend engine can execute
+            (reported_address, high_frequency_transactions, new_address,
+            large_amount_transfer, sanctioned_list, scam_list), unless
+            condition.always_apply is true. Otherwise the gateway returns 400
+            NON_EXECUTABLE_RULE.
         description:
           type: string
           maxLength: 1000
+          nullable: true
         rule_type:
           $ref: '#/components/schemas/RuleType'
         category:
@@ -741,10 +1515,11 @@ components:
         condition:
           type: object
           additionalProperties: true
+          description: Strategy-specific configuration. See RuleType for the aliases.
         risk_weight:
           type: number
           minimum: 0
-          maximum: 10
+          maximum: 1
           default: 1
         risk_score_impact:
           type: number
@@ -764,16 +1539,19 @@ components:
           type: string
           minLength: 3
           maxLength: 100
+          description: Same executable-rule gate as CreateRuleRequest.name.
         description:
           type: string
           maxLength: 1000
+          nullable: true
         condition:
           type: object
           additionalProperties: true
+          nullable: true
         risk_weight:
           type: number
           minimum: 0
-          maximum: 10
+          maximum: 1
         risk_score_impact:
           type: number
           minimum: -100
@@ -784,3 +1562,226 @@ components:
           type: integer
           minimum: 1
           maximum: 1000
+        tags:
+          type: array
+          items:
+            type: string
+          nullable: true
+        status:
+          type: string
+          enum: [active, inactive]
+          description: |
+            Gateway-only alias: mapped to is_active and removed before the request is
+            forwarded. Any other value returns 400 BAD_REQUEST.
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: |
+            The gateway rejects non-strings, empty values and anything over 200
+            characters with 400; the backend then rejects values over 64 characters
+            with 422, so 64 is the effective limit.
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Same two-stage limit as username, with a 128-character backend cap.
+
+    RefreshRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: |
+            Only needed for legacy clients. The gateway prefers the httpOnly
+            refresh_token cookie and falls back to this field.
+
+    AuthTokenResult:
+      type: object
+      description: |
+        Login / refresh result. The gateway strips access_token and refresh_token from
+        the backend Token body and moves them into httpOnly cookies, so the response
+        never contains a token.
+      required: [token_type, expires_in]
+      properties:
+        token_type:
+          type: string
+          example: bearer
+        expires_in:
+          type: integer
+          description: Access-token lifetime in seconds (falls back to 1800).
+      additionalProperties: true
+
+    LogoutResult:
+      type: object
+      required: [success]
+      properties:
+        success:
+          type: boolean
+
+    UserInfo:
+      type: object
+      description: Backend UserInfo, returned verbatim by action=me.
+      required: [username, role, token_type, expires_in]
+      properties:
+        username:
+          type: string
+        role:
+          type: string
+          example: admin
+        token_type:
+          type: string
+          example: bearer
+        expires_in:
+          type: integer
+
+    ContactRequest:
+      type: object
+      required: [name, email, message]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        company:
+          type: string
+          maxLength: 100
+          nullable: true
+        use_case:
+          type: string
+          maxLength: 50
+          nullable: true
+        message:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        website:
+          type: string
+          maxLength: 500
+          description: |
+            Honeypot field - hidden in the UI, must be left empty. A non-empty value
+            makes the backend silently discard the submission.
+
+    ContactSubmission:
+      type: object
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        receiptId:
+          type: string
+          format: uuid
+          description: Omitted when the honeypot was triggered.
+        receiptScope:
+          type: string
+          description: Omitted when the honeypot was triggered.
+
+    ContactReceipt:
+      type: object
+      required: [stored, receiptId, status, notificationDelivery]
+      properties:
+        stored:
+          type: boolean
+        receiptId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          description: contact_inquiries.status - new, contacted or closed.
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+        notificationDelivery:
+          type: string
+          description: |
+            Always not_observed. This endpoint proves storage only; email and webhook
+            delivery must be verified separately.
+
+    RiskSyncAddress:
+      type: object
+      required: [address, tag, source, risk, category]
+      properties:
+        address:
+          type: string
+        tag:
+          type: string
+        source:
+          type: string
+          description: Metamask or FidesOrigin.
+        risk:
+          type: string
+          description: CRITICAL, HIGH or WHITELIST.
+        category:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
+    RiskSyncStats:
+      type: object
+      required: [total, critical, high, whitelist, sources]
+      properties:
+        total:
+          type: integer
+        critical:
+          type: integer
+        high:
+          type: integer
+        whitelist:
+          type: integer
+        sources:
+          type: object
+          required: [metamask, preset]
+          properties:
+            metamask:
+              type: integer
+            preset:
+              type: integer
+
+    RiskSyncResult:
+      type: object
+      required: [success, source, data]
+      properties:
+        success:
+          type: boolean
+        source:
+          type: string
+          enum: [cache, live, degraded]
+        cachedAt:
+          type: string
+          format: date-time
+          description: Present when source is cache.
+        fetchedAt:
+          type: string
+          format: date-time
+          description: Present when source is live or degraded.
+        degradedSources:
+          type: array
+          items:
+            type: string
+          description: Present when source is degraded.
+        data:
+          type: object
+          required: [stats, addresses]
+          properties:
+            stats:
+              $ref: '#/components/schemas/RiskSyncStats'
+            addresses:
+              type: array
+              maxItems: 100
+              items:
+                $ref: '#/components/schemas/RiskSyncAddress'

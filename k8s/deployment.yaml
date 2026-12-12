@@ -7,7 +7,11 @@ metadata:
     app: fidesorigin-data-publisher
     tier: backend
 spec:
-  # [HA-Fix] Scale to 3 replicas for high availability
+  # [HA-Fix] Scale to 3 replicas for high availability.
+  # Safe only because CLUSTER_ENABLED="true" (k8s/configmap.yaml) gives the
+  # replicas a Redis-backed distributed lock + address partitioning. With
+  # cluster mode disabled every replica would run the full schedule and
+  # submit duplicate on-chain writes.
   replicas: 3
   # [HA-Fix] Keep last 10 replica sets for rollback capability
   revisionHistoryLimit: 10
@@ -40,11 +44,15 @@ spec:
           type: RuntimeDefault
       containers:
         - name: publisher
-          # [K3-Audit Fix] Digest-pinned image — ${IMAGE_DIGEST} is replaced
-          # by CI/CD (see .github/workflows/deploy-k8s.yaml) before deployment.
-          image: fidesorigin/data-publisher@sha256:${IMAGE_DIGEST}
-          # Fallback for local dev / CI without digest pinning:
-          # image: fidesorigin/data-publisher:node-18-alpine
+          # [P0-2 Fix] Digest-pinned image. The digest is a placeholder that
+          # the API server rejects, so an unresolved manifest fails closed
+          # instead of pulling an unpinned image.
+          #
+          #   Resolve it with:  node k8s/resolve-image-digest.mjs --resolve ...
+          #   and apply with:   kubectl apply -k k8s/
+          #
+          # k8s/kustomization.yaml pins the same digest via images[].
+          image: wesley1996/data-publisher@sha256:c0403bd5cc0816c802f4af9dbab5e63dcc2517e80e98e06d38159279f0ef49f0
           imagePullPolicy: IfNotPresent
           ports:
             - name: metrics
@@ -56,23 +64,59 @@ spec:
           env:
             # Production signing uses KMS/Vault only. Plaintext publisher keys must
             # never be injected into pod environment variables.
+            #
+            # The values below are all NON-OPTIONAL on purpose: a missing Secret
+            # or a missing key keeps the pod in CreateContainerConfigError instead
+            # of starting with an empty value that only fails later inside the
+            # application.
+            - name: RISK_REGISTRY_ADDRESS
+              valueFrom:
+                secretKeyRef:
+                  name: fidesorigin-publisher-config
+                  key: risk-registry-address
+            - name: FATF_RISK_REGISTRY_ADDRESS
+              valueFrom:
+                secretKeyRef:
+                  name: fidesorigin-publisher-config
+                  key: fatf-risk-registry-address
+            - name: KMS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: fidesorigin-publisher-config
+                  key: kms-key-id
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: fidesorigin-redis
+                  key: redis-url
+            # AWS KMS credentials. Required by the shipped KMS_PROVIDER="aws".
+            # If you authenticate to AWS with IRSA instead, remove these two
+            # entries (see k8s/README.md) - the SDK then uses the pod identity.
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
                   name: fidesorigin-cloud-keys
                   key: aws-access-key-id
-                  optional: true
             - name: AWS_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
                   name: fidesorigin-cloud-keys
                   key: aws-secret-access-key
-                  optional: true
+            # Only needed when KMS_PROVIDER="vault"; optional so the default
+            # AWS KMS mode does not depend on a Vault token existing.
             - name: VAULT_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: fidesorigin-vault-keys
                   key: vault-token
+                  optional: true
+            # In-process alert rules (data-publisher/src/monitor.ts) only
+            # deliver a webhook when this is set. Optional.
+            - name: ALERT_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: fidesorigin-publisher-config
+                  key: alert-webhook-url
                   optional: true
           resources:
             requests:
@@ -83,14 +127,22 @@ spec:
               memory: '1Gi'
               cpu: '500m'
           livenessProbe:
+            # [P2-3 Fix] The liveness target must be dependency free, otherwise
+            # a dependency outage restarts every replica.
+            # [AUDIT FIX 2026-12-09] It must ALSO be unauthenticated: the kubelet
+            # sends no credentials, so /status (behind requireAuth) answers 401
+            # and the pod restart-loops as soon as MONITOR_AUTH_TOKEN is set.
+            # /live is dependency free and open - see data-publisher/src/monitor.ts.
             httpGet:
-              path: /health
+              path: /live
               port: metrics
             initialDelaySeconds: 30
             periodSeconds: 30
             timeoutSeconds: 10
             failureThreshold: 3
           readinessProbe:
+            # Dependency checks live here: the pod is taken out of the Service
+            # endpoints while a dependency is down, but it is not restarted.
             httpGet:
               path: /ready
               port: metrics

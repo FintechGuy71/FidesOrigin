@@ -3,7 +3,6 @@ FidesOrigin 认证 Controller
 提供 Admin Dashboard 登录端点
 """
 import hashlib
-import json
 import os
 import secrets as _secrets
 import time
@@ -66,6 +65,13 @@ async def _check_account_lockout(username: str) -> Optional[str]:
     使用 Redis 实现分布式锁定，多 worker 场景下共享状态。
 
     返回 None 表示未锁定，否则返回锁定原因消息。
+
+    [AUDIT 2026-12-09] DEAD CODE —— 本函数当前无任何调用点。
+      原 P1 缺陷（存储格式与 _consume_login_attempt 的 Lua 脚本不一致，
+      一旦启用会在 hash 键上抛 WRONGTYPE 被 except 吞掉后降级到进程级内存
+      fallback，分布式锁定静默失效）**已修复**：下方实现已统一为 Redis HASH
+      （hgetall / hset），与 _consume_login_attempt 一致。
+      残留的只是「无调用点」。本机安全策略禁止删除命令，故保留并显式标注。
     """
     _settings = get_settings()
     max_attempts = _settings.LOGIN_MAX_ATTEMPTS
@@ -79,13 +85,16 @@ async def _check_account_lockout(username: str) -> Optional[str]:
     if redis and redis.is_connected:
         try:
             key = _get_lockout_key(username)
-            raw = await redis.get(key)
-            if raw is None:
+            # [AUDIT FIX 2026-12-08] 统一为 Redis HASH 存储，与 _consume_login_attempt
+            # 的 Lua 脚本（HGETALL/HSET）一致。原实现用 GET + JSON 字符串：
+            # 一旦本函数被重新启用，GET 会在 hash 键上抛 WRONGTYPE，被下面的
+            # except 吞掉后降级到进程级内存 fallback -> 分布式锁定静默失效。
+            data = await redis.redis.hgetall(key)
+            if not data:
                 return None
 
-            data = json.loads(raw) if isinstance(raw, str) else json.loads(raw.decode())
-            failed_count = data.get("failed_count", 0)
-            locked_until = data.get("locked_until")
+            failed_count = int(data.get("failed_count") or 0)
+            locked_until = float(data.get("locked_until") or 0)
 
             # 检查是否仍在锁定期内
             if locked_until and now < locked_until:
@@ -138,26 +147,38 @@ async def _record_login_failure(username: str):
     if redis and redis.is_connected:
         try:
             key = _get_lockout_key(username)
-            raw = await redis.get(key)
+            # [AUDIT FIX 2026-12-08] 统一为 Redis HASH（见 _check_account_lockout）。
+            # 原实现用 SET + JSON 字符串，会覆盖 _consume_login_attempt 写入的 hash，
+            # 使后续 HGETALL 读到空值 -> 失败计数归零 -> 锁定失效。
+            data = await redis.redis.hgetall(key)
 
-            if raw is None:
-                data = {"failed_count": 1, "first_failure_time": now, "locked_until": None}
-                await redis.set(key, json.dumps(data), expire=lockout_seconds * 2)
-                return
+            if not data:
+                failed_count = 1
+                first_failure_time = now
+                locked_until = 0.0
+            else:
+                failed_count = int(data.get("failed_count") or 0) + 1
+                first_failure_time = float(data.get("first_failure_time") or now)
+                locked_until = float(data.get("locked_until") or 0)
 
-            data = json.loads(raw) if isinstance(raw, str) else json.loads(raw.decode())
-            data["failed_count"] = data.get("failed_count", 0) + 1
-
-            if data["failed_count"] >= max_attempts:
-                data["locked_until"] = now + lockout_seconds
+            if failed_count >= max_attempts:
+                locked_until = now + lockout_seconds
                 logger.warning(
                     "account_locked",
                     username=username[:16],
-                    failed_attempts=data["failed_count"],
+                    failed_attempts=failed_count,
                     lockout_minutes=lockout_minutes
                 )
 
-            await redis.set(key, json.dumps(data), expire=lockout_seconds * 2)
+            await redis.redis.hset(
+                key,
+                mapping={
+                    "failed_count": failed_count,
+                    "first_failure_time": first_failure_time,
+                    "locked_until": locked_until,
+                },
+            )
+            await redis.redis.expire(key, lockout_seconds * 2)
             return
         except Exception as e:
             logger.warning("login_failure_redis_error", error=str(e), username=username[:16])
@@ -444,7 +465,7 @@ async def login(body: LoginRequest):
     access_token = create_access_token(username=body.username, role="admin")
     refresh_token_data = await create_refresh_token(username=body.username)
 
-    logger.info("login_success", username=body.username)
+    logger.info("login_success", username=body.username[:16])
 
     return Token(
         access_token=access_token,

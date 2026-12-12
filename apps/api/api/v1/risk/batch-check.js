@@ -4,6 +4,7 @@ const {
   isValidEthereumAddress,
   isValidChainId,
   sendError,
+  sendUpstreamError,
 } = require('../../_lib/utils');
 
 // POST /v1/risk/batch-check
@@ -56,6 +57,8 @@ async function handler(req, res) {
       sign: true,
     });
     const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) return sendUpstreamError(res, response, data, 'BATCH_CHECK_FAILED', 'Batch risk check failed');
     return res.status(response.status).json({
       ...(data || { results: [] }),
       ...(errors.length ? { errors } : {}),

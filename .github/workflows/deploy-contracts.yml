@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+# [P2 修复] 两次 dispatch 会并发对同一网络、同一 signer 部署 → 重复部署与状态冲突。
+concurrency:
+  group: deploy-contracts-${{ github.event.inputs.network }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest

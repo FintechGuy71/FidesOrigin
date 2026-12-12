@@ -16,7 +16,12 @@ depends_on = None
 
 
 def upgrade():
-    """初始迁移 - 数据库结构已通过 init-db.sql 创建"""
+    """初始迁移 - 空操作。
+
+    历史说明曾写「数据库结构已通过 scripts/init-db.sql 创建」，但该脚本已停用
+    （无法在空库执行，且与 ORM 漂移）。真正的建表由后续迁移 001..006 完成，
+    应用启动时的 init_db() 再用 Base.metadata.create_all 补齐剩余表。
+    """
     pass
 
 

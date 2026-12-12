@@ -128,11 +128,18 @@ describe('FidesCompliance Extended', function () {
       ).to.be.revertedWithCustomError(fidesCompliance, 'InvalidAddress');
     });
 
-    it('should use engine decision when engine is set', async function () {
-      // Set issuer policy on complianceEngine to block large transfers
-      const policy = {
-        maxTxAmount: ethers.parseEther('0.5'),
-        dailyLimit: ethers.parseEther('5'),
+    it('blocks on the local issuer policy, not on the PolicyEngine', async function () {
+      // [AUDIT 2026-12-07 05-P2] 原用例名为 "should use engine decision when engine is set"，
+      // 但它从未让 PolicyEngine 参与判定：FidesCompliance.evaluateTransaction 走
+      // ComplianceEngine.validateTransfer → _validateTransferUnchecked，而后者把
+      // includePolicyHooks 硬编码为 false（ComplianceEngine.sol:471-475）。因此评估/预览路径
+      // **永远不会**查询 PolicyEngine——这是产品行为，不是测试疏漏（详见 findings/35）。
+      // 本用例改为如实断言「本地发行方策略才是判定者」：同一笔交易在 maxTxAmount 放宽时放行、
+      // 收紧时阻断。
+      const dummyToken = ethers.Wallet.createRandom().address;
+      const permissive = {
+        maxTxAmount: ethers.parseEther('10'),
+        dailyLimit: ethers.parseEther('100'),
         allowMediumRisk: true,
         allowHighRisk: false,
         blockMixer: true,
@@ -140,18 +147,54 @@ describe('FidesCompliance Extended', function () {
         cooldownPeriod: 0,
         blockedTokens: []
       };
-      const dummyToken = ethers.Wallet.createRandom().address;
-      await complianceEngine.connect(owner).setIssuerPolicy(dummyToken, policy);
+      await complianceEngine.connect(owner).setIssuerPolicy(dummyToken, permissive);
 
       const deadline = (await ethers.provider.getBlock('latest')).timestamp + 3600;
-      const [allowed] = await fidesCompliance.evaluateTransaction.staticCall(
+      const [allowedWhenPermissive] = await fidesCompliance.evaluateTransaction.staticCall(
         addr1.address,
         addr2.address,
         ethers.parseEther('1'),
         dummyToken,
         deadline
       );
-      expect(allowed).to.be.false;
+      expect(allowedWhenPermissive).to.be.true;
+
+      await complianceEngine.connect(owner).setIssuerPolicy(dummyToken, {
+        ...permissive,
+        maxTxAmount: ethers.parseEther('0.5'),
+      });
+      const [allowedWhenRestrictive] = await fidesCompliance.evaluateTransaction.staticCall(
+        addr1.address,
+        addr2.address,
+        ethers.parseEther('1'),
+        dummyToken,
+        deadline
+      );
+      expect(allowedWhenRestrictive).to.be.false;
+    });
+
+    it('never consults the PolicyEngine on the evaluate path, even with hooks enabled', async function () {
+      // [AUDIT 2026-12-07 05-P2] 用一个不实现 evaluateTransaction 的合约顶替 PolicyEngine：
+      // 一旦引擎钩子真被调用，ComplianceViews.evaluateTransfer 的 try/catch 会 fail-closed
+      // 返回 BLOCK（ComplianceViews.sol:160-169，P1-3 FIX）。因此「仍然放行」即证明钩子
+      // 根本没被调用。若将来有人把 _validateTransferUnchecked 的 includePolicyHooks 改成 true，
+      // 本用例会立刻变红——这正是缺失的接线回归探测器。
+      const TestUSD = await ethers.getContractFactory('TestUSD');
+      const decoy = await TestUSD.deploy();
+      await decoy.waitForDeployment();
+
+      await complianceEngine.connect(owner).setPolicyEngine(await decoy.getAddress());
+      await complianceEngine.connect(owner).setPolicyEngineHooksEnabled(true);
+
+      const deadline = (await ethers.provider.getBlock('latest')).timestamp + 3600;
+      const [allowed] = await fidesCompliance.evaluateTransaction.staticCall(
+        addr1.address,
+        addr2.address,
+        ethers.parseEther('1'),
+        ethers.ZeroAddress,
+        deadline
+      );
+      expect(allowed).to.be.true;
     });
 
     it('should ALLOW when risk score is below quarantine threshold', async function () {

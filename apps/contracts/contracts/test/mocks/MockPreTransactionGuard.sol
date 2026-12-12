@@ -19,7 +19,7 @@ contract MockPreTransactionGuard is IPreTransactionGuard {
     }
 
     function assessAddress(address) external view returns (RiskAssessment memory) {
-        return RiskAssessment(nextAction, 0, 100, "", block.timestamp);
+        return RiskAssessment(nextAction, 0, 100, "", block.timestamp, false);
     }
 
     function assessTransaction(TransactionIntent calldata intent) external view returns (RiskAssessment memory) {
@@ -31,13 +31,13 @@ contract MockPreTransactionGuard is IPreTransactionGuard {
         string memory reason = string(abi.encodePacked(
             _addrToHex(intent.token), ":", _uintToStr(amountInData)
         ));
-        return RiskAssessment(nextAction, intent.value, 100, reason, block.timestamp);
+        return RiskAssessment(nextAction, intent.value, 100, reason, block.timestamp, false);
     }
 
     function assessBatch(address[] calldata addrs) external view returns (RiskAssessment[] memory) {
         RiskAssessment[] memory out = new RiskAssessment[](addrs.length);
         for (uint256 i = 0; i < addrs.length; i++) {
-            out[i] = RiskAssessment(Action.ALLOW, 0, 100, "", block.timestamp);
+            out[i] = RiskAssessment(Action.ALLOW, 0, 100, "", block.timestamp, false);
         }
         return out;
     }

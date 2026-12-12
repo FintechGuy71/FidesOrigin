@@ -1,55 +1,156 @@
 #!/usr/bin/env node
 /**
- * [INFO-3 FIX] Prisma datasource provider 切换脚本
+ * [FIX 2026-12-08 P1] Prisma datasource provider 切换 / 迁移集管理
  *
- * 背景：Prisma 要求 schema 中的 provider 为字面量（不能读环境变量），
- * 原实现硬编码 sqlite 而注释声称"生产使用 PostgreSQL"，切换无文档无工具。
+ * 背景（审查 P1-3）：仓库原先只有 provider = "sqlite" 的 schema 与一套 sqlite
+ * 迁移（DATETIME/BOOLEAN/TEXT 等 sqlite 类型），而文档承诺的生产路径是：
+ *   node scripts/switch-db.js postgres && npx prisma migrate deploy
+ * 这条路径根本跑不通：
+ *   - 迁移历史按 provider 锁定在 prisma/migrations/migration_lock.toml（sqlite）；
+ *   - prisma migrate deploy 对着 postgresql:// 的 URL 直接报
+ *     "the migration provider is sqlite does not match the datasource provider postgresql"；
+ *   - 即使强行绕过，sqlite 专用 SQL 也不是合法 PostgreSQL DDL。
+ *   → 生产库永远建不出来，容器没有 schema，服务起不来。
+ *
+ * 现在：两种 provider 各有一套 schema + 迁移集（目录分离，互不干扰）：
+ *   - prisma/schema.prisma          + prisma/migrations/           → SQLite（默认）
+ *   - prisma/postgres/schema.prisma + prisma/postgres/migrations/  → PostgreSQL（生产）
  *
  * 用法：
- *   node scripts/switch-db.js sqlite     # 开发（默认）
- *   node scripts/switch-db.js postgres   # 生产
+ *   node scripts/switch-db.js sqlite            # 查看/确认默认（SQLite）路径
+ *   node scripts/switch-db.js postgres           # 生成或刷新 PostgreSQL 那套
+ *   node scripts/switch-db.js postgres --force   # 允许覆盖已存在的 postgres 迁移集
  *
- * 切换后自动运行 `prisma generate`（如可用）。迁移执行由部署流程负责：
- *   npx prisma migrate deploy
+ * 校验（任何时候都应通过）：
+ *   node scripts/verify-migrations.js
  */
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { spawnSync } = require('child_process');
 
-const ALLOWED = new Set(['sqlite', 'postgres']);
+const ROOT = path.join(__dirname, '..');
+const SQLITE_SCHEMA = path.join(ROOT, 'prisma', 'schema.prisma');
+const PG_DIR = path.join(ROOT, 'prisma', 'postgres');
+const PG_SCHEMA = path.join(PG_DIR, 'schema.prisma');
+const PG_MIGRATIONS = path.join(PG_DIR, 'migrations');
+const PG_INIT_DIR = path.join(PG_MIGRATIONS, '20260401074407_init');
+const PG_INIT_SQL = path.join(PG_INIT_DIR, 'migration.sql');
+const PG_LOCK = path.join(PG_MIGRATIONS, 'migration_lock.toml');
+
+/** PostgreSQL 副本的 header（与 prisma/schema.prisma 的 header 各自独立维护） */
+const PG_HEADER = [
+  "// This is your Prisma schema file,",
+  "// learn more about it in the docs: https://pris.ly/d/prisma-schema",
+  "",
+  "// ==================== 数据库配置说明 ====================",
+  "// 这是【PostgreSQL】schema —— 生产路径。",
+  "//   本文件由 scripts/switch-db.js 从 prisma/schema.prisma 生成，请勿手改；",
+  "//   模型定义的任何改动都应先落在 prisma/schema.prisma，再重新生成。",
+  "// 迁移集：prisma/postgres/migrations/（migration_lock.toml provider = postgresql）",
+  "// 部署：npx prisma migrate deploy --schema prisma/postgres/schema.prisma",
+  "// 校验：node scripts/verify-migrations.js",
+  "",
+  ""
+].join('\n');
+
+function fail(msg) {
+  console.error('❌ ' + msg);
+  process.exit(1);
+}
+
+/** 定位本地 prisma CLI（不依赖 npx，避免无网络环境去下载） */
+function prismaCli() {
+  const cli = path.join(ROOT, 'node_modules', 'prisma', 'build', 'index.js');
+  return fs.existsSync(cli) ? cli : null;
+}
+
+function runPrisma(args, options) {
+  const opts = options || {};
+  const cli = prismaCli();
+  if (!cli) fail('本地找不到 prisma CLI（node_modules/prisma/build/index.js）—— 请先 npm install');
+  const res = spawnSync(process.execPath, [cli].concat(args), {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (res.status !== 0) {
+    if (opts.allowFailure) return { ok: false, stdout: res.stdout || '', stderr: res.stderr || '' };
+    console.error(res.stdout || '');
+    console.error(res.stderr || '');
+    fail('prisma ' + args.join(' ') + ' 失败（exit ' + res.status + '）');
+  }
+  return { ok: true, stdout: res.stdout || '', stderr: res.stderr || '' };
+}
+
+/** 由 canonical（SQLite）schema 派生 PostgreSQL 副本 */
+function buildPostgresSchema(canonical) {
+  const idx = canonical.indexOf('generator client {');
+  if (idx === -1) fail('prisma/schema.prisma 里找不到 generator 块，schema 结构异常');
+  const body = canonical.slice(idx);
+  const swapped = body.replace(
+    /provider\s*=\s*\"sqlite\"[^\n]*/,
+    'provider = \"postgresql\"'
+  );
+  if (swapped === body) fail('prisma/schema.prisma 里找不到 datasource provider 声明');
+  return PG_HEADER + '\n' + swapped;
+}
+
+function ensurePostgres(options) {
+  const force = Boolean(options && options.force);
+  const canonical = fs.readFileSync(SQLITE_SCHEMA, 'utf8');
+  const pgSchema = buildPostgresSchema(canonical);
+
+  fs.mkdirSync(PG_DIR, { recursive: true });
+  const schemaChanged = !fs.existsSync(PG_SCHEMA) || fs.readFileSync(PG_SCHEMA, 'utf8') !== pgSchema;
+  if (schemaChanged) {
+    fs.writeFileSync(PG_SCHEMA, pgSchema);
+    console.log('✅ 已生成 prisma/postgres/schema.prisma（provider = postgresql）');
+  } else {
+    console.log('✅ prisma/postgres/schema.prisma 已是最新');
+  }
+
+  if (fs.existsSync(PG_INIT_SQL) && !force) {
+    console.log('ℹ️  PostgreSQL 迁移集已存在，未覆盖（迁移历史只能追加，不可重写）。');
+    console.log('   如确需重建：node scripts/switch-db.js postgres --force');
+  } else {
+    const res = runPrisma(['migrate', 'diff', '--from-empty', '--to-schema-datamodel', PG_SCHEMA, '--script']);
+    fs.mkdirSync(PG_INIT_DIR, { recursive: true });
+    fs.writeFileSync(PG_INIT_SQL, res.stdout);
+    fs.writeFileSync(PG_LOCK, '# Please do not edit this file manually\n# It should be added in your version-control system (i.e. Git)\nprovider = \"postgresql\"\n');
+    console.log('✅ 已生成 prisma/postgres/migrations/20260401074407_init/migration.sql');
+  }
+
+  console.log('');
+  console.log('接下来（生产 PostgreSQL）：');
+  console.log('  export DATABASE_URL=\"postgresql://user:password@host:5432/fidesorigin?schema=public&sslmode=require\"');
+  console.log('  npx prisma migrate deploy --schema prisma/postgres/schema.prisma');
+  console.log('  npx prisma generate --schema prisma/postgres/schema.prisma   # 客户端与 provider 绑定');
+}
+
+function describeSqlite() {
+  console.log('ℹ️  默认路径 = SQLite');
+  console.log('   schema    : prisma/schema.prisma');
+  console.log('   migrations: prisma/migrations/');
+  console.log('');
+  console.log('   export DATABASE_URL=\"file:./prisma/data/riskdb.sqlite\"');
+  console.log('   npx prisma migrate deploy');
+  console.log('   npx prisma generate');
+}
+
 const target = process.argv[2];
+const force = process.argv.includes('--force');
 
-if (!target || !ALLOWED.has(target)) {
-  console.error('Usage: node scripts/switch-db.js <sqlite|postgres>');
-  process.exit(1);
+if (target === 'sqlite') {
+  describeSqlite();
+  process.exit(0);
 }
-
-const schemaPath = path.join(__dirname, '..', 'prisma', 'schema.prisma');
-let schema = fs.readFileSync(schemaPath, 'utf8');
-
-const updated = schema.replace(
-  /provider\s*=\s*"(sqlite|postgres)"(\s*\/\/[^\n]*)?/,
-  (match, current, comment) => `provider = "${target}"${comment || ''}`
-);
-
-if (updated === schema) {
-  console.error('ERROR: provider declaration not found in schema.prisma');
-  process.exit(1);
-}
-
-fs.writeFileSync(schemaPath, updated);
-console.log(`✅ datasource provider: ${target}`);
 
 if (target === 'postgres') {
-  console.log('   Remember: DATABASE_URL must point to the PostgreSQL instance,');
-  console.log('   and run `npx prisma migrate deploy` before starting the service.');
+  ensurePostgres({ force });
+  process.exit(0);
 }
 
-// Best-effort client regeneration
-try {
-  execSync('npx prisma generate', { cwd: path.join(__dirname, '..'), stdio: 'inherit' });
-} catch {
-  console.warn('⚠️ prisma generate skipped (npx prisma not available)');
-}
+console.error('Usage: node scripts/switch-db.js <sqlite|postgres> [--force]');
+process.exit(1);

@@ -1,116 +1,193 @@
-const hre = require('hardhat');
+'use strict';
 
-async function main() {
-    console.log('╔════════════════════════════════════════╗');
-    console.log('║   Cleaning Up Quarantine State         ║');
-    console.log('╚════════════════════════════════════════╝\n');
+/**
+ * scripts/cleanup-quarantine.js
+ *
+ * 巡检并清理 QuarantineVault 的隔离状态，同时核对钱包账本。
+ *
+ * [P1-1 Fix] 原实现的问题：
+ *   1. 调用不存在的 vault.getAllRecords(0, 100)；
+ *   2. 调用不存在的 wallet.releaseQuarantinedFunds(recordId)
+ *      （钱包真实接口是 releaseQuarantinedAssets(token, amount, recordId)）；
+ *   3. 兜底路径调用 vault.release(recordId, walletAddress) —— 合约要求 to == address(0)，
+ *      且 walletAddress 默认是**零地址**，即使能跑通也会把资金打到零地址；
+ *   4. main().catch(console.error) 让失败以退出码 0 结束。
+ *
+ * 现在：
+ *   - 用真实接口 getRecordIdsPaginated + getRecord 枚举；
+ *   - 钱包创建的记录走 wallet.releaseQuarantinedAssets（同步钱包账本），
+ *     其余记录走 vault.releaseFunds（退给 originalOwner）；
+ *   - 地址预检：必须是合法且非零的 EVM 地址；
+ *   - 只做核对与释放，**不转移任何资金**（原实现的"手工同步"注释同样没有对应实现）。
+ *
+ * 环境变量:
+ *   WALLET_ADDRESS  合规钱包地址（必填）
+ *   VAULT_ADDRESS   隔离仓地址（**必填**：本脚本会释放资金，不回退到注册表默认值；
+ *                   落在 deprecated 段的地址会被拒绝，除非显式设置 ALLOW_DEPRECATED_ADDRESS=1）
+ *   TOKEN_ADDRESS   代币地址（必填，用于账本核对）
+ */
 
-    const [deployer] = await hre.ethers.getSigners();
-    console.log(`🔑 Cleaner: ${deployer.address}`);
+const { getHre } = require('./lib/hardhat.cjs');
+const {
+  assertEvmAddress,
+  assertExpectedChain,
+  assertContractCode,
+  assertContractSelectors,
+  resolveRegistryAddress,
+} = require('./lib/ops');
 
-    const walletAddress = process.env.WALLET_ADDRESS || '0x0000000000000000000000000000000000000000';
-    const tokenAddress = '0x9c9f4d5775BAf5DB2f4E8f8cD1C5ca695D5c7BDb';
-    const vaultAddress = '0xF5593e26b2560b9fc71de729EA2D86F979dfd76b';
+const PAGE_SIZE = 100;
+// [P1 Fix 2026-12-10] 隔离仓地址改由权威注册表解析。下面这些函数是本脚本真正调用的：
+// 旧代合约缺少其中任何一个时调用会以空 revert data 失败，这里提前 fail-loud。
+const REQUIRED_VAULT_FUNCTIONS = [
+  'getRecordCount()',
+  'getRecordIdsPaginated(uint256,uint256)',
+  'getRecord(bytes32)',
+  'releaseFunds(bytes32)',
+];
 
-    const wallet = await hre.ethers.getContractAt('CompliantSmartWallet', walletAddress);
-    const token = await hre.ethers.getContractAt('TestUSD', tokenAddress);
-    const vault = await hre.ethers.getContractAt('QuarantineVault', vaultAddress);
+const ERC20_ABI = [
+  'function balanceOf(address account) view returns (uint256)',
+  'function decimals() view returns (uint8)',
+  'function symbol() view returns (string)',
+];
 
-    // ========== Step 1: 查看当前状态 ==========
-    console.log('\n📋 Step 1: Current state...');
-    const walletBalance = await token.balanceOf(walletAddress);
-    const vaultBalance = await token.balanceOf(vaultAddress);
-    const status = await wallet.getFundStatus(tokenAddress);
-    const recordCount = await vault.getRecordCount();
-
-    console.log(`   Wallet TUSD: ${hre.ethers.formatUnits(walletBalance, 18)}`);
-    console.log(`   Vault TUSD:  ${hre.ethers.formatUnits(vaultBalance, 18)}`);
-    console.log(`   Fund status: total=${status[0]}, available=${status[1]}, frozen=${status[2]}, pending=${status[3]}`);
-    console.log(`   Vault records: ${recordCount}`);
-
-    if (recordCount == 0) {
-        console.log('\n✅ No records to clean up.');
-        return;
+async function listRecords(vault) {
+  const total = Number(await vault.getRecordCount());
+  const out = [];
+  for (let offset = 0; offset < total; offset += PAGE_SIZE) {
+    const ids = await vault.getRecordIdsPaginated(offset, PAGE_SIZE);
+    for (const id of ids) {
+      out.push({ id, record: await vault.getRecord(id) });
     }
-
-    // ========== Step 2: 查询所有记录 ==========
-    console.log('\n📋 Step 2: Reading all records...');
-    const records = await vault.getAllRecords(0, 100);
-    
-    for (let i = 0; i < records.length; i++) {
-        const r = records[i];
-        console.log(`   [${i}] ID: ${r.recordId?.toString() || 'unknown'}`);
-        console.log(`        Owner: ${r.originalOwner}, Token: ${r.token}`);
-        console.log(`        Amount: ${hre.ethers.formatUnits(r.amount, 18)}, Released: ${r.released}`);
-    }
-
-    // ========== Step 3: 释放未释放的记录 ==========
-    console.log('\n🔓 Step 3: Releasing records...');
-    let releasedCount = 0;
-    
-    for (let i = 0; i < records.length; i++) {
-        const r = records[i];
-        if (!r.released && r.amount > 0) {
-            try {
-                // 获取 recordId
-                const recordId = await vault.allRecordIds(i);
-                console.log(`   Releasing record ${recordId} via wallet...`);
-                
-                // 通过 wallet 释放（wallet 会调用 vault.release）
-                const tx = await wallet.releaseQuarantinedFunds(recordId);
-                await tx.wait();
-                console.log(`   ✅ Released!`);
-                releasedCount++;
-            } catch (e) {
-                console.log(`   ⚠️ Failed to release record ${i}: ${e.message.slice(0, 100)}`);
-                
-                // 如果 wallet 释放失败，尝试直接通过 vault 释放
-                try {
-                    const recordId = await vault.allRecordIds(i);
-                    console.log(`   Trying direct vault.release...`);
-                    const tx = await vault.release(recordId, walletAddress);
-                    await tx.wait();
-                    console.log(`   ✅ Direct release succeeded!`);
-                    releasedCount++;
-                } catch (e2) {
-                    console.log(`   ❌ Direct release also failed: ${e2.message.slice(0, 100)}`);
-                }
-            }
-        }
-    }
-
-    console.log(`\n   Released ${releasedCount} records.`);
-
-    // ========== Step 4: 验证清理后状态 ==========
-    console.log('\n✅ Step 4: Verification...');
-    const finalWalletBalance = await token.balanceOf(walletAddress);
-    const finalVaultBalance = await token.balanceOf(vaultAddress);
-    const finalStatus = await wallet.getFundStatus(tokenAddress);
-
-    console.log(`   Wallet TUSD: ${hre.ethers.formatUnits(finalWalletBalance, 18)}`);
-    console.log(`   Vault TUSD:  ${hre.ethers.formatUnits(finalVaultBalance, 18)}`);
-    console.log(`   Fund status: total=${finalStatus[0]}, available=${finalStatus[1]}, frozen=${finalStatus[2]}, pending=${finalStatus[3]}`);
-
-    if (finalVaultBalance == 0) {
-        console.log('\n🎉 Cleanup complete! Vault is empty.');
-    } else {
-        console.log('\n⚠️ Vault still has funds. Some records may not have been released.');
-    }
-
-    // ========== Step 5: 重置 wallet 的 frozenBalances（如果还有残留）==========
-    if (finalStatus[2] > 0 && finalVaultBalance == 0) {
-        console.log('\n🧹 Step 5: Syncing wallet balances...');
-        // 调用 wallet 的某个函数来同步？或者手动通过内部调用
-        // 实际上，由于 vault 已经空了，如果 frozen > 0 说明记账不一致
-        // 这种情况下需要 owner 手动调用某个函数来重置
-        console.log('   Note: frozenBalances still > 0 but vault is empty.');
-        console.log('   This is a ledger inconsistency from failed quarantine attempts.');
-        console.log('   As owner, you can transferToken out to reset availableBalances.');
-    }
-
-    console.log('\n═══════════════════════════════════════');
-    console.log('🏁 Cleanup complete!');
-    console.log('═══════════════════════════════════════');
+  }
+  return out;
 }
 
-main().catch(console.error);
+async function main() {
+  console.log('╔════════════════════════════════════════╗');
+  console.log('║   Cleaning Up Quarantine State         ║');
+  console.log('╚════════════════════════════════════════╝\n');
+
+  const hre = await getHre();
+  const { ethers } = hre;
+
+  // [P2 Fix] 拒绝在非预期链上执行任何写操作（默认 Sepolia，可用 EXPECTED_CHAIN_ID 覆盖）
+  await assertExpectedChain(ethers.provider);
+
+  const [deployer] = await ethers.getSigners();
+  console.log('🔑 Cleaner:', deployer.address);
+
+  const walletAddress = assertEvmAddress(process.env.WALLET_ADDRESS, 'WALLET_ADDRESS');
+  // [P1 Fix 2026-12-10] 地址改由权威注册表解析；deprecated 段的地址一律拒绝。
+  const vaultRef = resolveRegistryAddress('QuarantineVault', { env: 'VAULT_ADDRESS', required: true });
+  const vaultAddress = vaultRef.address;
+  const tokenAddress = assertEvmAddress(process.env.TOKEN_ADDRESS, 'TOKEN_ADDRESS');
+  await assertContractCode(ethers.provider, walletAddress, 'CompliantSmartWallet');
+  await assertContractSelectors(ethers.provider, vaultAddress, REQUIRED_VAULT_FUNCTIONS, 'QuarantineVault');
+  console.log('   Wallet:', walletAddress);
+  console.log('   Vault: ', vaultAddress, '(' + vaultRef.source + ')');
+  console.log('   Token: ', tokenAddress);
+
+  const wallet = await ethers.getContractAt('CompliantSmartWallet', walletAddress);
+  const vault = await ethers.getContractAt('QuarantineVault', vaultAddress);
+  const token = new ethers.Contract(tokenAddress, ERC20_ABI, ethers.provider);
+
+  // ========== Step 1: 当前状态 ==========
+  console.log('\n📋 Step 1: Current state...');
+  const [walletBalance, vaultBalance, frozen, available, recordCount] = await Promise.all([
+    token.balanceOf(walletAddress),
+    token.balanceOf(vaultAddress),
+    wallet.frozenBalances(tokenAddress),
+    wallet.availableBalances(tokenAddress),
+    vault.getRecordCount(),
+  ]);
+  const decimals = await token.decimals();
+  const symbol = await token.symbol();
+
+  console.log(`   Wallet ${symbol}: ${ethers.formatUnits(walletBalance, decimals)}`);
+  console.log(`   Vault  ${symbol}: ${ethers.formatUnits(vaultBalance, decimals)}`);
+  console.log(`   钱包账本: frozen=${frozen} available=${available}`);
+  console.log('   Vault 记录数:', recordCount.toString());
+
+  const records = await listRecords(vault);
+  if (records.length === 0) {
+    console.log('\n✅ 没有隔离记录，无需清理。');
+    return;
+  }
+
+  // ========== Step 2: 列出记录 ==========
+  console.log('\n📋 Step 2: Records...');
+  for (const { id, record } of records) {
+    console.log(
+      `   [${id}] owner=${record.originalOwner} token=${record.token} ` +
+      `amount=${ethers.formatUnits(record.amount, decimals)} released=${record.released}`
+    );
+  }
+
+  // ========== Step 3: 释放未释放的记录 ==========
+  console.log('\n🔓 Step 3: Releasing pending records...');
+  let released = 0;
+  let failed = 0;
+
+  for (const { id: recordId, record } of records) {
+    if (record.released || record.amount === 0n) continue;
+
+    try {
+      if (record.originalOwner.toLowerCase() === walletAddress.toLowerCase()) {
+        const tx = await wallet.releaseQuarantinedAssets(record.token, record.amount, recordId);
+        await tx.wait();
+        console.log(`   ✅ ${recordId} 已通过钱包释放`);
+      } else {
+        const tx = await vault.releaseFunds(recordId);
+        await tx.wait();
+        console.log(`   ✅ ${recordId} 已通过 vault 释放给 ${record.originalOwner}`);
+      }
+      released++;
+    } catch (e) {
+      failed++;
+      console.error(`   ❌ ${recordId} 释放失败: ${String(e.message).slice(0, 160)}`);
+    }
+  }
+
+  console.log(`\n   已释放 ${released} 条，失败 ${failed} 条。`);
+
+  // ========== Step 4: 清理后核对 ==========
+  console.log('\n✅ Step 4: Verification...');
+  const [finalWallet, finalVault, finalFrozen, finalAvailable] = await Promise.all([
+    token.balanceOf(walletAddress),
+    token.balanceOf(vaultAddress),
+    wallet.frozenBalances(tokenAddress),
+    wallet.availableBalances(tokenAddress),
+  ]);
+  console.log(`   Wallet ${symbol}: ${ethers.formatUnits(finalWallet, decimals)}`);
+  console.log(`   Vault  ${symbol}: ${ethers.formatUnits(finalVault, decimals)}`);
+  console.log(`   钱包账本: frozen=${finalFrozen} available=${finalAvailable}`);
+
+  if (finalVault === 0n) {
+    console.log('\n🎉 Vault 已清空。');
+  } else {
+    console.log('\n⚠️ Vault 仍有余额，可能存在未释放的记录。');
+  }
+
+  if (finalFrozen > 0n && finalVault === 0n) {
+    console.log(
+      '\n⚠️ 账本不一致：钱包仍记录 frozen>0，但 vault 已空。' +
+      '这通常来自失败的隔离尝试；本脚本不转账、不改账本，' +
+      '需要钱包 owner 自行核对后处理。'
+    );
+  }
+
+  console.log('\n═══════════════════════════════════════');
+  if (failed > 0) {
+    console.error(`❌ 有 ${failed} 条记录未能释放`);
+    process.exitCode = 1;
+  } else {
+    console.log('🏁 Cleanup complete!');
+  }
+}
+
+main().catch((error) => {
+  console.error('💥 执行失败:', error);
+  process.exit(1);
+});

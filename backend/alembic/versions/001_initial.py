@@ -27,13 +27,15 @@ def upgrade() -> None:
     # ENUM(RiskLevel) 使用成员名（大写 LOW/MEDIUM/...）→ init_db 产物不一致。
     # [AUDIT FIX 2026-09-18 R3-M20] 与 models.py 对齐：枚举值为成员名大写、
     # 类型名 risk_level、含 UNKNOWN（models 默认值）。
-    risk_level_enum = sa.Enum('LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN', name='risk_level')
-    risk_level_enum.create(op.get_bind())
+    # [AUDIT FIX 2026-12-08] 显式建类型后，列类型必须用 create_type=False，
+    # 否则 op.create_table 会再次发出 CREATE TYPE risk_level -> DuplicateObjectError。
+    op.execute("CREATE TYPE risk_level AS ENUM ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN')")
+    op.execute("CREATE TYPE event_status AS ENUM ('PENDING', 'CONFIRMED', 'FALSE_POSITIVE', 'UNDER_REVIEW')")
+    risk_level_enum = postgresql.ENUM('LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN', name='risk_level', create_type=False)
     
     # [R3-M20] 原创建的 riskstatus 枚举无任何表列消费（models 中 status 均为
     # String 列）→ 死类型，不再创建。新增 event_status 枚举（risk_events.status 需要）。
-    event_status_enum = sa.Enum('PENDING', 'CONFIRMED', 'FALSE_POSITIVE', 'UNDER_REVIEW', name='event_status')
-    event_status_enum.create(op.get_bind())
+    event_status_enum = postgresql.ENUM('PENDING', 'CONFIRMED', 'FALSE_POSITIVE', 'UNDER_REVIEW', name='event_status', create_type=False)
     
     # 创建 address_risks 表
     # [MEDIUM Fix #16] id 类型改为 BigInteger 以匹配 models.py
@@ -228,10 +230,7 @@ def downgrade() -> None:
     op.drop_table('address_risks')
     
     # 删除枚举类型
-    risk_level_enum = sa.Enum('LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN', name='risk_level')
-    event_status_enum = sa.Enum('PENDING', 'CONFIRMED', 'FALSE_POSITIVE', 'UNDER_REVIEW', name='event_status')
-    
-    risk_level_enum.drop(op.get_bind())
-    event_status_enum.drop(op.get_bind())
+    op.execute('DROP TYPE IF EXISTS risk_level')
+    op.execute('DROP TYPE IF EXISTS event_status')
     
     # ### end Alembic commands ###

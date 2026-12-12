@@ -350,9 +350,9 @@ contract AdminFacet is BaseFacet {
             .quarantineList
             .length;
         if (offset >= total) return new bytes32[](0);
-        uint256 end = offset + limit;
-        if (end > total) end = total;
-        page = new bytes32[](end - offset);
+        // [AUDIT 2026-12-07] 同 ComplianceViews：避免 offset + limit 溢出 panic(0x11)。
+        uint256 available = total - offset;
+        page = new bytes32[](limit < available ? limit : available);
         for (uint256 i = 0; i < page.length; i++)
             page[i] = LibComplianceStorage.diamondStorage().quarantineList[
                 offset + i
@@ -374,9 +374,9 @@ contract AdminFacet is BaseFacet {
             .length;
         if (offset >= total)
             return new LibComplianceStorage.CheckRecord[](0);
-        uint256 end = offset + limit;
-        if (end > total) end = total;
-        page = new LibComplianceStorage.CheckRecord[](end - offset);
+        // [AUDIT 2026-12-07] 同 ComplianceViews：避免 offset + limit 溢出 panic(0x11)。
+        uint256 available = total - offset;
+        page = new LibComplianceStorage.CheckRecord[](limit < available ? limit : available);
         for (uint256 i = 0; i < page.length; i++)
             page[i] = LibComplianceStorage.diamondStorage().checkHistory[
                 offset + i
@@ -408,6 +408,14 @@ contract AdminFacet is BaseFacet {
         returns (LibComplianceStorage.QuarantineRecord memory)
     {
         return LibComplianceStorage.diamondStorage().quarantinedTxs[id];
+    }
+
+    /// @dev [AUDIT 2026-12-07 02-P3-5] IComplianceHistory 声明了
+    ///      `quarantineList(uint256)`，但 diamond 此前只暴露长度与分页版本，
+    ///      按该接口编码的调用方会从 fallback 拿到「Function does not exist」。
+    ///      与上面的 checkHistory / quarantinedTxs 保持同一风格补齐索引访问器。
+    function quarantineList(uint256 index) external view returns (bytes32) {
+        return LibComplianceStorage.diamondStorage().quarantineList[index];
     }
 
     function issuerPolicies(address issuer)

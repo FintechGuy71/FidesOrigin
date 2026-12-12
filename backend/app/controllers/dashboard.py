@@ -38,6 +38,22 @@ async def _count(db: AsyncSession, stmt) -> int:
     return int(result.scalar() or 0)
 
 
+# [AUDIT FIX 2026-12-09 P1] 本端点一次请求发 7 条 COUNT（其中 address_risks 与
+#   transactions 各一条无 WHERE 全表扫），且无缓存。索引已在 models.py + 迁移 007
+#   补齐，但索引不能消除全表 COUNT 的成本。加 30 秒 TTL 缓存。
+_SUMMARY_CACHE_TTL_SECONDS = 30
+_SUMMARY_CACHE_KEY = "fidesorigin:dashboard:summary:v1"
+
+
+def _get_cache():
+    """取共享 CacheService；容器未就绪时返回 None，调用方降级为直查。"""
+    try:
+        from app.core.di import get_container
+        return get_container().cache
+    except Exception:  # pragma: no cover - 容器未就绪
+        return None
+
+
 @router.get(
     "/summary",
     summary="仪表盘汇总统计",
@@ -63,6 +79,15 @@ async def get_dashboard_summary(
     change：与前一自然日对应增量的差值；risk_addresses/compliance_rate 为存量指标，
       无法从现有表回溯历史快照，change 返回 null。
     """
+    cache = _get_cache()
+    if cache is not None:
+        try:
+            cached = await cache.get_json(_SUMMARY_CACHE_KEY)
+            if isinstance(cached, dict) and "today_blocked" in cached:
+                return cached
+        except Exception as e:  # 缓存读失败不应让端点 500
+            logger.warning("dashboard_summary_cache_read_failed", error=str(e))
+
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday_start = today_start - timedelta(days=1)
@@ -101,13 +126,19 @@ async def get_dashboard_summary(
         Transaction.created_at < today_start,
     ))
 
-    return {
+    payload = {
         "today_blocked": _metric(blocked_today, change=blocked_today - blocked_yesterday),
         "risk_addresses": _metric(risk_addresses, change=None),
         "compliance_rate": _metric(compliance_rate, change=None),
         "monitored_transactions": _metric(monitored_total, change=tx_today - tx_yesterday),
         "generated_at": now.isoformat(),
     }
+    if cache is not None:
+        try:
+            await cache.set_json(_SUMMARY_CACHE_KEY, payload, expire=_SUMMARY_CACHE_TTL_SECONDS)
+        except Exception as e:  # 缓存写失败不应让端点 500
+            logger.warning("dashboard_summary_cache_write_failed", error=str(e))
+    return payload
 
 
 @router.get(

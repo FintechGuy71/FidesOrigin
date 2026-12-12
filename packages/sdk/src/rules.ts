@@ -22,8 +22,13 @@ function assertExecutable(request: Partial<CreateRuleRequest>): void {
   if (request.conditions !== undefined || request.actions !== undefined) {
     throw new Error('Legacy conditions/actions are not executable by the backend');
   }
-  if (!EXECUTABLE_STRATEGIES.has(request.name) && request.condition.always_apply !== true) {
-    throw new Error('Use a registered strategy or explicitly set condition.always_apply=true');
+  /* [Audit 2026-12-07 #18 P3] 与 client.ts 的守卫保持一致：后端只对三个内置
+     策略名做阈值校验（backend/app/schemas.py:285-298），自定义 name 配一个
+     非空 condition 即可创建。 */
+  const hasCondition =
+    request.condition && typeof request.condition === 'object' && Object.keys(request.condition).length > 0;
+  if (!EXECUTABLE_STRATEGIES.has(request.name) && !hasCondition) {
+    throw new Error('Use a registered strategy name or provide a non-empty condition');
   }
 }
 
@@ -187,8 +192,15 @@ export class RulesManager {
     return this.client.deleteRule(ruleId);
   }
 
-  async getByPriority(minPriority: number): Promise<Rule[]> {
-    return (await this.list()).filter((rule) => rule.priority >= minPriority);
+  /**
+   * 按优先级筛选规则。
+   *
+   * [P1-4] 后端按 priority 升序排序（越小越优先），此前用 `>=` 会选出最不重要的规则。
+   *
+   * @param maxPriority - 优先级上界（数值越小越优先）
+   */
+  async getByPriority(maxPriority: number): Promise<Rule[]> {
+    return (await this.list()).filter((rule) => rule.priority <= maxPriority);
   }
 
   async enableDefaults(): Promise<Rule[]> {

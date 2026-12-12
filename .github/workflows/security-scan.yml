@@ -62,7 +62,7 @@ jobs:
 
       - name: Slither gate (block on High/Critical)
         working-directory: apps/contracts
-        run: python scripts/slither_gate.py slither-report.json --max-high 0 --max-critical 0
+        run: python scripts/slither_gate.py slither-report.json --max-high 0 --max-critical 0 --min-detectors 1
 
       - name: Upload Slither report
         if: always()

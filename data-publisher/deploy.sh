@@ -16,6 +16,20 @@ NC='\033[0m'
 # Defaults
 TARGET="${1:-docker}"
 ENV="${2:-production}"
+
+# [Audit 2026-12-08 P1] The deploy environments are dev|staging|production, but
+# the plaintext-signer guard only accepts NODE_ENV=development|test. "dev"
+# would therefore be treated as production. Map the deploy environment onto a
+# valid NODE_ENV value.
+case "$ENV" in
+    dev|development) NODE_ENV_VALUE="development" ;;
+    staging)        NODE_ENV_VALUE="staging" ;;
+    production)     NODE_ENV_VALUE="production" ;;
+    *)
+        echo "[ERROR] Unknown environment: $ENV (use dev|staging|production)" >&2
+        exit 1
+        ;;
+esac
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_NAME="fidesorigin-publisher"
 VERSION="$(git describe --tags --always 2>/dev/null || echo '1.0.0')"
@@ -33,13 +47,16 @@ check_prerequisites() {
 
     # Check Node.js
     if ! command -v node &> /dev/null; then
-        log_error "Node.js not found. Install Node.js 18+ first."
+        log_error "Node.js not found. Install Node.js 20+ first."
         exit 1
     fi
 
+    # [Audit 2026-12-08 P3] package.json requires node >= 20; the pre-flight
+    # check still accepted Node 18, which then failed later with an opaque
+    # runtime error.
     NODE_VERSION=$(node --version | cut -d'v' -f2 | cut -d'.' -f1)
-    if [ "$NODE_VERSION" -lt 18 ]; then
-        log_error "Node.js 18+ required, found $(node --version)"
+    if [ "$NODE_VERSION" -lt 20 ]; then
+        log_error "Node.js 20+ required, found $(node --version)"
         exit 1
     fi
     log_ok "Node.js $(node --version)"
@@ -71,7 +88,9 @@ build_project() {
 
     if [ ! -d "node_modules" ]; then
         log_info "Installing dependencies..."
-        npm ci --production=false
+        # [Audit 2026-12-08] --production=false is a deprecated npm 6 flag;
+        # npm >= 7 treats it as --omit=dev and warns.
+        npm ci
     fi
 
     npm run build
@@ -84,9 +103,16 @@ build_project() {
 deploy_docker() {
     log_info "Deploying with Docker..."
 
-    # Load env vars
+    # [Audit 2026-12-08 P2] "export $(grep -v '^#' .env | xargs)" re-split
+    # every value on whitespace and re-interpreted quotes, so a value with a
+    # space or a quote was silently corrupted (a mangled RPC_URL points the
+    # publisher at the wrong network). The file is sourced instead; the
+    # container additionally receives it through --env-file.
     if [ -f "$SCRIPT_DIR/.env" ]; then
-        export $(grep -v '^#' "$SCRIPT_DIR/.env" | xargs)
+        set -a
+        # shellcheck disable=SC1091
+        . "$SCRIPT_DIR/.env"
+        set +a
     fi
 
     # Build image
@@ -99,6 +125,13 @@ deploy_docker() {
         docker stop "${PROJECT_NAME}" || true
         docker rm "${PROJECT_NAME}" || true
     fi
+
+    # [Audit 2026-12-08 P3] The bind mount replaces the image's /app/logs (which
+    # is chowned to uid 1001 in the Dockerfile) with a root-owned host
+    # directory, so the non-root publisher cannot write the production log
+    # files and every log line is lost.
+    mkdir -p "$SCRIPT_DIR/logs"
+    sudo chown 1001:1001 "$SCRIPT_DIR/logs" 2>/dev/null || true
 
     # Run new container
     docker run -d \
@@ -138,9 +171,12 @@ After=network.target
 Type=simple
 User=${PUBLISHER_USER:-publisher}
 WorkingDirectory=${SCRIPT_DIR}
-Environment=NODE_ENV=${ENV}
+Environment=NODE_ENV=${NODE_ENV_VALUE}
 EnvironmentFile=${SCRIPT_DIR}/.env
-ExecStart=/usr/bin/node ${SCRIPT_DIR}/dist/index.js
+# [Audit 2026-12-08 P1] tsconfig.json has "rootDir": "." and includes
+# src/**, so tsc emits dist/src/index.js (package.json "main"/"start" and the
+# Dockerfile CMD use the same path). dist/index.js never existed.
+ExecStart=/usr/bin/node ${SCRIPT_DIR}/dist/src/index.js
 Restart=always
 RestartSec=10
 StandardOutput=journal
@@ -197,13 +233,16 @@ deploy_pm2() {
 module.exports = {
   apps: [{
     name: '${PROJECT_NAME}',
-    script: '${SCRIPT_DIR}/dist/index.js',
+    script: '${SCRIPT_DIR}/dist/src/index.js',
     instances: 1,
     exec_mode: 'fork',
     env: {
-      NODE_ENV: '${ENV}'
+      NODE_ENV: '${NODE_ENV_VALUE}'
     },
-    env_file: '${SCRIPT_DIR}/.env',
+    // [Audit 2026-12-08] PM2 has no "env_file" option — the key was silently
+    // ignored, so the service started without the .env values. The publisher
+    // loads .env itself through dotenv (src/config.ts), which is the single
+    // source of truth for both process managers.
     log_file: '${SCRIPT_DIR}/logs/combined.log',
     out_file: '${SCRIPT_DIR}/logs/out.log',
     error_file: '${SCRIPT_DIR}/logs/error.log',

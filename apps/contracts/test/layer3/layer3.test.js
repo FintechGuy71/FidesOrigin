@@ -2,7 +2,12 @@ require('../hardhat-v3.cjs');
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
 
-describe("RiskRegistryV3", function () {
+// [AUDIT 2026-12-07 05-P2] 本文件的 4 个用例针对 RiskRegistryV3 / PolicyEngineV2，而这两个
+// 合约在自身源码头部即标注 "[L-10 FIX] DEPRECATED — 非权威版本，仅保留供历史部署参考"
+// （layer3/RiskRegistryV3.sol:4-6、layer3/PolicyEngineV2.sol:4-6），DEPLOYED.md 亦将其列为
+// 遗留/弃用。它们仍会被默认运行并计入通过总数，因此在 describe 标题里显式标注：
+// 这 4 个用例**不得计入上线覆盖率**。保留运行是为了在弃用合约被误部署时能发现其行为漂移。
+describe("RiskRegistryV3 [DEPRECATED — 非权威合约，不计入上线覆盖率]", function () {
   let registry;
   let admin, operator, user;
 
@@ -27,7 +32,7 @@ describe("RiskRegistryV3", function () {
   });
 });
 
-describe("PolicyEngineV2", function () {
+describe("PolicyEngineV2 [DEPRECATED — 非权威合约，不计入上线覆盖率]", function () {
   let engine;
   let admin;
 

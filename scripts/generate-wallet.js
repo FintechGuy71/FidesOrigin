@@ -1,4 +1,6 @@
-const { ethers } = require('ethers');
+// [P1-9 Fix] 仓库根没有 node_modules，ethers 只在 apps/contracts/node_modules 下，
+// 直接 require('ethers') 会 MODULE_NOT_FOUND —— 统一走 scripts/lib/deps.js 的回退解析。
+const { ethers } = require('./lib/deps').requireDep('ethers');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');

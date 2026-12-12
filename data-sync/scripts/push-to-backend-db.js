@@ -8,6 +8,20 @@
 const { Client } = require('pg');
 const { sharedRiskLevel, tagsForEntry } = require('../src/riskGrading');
 
+// [回退 2026-12-09 P2] 下架清零行的 risk_level 保持 'UNKNOWN'。
+//   本轮曾把它改成 sharedRiskLevel(0)（= 'LOW'），依据是 riskGrading.js 的
+//   SHARED_RISK_THRESHOLDS「无 UNKNOWN 档」。该依据【已被证伪】：
+//     - packages/shared/src/constants/index.ts:178-184 的 RISK_THRESHOLDS 是 5 档，
+//       含 unknown: { min: 0, max: 29 }（:154 注明 2026-12-08 刚补回）；
+//     - backend/app/services/risk_sync_service.py:33-53 的 _level_from_score(<30)
+//       返回 RiskLevel.UNKNOWN；
+//     - backend/app/models.py:41 与 alembic/versions/001_initial.py:32 的枚举都含 UNKNOWN。
+//   因此 score=0 的行在后端口径下就是 UNKNOWN；改成 'LOW' 反而会制造
+//   「直读库 vs 走端点」的分叉 —— 正是本模块存在的目的所要防止的。
+//   真正的缺陷是 data-sync 的 SHARED_RISK_THRESHOLDS 与 packages/shared 漂移（N35），
+//   那是跨模块契约问题，需用户拍板，不在本脚本内单方面改。
+const DELISTED_RISK_LEVEL = 'UNKNOWN';
+
 // [FIX] 原实现用链上 tier 映射展示 level：TIER_TO_LEVEL = ['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL']
 // 当时链上 tier 阈值（30/50/80/95）与全站展示阈值（30/70/90）不同，
 // 实证：scam 地址 score=75 → 链上 tier=2 → 存库 'MEDIUM'，而引擎重算返回 'HIGH'，
@@ -21,10 +35,19 @@ const { sharedRiskLevel, tagsForEntry } = require('../src/riskGrading');
 /**
  * @param {Array<{address:string, riskScore:number, tier:number, reason?:string, sources?:string[]}>} entries
  * @param {string[]} [delistedAddresses] 已从名单移除的地址（DB 清零处理）
+ * @param {{dryRun?: boolean}} [options] dryRun=true 时不连库、不写库，只报告将要发生的写入量
  */
-async function pushToBackendDb(entries, delistedAddresses = []) {
+async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
+  const dryRun = options.dryRun === true;
   const url = process.env.BACKEND_DATABASE_URL || process.env.DATABASE_URL_SYNC_VALUE;
   if (!url) {
+    // [FIX 2026-12-09 P2] 部署形态要求后端同步时，未配置 URL 必须抛错。
+    //   此前一律打印「跳过」并正常返回 —— docker-compose.yml 此前恰好不传
+    //   BACKEND_DATABASE_URL，于是容器部署里公开端点（demo/address-check）
+    //   与链上视角长期分叉，而日志里只有一行看似无害的提示。
+    if (process.env.BACKEND_SYNC_REQUIRED === 'true') {
+      throw new Error('BACKEND_SYNC_REQUIRED=true 但未配置 BACKEND_DATABASE_URL —— 拒绝静默跳过');
+    }
     console.log('\n⏭️ 后端库未配置（BACKEND_DATABASE_URL），跳过 DB 同步');
     return { skipped: true };
   }
@@ -35,10 +58,18 @@ async function pushToBackendDb(entries, delistedAddresses = []) {
     return { skipped: true, reason: 'empty' };
   }
 
-  console.log(`\n🗄️ Syncing ${entries.length} profiles to backend DB...`);
-
   const chain = process.env.BACKEND_CHAIN || 'sepolia';
   if (!/^[a-z0-9_-]+$/i.test(chain)) throw new Error('Invalid BACKEND_CHAIN');
+
+  // [FIX 2026-12-09 P2] --dry-run：不连库、不写库，只报告将要发生的写入量。
+  //   批量写生产 Neon 库此前既无 dry-run 也无确认/快照。
+  if (dryRun) {
+    console.log(`\n🧪 [DRY-RUN] 将 upsert ${entries.length} 条档案 / 清零 ${delistedAddresses.length} 个下架地址（chain=${chain}）`);
+    console.log('   未连接数据库，未做任何写入。');
+    return { dryRun: true, wouldUpsert: entries.length, wouldDelist: delistedAddresses.length };
+  }
+
+  console.log(`\n🗄️ Syncing ${entries.length} profiles to backend DB...`);
   const ssl = process.env.DB_SSL === 'disable'
     ? false
     : {
@@ -116,10 +147,10 @@ async function pushToBackendDb(entries, delistedAddresses = []) {
       for (const addr of delistedAddresses) {
         await client.query(
           `UPDATE address_risks
-             SET risk_score = 0, risk_level = 'UNKNOWN', tags = '[]'::jsonb,
+             SET risk_score = 0, risk_level = $4, tags = '[]'::jsonb,
                  status = 'CONFIRMED', last_updated_at = $2
            WHERE address = $1 AND chain = $3`,
-          [addr.toLowerCase(), now, chain]
+          [addr.toLowerCase(), now, chain, DELISTED_RISK_LEVEL]
         );
         delisted++;
       }
@@ -141,7 +172,9 @@ if (require.main === module) {
     const dbFile = path.join(__dirname, '../cache/risk-database.json');
     const data = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
     const entries = data.addresses || data;
-    await pushToBackendDb(entries);
+    // [FIX 2026-12-09 P2] 独立运行支持 --dry-run（写生产库前先看一眼影响面）
+    const dryRun = process.argv.includes('--dry-run');
+    await pushToBackendDb(entries, [], { dryRun });
   })().catch((e) => {
     console.error('💥 push-to-backend-db failed:', e.message);
     process.exit(1);

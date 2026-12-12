@@ -1,0 +1,65 @@
+name: k8s manifest check
+
+# [AUDIT 2026-12-09 P0] k8s/deployment.yaml、k8s/cronjob.yaml、k8s/kustomization.yaml
+#   仍带 sha256:REPLACE_WITH_REAL_IMAGE_DIGEST 占位符，而此前仓库里没有任何 CI 校验
+#   它们 —— kubectl 会把占位符当字面量摘要去拉镜像，必然 ImagePullBackOff。
+#   k8s/resolve-image-digest.mjs --check 会在占位符残留时 exit 1 并列出文件。
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'k8s/**'
+      - '.github/workflows/k8s-manifest-check.yml'
+  pull_request:
+    paths:
+      - 'k8s/**'
+      - '.github/workflows/k8s-manifest-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  no-placeholder-digest:
+    name: Reject placeholder image digests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify no placeholder image digest remains
+        run: node k8s/resolve-image-digest.mjs --check
+
+      # 模板必须是 .template 后缀：kubectl 只应用 *.yaml/*.yml/*.json，
+      # 历史上名为 sealed-secret-template.yaml 时曾建出三个空 Secret。
+      - name: Verify sealed-secret template is not an applied manifest
+        run: |
+          if [ -f k8s/sealed-secret-template.yaml ]; then
+            echo '::error::k8s/sealed-secret-template.yaml must stay a .template file — kubectl applies every *.yaml and would materialise empty Secrets.'
+            exit 1
+          fi
+          echo 'OK: sealed-secret template is not an applied manifest'
+
+      # 基线 ConfigMap 故意保持 DRY_RUN / FATF_DRY_RUN 为 "true"（安全默认：
+      # 直接 apply 基线永远不会写链）。生产必须用 overlay 显式翻成 "false"，
+      # 缺 overlay 或漏翻任一开关都意味着生产部署不会写链（或两个开关不一致）。
+      - name: Verify production overlay opts in to live writes
+        run: |
+          PATCH=k8s/overlays/production/configmap-patch.yaml
+          if [ ! -f "$PATCH" ]; then
+            echo "::error::$PATCH is missing — a production deployment would ship DRY_RUN=true and never write to chain."
+            exit 1
+          fi
+          for key in DRY_RUN FATF_DRY_RUN; do
+            if ! grep -q "$key: \"false\"" "$PATCH"; then
+              echo "::error::$PATCH does not set $key to \"false\"."
+              exit 1
+            fi
+          done
+          echo 'OK: production overlay sets DRY_RUN and FATF_DRY_RUN to "false"'

@@ -13,6 +13,12 @@ const {
   extractCryptoAddresses,
 } = require('../sanctions-sync');
 
+// [FIX 2026-12-09 P2] 断言产品代码而非用例内复刻的实现
+const {
+  extractOpenSanctionsAddresses,
+  extractHmtAddresses,
+} = require('../scripts/daily-sync');
+
 // ============ findHeaderLine ============
 
 test('findHeaderLine: OFSI 真表头定位（元数据行在第 0 行）', () => {
@@ -131,21 +137,12 @@ test('HMT 集成：OFSI 结构 + 别名重复行 → 去重后提取 EVM 地址'
   const records = parseCSV(csv, { headerLine: hl });
   assert.strictEqual(records.length, 2);
 
-  // 提取 + 去重（复刻 fetchHMT 的 seen 逻辑）
-  const seen = new Set();
-  const out = [];
-  for (const r of records) {
-    const remarks = r['Other Information'] || '';
-    const fullAddress = [r['Address 1'], r['Country']].filter(Boolean).join(', ');
-    const crypto = extractCryptoAddresses(`${remarks} ${fullAddress}`);
-    for (const raw of (crypto.ethereum || [])) {
-      const addr = raw.toLowerCase();
-      if (seen.has(addr)) continue;
-      seen.add(addr);
-      out.push(addr);
-    }
-  }
-  assert.deepStrictEqual(out, ['0x175d44451403edf28469df03a9280c1197adb92c']);
+  // [FIX 2026-12-09 P2] 直接断言产品函数 extractHmtAddresses()
+  //   （此前在用例内复刻 fetchHMT 的 seen 去重逻辑 —— 产品代码坏掉测试也照样绿）。
+  assert.deepStrictEqual(
+    extractHmtAddresses(records),
+    ['0x175d44451403edf28469df03a9280c1197adb92c']
+  );
 });
 
 test('HMT 集成：2026 UKSL 新表头与地址字段兼容', () => {
@@ -213,15 +210,10 @@ test('OpenSanctions: CSV 中混合大小写 0x 地址提取 + 去重 + 小写归
     '"b","CryptoWallet","0x002471B8A185f9980708d0eAEC5B289714F56f8d","0x002471b8a185f9980708d0eaec5b289714f56f8d","Israel Sanctioned Crypto Wallets List"',
     '"c","CryptoWallet","0x002471B8A185f9980708d0eAEC5B289714F56f8d","","dup"', // 重复行
   ].join('\n');
-  const matches = csv.match(/0x[a-fA-F0-9]{40}/g) || [];
-  const seen = new Set();
-  const out = [];
-  for (const raw of matches) {
-    const addr = raw.toLowerCase();
-    if (seen.has(addr)) continue;
-    seen.add(addr);
-    out.push(addr);
-  }
+  // [FIX 2026-12-09 P2] 直接断言产品函数 extractOpenSanctionsAddresses()
+  //   （此前在用例内复刻 fetchOpenSanctions 的正则 + Set 去重 + 小写归一 ——
+  //    产品代码完全坏掉测试也照样绿）。
+  const out = extractOpenSanctionsAddresses(csv);
   // 混合大小写 → 全小写，且重复行去重
   assert.deepStrictEqual(out.sort(), [
     '0x002471b8a185f9980708d0eaec5b289714f56f8d',
@@ -231,8 +223,8 @@ test('OpenSanctions: CSV 中混合大小写 0x 地址提取 + 去重 + 小写归
 
 test('OpenSanctions: 大小写不敏感去重（同址不同大小写只留一个）', () => {
   const csv = '0xABCabc1234567890ABCDEFabcdef1234567890ab 0xabcabc1234567890abcdefabcdef1234567890ab';
-  const matches = csv.match(/0x[a-fA-F0-9]{40}/g) || [];
-  const seen = new Set();
-  for (const raw of matches) seen.add(raw.toLowerCase());
-  assert.strictEqual(seen.size, 1);
+  // [FIX 2026-12-09 P2] 断言产品函数而非用例内的 Set 复刻
+  const out = extractOpenSanctionsAddresses(csv);
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0], '0xabcabc1234567890abcdefabcdef1234567890ab');
 });

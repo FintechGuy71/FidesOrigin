@@ -2,9 +2,10 @@
 FidesOrigin 规则 Controller（重构版）
 API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
-from typing import List, Optional
+import hashlib
+from typing import Annotated, List, Optional
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.di import get_db, get_container
@@ -23,12 +24,31 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/rules", tags=["风险规则"])
 
 
-from app.core.security import get_current_user
+from app.core.security import get_current_admin_user, get_current_user
 
 
 def get_rule_repo(db: AsyncSession = Depends(get_db)) -> RuleRepository:
     """获取规则 Repository 依赖"""
     return get_container().get_rule_repository(db)
+
+
+def _resolve_audit_principal(request: Request, current_user: str) -> str:
+    """解析一个可安全落库 / 回显 / 记日志的审计主体。
+
+    [AUDIT FIX 2026-12-08 P1] get_current_user 在 API Key 模式下可能仍返回
+    原始 key（并行代理正在把它改为 `apikey:<id>`）。这里不信任该字符串本身：
+    只要请求携带 X-API-Key，就只持久化 key 的不可逆指纹——明文 key 不会被
+    写库、不会被 API 响应回显、也不会进日志。
+    """
+    raw_key = request.headers.get("X-API-Key")
+    if raw_key:
+        if current_user.startswith("apikey:"):
+            # 已经是安全的主体标识（并行代理的新行为）
+            return current_user
+        digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:12]
+        return f"apikey:{digest}"
+    # JWT 模式：主体是用户名，本身不是密钥
+    return current_user
 
 
 @router.get(
@@ -47,7 +67,9 @@ async def get_rules(
     active_only: bool = Query(default=True, description="仅显示启用的规则"),
     category: Optional[str] = Query(default=None, description="按类别过滤"),
     rule_type: Optional[str] = Query(default=None, description="按类型过滤"),
-    page: int = Query(default=1, ge=1, description="页码"),
+    # [AUDIT FIX 2026-12-08] page 加上限：原先只有 ge=1，offset=(page-1)*page_size
+    # 可任意大，单条查询即可让数据库扫描并丢弃海量行（深分页 DoS）。
+    page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
     repo: RuleRepository = Depends(get_rule_repo),
     current_user: str = Depends(get_current_user)
@@ -112,7 +134,7 @@ async def get_rule_categories(
     }
 )
 async def get_rule(
-    rule_id: int,
+    rule_id: Annotated[int, Path(le=9223372036854775807)],
     repo: RuleRepository = Depends(get_rule_repo),
     current_user: str = Depends(get_current_user)
 ):
@@ -145,9 +167,10 @@ async def get_rule(
     }
 )
 async def create_rule(
+    request: Request,
     rule: RiskRuleCreate,
     repo: RuleRepository = Depends(get_rule_repo),
-    current_user: str = Depends(get_current_user)
+    current_admin: str = Depends(get_current_admin_user)
 ):
     """
     创建风险规则
@@ -157,7 +180,7 @@ async def create_rule(
     - **rule_type**: 规则类型
     - **category**: 规则类别
     - **condition**: 规则条件配置（JSON）
-    - **risk_weight**: 风险权重 (0-10)
+    - **risk_weight**: 风险权重 (0-1，与 schemas.RiskRuleBase 的 ge=0/le=1 一致)
     - **risk_score_impact**: 风险评分影响 (-100 到 100)
     - **priority**: 优先级 (1-1000，越小越优先)
     """
@@ -171,7 +194,7 @@ async def create_rule(
         risk_score_impact=rule.risk_score_impact,
         priority=rule.priority,
         tags=[],
-        created_by=current_user
+        created_by=_resolve_audit_principal(request, current_admin)
     )
     
     return RiskRuleResponse.model_validate(new_rule)
@@ -193,10 +216,11 @@ async def create_rule(
     }
 )
 async def update_rule(
-    rule_id: int,
+    request: Request,
+    rule_id: Annotated[int, Path(le=9223372036854775807)],
     rule_update: RiskRuleUpdate,
     repo: RuleRepository = Depends(get_rule_repo),
-    current_user: str = Depends(get_current_user)
+    current_admin: str = Depends(get_current_admin_user)
 ):
     """
     更新风险规则
@@ -221,7 +245,7 @@ async def update_rule(
         is_active=rule_update.is_active,
         priority=rule_update.priority,
         tags=rule_update.tags,
-        updated_by=current_user
+        updated_by=_resolve_audit_principal(request, current_admin)
     )
     
     return RiskRuleResponse.model_validate(updated)
@@ -241,9 +265,9 @@ async def update_rule(
     }
 )
 async def delete_rule(
-    rule_id: int,
+    rule_id: Annotated[int, Path(le=9223372036854775807)],
     repo: RuleRepository = Depends(get_rule_repo),
-    current_user: str = Depends(get_current_user)
+    current_admin: str = Depends(get_current_admin_user)
 ):
     """
     删除风险规则
@@ -264,14 +288,17 @@ async def delete_rule(
     }
 )
 async def toggle_rule(
-    rule_id: int,
+    request: Request,
+    rule_id: Annotated[int, Path(le=9223372036854775807)],
     repo: RuleRepository = Depends(get_rule_repo),
-    current_user: str = Depends(get_current_user)
+    current_admin: str = Depends(get_current_admin_user)
 ):
     """
     切换规则启用状态
     
     - **rule_id**: 规则 ID
     """
-    rule = await repo.toggle(rule_id, updated_by=current_user)
+    rule = await repo.toggle(
+        rule_id, updated_by=_resolve_audit_principal(request, current_admin)
+    )
     return RiskRuleResponse.model_validate(rule)

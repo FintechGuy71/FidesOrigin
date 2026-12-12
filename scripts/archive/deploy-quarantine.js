@@ -1,6 +1,17 @@
+// [P2-7 Fix] Archived deploy scripts are inert by default: they can deploy
+// contracts and send live-chain transactions, so they refuse to run unless
+// the operator opts in explicitly with ALLOW_ARCHIVED_DEPLOY=1.
+require('./archived-deploy-guard.js').assertArchivedDeployAllowed();
+
 const hre = require('hardhat');
 const fs = require('fs');
 const path = require('path');
+
+// [P2-8 Fix] Resolve repository paths from the package root. These scripts
+// live in scripts/archive/, so path.join(__dirname, '..') resolved to
+// scripts/ and the deployment records were written to the wrong place.
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
 
 async function main() {
     console.log('╔════════════════════════════════════════╗');
@@ -14,7 +25,7 @@ async function main() {
     console.log(`💰 Balance: ${hre.ethers.formatEther(balance)} ETH\n`);
 
     // 读取已有部署地址
-    const deploymentFile = path.join(__dirname, '..', 'deployments', 'sepolia-latest.json');
+    const deploymentFile = path.join(REPO_ROOT, 'deployments', 'sepolia-latest.json');
     const existing = JSON.parse(fs.readFileSync(deploymentFile, 'utf8'));
     
     const complianceEngine = existing.contracts.ComplianceEngine.address;

@@ -73,6 +73,10 @@ contract MinimalRiskOracle is AccessControl {
         _grantRole(OPERATOR_ROLE, _newAdmin);
         _revokeRole(ADMIN_ROLE, previousOwner);
         _revokeRole(DEFAULT_ADMIN_ROLE, previousOwner);
+        // [AUDIT 2026-12-07 01-P3-2] 原实现只撤销 ADMIN_ROLE 与 DEFAULT_ADMIN_ROLE，
+        // 前任管理员仍保留 OPERATOR_ROLE，可继续调用仅操作员可用的入口
+        // （如 decreaseDeferredCount），权限交接不完整。
+        _revokeRole(OPERATOR_ROLE, previousOwner);
         emit OwnershipTransferred(previousOwner, _newAdmin);
     }
 }

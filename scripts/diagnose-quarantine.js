@@ -1,12 +1,26 @@
-const { ethers } = require('ethers');
+// [P1-9 Fix] 仓库根没有 node_modules，ethers 只在 apps/contracts/node_modules 下，
+// 直接 require('ethers') 会 MODULE_NOT_FOUND —— 统一走 scripts/lib/deps.js 的回退解析。
+const { ethers } = require('./lib/deps').requireDep('ethers');
+const { assertEvmAddress, assertExpectedChain, resolveRegistryAddress } = require('./lib/ops');
 
 async function main() {
-    const provider = new ethers.JsonRpcProvider('https://ethereum-sepolia-rpc.publicnode.com');
+    const provider = new ethers.JsonRpcProvider(
+        process.env.RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com'
+    );
+    await assertExpectedChain(provider);
     
-    const walletAddress = process.env.WALLET_ADDRESS || '0x0000000000000000000000000000000000000000';
-    const tokenAddress = '0x9c9f4d5775BAf5DB2f4E8f8cD1C5ca695D5c7BDb';
-    const vaultAddress = '0xF5593e26b2560b9fc71de729EA2D86F979dfd76b';
-    const deployer = process.env.DEPLOYER_ADDRESS || '0x0000000000000000000000000000000000000000';
+    // [P1 Fix 2026-12-10] 原实现把地址硬编码成已弃用的 v2.1 金库与早期 TestUSD，
+    // 且 WALLET_ADDRESS / DEPLOYER_ADDRESS 默认零地址 —— 诊断结果因此没有意义。
+    const walletAddress = assertEvmAddress(process.env.WALLET_ADDRESS, 'WALLET_ADDRESS');
+    const tokenRef = resolveRegistryAddress('TestUSD', { env: 'TOKEN_ADDRESS' });
+    const vaultRef = resolveRegistryAddress('QuarantineVault', { env: 'VAULT_ADDRESS' });
+    const tokenAddress = tokenRef.address;
+    const vaultAddress = vaultRef.address;
+    const deployer = assertEvmAddress(process.env.DEPLOYER_ADDRESS, 'DEPLOYER_ADDRESS');
+    console.log('Wallet:  ', walletAddress);
+    console.log('Token:   ', tokenAddress, '(' + tokenRef.source + ')');
+    console.log('Vault:   ', vaultAddress, '(' + vaultRef.source + ')');
+    console.log('Deployer:', deployer);
     
     // Check allowance
     const tokenABI = ['function allowance(address, address) view returns (uint256)'];
@@ -56,4 +70,4 @@ async function main() {
     }
 }
 
-main().catch(console.error);
+main().catch((error) => { console.error(error); process.exit(1); });

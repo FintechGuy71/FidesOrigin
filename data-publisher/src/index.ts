@@ -43,8 +43,11 @@ async function main(): Promise<void> {
     // Initialize publisher (connect wallet, verify role)
     await publisher.initialize();
 
-    const scheduler = new JobScheduler(collector, processor, publisher, cluster);
     const monitor = new MonitorServer(publisher);
+    // [Audit 2026-12-07 #12 P2] The scheduler needs the monitor reference:
+    // without it the sync/publish counters, the pending-update gauge and the
+    // "consecutive sync failures" alert were dead code.
+    const scheduler = new JobScheduler(collector, processor, publisher, cluster, monitor);
 
     // Start monitoring server
     monitor.start();
@@ -64,7 +67,30 @@ async function main(): Promise<void> {
 
       if (config.fatf.dryRun) {
         logger.info('Running FATF pipeline in dry-run mode for initial verification...');
-        fatfScheduler.runPipeline().catch(err => {
+        // [Audit 2026-12-07 #08 P3] runPipeline() 已改为返回 FATFPipelineResult 且
+        // 不再吞掉错误，原来的 .catch() 因此永远不会触发、结果也被丢弃。
+        // 这里消费结果对象，让启动期这一轮的成功/失败可观测。
+        fatfScheduler.runPipeline().then(result => {
+          if (result.status === 'success') {
+            logger.info('FATF initial pipeline completed', {
+              addressesEnriched: result.addressesEnriched,
+              published: result.published,
+              failed: result.failed,
+              skipped: result.skipped,
+              elapsedMs: result.elapsedMs,
+            });
+          } else {
+            logger.error('FATF initial pipeline did not complete successfully', {
+              status: result.status,
+              error: result.error,
+              addressesEnriched: result.addressesEnriched,
+              published: result.published,
+              failed: result.failed,
+              skipped: result.skipped,
+              elapsedMs: result.elapsedMs,
+            });
+          }
+        }).catch(err => {
           logger.error('FATF initial pipeline failed', { error: (err as Error).stack });
         });
       }

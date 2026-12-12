@@ -147,15 +147,48 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
         }
         oracleStakes[msg.sender] += msg.value;
         emit OracleStaked(msg.sender, msg.value);
+
+        // [P1-7 FIX] 罚没欠款结算：先前因余额不足而未能全额执行的罚没记在
+        //   slashDebt 上。新增质押必须先偿还欠款（转入治理金库），
+        //   否则「投票 -> 取回质押 -> 再罚没」的规避路径依然成立。
+        uint256 debt = slashDebt[msg.sender];
+        if (debt > 0) {
+            uint256 pay = debt < oracleStakes[msg.sender] ? debt : oracleStakes[msg.sender];
+            oracleStakes[msg.sender] -= pay;
+            slashDebt[msg.sender] = debt - pay;
+            address treasury = slashTreasury;
+            if (treasury != address(0) && pay > 0) {
+                (bool ok, ) = payable(treasury).call{value: pay}("");
+                if (!ok) {
+                    oracleStakes[msg.sender] += pay;
+                    slashDebt[msg.sender] = debt;
+                    revert("ETH transfer failed");
+                }
+            }
+            emit OracleStakeSlashed(msg.sender, pay, "slash debt settlement");
+        }
     }
 
     /**
      * @notice H-5 FIX: 预言机提取质押 ETH
      * @dev L-12 FIX: 使用 .call 替代 .transfer，避免智能合约接收方因 2300 gas 限制而失败
+     * @dev [P1-7 FIX] 提取锁：质押至少持有 MIN_STAKE_DURATION，且最后一次投票后
+     *      也需等待 MIN_STAKE_DURATION。原实现可即时全额提取，治理罚没因此无法执行
+     *      （L-13 引入的 slash 形同虚设），且「已质押 >= 1 ETH」在写入档案的瞬间并不成立。
      * @param amount 提取金额
      */
     function unstake(uint256 amount) external nonReentrant {
         require(oracleStakes[msg.sender] >= amount, "Insufficient stake balance");
+        require(
+            block.timestamp >= stakeTime[msg.sender] + MIN_STAKE_DURATION,
+            "Stake lock period not elapsed"
+        );
+        if (lastVoteTime[msg.sender] != 0) {
+            require(
+                block.timestamp >= lastVoteTime[msg.sender] + MIN_STAKE_DURATION,
+                "Unstake cooldown after vote"
+            );
+        }
         oracleStakes[msg.sender] -= amount;
         (bool success, ) = payable(msg.sender).call{value: amount}("");
         require(success, "ETH transfer failed");
@@ -170,10 +203,19 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
     event SlashTreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
     event OracleStakeSlashed(address indexed oracle, uint256 amount, string reason);
 
+    /// @notice [P1-7 FIX] 未执行的罚没欠款（余额不足时的差额）
+    mapping(address => uint256) public slashDebt;
+    /// @notice [P1-7 FIX] 预言机最后一次投票时间（提取冷却基准）
+    mapping(address => uint256) public lastVoteTime;
+
+    event OracleSlashDebtRecorded(address indexed oracle, uint256 amount);
+
     /**
      * @notice [L-13 FIX] 罚没预言机质押的内部执行（转入治理金库，而非销毁）
      * @dev 由 RiskOracle 门面的 slashOracleStake(ADMIN_ROLE) 调用；
      *      金额以当前质押余额为上限。
+     * @dev [P1-7 FIX] 余额不足时不再 revert：差额记入 slashDebt 欠款，
+     *      后续质押时自动偿还。否则「先 unstake 再罚没」会让罚没永久失效。
      */
     function _slashOracleStake(address oracle, uint256 amount, string calldata reason)
         internal nonReentrant
@@ -181,7 +223,17 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
         if (slashTreasury == address(0)) revert InvalidAddress();
         uint256 stakeBalance = oracleStakes[oracle];
         uint256 slashAmount = amount > stakeBalance ? stakeBalance : amount;
-        if (slashAmount == 0) revert InvalidAddress();
+        if (slashAmount == 0) {
+            slashDebt[oracle] += amount;
+            emit OracleStakeSlashed(oracle, 0, reason);
+            emit OracleSlashDebtRecorded(oracle, amount);
+            return;
+        }
+        uint256 unpaid = amount - slashAmount;
+        if (unpaid > 0) {
+            slashDebt[oracle] += unpaid;
+            emit OracleSlashDebtRecorded(oracle, unpaid);
+        }
         oracleStakes[oracle] = stakeBalance - slashAmount;
         (bool success, ) = payable(slashTreasury).call{value: slashAmount}("");
         require(success, "ETH transfer failed");
@@ -226,6 +278,8 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
             revert UpdateTooSoon(account);
         }
         lastUpdateBlock[account] = block.number;
+        // [P1-7 FIX] 记录本次投票时间，作为提取冷却的基准。
+        lastVoteTime[msg.sender] = block.timestamp;
 
         // 计算响应哈希
         bytes32 responseHash = keccak256(
@@ -236,8 +290,13 @@ abstract contract RiskOracleConsensus is RiskOracleStorage {
         // 若已有旧票，先撤销旧票再投新票
         bytes32 prevHash = oracleResponses[account][msg.sender];
         if (prevHash != bytes32(0)) {
-            // 撤销旧票计数
-            responseConfirmations[account][prevHash]--;
+            // [AUDIT 2026-12-07] 原实现无条件 `responseConfirmations[account][prevHash]--`：
+            // _removeAuthorizedOracle 移除预言机时不清 oracleResponses[account][oracle]，
+            // 而本函数下方的 delete responseConfirmations[account][h] 与本计数共享同一映射，
+            // 计数可能已为 0 → Solidity 0.8 下溢 panic(0x11)，整笔投票 revert。递减前先判 > 0。
+            if (responseConfirmations[account][prevHash] > 0) {
+                responseConfirmations[account][prevHash]--;
+            }
             emit OracleResponseRevoked(msg.sender, account, prevHash);
         }
 

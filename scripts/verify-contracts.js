@@ -268,7 +268,11 @@ async function updateDeploymentFile(network, results) {
     }
 
     // 保存更新后的文件
-    fs.writeFileSync(deploymentFile, JSON.stringify(deployment, null, 2));
+    // [AUDIT FIX 2026-12-09] 原子写：先写临时文件再 rename。进程在写入中途被杀时，
+    // 直接覆盖会留下被截断的 deployments/*.json，后续脚本读它会 JSON.parse 失败。
+    const atomicTmp = deploymentFile + '.tmp';
+    fs.writeFileSync(atomicTmp, JSON.stringify(deployment, null, 2));
+    fs.renameSync(atomicTmp, deploymentFile);
     console.log(`📝 Updated ${deploymentFile}`);
     
   } catch (error) {

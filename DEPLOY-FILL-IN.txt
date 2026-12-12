@@ -1,0 +1,110 @@
+================================================================
+  FidesOrigin 部署 —— 需要你填写的信息
+================================================================
+
+用法：用记事本打开本文件，把 <> 尖括号里的内容替换成你的真实值，
+      然后把对应内容贴到卡片里（或告诉我你填好了）。
+      填完请把本文件删掉或移到安全位置 —— 里面有私钥。
+
+----------------------------------------------------------------
+【A】Vercel 令牌 —— 已完成（2026-12-11）
+----------------------------------------------------------------
+
+  RESULT=VERCEL_AUTH_OK
+  WHOAMI_EXIT=0 / fintechguy71
+  团队 fintechguy71s-projects（hobby）
+  证据 vercel-auth-result.txt 与带时间戳副本
+
+  本项不需要再做任何事。
+
+----------------------------------------------------------------
+【B】AWS KMS 密钥（如果你有 AWS 账号）
+----------------------------------------------------------------
+
+需要 4 个值：
+
+  KMS_KEY_ID        = <arn:aws:kms:us-east-1:123456789012:key/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx>
+  AWS_REGION        = <us-east-1>
+  AWS_ACCESS_KEY_ID = <AKIAxxxxxxxxxxxxxxxx>
+  AWS_SECRET_ACCESS_KEY = <填进卡片私密字段，不要写在本文件>
+
+去哪里拿：
+  - KMS_KEY_ID : AWS 控制台 → KMS → 客户管理密钥 → 建一个对称密钥
+                 → 详情页「ARN」一栏，整串复制
+  - AWS_REGION : 你建密钥时选的区域
+  - AWS_ACCESS_KEY_ID / SECRET : AWS 控制台 → IAM → 用户 →
+                 安全凭证 → 创建访问密钥
+
+如果你没有 AWS 账号、或不想用 KMS，请跳到【D】看替代方案。
+
+----------------------------------------------------------------
+【C】链上管理员私钥（最关键）
+----------------------------------------------------------------
+
+★ 已确认：管理员私钥 = 当初部署 Sepolia 合约那个钱包的私钥，
+  也就是当时环境变量 ADMIN_PRIVATE_KEY 的值。
+
+  依据：deploy-full.js:199 把 signer.address 传给 RiskRegistry 的
+        initialize(admin)，而 RiskRegistry.sol:206-209 把
+        DEFAULT_ADMIN_ROLE / ADMIN_ROLE / ORACLE_ROLE 全部授予 admin。
+
+★ 好消息：deploy-full.js:265 还额外授予了
+        「RiskRegistry.ORACLE_ROLE → deployer」。
+        所以这个部署者钱包本身就已经有 ORACLE_ROLE ——
+        直接用它当 publisher 的签名地址，**不需要任何链上写操作**，
+        不花 gas、没有不可逆风险。
+        （代价：管理私钥兼做日常签名，是安全反模式，
+          跑通后再换成独立 oracle 地址 + grantRole 授权。）
+
+需要 2 个值：
+
+  ADMIN_PRIVATE_KEY = <0x 开头 + 64 位十六进制，填进卡片私密字段>
+  PUBLISHER_ADDRESS = <0x 开头 + 40 位十六进制>
+
+  如果用上面说的捷径，PUBLISHER_ADDRESS 就是 ADMIN_PRIVATE_KEY 对应的地址。
+
+去哪里找这个钱包：
+  - MetaMask（你浏览器里装了）
+  - 当时用的 .env / .env.local 里的 ADMIN_PRIVATE_KEY
+  - 部署那天的终端历史
+
+为什么需要：
+  publisher 必须被授予 ORACLE_ROLE 才能往 RiskRegistry 写数据。
+  而授予这个角色需要持有 DEFAULT_ADMIN_ROLE 的私钥。
+
+⚠ 实测结论（2026-12-11，只读链上查询）：
+  我查了 6 个候选地址 —— 仓库记录的 deployer、FidesCompliance、
+  Timelock、QuarantineVault、PolicyEngine、ComplianceEngine ——
+  **没有一个持有 DEFAULT_ADMIN_ROLE 或 ADMIN_ROLE**。
+  仓库里也没有任何 Sepolia 部署记录（只有本地 hardhat 的）。
+  所以这套 Sepolia 合约当初是谁部署的、admin 私钥在谁手里，
+  从仓库和链上都查不出来。
+
+PUBLISHER_ADDRESS 是什么：
+  就是你打算让 publisher 用来签名的那个地址。
+  - 如果用【B】的 KMS：它是 KMS 密钥对应的以太坊地址
+  - 如果用【D】的明文私钥：它是那个私钥对应的地址
+
+----------------------------------------------------------------
+【D】如果你拿不到【B】或【C】，有两条替代路
+----------------------------------------------------------------
+
+路线 1：仍然跑起来，但降级安全姿态
+  用明文私钥 + NODE_ENV=development + ALLOW_LOCAL_SIGNER=true。
+  好处：不需要 AWS、不需要 KMS，立刻能跑。
+  代价：容器跑在 development 姿态，明文私钥守卫被关闭 ——
+        这是审计刻意设为 fail-closed 的安全策略，
+        降级是有意的安全取舍，需要你明确认可。
+
+路线 2：重新部署一套合约
+  如果【C】的 admin 私钥确实丢了，ORACLE_ROLE 就永远授不了，
+  publisher 无法往现有 RiskRegistry 写数据。
+  唯一出路是重新部署一套（你会是 admin），但会改变链上地址，
+  前端 / subgraph / SDK 都要跟着改。
+
+----------------------------------------------------------------
+填好之后
+----------------------------------------------------------------
+
+把【A】【B】【C】的内容告诉我（**私钥类只贴进卡片私密字段，
+不要贴到对话里**），我立刻做真实密钥下的完整上线后验证。

@@ -21,6 +21,31 @@ function safeMerge(...objs) {
   return safe;
 }
 
+/**
+ * [P3 修复] 值级脱敏 —— 旧实现只按键名判断，密钥藏在 url / endpoint 这类
+ * 「非敏感键名」的值里、或直接写在 message 里时原样返回给外部调用方。
+ * 宁可过度脱敏：0x+64 位十六进制同时匹配私钥与交易哈希 / Merkle root，
+ * 这里一律脱敏（AppError 是对外错误契约，可观测性让位于凭据安全）。
+ */
+const SECRET_VALUE_PATTERNS = [
+  /([?&](?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|password|passwd|token|key)=)[^&\s]+/gi,
+  // 裸赋值（无 ? / & 前缀）：apikey=... / token: ... / password=...
+  /\b((?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|password|passwd|token)\s*[=:]\s*)[^\s&,;"]+/gi,
+  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\b0x[a-fA-F0-9]{64}\b/g,
+];
+
+function redactSecretValues(text) {
+  if (typeof text !== 'string' || text.length === 0) return text;
+  let out = text;
+  for (const re of SECRET_VALUE_PATTERNS) {
+    out = out.replace(re, (match, prefix) => (prefix ? prefix + '[REDACTED]' : '[REDACTED]'));
+  }
+  return out;
+}
+
 class AppError extends Error {
   constructor(message, code, statusCode = 500, details = {}) {
     super(message);
@@ -53,7 +78,9 @@ class AppError extends Error {
         ) {
           return '[REDACTED]';
         }
-        return value;
+        // [P3 修复] 旧实现只按键名脱敏：密钥藏在 url / endpoint 这类非敏感键名的
+        // 值里时原样返回。现在对字符串值再做一次形状扫描。
+        return typeof value === 'string' ? redactSecretValues(value) : value;
       })
     );
 
@@ -61,7 +88,8 @@ class AppError extends Error {
       error: {
         name: this.name,
         code: this.code,
-        message: this.message,
+        // [P3 修复] message 此前完全绕过 replacer，密钥写在 message 里会原样返回。
+        message: redactSecretValues(this.message),
         statusCode: this.statusCode,
         // 外部响应只暴露安全的 details
         details: safeDetails,
@@ -302,10 +330,20 @@ function sleep(ms) {
 
 /**
  * 全局未捕获异常处理器
- * 遵循 Node.js 最佳实践：任何 uncaughtException / unhandledRejection 都是致命的，
- * 记录日志后强制退出，交由进程管理器（PM2 / Docker 等）重启。
+ *
+ * [P2 修复] 旧实现对「任何」未处理 rejection 都直接 process.exit(1)：
+ * src/index.js 的 guardian 承诺「告警后继续」，但进程在告警发出前就被杀掉，
+ * 告警发不出去，guardian 形同虚设。
+ * 现在：
+ *   - uncaughtException：仍然是致命的 → 记录后退出（留出告警发送窗口）
+ *   - unhandledRejection：默认「记录后继续」；仅致命错误（isFatal）才退出
  */
-function setupGlobalErrorHandlers(logger) {
+function setupGlobalErrorHandlers(logger, options = {}) {
+  const exitOnUncaught = options.exitOnUncaught !== false;
+  const exitOnUnhandled = options.exitOnUnhandled === true;
+  // 留出异步告警（Slack/邮件）发出的窗口
+  const exitDelayMs = Number.isFinite(options.exitDelayMs) ? options.exitDelayMs : 1000;
+
   process.on('uncaughtException', (err) => {
     const log = logger || console;
     try {
@@ -318,15 +356,17 @@ function setupGlobalErrorHandlers(logger) {
       // 日志失败也不能阻止退出
     }
 
+    if (!exitOnUncaught) return;
+
     // 任何 uncaughtException 都是致命的，必须退出
-    // 通过 setImmediate 确保异步日志写入完成后再退出
-    setImmediate(() => process.exit(1));
+    // 延迟一点退出，让异步告警有机会发出去
+    setTimeout(() => process.exit(1), exitDelayMs);
   });
 
   process.on('unhandledRejection', (reason, promise) => {
     const log = logger || console;
     try {
-      log.error('[Global] 未处理 Promise 拒绝 (进程即将崩溃并重启)', {
+      log.error('[Global] 未处理 Promise 拒绝', {
         reason:
           reason && reason.message
             ? reason.message
@@ -337,8 +377,10 @@ function setupGlobalErrorHandlers(logger) {
       // ignore
     }
 
-    // 现代 Node.js 中，未处理的 rejection 也应该导致进程退出
-    setImmediate(() => process.exit(1));
+    // 致命错误（配置/鉴权类）才退出；其余记录后继续运行
+    if (exitOnUnhandled || isFatal(reason)) {
+      setTimeout(() => process.exit(1), exitDelayMs);
+    }
   });
 }
 

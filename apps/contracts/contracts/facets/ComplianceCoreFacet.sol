@@ -158,6 +158,94 @@ contract ComplianceCoreFacet is BaseFacet {
         );
     }
 
+    /// @notice [P1-8 FIX] 只读预检 —— 不消耗每日限额 / 不刷新冷却时钟 / 不写隔离记录
+    function assessTransfer(
+        address from,
+        address to,
+        uint256 amount,
+        address token,
+        uint256 deadline
+    )
+        public
+        view
+        whenNotPaused
+        returns (IAssetCompliance.Decision decision, string memory reason)
+    {
+        (decision, reason, ) = _assessTransfer(from, to, amount, token, deadline);
+    }
+
+    /**
+     * @notice [P1-8 FIX] 评估与提交分离（assessment vs commit）
+     * @dev 原实现中 checkTransfer / checkTransferWithDeadline / checkTransactionCompliance
+     *      同时承担「评估」与「结算」两种职责：每一次调用（包括纯 UI 预检）都会
+     *      扣减 dailySpent、刷新 lastTransferTime，并在冷却期内写入隔离记录，
+     *      导致一次预检 + 一次真实转账 = 每日限额被扣两次，且预检会把自己隔离。
+     *      现在：_assessTransfer 是唯一的只读评估逻辑；
+     *      checkTransferWithDeadline = 结算路径（保留状态写入），
+     *      被 FidesCompliance.checkAndExecuteTransaction 使用；
+     *      checkTransfer / checkTransactionCompliance = 只读预检。
+     */
+    function _assessTransfer(
+        address from,
+        address to,
+        uint256 amount,
+        address token,
+        uint256 deadline
+    )
+        internal
+        view
+        returns (
+            IAssetCompliance.Decision decision,
+            string memory reason,
+            bool cooldown
+        )
+    {
+        if (deadline < block.timestamp)
+            revert DeadlineExpired(deadline, block.timestamp);
+        if (from == address(0) || to == address(0)) revert InvalidAddress();
+        LibComplianceStorage.AppStorage storage s = LibComplianceStorage
+            .diamondStorage();
+        if (address(s.policyEngine) == address(0)) revert PolicyNotSet();
+
+        (bool blkFrom, , string memory rFrom) = _checkRisk(from);
+        if (blkFrom) return (IAssetCompliance.Decision.BLOCK, rFrom, false);
+
+        (bool blkTo, , string memory rTo) = _checkRisk(to);
+        if (blkTo) return (IAssetCompliance.Decision.BLOCK, rTo, false);
+
+        IAssetCompliance.IssuerPolicy memory policy = s.issuerPolicies[token];
+
+        for (uint256 i = 0; i < policy.blockedTokens.length; i++) {
+            if (policy.blockedTokens[i] == to)
+                return (IAssetCompliance.Decision.BLOCK, "Dest blocked", false);
+        }
+
+        if (policy.maxTxAmount > 0 && amount > policy.maxTxAmount)
+            return (IAssetCompliance.Decision.BLOCK, "Max tx", false);
+
+        if (policy.dailyLimit > 0) {
+            uint256 dayKey = block.timestamp / 1 days;
+            if (s.dailySpent[from][dayKey] + amount > policy.dailyLimit)
+                return (
+                    IAssetCompliance.Decision.BLOCK,
+                    "Daily limit exceeded",
+                    false
+                );
+        }
+
+        if (
+            policy.cooldownPeriod > 0 &&
+            s.lastTransferTime[from] != 0 &&
+            block.timestamp - s.lastTransferTime[from] <
+            policy.cooldownPeriod
+        ) {
+            // 冷却命中：只读路径不写隔离记录，由结算路径（checkTransferWithDeadline）写入。
+            return (IAssetCompliance.Decision.HOLD, "Cooldown", true);
+        }
+
+        return (IAssetCompliance.Decision.ALLOW, "Transfer allowed", false);
+    }
+
     function checkTransfer(
         address from,
         address to,
@@ -167,14 +255,14 @@ contract ComplianceCoreFacet is BaseFacet {
         if (
             msg.sender != from && !hasRole(OPERATOR_ROLE, msg.sender)
         ) revert UnauthorizedCaller(msg.sender);
-        return
-            checkTransferWithDeadline(
-                from,
-                to,
-                amount,
-                token,
-                block.timestamp + 1 hours
-            );
+        // [P1-8 FIX] 预检不再修改状态（不扣每日限额、不刷新冷却期、不写隔离记录）。
+        (decision, reason, ) = _assessTransfer(
+            from,
+            to,
+            amount,
+            token,
+            block.timestamp + 1 hours
+        );
     }
 
     function checkTransferWithDeadline(
@@ -192,41 +280,33 @@ contract ComplianceCoreFacet is BaseFacet {
         if (
             msg.sender != from && !hasRole(OPERATOR_ROLE, msg.sender)
         ) revert UnauthorizedCaller(msg.sender);
-        if (deadline < block.timestamp)
-            revert DeadlineExpired(deadline, block.timestamp);
-        if (from == address(0) || to == address(0)) revert InvalidAddress();
         LibComplianceStorage.AppStorage storage s = LibComplianceStorage
             .diamondStorage();
-        if (address(s.policyEngine) == address(0)) revert PolicyNotSet();
 
-        (bool blkFrom, , string memory rFrom) = _checkRisk(from);
-        if (blkFrom) return _blk(from, to, amount, token, rFrom);
+        bool cooldown;
+        (decision, reason, cooldown) = _assessTransfer(
+            from,
+            to,
+            amount,
+            token,
+            deadline
+        );
 
-        (bool blkTo, , string memory rTo) = _checkRisk(to);
-        if (blkTo) return _blk(from, to, amount, token, rTo);
-
-        IAssetCompliance.IssuerPolicy memory policy = s.issuerPolicies[token];
-
-        for (uint256 i = 0; i < policy.blockedTokens.length; i++) {
-            if (policy.blockedTokens[i] == to)
-                return _blk(from, to, amount, token, "Dest blocked");
+        if (decision == IAssetCompliance.Decision.BLOCK) {
+            emit TransactionBlocked(
+                from,
+                to,
+                amount,
+                token,
+                reason,
+                block.timestamp,
+                block.number
+            );
+            s.blockedTransactions++;
+            return (decision, reason);
         }
 
-        if (policy.maxTxAmount > 0 && amount > policy.maxTxAmount)
-            return _blk(from, to, amount, token, "Max tx");
-
-        if (policy.dailyLimit > 0) {
-            uint256 dayKey = block.timestamp / 1 days;
-            if (s.dailySpent[from][dayKey] + amount > policy.dailyLimit)
-                return _blk(from, to, amount, token, "Daily limit exceeded");
-        }
-
-        if (
-            policy.cooldownPeriod > 0 &&
-            s.lastTransferTime[from] != 0 &&
-            block.timestamp - s.lastTransferTime[from] <
-            policy.cooldownPeriod
-        ) {
+        if (cooldown) {
             bytes32 qId = keccak256(
                 abi.encodePacked(
                     block.timestamp,
@@ -262,15 +342,18 @@ contract ComplianceCoreFacet is BaseFacet {
                 block.timestamp,
                 block.number
             );
-            return (IAssetCompliance.Decision.HOLD, "Cooldown");
+            return (decision, reason);
         }
 
+        if (decision != IAssetCompliance.Decision.ALLOW) return (decision, reason);
+
+        IAssetCompliance.IssuerPolicy memory policy = s.issuerPolicies[token];
         if (policy.dailyLimit > 0) {
             s.dailySpent[from][block.timestamp / 1 days] += amount;
         }
         s.lastTransferTime[from] = block.timestamp;
 
-        return (IAssetCompliance.Decision.ALLOW, "Transfer allowed");
+        return (decision, reason);
     }
 
     function quarantineTransaction(
@@ -351,14 +434,19 @@ contract ComplianceCoreFacet is BaseFacet {
         address token,
         uint256 deadline
     ) external whenNotPaused returns (bool isCompliant, uint8[] memory actionTypes) {
-        (IAssetCompliance.Decision d, ) = checkTransferWithDeadline(
+        // [P1-8 FIX] 预检路径不再修改状态；HOLD 不再被当作"合规"。
+        if (deadline < block.timestamp)
+            revert DeadlineExpired(deadline, block.timestamp);
+        (IAssetCompliance.Decision d, ) = _assessTransferAuthorized(
             from,
             to,
             amount,
             token,
             deadline
         );
-        isCompliant = d != IAssetCompliance.Decision.BLOCK;
+        isCompliant =
+            d == IAssetCompliance.Decision.ALLOW ||
+            d == IAssetCompliance.Decision.FLAG;
         actionTypes = new uint8[](1);
         actionTypes[0] = uint8(d);
     }
@@ -369,9 +457,42 @@ contract ComplianceCoreFacet is BaseFacet {
         uint256 amount,
         address token
     ) external whenNotPaused returns (bool isCompliant, uint8[] memory actionTypes) {
-        (IAssetCompliance.Decision d, ) = checkTransfer(from, to, amount, token);
-        isCompliant = d != IAssetCompliance.Decision.BLOCK;
+        // [P1-8 FIX] 预检路径不再修改状态；HOLD 不再被当作"合规"。
+        (IAssetCompliance.Decision d, ) = _assessTransferAuthorized(
+            from,
+            to,
+            amount,
+            token,
+            block.timestamp + 1 hours
+        );
+        isCompliant =
+            d == IAssetCompliance.Decision.ALLOW ||
+            d == IAssetCompliance.Decision.FLAG;
         actionTypes = new uint8[](1);
         actionTypes[0] = uint8(d);
+    }
+
+    /// @notice [P1-8 FIX] 带调用方鉴权的只读评估
+    function _assessTransferAuthorized(
+        address from,
+        address to,
+        uint256 amount,
+        address token,
+        uint256 deadline
+    )
+        internal
+        view
+        returns (IAssetCompliance.Decision decision, string memory reason)
+    {
+        if (
+            msg.sender != from && !hasRole(OPERATOR_ROLE, msg.sender)
+        ) revert UnauthorizedCaller(msg.sender);
+        (decision, reason, ) = _assessTransfer(
+            from,
+            to,
+            amount,
+            token,
+            deadline
+        );
     }
 }

@@ -14,5 +14,10 @@ spec:
   # we maintain quorum / service availability.
   minAvailable: 2
   selector:
+    # [P2-1 Fix] The selector must match the serving replicas only. The
+    # CronJob pods carry app=fidesorigin-batch-sync (k8s/cronjob.yaml), so
+    # they are no longer counted here. With the old shared label the batch
+    # pod counted as a healthy replica, disruptionsAllowed became 2 and a
+    # node drain could evict two of the three serving replicas.
     matchLabels:
       app: fidesorigin-data-publisher

@@ -1,7 +1,10 @@
-# CI/production should pin an immutable digest explicitly, for example:
-# --build-arg BASE_IMAGE=node:22-alpine@sha256:<verified-digest>
-# The default keeps local builds convenient; release pipelines must supply the digest.
-ARG BASE_IMAGE=node:22-alpine
+# [FIX 2026-12-10 P2] The default is now digest-pinned. It used to be the floating tag
+# `node:22-alpine`, so any upstream re-push silently changed the build inputs.
+# Digest fetched 2026-12-10 from the Docker Hub Registry API and re-verified by fetching it
+# back by digest (mediaType application/vnd.oci.image.index.v1+json, multi-arch).
+# CI may still override with --build-arg BASE_IMAGE=node:22-alpine@sha256:<newer-digest>.
+# ⚠️ A pinned digest does not receive security updates automatically — bump it deliberately.
+ARG BASE_IMAGE=node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
 
 # ── Build Stage ───────────────────────────────────────────────────────
 FROM ${BASE_IMAGE} AS builder

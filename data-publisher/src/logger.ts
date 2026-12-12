@@ -5,7 +5,21 @@ const { combine, timestamp, json, errors } = winston.format;
 
 // Redact sensitive fields from logs — recursively scan nested objects
 const redactFormat = winston.format((info: any) => {
-  const redacted = deepRedact({ ...info });
+  // [Audit 2026-12-10 P1] `logger.error(err)` makes winston use the Error
+  // instance itself as the record (create-logger.js:78: `const info = msg &&
+  // msg.message && msg || { message: msg }`). `message` and `stack` are own
+  // NON-enumerable properties on an Error, so `{ ...info }` dropped both and
+  // the emitted record carried no error content at all. Copy them explicitly
+  // and keep honouring LOG_INCLUDE_STACKS for the top-level stack.
+  const source = info instanceof Error
+    ? { ...info, message: info.message, name: info.name }
+    : { ...info };
+  const redacted = deepRedact(source);
+  if (info instanceof Error) {
+    redacted.stack = info.stack
+      ? (shouldIncludeStacks() ? info.stack : '[STACK REDACTED]')
+      : undefined;
+  }
   
   // Redact embedded JSON in message strings
   if (redacted.message && typeof redacted.message === 'string') {
@@ -15,15 +29,38 @@ const redactFormat = winston.format((info: any) => {
     }
   }
   
+  // [Audit 2026-12-10 P1] deepRedact() rebuilds the record from Object.keys(),
+  // which drops winston's triple-beam symbol properties. winston-transport
+  // filters every record with `this.levels[level] >= this.levels[info[LEVEL]]`
+  // (winston-transport/modern.js:80); with `Symbol.for('level')` gone that
+  // comparison becomes `2 >= undefined` -> false and the record is silently
+  // discarded. Measured on the real module: info/warn/error produced no stdout
+  // output and logs/{error,combined}.log stayed at 0 bytes, while
+  // `exception: true` records still arrived because that branch bypasses the
+  // level filter. Re-attach the level symbol so records reach the transports.
+  // `Symbol.for('splat')` is deliberately NOT copied: it carries the raw,
+  // unredacted splat arguments.
+  const levelSymbol = Symbol.for('level');
+  const levelValue = info[levelSymbol] ?? redacted.level;
+  if (levelValue !== undefined) {
+    redacted[levelSymbol] = levelValue;
+  }
+  
   return redacted;
 });
 
-const sensitiveKeys = ['privateKey', 'apiKey', 'secret', 'password', 'token', 'vaultToken', 'kmsKeyId', 'oraclePrivateKey'];
+// [Audit 2026-12-08 P3] 'keyid' and 'vaultpath' were missing: the KMS key id
+// is logged under the field name `keyId` and the Vault secret path under
+// `path`, so neither matched the list and both landed in the log files.
+const sensitiveKeys = ['privateKey', 'apiKey', 'secret', 'password', 'token', 'vaultToken', 'kmsKeyId', 'oraclePrivateKey', 'keyid', 'vaultpath'];
 
-// [Audit-Fix #24] Override: set LOG_INCLUDE_STACKS=true to include full stack traces in all environments
-if (process.env.LOG_INCLUDE_STACKS === 'true') {
-  // Monkey-patch deepRedact to preserve Error stacks
-  // (applied via the redactFormat combinator below — stacks pass through when this flag is set)
+/**
+ * [Audit 2026-12-08 P3] LOG_INCLUDE_STACKS=true keeps the real stack traces.
+ * The documented flag used to be a no-op: the `if` block contained only
+ * comments and every Error was replaced with '[STACK REDACTED]'.
+ */
+function shouldIncludeStacks(): boolean {
+  return (process.env.LOG_INCLUDE_STACKS ?? '').trim().toLowerCase() === 'true';
 }
 
 function deepRedact(obj: any, seen = new WeakSet()): any {
@@ -37,7 +74,13 @@ function deepRedact(obj: any, seen = new WeakSet()): any {
   }
   
   if (obj instanceof Date) return obj.toISOString();
-  if (obj instanceof Error) return { message: obj.message, name: obj.name, stack: obj.stack ? '[STACK REDACTED]' : undefined };
+  if (obj instanceof Error) {
+    return {
+      message: obj.message,
+      name: obj.name,
+      stack: obj.stack ? (shouldIncludeStacks() ? obj.stack : '[STACK REDACTED]') : undefined,
+    };
+  }
   // [Audit-Fix #24] Stack trace handling strategy:
   // - Error stacks are redacted in production to avoid leaking internal file paths and server configuration.
   // - In development mode, stacks are preserved for debugging (handled by the dev-format printf below).

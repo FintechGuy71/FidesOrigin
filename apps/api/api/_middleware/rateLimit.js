@@ -27,6 +27,7 @@
 
 // Lazy-require ioredis so the module loads gracefully even if ioredis is not installed.
 // The module will automatically fall back to the in-memory store if Redis is unavailable.
+const net = require('net');
 let Redis;
 try {
   Redis = require('ioredis');
@@ -108,18 +109,42 @@ function lazyCleanupMemoryStore(now) {
    平台剥离），VERCEL 环境下可信代理头。 */
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true' || !!process.env.VERCEL;
 
+/**
+ * [P2-2 FIX] 校验并归一化客户端 IP：
+ *   - 只接受 net.isIP() 认得的合法 IP（IPv4 / IPv6）；
+ *   - IPv4-mapped IPv6（::ffff:1.2.3.4）归一化为 IPv4；
+ *   - 非法值一律回落到 TCP 对端地址，不再原样进入 Redis 计数键。
+ */
+function _normalizeIp(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+  const bare = trimmed.replace(/^::ffff:/i, '');
+  if (net.isIP(bare) === 0) return null;
+  return bare;
+}
+
 function getClientIp(req) {
-  if (TRUST_PROXY) {
-    const rawIp =
-      req.headers?.['x-real-ip'] ||
-      req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
-      req.socket?.remoteAddress ||
-      'unknown';
-    // Strip IPv6 prefix from IPv4-mapped addresses (e.g., ::ffff:192.168.1.1)
-    return rawIp.replace(/^::ffff:/, '');
+  const remote = _normalizeIp(req.socket?.remoteAddress);
+  if (!TRUST_PROXY) return remote || 'unknown';
+
+  // Vercel 边缘会覆写 x-real-ip（客户端伪造的会被平台剥离）→ 优先信任
+  const realIp = _normalizeIp(req.headers?.['x-real-ip']);
+  if (realIp) return realIp;
+
+  /* [P2-2 FIX] x-forwarded-for 取「最后一跳」：最靠近服务器的一跳由受信代理写入，
+     客户端自填的前面几跳不可信。原实现取 [0]（客户端可控）→ 可任意轮换 IP
+     绕过限流。非法值一律回落到对端地址。 */
+  const xff = req.headers?.['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim() !== '') {
+    const entries = xff.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '');
+    if (entries.length > 0) {
+      const lastHop = _normalizeIp(entries[entries.length - 1]);
+      if (lastHop) return lastHop;
+    }
   }
-  const remote = req.socket?.remoteAddress || 'unknown';
-  return remote.replace(/^::ffff:/, '');
+
+  return remote || 'unknown';
 }
 
 // ── Fixed-window counter logic (Redis) ────────────────────────────────────
@@ -190,8 +215,10 @@ async function checkRateLimit(req, res, opts = {}) {
   if (!result.allowed) {
     const retryAfter = Math.ceil(window - ((now / 1000) % window));
     res.setHeader('Retry-After', retryAfter);
-    res.status(429).json({
-      error: 'Rate limit exceeded. Try again later.',
+    /* [P2-5 FIX] 统一错误信封 {code, message, details?}：限流信息收进 details，
+       客户端只需解析一种错误形状。 */
+    const { sendError } = require('../_lib/utils'); // 延迟 require：避免与 utils 循环依赖
+    sendError(res, 429, 'RATE_LIMITED', 'Rate limit exceeded. Try again later.', {
       retryAfter,
       limit: max,
       window,
@@ -216,6 +243,7 @@ function rateLimit(req, res, next) {
 module.exports = {
   checkRateLimit,
   rateLimit,
+  getClientIp,
   // Utilities for testing / introspection
   getRedisClient,
   getMemoryStore: () => memoryStore,

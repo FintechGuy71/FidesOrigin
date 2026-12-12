@@ -1,6 +1,6 @@
 require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const { ethers, upgrades, network } = require('hardhat');
+const { ethers, upgrades } = require('hardhat');
 
 describe('DiamondComplianceEngine', function () {
   let diamond, diamondCutFacet, diamondLoupeFacet;
@@ -174,11 +174,25 @@ describe('DiamondComplianceEngine', function () {
       expect(facets.length).to.be.gte(6);
     });
 
-    it('should set contract owner correctly', async function () {
-      // owner() is not directly exposed, but diamondCut should be restricted
-      const loupe = await ethers.getContractAt('DiamondLoupeFacet', await diamond.getAddress());
-      const facets = await loupe.facets();
-      expect(facets.length).to.be.gte(6);
+    it('restricts proposeDiamondCut and diamondCut to the contract owner', async function () {
+      // [AUDIT 2026-12-07 05-P2] 原用例名为 "should set contract owner correctly"，但函数体只断言
+      // facet 数量——与上一个用例完全相同，注释还写着 "owner() is not directly exposed, but
+      // diamondCut should be restricted"，把真正的检查推掉了。
+      // 经核实该注释的前半句成立：LibDiamond.contractOwner() 是 internal（LibDiamond.sol:34），
+      // 没有任何 facet 暴露 owner getter，因此确实无法直接读出 owner。改为通过权限门禁间接验证：
+      // 非 owner 调用必须被 LibDiamond.enforceIsContractOwner（LibDiamond.sol:38-43）拒绝。
+      const cut = [{
+        facetAddress: await diamondLoupeFacet.getAddress(),
+        action: 0, // Add
+        functionSelectors: ['0x12345678'],
+      }];
+
+      await expect(
+        diamond.connect(addr1).proposeDiamondCut(cut, ethers.ZeroAddress, '0x')
+      ).to.be.revertedWith('LibDiamond: Must be contract owner');
+      await expect(
+        diamond.connect(addr1).diamondCut(cut, ethers.ZeroAddress, '0x')
+      ).to.be.revertedWith('LibDiamond: Must be contract owner');
     });
   });
 
@@ -213,6 +227,49 @@ describe('DiamondComplianceEngine', function () {
   });
 
   describe('diamondCut - Upgrade', function () {
+    // [AUDIT 2026-12-07 05-P2] 原套件只覆盖 propose → +48h → execute 的正例，从未验证
+    // DiamondCutFacet 的两道门禁（DiamondCutFacet.sol:66-76）：无提案必须 NoProposalFound，
+    // 时间锁未到期必须 TimelockNotExpired。任一门禁被移除都不会有用例变红。
+    it('rejects a cut that was never proposed', async function () {
+      const TestFacet = await ethers.getContractFactory('DiamondLoupeFacet');
+      const testFacet = await TestFacet.deploy();
+      await testFacet.waitForDeployment();
+
+      const cut = [{
+        facetAddress: await testFacet.getAddress(),
+        action: 0, // Add
+        functionSelectors: ['0x12345679'],
+      }];
+
+      await expect(
+        diamond.diamondCut(cut, ethers.ZeroAddress, '0x')
+      ).to.be.revertedWithCustomError(diamond, 'NoProposalFound');
+    });
+
+    it('rejects a cut before the 48h timelock expires, then accepts it after', async function () {
+      const TestFacet = await ethers.getContractFactory('DiamondLoupeFacet');
+      const testFacet = await TestFacet.deploy();
+      await testFacet.waitForDeployment();
+
+      const cut = [{
+        facetAddress: await testFacet.getAddress(),
+        action: 0, // Add
+        functionSelectors: ['0x1234567a'],
+      }];
+
+      await diamond.proposeDiamondCut(cut, ethers.ZeroAddress, '0x');
+
+      await expect(
+        diamond.diamondCut(cut, ethers.ZeroAddress, '0x')
+      ).to.be.revertedWithCustomError(diamond, 'TimelockNotExpired');
+
+      // 到期后同一提案必须可执行——证明上面的拒绝确实来自时间锁，而非提案哈希不匹配等其它原因。
+      await ethers.provider.send('evm_increaseTime', [48 * 3600 + 1]);
+      await ethers.provider.send('evm_mine');
+      await diamond.diamondCut(cut, ethers.ZeroAddress, '0x');
+      expect(await diamond.facetAddress('0x1234567a')).to.equal(await testFacet.getAddress());
+    });
+
     it('should allow owner to add a new facet', async function () {
       const TestFacet = await ethers.getContractFactory('DiamondLoupeFacet');
       const testFacet = await TestFacet.deploy();
@@ -503,7 +560,12 @@ describe('DiamondComplianceEngine', function () {
       await riskRegistry.connect(owner).updateRiskProfile(addr1.address, 50, 1, [], false);
 
       await diamond.checkAddressCompliance(addr1.address);
+      // [AUDIT 2026-12-07 05-P3] 原用例标题承诺三个计数器，函数体只断言 totalChecks。
+      // blockedTransactions / quarantinedTransactions 由 AdminFacet 暴露
+      // （AdminFacet.sol:222 / :226）。低风险地址走 ALLOW 路径，因此后两者应保持 0。
       expect(await diamond.totalChecks()).to.equal(1);
+      expect(await diamond.blockedTransactions()).to.equal(0);
+      expect(await diamond.quarantinedTransactions()).to.equal(0);
     });
   });
 

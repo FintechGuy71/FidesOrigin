@@ -27,23 +27,47 @@ V2 = "https://api.etherscan.io/v2/api"
 CHAIN_ID = "11155111"
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
-TARGETS = [
-    ("0xD104b05442F5032f6BCF7a4F90dfff58D9a4FBf3", "contracts/FidesCompliance.sol:FidesCompliance"),
-    ("0x2426e26f6182052eD4a6B0b0ac176Dc42B2C5F08", "contracts/RiskRegistry.sol:RiskRegistry"),
-    ("0x0A0db0D56A345710591174726270CAe544D9b0e2", "contracts/PolicyEngine.sol:PolicyEngine"),
-    ("0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E", "contracts/DiamondComplianceEngine.sol:DiamondComplianceEngine"),
-    ("0x496A674FACE2722b7dD62b25d58F73BF7D141a99", "contracts/facets/DiamondCutFacet.sol:DiamondCutFacet"),
-    ("0x3d9C891145226Bc49D43a82Ec3cc95Ff526EBeE3", "contracts/facets/DiamondLoupeFacet.sol:DiamondLoupeFacet"),
-    ("0x96cA1BD56bC5390Bac134Da165318f0C3e3FC20B", "contracts/facets/ComplianceCoreFacet.sol:ComplianceCoreFacet"),
-    ("0xD80Ccee6167818E307bbAF436060003EeB6e415d", "contracts/facets/AssetComplianceFacet.sol:AssetComplianceFacet"),
-    ("0x3C99EF323832FB723A6eff4A43B03A03b8CC3917", "contracts/facets/WalletComplianceFacet.sol:WalletComplianceFacet"),
-    ("0xdB06c51C26bc3e8fdF541EcC31b3669F4E5cD7A7", "contracts/facets/AdminFacet.sol:AdminFacet"),
-    ("0x6803E163259B07F58111f56423aB0732858196Be", "contracts/QuarantineVault.sol:QuarantineVault"),
-    ("0x31A034efbe22eDc1a78ceb37F52BA869D869c33B", "contracts/MerkleRiskRegistry.sol:MerkleRiskRegistry"),
-    ("0x34c76eE51f3A063365279f510dA9503dF809D374", "contracts/TestUSD.sol:TestUSD"),
-    ("0x2245A8FCf6aca017327eA8950Ba510e9596595E9", "contracts/examples/CompliantStableCoin.sol:CompliantStableCoin"),
-]
+REGISTRY_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "packages", "config", "deployments.json")
 
+
+def build_targets():
+    """Derive the verification targets from the single authoritative registry.
+
+    [AUDIT FIX 2026-12-07] The previous hardcoded list targeted seven pre-R3 addresses
+    (FidesCompliance_impl_preR3, RiskRegistry_impl_preR3, PolicyEngine_impl_preR3,
+    DiamondLoupeFacet_preR3, AssetComplianceFacet_preR3, WalletComplianceFacet_preR3 and
+    QuarantineVault_preR3), so a run could report success against contracts that are no
+    longer the deployment of record. It also omitted FidesOriginTimelock entirely.
+    """
+    with open(REGISTRY_PATH, encoding="utf-8") as f:
+        sepolia = json.load(f)["networks"]["sepolia"]
+    current = sepolia["current"]
+    proxies = sepolia.get("proxies", {})
+    diamond = sepolia.get("diamond", {})
+
+    targets = []
+
+    def add(address, contract):
+        if not address:
+            raise RuntimeError(f"registry has no address for {contract}")
+        targets.append((address, contract))
+
+    for name in ("RiskRegistry", "PolicyEngine", "FidesCompliance"):
+        add(proxies.get(name, {}).get("implementation"), f"contracts/{name}.sol:{name}")
+
+    add(diamond.get("diamond"), "contracts/DiamondComplianceEngine.sol:DiamondComplianceEngine")
+    for facet_name, facet_address in diamond.get("facets", {}).items():
+        add(facet_address, f"contracts/facets/{facet_name}.sol:{facet_name}")
+
+    add(current.get("QuarantineVault"), "contracts/QuarantineVault.sol:QuarantineVault")
+    add(current.get("MerkleRiskRegistry"), "contracts/MerkleRiskRegistry.sol:MerkleRiskRegistry")
+    add(current.get("TestUSD"), "contracts/TestUSD.sol:TestUSD")
+    add(current.get("CompliantStableCoin"), "contracts/examples/CompliantStableCoin.sol:CompliantStableCoin")
+    add(current.get("FidesOriginTimelock"), "contracts/FidesOriginTimelock.sol:FidesOriginTimelock")
+    return targets
+
+
+TARGETS = build_targets()
 
 def es(params, method="GET"):
     # V2 API：chainid 与 apikey 必须在 URL 查询串（POST 的验证接口亦然）
@@ -85,7 +109,7 @@ def find_build_info():
     return max(candidates, key=os.path.getmtime)
 
 
-def main():
+def main(out_path=None):
     bi_file = find_build_info()
     with open(bi_file, encoding="utf-8") as f:
         bi = json.load(f)
@@ -145,7 +169,10 @@ def main():
 
     ok = sum(1 for v in results.values() if v in ("pass", "already"))
     print(f"\n═══ 验证完成: {ok}/{len(results)} 通过 ═══")
-    out = os.path.join(ROOT, "deployments", "etherscan-verify-v3.1.0.json")
+    # [AUDIT FIX 2026-12-07] 允许调用方指定输出文件。verify-timelock.py 复用 main() 时
+    # 原本会把只含 timelock 的结果覆盖写进 etherscan-verify-v3.1.0.json，抹掉完整验证的结果。
+    out = out_path or os.path.join(ROOT, "deployments", "etherscan-verify-v3.1.0.json")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"), "results": results}, f, ensure_ascii=False, indent=2)
     print("结果已存:", out)

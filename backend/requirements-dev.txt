@@ -8,3 +8,12 @@ mypy==1.8.0
 aiosqlite==0.20.0
 asgi-lifespan==2.1.0
 fakeredis[lua]==2.21.3
+
+# [AUDIT 2026-12-09 P2] 临时 PostgreSQL 实例。tests/ 全套依赖实时 PostgreSQL
+# （conftest.py 的 TEST_DATABASE_URL），此前该依赖未声明 → 套件只能在装有
+# 本地 PostgreSQL 的机器上复现。pgserver 可在无外部服务时起一个临时实例。
+pgserver==0.1.4
+
+# [AUDIT 2026-12-09 P2] 依赖漏洞审计工具。此前仓库声称「pip-audit 无已知漏洞」，
+# 但既未声明该工具、requirements.txt 也无 --hash 锁定 → 该结论无法复现。
+pip-audit==2.10.1

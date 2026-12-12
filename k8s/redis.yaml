@@ -1,0 +1,140 @@
+# [P1-3 Fix] In-cluster Redis for the data-publisher.
+#
+# The publisher hard-depends on Redis and nothing in this repository provided
+# it:
+#   - data-publisher/src/message-queue.ts ensureConsumerGroup() rethrows when
+#     the connection fails, and isHealthy() requires a live connection.
+#   - data-publisher/src/publisher.ts DistributedLockManager serialises the
+#     on-chain "chain:write" lock against the same REDIS_URL.
+#   - data-publisher/src/cluster-coordinator.ts uses it for the distributed
+#     sync lock and the address partitioning between replicas.
+#
+# Option chosen: ship a self-contained Redis (StatefulSet + Service) so
+# "kubectl apply -k k8s/" produces a complete, runnable stack. Pointing at a
+# managed Redis instead is supported - see k8s/README.md - but then the
+# fidesorigin-redis Secret must contain the managed instance URL.
+#
+# OPERATOR MUST PROVIDE the fidesorigin-redis Secret before applying this
+# manifest. The StatefulSet references the password with a NON-OPTIONAL
+# secretKeyRef, so it stays Pending with a clear event instead of starting
+# an unauthenticated Redis.
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: fidesorigin
+  labels:
+    app: redis
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    app: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  namespace: fidesorigin
+  labels:
+    app: redis
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:7.2-alpine@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335  # [62/P3-4 FIX 2026-12-10] digest resolved from Docker Hub registry
+          imagePullPolicy: IfNotPresent
+          # $(REDIS_PASSWORD) is expanded by the kubelet from the container env.
+          command:
+            - redis-server
+            - --requirepass
+            - $(REDIS_PASSWORD)
+            - --appendonly
+            - 'yes'
+            - --appendfsync
+            - everysec
+            - --maxmemory
+            - 256mb
+            # The publisher treats Redis as a lock/queue, never as a cache:
+            # evicting keys would drop the "chain:write" lock ownership.
+            - --maxmemory-policy
+            - noeviction
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fidesorigin-redis
+                  key: redis-password
+            # REDISCLI_AUTH keeps the password out of the probe command line.
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: fidesorigin-redis
+                  key: redis-password
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command:
+                - redis-cli
+                - ping
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - redis-cli
+                - ping
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests:
+              memory: '256Mi'
+              cpu: '100m'
+            limits:
+              memory: '512Mi'
+              cpu: '500m'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: redis-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: redis-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi

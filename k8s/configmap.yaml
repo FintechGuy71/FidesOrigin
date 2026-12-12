@@ -1,11 +1,35 @@
 # [Medium Fix #56] ConfigMap for fidesorigin-data-publisher.
-# DRY_RUN safety: In production clusters, DRY_RUN MUST be set to "false".
-#   Option A — Kustomize overlay: overlay/production/configmap-patch.yaml
-#     patchesStrategicMerge to set DRY_RUN: "false" in prod.
-#   Option B — CI/CD injection: the deploy pipeline sets DRY_RUN via env var.
-#   Option C — Admission Controller: reject ConfigMaps with DRY_RUN: "true"
-#     in namespaces labelled env=production.
-# The default "true" here prevents accidental writes in dev / local clusters.
+#
+# DRY-RUN SAFETY (read before applying to any environment)
+#   The base ConfigMap below ships DRY_RUN="true" and FATF_DRY_RUN="true".
+#   That is the SAFE default: applying this manifest into a new cluster
+#   therefore NEVER writes to a live chain.
+#
+#   A production deployment MUST explicitly opt in to live writes with a
+#   Kustomize overlay that patches BOTH switches to "false":
+#
+#     # overlays/production/configmap-patch.yaml
+#     apiVersion: v1
+#     kind: ConfigMap
+#     metadata:
+#       name: fidesorigin-config
+#       namespace: fidesorigin
+#     data:
+#       DRY_RUN: "false"
+#       FATF_DRY_RUN: "false"
+#
+#   There is no CI pipeline and no admission controller in this repo that
+#   flips these values, so the override is an explicit, reviewable step.
+#
+# VALUES THAT MUST NOT LIVE HERE
+#   The following are supplied by the fidesorigin-publisher-config Secret and
+#   are referenced with NON-OPTIONAL secretKeyRef, so a missing value fails
+#   the pod visibly instead of starting with an empty string:
+#     - RISK_REGISTRY_ADDRESS       (deployed RiskRegistry proxy address)
+#     - FATF_RISK_REGISTRY_ADDRESS  (RiskRegistry used by the FATF oracle)
+#     - KMS_KEY_ID                  (real AWS KMS key id / ARN)
+#     - REDIS_URL                   (includes the Redis password)
+#   See k8s/README.md for the exact kubectl create secret commands.
 
 apiVersion: v1
 kind: ConfigMap
@@ -18,16 +42,19 @@ data:
   NODE_ENV: "production"
   LOG_LEVEL: "info"
 
-  # [P1 Fix] Contract addresses moved to env vars or external config
-  # RISK_REGISTRY_ADDRESS: "${RISK_REGISTRY_ADDRESS}"
-  # CHAIN_ID: "${CHAIN_ID}"
-  # FATF_RISK_REGISTRY_ADDRESS: "${FATF_RISK_REGISTRY_ADDRESS}"
+  # [P1 Fix] Contract addresses are NOT part of the ConfigMap. They are
+  # deployment specific and are read from the fidesorigin-publisher-config
+  # Secret (RISK_REGISTRY_ADDRESS, FATF_RISK_REGISTRY_ADDRESS).
+  # CHAIN_ID is optional; data-publisher/src/config.ts defaults to 11155111
+  # (Sepolia) and the RPC endpoint defaults to the Sepolia public node.
 
   # Key Management (choose ONE in the Secret; this ConfigMap sets metadata)
+  # KMS_PROVIDER selects the implementation in data-publisher/src/kms-key-manager.ts.
   KMS_PROVIDER: "aws"
-  KMS_KEY_ID: ""
+  # KMS_KEY_ID is intentionally absent: it is a Secret value, see above.
   AWS_REGION: "us-east-1"
-  VAULT_ADDR: ""
+  # Vault mode: set KMS_PROVIDER="vault" and provide VAULT_ADDR (Secret) plus
+  # the non-secret path/key name below.
   VAULT_SECRET_PATH: "secret/data/fidesorigin"
   VAULT_KEY_NAME: "privateKey"
 
@@ -37,12 +64,9 @@ data:
   MAX_PRIORITY_FEE_PER_GAS: "2"
   BATCH_SIZE: "50"
   TX_INTERVAL_MS: "2000"
-  # [K3-Audit Fix] DRY_RUN must be "false" in production.
-  #   - For CI/CD: use Kustomize overlay to patch this to "false" automatically.
-  #   - For manual ops: verify before applying.
-  #   - Optional: deploy an admission controller (OPA Gatekeeper / Kyverno)
-  #     to reject ConfigMaps with DRY_RUN: "true" in production namespaces.
-  DRY_RUN: "false"
+  # DRY_RUN must be "false" in production. The base value is "true" on
+  # purpose - see the overlay instructions in the header of this file.
+  DRY_RUN: "true"
 
   # Data Sources
   OFAC_ENABLED: "true"
@@ -82,10 +106,12 @@ data:
   FATF_ENABLED: "true"
   FATF_CRON: "17 3 * * 1"
   FATF_USE_FALLBACK: "true"
+  # FATF_DRY_RUN follows the same switch as DRY_RUN: both are "true" in the
+  # base ConfigMap and both must be patched to "false" by the production
+  # overlay. They stay two variables because data-publisher/src/config.ts
+  # reads them separately (config.publisher.dryRun / config.fatf.dryRun).
   FATF_DRY_RUN: "true"
   OFAC_FETCH_TIMEOUT: "120000"
-  # [P1 Fix] Contract addresses moved to env vars or external config
-  # FATF_RISK_REGISTRY_ADDRESS: "${FATF_RISK_REGISTRY_ADDRESS}"
   FATF_GAS_LIMIT: "300000"
 
   # Monitoring
@@ -93,10 +119,33 @@ data:
   MONITOR_PORT: "9090"
   MONITOR_METRICS_PATH: "/metrics"
   MONITOR_HEALTH_PATH: "/health"
+  # [AUDIT FIX 2026-12-09] MONITOR_HOST must be widened in Kubernetes.
+  # data-publisher/src/config.ts defaults it to 127.0.0.1, so without this the
+  # monitor server binds to loopback INSIDE the pod while the kubelet probes and
+  # Prometheus both connect to the pod IP:9090. The probes can then never
+  # succeed: liveness fails 3x, the kubelet kills the container, and the pod
+  # restart-loops forever without ever becoming Ready.
+  # data-publisher/docker-compose.yml already sets this - only the K8s manifests
+  # were missing it.
+  #
+  # MONITOR_AUTH_TOKEN is deliberately NOT set here: it is a Secret value, and
+  # /metrics + /status must stay reachable by the scraper configured in
+  # monitoring/prometheus.yml. Add it from the fidesorigin-publisher-config
+  # Secret once that scrape config sends a bearer token.
+  MONITOR_HOST: "0.0.0.0"
 
   # Cluster
-  CLUSTER_ENABLED: "false"
-  REDIS_URL: "redis://redis.fidesorigin.svc.cluster.local:6379"
+  # CLUSTER_ENABLED=true activates the Redis-backed ClusterCoordinator
+  # (data-publisher/src/cluster-coordinator.ts): a distributed lock around
+  # each sync job plus address partitioning across replicas. With 3 replicas
+  # and cluster mode disabled every replica would run the full schedule and
+  # submit duplicate on-chain writes.
+  CLUSTER_ENABLED: "true"
   CLUSTER_LOCK_PREFIX: "fidesorigin:lock"
-  CLUSTER_LOCK_TTL: "60000"
+  # Lock TTL in ms. Must be longer than the longest job, otherwise the lock
+  # can expire while a sync is still running. The CronJob allows a run to
+  # take up to 7200s (activeDeadlineSeconds), so 2h is used here.
+  CLUSTER_LOCK_TTL: "7200000"
   CLUSTER_HEARTBEAT_INTERVAL: "10000"
+  # REDIS_URL is intentionally absent: it embeds the Redis password and is
+  # read from the fidesorigin-redis Secret.

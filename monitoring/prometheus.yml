@@ -11,6 +11,37 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# ── Alertmanager ────────────────────────────────────────────────────────
+# The rules in oracle-deferred-alerts.yml (OracleDeferredQueueBacklog,
+# OracleDeferredQueueCritical) are only delivered to a human when Prometheus
+# can hand them to an Alertmanager. Without this block the alerts are
+# evaluated, become "firing" in the Prometheus UI and then silently stop
+# there - nobody is notified.
+#
+# OPERATOR MUST PROVIDE the Alertmanager address. The value below is the
+# conventional in-cluster DNS name for an Alertmanager running in the
+# "monitoring" namespace; point it at whatever you actually run. Prometheus
+# does NOT expand environment variables in this file, so the address has to be
+# edited here (or this file replaced) and the configuration reloaded:
+#
+#   kubectl -n monitoring port-forward deploy/prometheus 9090:9090
+#   curl -X POST http://localhost:9090/-/reload      # needs --web.enable-lifecycle
+#
+# Alternative for clusters that mount the Alertmanager targets from a file:
+# replace the static_configs block below with
+#
+#   file_sd_configs:
+#     - files: ['/etc/prometheus/alertmanager/alertmanagers.yaml']
+#
+# and mount a file containing "- targets: ['<host>:<port>']".
+alerting:
+  alertmanagers:
+    - scheme: http
+      timeout: 10s
+      static_configs:
+        - targets:
+            - 'alertmanager.monitoring.svc.cluster.local:9093'
+
 rule_files:
   - oracle-deferred-alerts.yml
 

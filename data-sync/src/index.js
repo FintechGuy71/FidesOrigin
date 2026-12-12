@@ -26,6 +26,8 @@ const { PrismaClient } = require('@prisma/client');
 const { defaultLogger: secureLog } = require('./utils/logger');
 const { setupGlobalErrorHandlers } = require('./utils/errors');
 const { HealthCheckServer } = require('./utils/healthCheck');
+// [P2 修复] 接线 utils/gracefulShutdown.js：此前全仓无引用 → 停机顺序加固是死代码
+const { GracefulShutdown } = require('./utils/gracefulShutdown');
 
 // 模块导入
 const { sendAlert } = require('./alertManager');
@@ -127,29 +129,40 @@ async function connectDatabase() {
 }
 
 // ==================== 优雅关闭 ====================
+// [P2 修复] 用 utils/gracefulShutdown.js 统一管理关闭顺序与超时：
+// 该模块此前全仓无引用，声称的「停机顺序加固」是死代码。
+const shutdownManager = new GracefulShutdown({
+  timeout: parseInt(process.env.GRACEFUL_SHUTDOWN_TIMEOUT_MS || '10000', 10),
+});
+
+// 优先级从高到低执行（高优先级先执行）
+shutdownManager.register('stop-cron-jobs', () => cleanupTimersAndListeners(auditLogger), 100);
+shutdownManager.register('flush-audit-log', () => auditLogger.flush(), 90);
+shutdownManager.register('stop-health-check', async () => {
+  if (healthCheckServer) await healthCheckServer.stop();
+}, 80);
+shutdownManager.register('disconnect-database', () => prisma.$disconnect(), 70);
+shutdownManager.register('destroy-provider', () => {
+  const provider = getProvider();
+  if (provider && typeof provider.destroy === 'function') provider.destroy();
+}, 60);
+
 async function gracefulShutdown(signal) {
   if (signal) setShuttingDown(true);
   secureLog.info(`[Shutdown] 收到 ${signal} 信号，开始优雅关闭...`);
-  const shutdownTimeout = setTimeout(() => { secureLog.error('[Shutdown] 超时，强制退出'); process.exit(1); }, 10000);
-  try {
-    cleanupTimersAndListeners(auditLogger);
-    await auditLogger.flush();
-    if (healthCheckServer) await healthCheckServer.stop();
-    await prisma.$disconnect();
-    const provider = getProvider();
-    if (provider && typeof provider.destroy === 'function') provider.destroy();
-    clearTimeout(shutdownTimeout);
-    secureLog.info('[Shutdown] 优雅关闭完成');
-    process.exit(0);
-  } catch (error) {
-    secureLog.error('[Shutdown] 出错:', error.message);
-    clearTimeout(shutdownTimeout);
-    process.exit(1);
-  }
+  return shutdownManager.shutdown(signal || 'MANUAL');
 }
 
 // ==================== 进程守护 ====================
 function setupProcessGuardian() {
+  // [findings/16 P2-12 定性修正] 这里只负责「补一条告警」，退出策略由 utils/errors.js 的
+  // setupGlobalErrorHandlers 单点决定（main() 里先注册）：
+  //   - uncaughtException：errors.js 默认 exitOnUncaught=true，延迟 exitDelayMs 后
+  //     process.exit(1)，所以本 handler 不需要、也不应该再调 process.exit
+  //     （重复退出会与告警发送窗口竞争）。
+  //   - unhandledRejection：errors.js 默认 exitOnUnhandled=false，仅 isFatal(reason) 才退出，
+  //     即「记录后继续」——这是 errors.js:339-340 的既定策略，并被
+  //     test/audit2026-utils-healthcheck-errors.test.js 锁定；本 handler 不推翻它。
   process.on('uncaughtException', (error) => {
     secureLog.error('[Guardian] 未捕获异常:', error.message);
     sendAlert(`[CRITICAL] 未捕获异常: ${error.message}`).catch(() => {});
@@ -163,6 +176,35 @@ function setupProcessGuardian() {
   process.on('SIGHUP', () => gracefulShutdown('SIGHUP'));
 }
 
+/**
+ * [findings/16 P2-12 修复] 注册全局错误处理器与进程守护。
+ *
+ * 此前 main() 里写的是无参 `setupGlobalErrorHandlers()`，实测有两个后果：
+ *   1) logger 为 undefined → errors.js:348 的 `logger || console` 退回 console.error，
+ *      绕过 winston 的脱敏（sanitizeForLog / redactObject）、时间戳、pid/hostname 与文件轮转；
+ *   2) exitDelayMs 默认 1000ms 小于 alertManager.js:15 的 alertAxios.timeout 10000ms，
+ *      guardian 在 uncaughtException 时 fire-and-forget 的 sendAlert 会在请求完成前
+ *      被 process.exit(1) 截断（探针实测：webhook 响应时 socketAliveAtResponse=false）。
+ *
+ * 留出覆盖告警超时的窗口；可用 ALERT_EXIT_DELAY_MS 覆盖（设回 1000 即还原旧行为）。
+ * 提取为函数并导出，是为了让这段逻辑可被单元测试直接驱动 —— main() 受
+ * `require.main === module` 保护，任何测试都进不去。
+ */
+function configureGlobalErrorHandlers() {
+  // 非法 ALERT_EXIT_DELAY_MS 不能交给 errors.js:345 的 Number.isFinite 判定 ——
+  // 那里判定失败会静默回退到 1000ms，重新引入「告警被 process.exit 截断」的缺陷。
+  const raw = process.env.ALERT_EXIT_DELAY_MS;
+  const parsed = parseInt(raw === undefined ? '11000' : raw, 10);
+  const exitDelayMs = Number.isFinite(parsed) && parsed > 0 ? parsed : 11000;
+  if (raw !== undefined && exitDelayMs !== parsed) {
+    secureLog.warn(`[Main] ALERT_EXIT_DELAY_MS 非法（${raw}），回退到 ${exitDelayMs}ms`);
+  }
+  // 打印实际采用值，供运维核对，也让回归测试不必依赖墙钟时间
+  secureLog.info(`[Main] 全局错误处理器退出延迟: ${exitDelayMs}ms`);
+  setupGlobalErrorHandlers(secureLog, { exitDelayMs });
+  setupProcessGuardian();
+}
+
 // ==================== 主函数 ====================
 async function main() {
   try {
@@ -171,8 +213,7 @@ async function main() {
     secureLog.info('========================================');
     secureLog.info(`[Main] PID: ${process.pid}, Node: ${process.version}`);
 
-    setupGlobalErrorHandlers();
-    setupProcessGuardian();
+    configureGlobalErrorHandlers();
     await connectDatabase();
 
     const healthPort = parseInt(process.env.HEALTH_CHECK_PORT || '3001');
@@ -199,6 +240,8 @@ module.exports = {
   AuditLogger,
   runSyncCycle: () => require('./scheduler').runSyncCycle(prisma, auditLogger),
   gracefulShutdown,
+  // [findings/16 P2-12] 测试接缝：main() 不可测，导出注册函数供单元测试驱动
+  configureGlobalErrorHandlers,
 };
 
 // ==================== 启动 ====================

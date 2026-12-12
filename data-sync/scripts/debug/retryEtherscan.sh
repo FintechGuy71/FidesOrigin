@@ -29,7 +29,10 @@ fi
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] 开始重试Etherscan API..." >> "$LOG_FILE"
 
 # 运行API测试
-node scripts/testEtherscanSimple.js >> "$LOG_FILE" 2>&1
+# [FIX 2026-12-09 P2] 探测脚本实际在 scripts/debug/ 下；
+#   此前指向 scripts/testEtherscanSimple.js → 每小时必然 MODULE_NOT_FOUND，
+#   永远走不到下面的 fetchEtherscanData.js，「每小时自动重试」自愈机制从未生效。
+node scripts/debug/testEtherscanSimple.js >> "$LOG_FILE" 2>&1
 EXIT_CODE=$?
 
 if [ $EXIT_CODE -eq 0 ]; then

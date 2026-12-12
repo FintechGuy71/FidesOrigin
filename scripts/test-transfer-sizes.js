@@ -1,11 +1,23 @@
-const { ethers } = require('ethers');
+// [P1-9 Fix] 仓库根没有 node_modules，ethers 只在 apps/contracts/node_modules 下，
+// 直接 require('ethers') 会 MODULE_NOT_FOUND —— 统一走 scripts/lib/deps.js 的回退解析。
+const { ethers } = require('./lib/deps').requireDep('ethers');
+const { assertEvmAddress, assertExpectedChain, resolveRegistryAddress } = require('./lib/ops');
 
 async function main() {
-    const provider = new ethers.JsonRpcProvider('https://ethereum-sepolia-rpc.publicnode.com');
+    const provider = new ethers.JsonRpcProvider(
+        process.env.RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com'
+    );
+    await assertExpectedChain(provider);
     
-    const tokenAddress = '0x5028Dc7DA99bf461ed60a226c7CEf0bf7f77BF9A';
-    const walletAddress = process.env.WALLET_ADDRESS || '0x0000000000000000000000000000000000000000';
-    const deployer = process.env.DEPLOYER_ADDRESS || '0x0000000000000000000000000000000000000000';
+    // [P1 Fix 2026-12-10] 原实现硬编码已弃用的 CompliantStableCoin_v3.0.4，
+    // 且 wallet/deployer 默认零地址 —— 诊断输出因此没有意义。
+    const tokenRef = resolveRegistryAddress('CompliantStableCoin', { env: 'TOKEN_ADDRESS' });
+    const tokenAddress = tokenRef.address;
+    const walletAddress = assertEvmAddress(process.env.WALLET_ADDRESS, 'WALLET_ADDRESS');
+    const deployer = assertEvmAddress(process.env.DEPLOYER_ADDRESS, 'DEPLOYER_ADDRESS');
+    console.log('Token:   ', tokenAddress, '(' + tokenRef.source + ')');
+    console.log('Wallet:  ', walletAddress);
+    console.log('Deployer:', deployer);
     
     // Try different amounts
     const amounts = [
@@ -68,4 +80,4 @@ async function main() {
     }
 }
 
-main().catch(console.error);
+main().catch((error) => { console.error(error); process.exit(1); });

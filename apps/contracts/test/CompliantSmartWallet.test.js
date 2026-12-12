@@ -81,7 +81,11 @@ describe('CompliantSmartWallet', function () {
         0,
         data
       );
-      expect(result).to.not.be.empty;
+      // [AUDIT 2026-12-07 05-P3] 原断言 `expect(result).to.not.be.empty` 只检查返回非空，
+      // 从不比较实际值——目标地址错误或返回解码错误都能通过。callContract 返回
+      // `bytes memory`（CompliantSmartWalletBase.sol:400），因此必须先按 ABI 解码再比较。
+      const [decodedName] = ethers.AbiCoder.defaultAbiCoder().decode(['string'], result);
+      expect(decodedName).to.equal(await testToken.name());
     });
 
     it('should revert for zero address target', async function () {
@@ -140,8 +144,20 @@ describe('CompliantSmartWallet', function () {
         },
       ];
 
+      // [AUDIT 2026-12-07 05-P2] 原用例只用 staticCall 模拟批量执行——staticCall 不产生任何
+      // 状态变更，因此批量路径的真实效果（ETH 转账、逐条合规门禁、部分失败语义）从未被观测。
+      // 一个静默丢弃操作、颠倒顺序或对第 2 条跳过合规检查的批量实现照样能通过。
+      // 现保留 staticCall 以校验返回值形状，再真正发送交易并断言余额变化。
       const results = await wallet.connect(walletOwner).executeBatch.staticCall(ops);
       expect(results.length).to.equal(2);
+
+      const before1 = await ethers.provider.getBalance(user1.address);
+      const before2 = await ethers.provider.getBalance(user2.address);
+
+      await wallet.connect(walletOwner).executeBatch(ops);
+
+      expect((await ethers.provider.getBalance(user1.address)) - before1).to.equal(ethers.parseEther('0.5'));
+      expect((await ethers.provider.getBalance(user2.address)) - before2).to.equal(ethers.parseEther('0.5'));
     });
   });
 
@@ -183,13 +199,65 @@ describe('CompliantSmartWallet', function () {
   });
 
   describe('Compliance Toggle', function () {
-    it('should allow owner to toggle compliance', async function () {
+    it('should default to compliance enabled', async function () {
       // [K3 Fix C-17] Compliance enabled for testing - default is true
       expect(await wallet.complianceEnabled()).to.be.true;
-      await wallet.connect(walletOwner).setComplianceEnabled(false);
+    });
+
+    it('should reject an immediate compliance disable', async function () {
+      // [AUDIT 2026-12-07 03-P2-5] 关闭合规走 fail-open 方向，必须经 ENGINE_CHANGE_TIMELOCK，
+      // 与「替换合规引擎」同等；此前是单笔无延迟 setter 且无事件留痕。
+      await expect(
+        wallet.connect(walletOwner).setComplianceEnabled(false)
+      ).to.be.revertedWithCustomError(wallet, 'ComplianceDisableRequiresTimelock');
+      expect(await wallet.complianceEnabled()).to.be.true;
+    });
+
+    it('should require the timelock before disabling compliance', async function () {
+      await expect(wallet.connect(walletOwner).proposeComplianceDisable())
+        .to.emit(wallet, 'ComplianceDisableProposed');
+      expect(await wallet.pendingComplianceDisableTime()).to.be.greaterThan(0);
+
+      await expect(
+        wallet.connect(walletOwner).executeComplianceDisable()
+      ).to.be.revertedWithCustomError(wallet, 'TimelockNotExpired');
+      expect(await wallet.complianceEnabled()).to.be.true;
+
+      await ethers.provider.send('evm_increaseTime', [2 * 24 * 60 * 60 + 1]);
+      await ethers.provider.send('evm_mine');
+
+      await expect(wallet.connect(walletOwner).executeComplianceDisable())
+        .to.emit(wallet, 'ComplianceToggled')
+        .withArgs(false, walletOwner.address);
       expect(await wallet.complianceEnabled()).to.be.false;
+      expect(await wallet.pendingComplianceDisableTime()).to.equal(0);
+
+      // 开启是 fail-closed 方向，保持即时生效
       await wallet.connect(walletOwner).setComplianceEnabled(true);
       expect(await wallet.complianceEnabled()).to.be.true;
+    });
+
+    it('should reject a second disable proposal while one is pending', async function () {
+      await wallet.connect(walletOwner).proposeComplianceDisable();
+      await expect(
+        wallet.connect(walletOwner).proposeComplianceDisable()
+      ).to.be.revertedWithCustomError(wallet, 'ComplianceDisableAlreadyProposed');
+    });
+
+    it('should let the owner cancel a pending disable', async function () {
+      await wallet.connect(walletOwner).proposeComplianceDisable();
+      expect(await wallet.pendingComplianceDisableTime()).to.be.greaterThan(0);
+      await expect(wallet.connect(walletOwner).cancelComplianceDisable())
+        .to.emit(wallet, 'ComplianceDisableCancelled')
+        .withArgs(walletOwner.address);
+      expect(await wallet.pendingComplianceDisableTime()).to.equal(0);
+      expect(await wallet.complianceEnabled()).to.be.true;
+    });
+
+    it('should reject a non-owner disable proposal', async function () {
+      await expect(
+        wallet.connect(user1).proposeComplianceDisable()
+      ).to.be.revertedWith('Not owner');
     });
   });
 

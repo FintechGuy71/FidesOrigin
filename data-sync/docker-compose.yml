@@ -1,17 +1,55 @@
 version: '3.8'
 
+# ============================================================
+# data-sync —— 本地 / 开发用 compose
+# ============================================================
+# 【用途判定】本文件是【开发/本地编排】，不是生产编排，判断依据：
+#   1) build: . —— data-sync 服务从本地源码构建镜像，没有发布镜像可固定 digest；
+#      （postgres 服务的基础镜像已固定 digest —— 见 AUDIT_2026-12-07/findings/45 §三）
+#   2) postgres 口令必须由 .env 提供（fail-fast，未设置直接报错）—— 生产绝不会用兜底弱口令；
+#   3) 挂载 ./logs:/app/logs（宿主机目录绑定）+ read_only + user 1001 —— 本地跑法；
+#   4) 没有任何 KMS 相关变量，签名材料只有 SYNC_PRIVATE_KEY；
+#   5) 仓库真正的生产路径是 GitHub Actions（daily-sanctions-sync.yml）：
+#      NODE_ENV=production + KMS_PROVIDER=aws + AWS_KMS_KEY_ID。
+#
+# 【明文私钥与签名守卫】
+#   packages/shared 的明文私钥签名器是【双重显式 opt-in】：
+#     NODE_ENV ∈ {development, test}  且  ALLOW_LOCAL_SIGNER=true
+#   （NODE_ENV 未设置一律按生产处理 → fail-closed 拒绝明文私钥）。
+#   此前本文件只注入 SYNC_PRIVATE_KEY / PRIVATE_KEY 而【没有 NODE_ENV】，
+#   结果容器里的同步服务被判为生产环境、明文私钥被守卫拒绝 —— data-sync 起不来。
+#   本地编排因此显式补上 NODE_ENV=development + ALLOW_LOCAL_SIGNER=true。
+#
+#   ⚠️ 生产部署不要照抄这段环境变量：
+#      NODE_ENV=production、KMS_PROVIDER=aws、AWS_KMS_KEY_ID=...，
+#      并且【不要】设置 SYNC_PRIVATE_KEY / PRIVATE_KEY（生产分支会直接拒绝启动）。
+#
+# 【数据库】
+#   默认用 SQLite（与镜像内 prisma generate 生成的客户端一致）：
+#     DATABASE_URL=file:/app/data/riskdb.sqlite
+#   要用 PostgreSQL（本地起一个 postgres 实例）：
+#     DB_PROVIDER=postgres \
+#     DATABASE_URL=postgresql://fidesorigin:<pwd>@postgres:5432/fidesorigin \
+#     docker compose up --build
+#   DB_PROVIDER=postgres 会让镜像改用 prisma/postgres/schema.prisma 生成客户端，
+#   并按该 provider 的迁移集建库（见 README「生产 PostgreSQL 引导」一节）。
+# ============================================================
+
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
     container_name: fidesorigin-db
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fidesorigin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      # [FIX 2026-12-09 P2] 去掉 changeme 兜底：未设置即 fail-fast。
+      #   此前 `docker compose up` 不带 .env 也能起库，且口令是众所周知的弱口令。
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set — see .env.example}
       POSTGRES_DB: ${POSTGRES_DB:-fidesorigin}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      # [FIX 2026-12-09 P2] 只绑回环：此前发布到所有主机网卡，局域网内可直连数据库
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fidesorigin}"]
       interval: 10s
@@ -19,18 +57,48 @@ services:
       retries: 5
 
   data-sync:
-    build: .
+    build:
+      context: .
+      # DB_PROVIDER=sqlite（默认）| postgres —— 决定用哪份 schema 生成 Prisma 客户端
+      args:
+        DB_PROVIDER: ${DB_PROVIDER:-sqlite}
     container_name: fidesorigin-sync
     # [K3-Audit Fix] Run as non-root user with read-only root filesystem
     user: "1001:1001"
     read_only: true
+    # [FIX 2026-12-09 P3] 容器加固：此前保留全部默认 capability 且允许提权。
+    #   进程以 uid 1001 运行、监听 3001（>1024），不需要任何 capability。
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     environment:
-      DATABASE_URL: ${DATABASE_URL}
+      # [FIX 2026-12-08] 默认 SQLite：与镜像内生成的客户端一致，开箱即用。
+      # 用 postgres 时请显式设置 DATABASE_URL=postgresql://... 并 DB_PROVIDER=postgres
+      DATABASE_URL: ${DATABASE_URL:-file:/app/data/riskdb.sqlite}
+      # [FIX 2026-12-08] 明文私钥守卫的双重 opt-in（本地开发用；生产改用 KMS）
+      NODE_ENV: ${NODE_ENV:-development}
+      ALLOW_LOCAL_SIGNER: ${ALLOW_LOCAL_SIGNER:-true}
       CHAINALYSIS_API_KEY: ${CHAINALYSIS_API_KEY}
       MISTTRACK_API_KEY: ${MISTTRACK_API_KEY}
       RPC_URL: ${RPC_URL}
       SYNC_PRIVATE_KEY: ${SYNC_PRIVATE_KEY}
       RISK_REGISTRY_CONTRACT: ${RISK_REGISTRY_CONTRACT}
+      # [FIX 2026-12-09 P2] 后端库同步此前在容器部署里静默 no-op：
+      #   push-to-backend-db.js 读 BACKEND_DATABASE_URL / DB_SSL / DB_SSL_CA，
+      #   本文件此前一个都没传 → 脚本打印「跳过 DB 同步」后正常退出，
+      #   公开端点（demo/address-check）与链上视角从此长期分叉。
+      BACKEND_DATABASE_URL: ${BACKEND_DATABASE_URL}
+      BACKEND_CHAIN: ${BACKEND_CHAIN:-sepolia}
+      DB_SSL: ${DB_SSL:-require}
+      DB_SSL_CA: ${DB_SSL_CA}
+      # 部署形态要求后端同步时置 true：未配置 URL 直接抛错，不再静默跳过
+      BACKEND_SYNC_REQUIRED: ${BACKEND_SYNC_REQUIRED:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -39,7 +107,17 @@ services:
       - type: tmpfs
         target: /tmp
       - ./logs:/app/logs
+      # [FIX 2026-12-08 P1] 制裁名单缓存目录此前【不可写】：
+      #   read_only: true 之下 /app/cache 不存在也不可写，而
+      #   sanctions-sync.js 的 CONFIG.cache.dir='./cache/sanctions' 解析到 /app/cache/sanctions，
+      #   .dockerignore 又排除了 cache → 运行时缓存（源故障时的静态快照后备）静默失效，
+      #   且 ensureCacheDir() 会把 EROFS/ENOENT 一起吞掉。
+      # 这里给出可写挂载点（宿主机目录，便于排障与保留缓存）。
+      - ./cache:/app/cache
+      # SQLite 数据文件所在目录（DB_PROVIDER=postgres 时可不挂）
+      - sync_data:/app/data
     restart: unless-stopped
 
 volumes:
   postgres_data:
+  sync_data:

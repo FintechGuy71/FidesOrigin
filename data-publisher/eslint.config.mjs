@@ -8,7 +8,10 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['src/**/*.ts'],
+    // [Audit 2026-12-08 P3] scripts/ holds the two entrypoints that sign and
+    // broadcast transactions (benchmark.ts, batch-sync.ts) and was excluded
+    // from the custom rule block.
+    files: ['src/**/*.ts', 'scripts/**/*.ts'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

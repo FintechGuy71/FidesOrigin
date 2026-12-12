@@ -18,9 +18,22 @@ const https = require('https');
 const http = require('http');
 const net = require('net');
 const dns = require('dns');
-const sax = require('sax');
+const { StringDecoder } = require('string_decoder');
 const xml2js = require('xml2js');
+// [FIX 2026-12-08] package.json 未声明 sax 依赖（此前靠 npm 扁平化偶然解析到
+// xml2js 的传递依赖）。生产路径现在直接使用本适配器 —— sax 解析失败绝不能让整个
+// 模块加载失败（那会让同步服务完全不可用），必须降级到 xml2js 解析路径。
+let sax = null;
+let saxLoadError = null;
+try {
+  sax = require('sax');
+} catch (e) {
+  saxLoadError = e;
+}
 const { createLogger } = require('../utils/logger');
+// [FIX 2026-12-09 P2-15] 内网地址判定改用共享实现（src/validators.js），
+// 与 resilientDownload.js 的重定向防护共用同一份判定，避免漂移。
+const { isPrivateIp } = require('../validators');
 
 const logger = createLogger('ofacAdapter');
 
@@ -29,6 +42,7 @@ const logger = createLogger('ofacAdapter');
  */
 class StreamingXMLParser {
   constructor() {
+    if (!sax) throw new Error('sax parser unavailable — 流式解析路径不可用');
     this.entries = [];
     this.parser = sax.parser(true /* strict */, { trim: true, lowercase: true });
     this._resetState();
@@ -174,6 +188,13 @@ class OFACAdapter {
     this.sdnUrl = 'https://www.treasury.gov/ofac/downloads/sdn.xml';
     this.consolidatedUrl = 'https://www.treasury.gov/ofac/downloads/consolidated/consolidated.xml';
     this.useStreaming = true;
+    if (!sax) {
+      // sax 不可用 → 降级到 xml2js 全量解析（xml2js 是已声明依赖）
+      this.useStreaming = false;
+      logger.warn(
+        `[${this.name}] sax 解析器不可用 (${saxLoadError && saxLoadError.message}) — 降级到 xml2js 全量解析`
+      );
+    }
     // 环境变量化阈值，默认 80MB
     // [High Fix] Robust parsing of maxXmlSize to prevent NaN bypass
     const rawSize = process.env.OFAC_MAX_XML_BYTES;
@@ -324,7 +345,7 @@ class OFACAdapter {
 
     return new Promise((resolve, reject) => {
       const stream = response.data;
-      let buf = Buffer.alloc(0);
+      const decoder = new StringDecoder('utf8');
       let settled = false;
 
       const fail = (err) => {
@@ -342,11 +363,11 @@ class OFACAdapter {
           return fail(new Error(`XML 超过 ${this.maxXmlSize} bytes`));
         }
 
-        // Buffer 拼接，避免 UTF-8 多字节边界切割问题
-        buf = Buffer.concat([buf, chunk]);
-
         try {
-          parser.parseChunk(chunk.toString('utf8'));
+          // [FIX 2026-12-08] 原实现把整个文档再拼一份 Buffer（buf 从未被读取，
+          // 只造成 O(n²) 拷贝 + 最高 80MB 死内存），而且并未解决 UTF-8 多字节边界
+          // 问题（真正被解析的是原始 chunk 字符串）。改用 StringDecoder 正确处理边界。
+          parser.parseChunk(decoder.write(chunk));
         } catch (e) {
           return fail(e);
         }
@@ -355,6 +376,7 @@ class OFACAdapter {
       stream.on('end', () => {
         if (settled) return;
         try {
+          parser.parseChunk(decoder.end());
           parser.finish();
         } catch (e) {
           return fail(e);
@@ -415,6 +437,11 @@ class OFACAdapter {
         : (entry.programList || ''),
       listType,
       uid: entry.uid || '',
+      // [FIX 2026-12-08] 结构化 XML 提取（idType / addressList）= 高置信，
+      // 与自由文本正则抓取（low_confidence）严格区分 —— 下游可据此过滤。
+      source: 'OFAC_SDN',
+      extraction_method: 'xml_structured',
+      low_confidence: false,
     };
 
     // idList
@@ -431,6 +458,7 @@ class OFACAdapter {
             riskScore: 100,
             tags: JSON.stringify(tags),
             sources: JSON.stringify([this.name]),
+            low_confidence: false,
             metadata: JSON.stringify({ ...baseMeta, idType: id.idType }),
           });
         }
@@ -451,6 +479,7 @@ class OFACAdapter {
             riskScore: 100,
             tags: JSON.stringify(tags),
             sources: JSON.stringify([this.name]),
+            low_confidence: false,
             metadata: JSON.stringify({
               ...baseMeta,
               city: addr.city || '',
@@ -677,6 +706,12 @@ class OFACAdapter {
    * 内网 IP 判断（SSRF 防护）
    */
   _isPrivateIp(ip) {
+    // [FIX 2026-12-09 P2-15] 判定逻辑已抽到 src/validators.js 的 isPrivateIp（单一事实源）。
+    return isPrivateIp(ip);
+  }
+
+  /** @deprecated 保留原文备查；判定已由 src/validators.js 的 isPrivateIp 接管。 */
+  _isPrivateIpLegacy(ip) {
     if (typeof ip !== 'string') return false;
     const family = net.isIP(ip);
     if (family === 4) {
@@ -690,11 +725,23 @@ class OFACAdapter {
         a === 127 ||
         (a === 169 && b === 254) || // link-local
         a === 0 ||
-        a >= 224 // multicast / reserved
+        (a === 100 && b >= 64 && b <= 127) || // CGNAT 100.64.0.0/10
+        (a === 198 && (b === 18 || b === 19)) || // benchmarking 198.18.0.0/15
+        a >= 224 // multicast / reserved（含 255.255.255.255）
       );
     }
     if (family === 6) {
       const lower = ip.toLowerCase();
+      // [FIX 2026-12-08] IPv4-mapped / IPv4-compatible IPv6 必须先归一化为 IPv4 再判定，
+      // 否则 ::ffff:127.0.0.1、::ffff:a9fe:a9fe 会被当成公网地址放行。
+      const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+      if (mapped) return this._isPrivateIp(mapped[1]);
+      const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
+      if (mappedHex) {
+        const hi = parseInt(mappedHex[1], 16);
+        const lo = parseInt(mappedHex[2], 16);
+        return this._isPrivateIp(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`);
+      }
       // loopback ::1, ULA fc00::/7, link-local fe80::/10
       return (
         lower === '::1' ||

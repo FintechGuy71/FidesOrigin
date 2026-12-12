@@ -1,5 +1,4 @@
 const https = require('https');
-const crypto = require('crypto');
 
 const { checkRateLimit } = require('./_middleware/rateLimit');
 
@@ -10,82 +9,16 @@ class ApiConfigError extends Error {}
 ApiConfigError.prototype.name = 'ApiConfigError';
 
 // ==================== 安全增强：CORS 白名单 + API Key 认证 ====================
-const ALLOWED_ORIGINS = [
-  'https://fidesorigin.com',
-  'https://www.fidesorigin.com',
-  'https://admin.fidesorigin.com',
-  'http://localhost:3000',
-  'http://localhost:5173',
-];
-
-const RISK_SYNC_API_KEY = process.env.RISK_SYNC_API_KEY;
-if (!RISK_SYNC_API_KEY) {
-  console.warn('⚠️ RISK_SYNC_API_KEY not set. Production API authentication will fail.');
-}
-
-function checkOrigin(req, res) {
-  // [M-11 FIX] 无 Origin/Referer 的服务端客户端（curl/SDK）放行，交给 API Key 鉴权；
-  // 浏览器来源仍按白名单校验（严格相等，防 fidesorigin.com.evil.com 类绕过）
-  const origin = req.headers.origin || req.headers.referer || '';
-  if (!origin) return true;
-  // [AUDIT FIX 2026-09-18 R3-C4] 原用 NODE_ENV==='production' 嗅探：
-  // staging/自托管（NODE_ENV≠production）时任意 Origin 放行。仅显式 development 放行。
-  const allowed = ALLOWED_ORIGINS.includes(origin);
-  if (!allowed && process.env.NODE_ENV !== 'development') {
-    res.status(403).json({ error: 'Forbidden: Origin not allowed' });
-    return false;
-  }
-  if (allowed && origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key');
-  return true;
-}
-
-// [SEC-01 Fix] Development mode now supports optional TEST_API_KEY authentication.
-const TEST_API_KEY = process.env.TEST_API_KEY;
-if (process.env.NODE_ENV !== 'production' && !TEST_API_KEY) {
-  console.warn(
-    '⚠️ TEST_API_KEY not set. Dev environment auth is BYPASSED. Set TEST_API_KEY for secure dev mode.'
-  );
-}
-
-// [L-16 FIX] 常数时间比较（SHA-256 定长哈希后 timingSafeEqual）：
-// lib/utils.js 的 F-19 FIX R2 未同步到本文件，姊妹实现不一致。
-function _timingSafeEqualStr(a, b) {
-  const hashA = crypto.createHash('sha256').update(String(a), 'utf8').digest();
-  const hashB = crypto.createHash('sha256').update(String(b), 'utf8').digest();
-  return crypto.timingSafeEqual(hashA, hashB);
-}
-
-function checkApiKey(req, res) {
-  const key = req.headers['x-api-key'];
-
-  // [AUDIT FIX 2026-09-18 R3-C4] 仅显式 development 进入测试模式；
-  // staging/预览/自托管一律视为生产口径
-  if (process.env.NODE_ENV === 'development') {
-    if (TEST_API_KEY) {
-      if (!key || !_timingSafeEqualStr(key, TEST_API_KEY)) {
-        res.status(401).json({ error: 'Unauthorized: Invalid or missing test API key' });
-        return false;
-      }
-    }
-    return true; // 未配置 TEST_API_KEY 时保持向后兼容
-  }
-
-  // 生产环境：强制要求 RISK_SYNC_API_KEY；未配置时 fail-closed（503 而非放行）
-  if (!RISK_SYNC_API_KEY) {
-    res.status(503).json({ error: 'Service misconfigured: RISK_SYNC_API_KEY not set' });
-    return false;
-  }
-  if (!key || !_timingSafeEqualStr(key, RISK_SYNC_API_KEY)) {
-    res.status(401).json({ error: 'Unauthorized: Invalid or missing API key' });
-    return false;
-  }
-  return true;
-}
+/* [P2-6 FIX] 本文件此前自带一份 checkOrigin / checkApiKey 副本，策略比
+   api/_lib/utils.js 更弱：CORS 白名单缺少生产备份站
+   https://repo-opal-mu.vercel.app、来源用严格相等（Referer 为
+   https://fidesorigin.com/sync 的同源请求被 403）、并用 NODE_ENV 嗅探切换鉴权。
+   现统一复用 _lib/utils.js 的实现：
+     - CORS：与 v1 路由同一张白名单，且允许带路径的同源 Referer；
+     - 鉴权：SCOPE.READ_SYNC —— 只接受 RISK_SYNC_API_KEY（不接受管理 key），
+       服务端 key 未配置时 fail-closed（503）。本地开发用显式开关
+       AUTH_REQUIRED=false 关闭鉴权，不再依赖 NODE_ENV 嗅探。 */
+const { checkOrigin, checkApiKey, SCOPE, sendError } = require('./_lib/utils');
 
 // ==================== 速率限制（Redis-backed，自动降级到内存）====================
 // 已迁移到 apps/api/middleware/rateLimit.js
@@ -219,8 +152,8 @@ module.exports = async function handler(req, res) {
   // 2. 速率限制（Redis-backed，自动降级到内存）
   if (!(await checkRateLimit(req, res))) return;
 
-  // 3. API Key 认证（仅生产环境）
-  if (!checkApiKey(req, res)) return;
+  // 3. API Key 认证（独立只读 key：仅接受 RISK_SYNC_API_KEY）
+  if (!checkApiKey(req, res, SCOPE.READ_SYNC)) return;
 
   // 4. 强制刷新参数
   /* [AUDIT FIX 2026-09-18 R3-C5] 原 ?refresh=true 无条件绕过缓存，每次触发
@@ -280,11 +213,13 @@ module.exports = async function handler(req, res) {
   if (req.url?.includes('/address/')) {
     const addressMatch = req.url.match(/\/address\/(0x[a-fA-F0-9]{40})\/risk/);
     if (!addressMatch) {
-      return res
-        .status(400)
-        .json({
-          error: 'Invalid Ethereum address format. Must be 0x followed by 40 hex characters.',
-        });
+      // [P2-5 FIX] 统一错误信封 {code, message, details?}
+      return sendError(
+        res,
+        400,
+        'INVALID_ADDRESS',
+        'Invalid Ethereum address format. Must be 0x followed by 40 hex characters.'
+      );
     }
   }
 
@@ -358,9 +293,7 @@ module.exports = async function handler(req, res) {
   } catch (error) {
     console.error('Handler error:', error);
     // [Medium Fix #10] Don't leak internal error details to client.
-    return res.status(500).json({
-      success: false,
-      error: 'Internal server error. Please try again later.',
-    });
+    // [P2-5 FIX] 统一错误信封 {code, message, details?}
+    return sendError(res, 500, 'SERVER_ERROR', 'Internal server error. Please try again later.');
   }
 };

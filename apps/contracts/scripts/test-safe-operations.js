@@ -184,6 +184,8 @@ async function testSafeHasAdminRoles(deployment, safeAddress) {
         ];
 
         let adminRoleCount = 0;
+        let checkedCount = 0;
+        const missing = [];
         for (const { name, address } of contractAddresses) {
             try {
                 const contract = new ethers.Contract(address, accessControlAbi, ethers.provider);
@@ -194,10 +196,12 @@ async function testSafeHasAdminRoles(deployment, safeAddress) {
                     adminRoleHash = ROLES.ADMIN_ROLE;
                 }
                 const hasAdmin = await contract.hasRole(adminRoleHash, safeAddress);
+                checkedCount++;
                 if (hasAdmin) {
                     adminRoleCount++;
                     console.log(`  ✅ ${name}: Safe has ADMIN_ROLE`);
                 } else {
+                    missing.push(name);
                     console.log(`  ⚠️  ${name}: Safe does NOT have ADMIN_ROLE`);
                 }
             } catch (e) {
@@ -205,11 +209,17 @@ async function testSafeHasAdminRoles(deployment, safeAddress) {
             }
         }
 
-        if (adminRoleCount > 0) {
-            console.log(`  Total: ${adminRoleCount}/${contractAddresses.length} contracts have Safe as admin`);
-            result.passed = true;
+        // [AUDIT FIX 2026-12-07] 旧判定是 adminRoleCount > 0：只要 Safe 在「任意一个」合约上
+        // 是 admin 就算通过，其余合约全部被忽略。必须要求每一个可检查的合约都通过，
+        // 且「一个都没查到」必须算失败 —— 本脚本的结论是「Production multisig setup is
+        // verified and ready」，无法验证不等于验证通过。
+        if (checkedCount === 0) {
+            result.error = "No AccessControl contract could be checked — admin role was not verified";
+        } else if (missing.length > 0) {
+            result.error = `Safe lacks ADMIN_ROLE on ${missing.length}/${checkedCount} contract(s): ${missing.join(", ")}`;
         } else {
-            result.error = "Safe does not have ADMIN_ROLE on any contract";
+            console.log(`  Total: ${adminRoleCount}/${checkedCount} contracts have Safe as admin`);
+            result.passed = true;
         }
     } catch (error) {
         result.error = error.message;
@@ -233,8 +243,8 @@ async function testPauseUnpause(deployment, safeAddress, deployer) {
             || deployment.ComplianceEngine?.address;
 
         if (!complianceProxy) {
-            console.log("  ℹ️  No ComplianceEngine proxy found, skipping pause test");
-            result.passed = true; // 跳过不算失败
+            // [AUDIT FIX 2026-12-07] 「找不到合约」不等于「验证通过」。
+            result.error = "No ComplianceEngine proxy found in the deployment record — pause permission was not verified";
             return result;
         }
 
@@ -243,24 +253,39 @@ async function testPauseUnpause(deployment, safeAddress, deployer) {
             "function pause()",
             "function unpause()",
             "function hasRole(bytes32 role, address account) view returns (bool)",
+            "function ADMIN_ROLE() view returns (bytes32)",
         ];
 
         const contract = new ethers.Contract(complianceProxy, abi, deployer);
         const initialPaused = await contract.paused();
         console.log(`  Initial paused state: ${initialPaused}`);
 
+        // [AUDIT FIX 2026-12-07] 与测试 1 一致：先读合约自己的 ADMIN_ROLE() 常量，读不到才
+        // 回退到本地哈希，避免把「角色哈希取错」误报成「Safe 没权限」。
+        let adminRoleHash;
+        try {
+            adminRoleHash = await contract.ADMIN_ROLE();
+        } catch (e) {
+            adminRoleHash = ROLES.ADMIN_ROLE;
+        }
+
         if (TEST_MODE) {
-            // 单 owner 测试模式：直接调用（假设 Safe 已将 deployer 设为 owner）
-            console.log("  🧪 TEST_MODE=single: Direct execution (skip Safe multisig flow)");
+            // 单 owner 测试模式：不走 Safe 多签流程，但权限检查一步都不能省。
+            console.log("  🧪 TEST_MODE=single: skipping the Safe multisig flow");
 
-            // 注意：实际生产环境这里应该通过 Safe SDK 构建多签交易
-            // 这里仅验证 Safe 拥有权限，实际操作需要 Safe UI/CLI 执行
-
-            console.log("  ✅ Safe has pause permission (verified via hasRole check)");
-            result.passed = true;
+            // [AUDIT FIX 2026-12-07] 旧代码在这里直接打印
+            // 「Safe has pause permission (verified via hasRole check)」，却从未发起任何
+            // hasRole 调用 —— 这是一条纯假的绿灯。
+            const hasAdmin = await contract.hasRole(adminRoleHash, safeAddress);
+            if (hasAdmin) {
+                console.log("  ✅ Safe has ADMIN_ROLE on ComplianceEngine (hasRole read from chain)");
+                result.passed = true;
+            } else {
+                result.error = "Safe does not have ADMIN_ROLE on ComplianceEngine";
+            }
         } else {
             // 生产模式：验证 Safe 拥有权限但不实际执行（避免影响生产环境）
-            const hasAdmin = await contract.hasRole(ROLES.ADMIN_ROLE, safeAddress);
+            const hasAdmin = await contract.hasRole(adminRoleHash, safeAddress);
             if (hasAdmin) {
                 console.log("  ✅ Safe has ADMIN_ROLE on ComplianceEngine");
                 console.log("  ℹ️  Actual pause/unpause requires Safe multisig execution");
@@ -289,8 +314,8 @@ async function testRoleManagement(deployment, safeAddress, deployer) {
             || deployment.RiskRegistry?.address;
 
         if (!registryProxy) {
-            console.log("  ℹ️  No RiskRegistry proxy found, skipping role test");
-            result.passed = true;
+            // [AUDIT FIX 2026-12-07] 同上：无法验证不等于验证通过。
+            result.error = "No RiskRegistry proxy found in the deployment record — role management was not verified";
             return result;
         }
 
@@ -336,8 +361,8 @@ async function testUpgradeProposal(deployment, safeAddress, deployer) {
             || deployment.RiskRegistry?.address;
 
         if (!registryProxy) {
-            console.log("  ℹ️  No RiskRegistry proxy found, skipping upgrade test");
-            result.passed = true;
+            // [AUDIT FIX 2026-12-07] 同上：无法验证不等于验证通过。
+            result.error = "No RiskRegistry proxy found in the deployment record — upgrade proposal rights were not verified";
             return result;
         }
 
@@ -385,6 +410,16 @@ async function testDeployerRevoked(deployment, safeAddress, deployer) {
                 if (info.proxy) contractAddresses.push({ name, address: info.proxy });
             }
         }
+        // [AUDIT FIX 2026-12-07] 旧代码只遍历 deployment.upgrades，而 deploy-full.js 写出的
+        // 权威记录格式里没有 upgrades 键，于是 checkedCount 恒为 0，脚本打印
+        // 「No contracts to check」后把 passed 置为 true —— 什么都没查却报通过。
+        if (deployment.contracts) {
+            for (const [name, info] of Object.entries(deployment.contracts)) {
+                if (info.address && info.status !== "failed") {
+                    contractAddresses.push({ name, address: info.address });
+                }
+            }
+        }
 
         const abi = [
             "function hasRole(bytes32 role, address account) view returns (bool)",
@@ -419,8 +454,8 @@ async function testDeployerRevoked(deployment, safeAddress, deployer) {
         }
 
         if (checkedCount === 0) {
-            console.log("  ℹ️  No contracts to check");
-            result.passed = true;
+            // [AUDIT FIX 2026-12-07] 没有任何合约被检查时不能算通过。
+            result.error = "No AccessControl contract could be checked — deployer revocation was not verified";
         } else if (revokedCount === checkedCount) {
             console.log(`  ✅ Deployer revoked from all ${checkedCount} contracts`);
             result.passed = true;

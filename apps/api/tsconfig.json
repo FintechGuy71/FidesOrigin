@@ -1,17 +1,31 @@
 {
   "compilerOptions": {
-    "target": "es2020",
+    "target": "es2022",
+    "lib": ["es2022", "dom", "dom.iterable"],
     "module": "commonjs",
     "moduleResolution": "node",
-    "strict": true,
+    // [Audit 2026-12-07 #15 P3] checkJs 此前是 false —— 本包没有任何 .ts 源文件，
+    // 于是 `npm run build`（tsc）与 `npm run typecheck`（tsc --noEmit）
+    // 什么都不校验：20 个 JS 文件全部被排除在类型检查之外，CI 的
+    // `turbo run typecheck` 步骤是空转。现在开启 checkJs，让这两个脚本
+    // 真正检查 api/ lib/ middleware/ 下的全部 JavaScript。
+    // strict 关闭：这些 JS 文件没有任何类型标注，开启 strict 的隐式 any
+    // 检查会产生 200+ 条无信息量的噪音；checkJs 仍能捕获真实的类型缺陷
+    // （属性不存在、参数类型不匹配、拼错的属性名等）。
+    "strict": false,
+    "noImplicitAny": false,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
     "resolveJsonModule": true,
     "allowJs": true,
-    "checkJs": false
+    "checkJs": true
   },
-  "include": ["api/**/*", "lib/**/*", "middleware/**/*"],
+  // [Audit 2026-12-07 #15 P3 补强] 此前 include 不含 test/ —— 4 个测试文件
+  // （remediation / public / proxy-retry / contact-receipt）不在类型检查范围内。
+  // 2026-12-10 实测：把 test/**/* 纳入后 tsc 零错误通过（23 个 JS 文件全部受检）。
+  // tsc 是 noEmit，本项只加固开发/CI 闸门，不改变任何运行时行为。
+  "include": ["api/**/*", "lib/**/*", "middleware/**/*", "test/**/*"],
   "exclude": ["node_modules"]
 }

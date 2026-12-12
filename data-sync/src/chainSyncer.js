@@ -23,6 +23,42 @@ const logger = createLogger('ChainSyncer');
 // Set via env var MIN_CONFIRMATIONS or defaults to 6.
 const MIN_CONFIRMATIONS = parseInt(process.env.MIN_CONFIRMATIONS || '6', 10);
 
+// [findings/16 P2-9 修复] 确认超时由 MIN_CONFIRMATIONS 推导，不再硬编码 300000 与「5 minutes」。
+//   MIN_CONFIRMATIONS 非法时（parseInt 得不到整数）必须回退到旧默认 300000：
+//   否则 Math.max(60000, NaN) === NaN，setTimeout(fn, NaN) 会立即触发，
+//   每笔链上写入都会立刻被判「确认超时」而抛错。
+//   默认 MIN_CONFIRMATIONS=6 → 6 * 50000 = 300000，与改动前逐值一致（零行为变更）。
+const CONFIRMATION_TIMEOUT_MS = (
+  Number.isSafeInteger(MIN_CONFIRMATIONS) && MIN_CONFIRMATIONS > 0
+    ? Math.max(60000, MIN_CONFIRMATIONS * 50000)
+    : 300000
+);
+
+/**
+ * [findings/16 P2-9 修复] 等待交易确认，带可推导的超时。
+ *
+ * 旧实现把 setTimeout 直接写进 Promise.race：tx.wait() 先完成时计时器不会被清除，
+ * 每轮成功同步都会在事件循环里留一个 5 分钟句柄，拖住进程退出。这里在 finally 里 clearTimeout。
+ */
+async function waitForConfirmations(tx, confirmations) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      tx.wait(confirmations),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(
+            `Transaction confirmation timeout after ${Math.round(CONFIRMATION_TIMEOUT_MS / 1000)}s (waiting for ${confirmations} confirmations)`
+          )),
+          CONFIRMATION_TIMEOUT_MS
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 // ==================== 合约 ABI ====================
 // [M-2 FIX] ABI 对齐仓库内真实合约：原 updateMerkleRoot(bytes32,uint256,uint256)
 // 三参数签名在仓库内任何合约中都不存在（MerkleRiskRegistry 为一参数），
@@ -36,6 +72,9 @@ const RISK_REGISTRY_ABI = [
   'function merkleRootHistory(uint256) external view returns (bytes32)',
   'function lastOracleRootUpdate() external view returns (uint256)',
   'function owner() external view returns (address)',
+  // [P1 修复] AccessControl.hasRole —— 缺少它时 ORACLE_ROLE 预检永远跑不了
+  // （contract.hasRole 不是函数 → 预检被静默跳过）
+  'function hasRole(bytes32 role, address account) view returns (bool)',
   'event MerkleRootUpdated(bytes32 indexed oldRoot, bytes32 indexed newRoot, uint256 timestamp, string version)',
 ];
 
@@ -420,6 +459,11 @@ async function initBlockchain(healthCheckServerRef) {
   }
 
   // [Cross-check fix] Verify ORACLE_ROLE in addition to owner check
+  // [P1 修复] ABI 补齐 hasRole 后本预检才真正生效；此前 contract.hasRole 不是
+  // 函数 → 异常被吞掉 → 预检形同虚设。现在：
+  //   - hasRole 返回 false → 明确抛错（不静默继续）
+  //   - 合约根本没实现 hasRole（revert 且无返回数据）→ 明确告警并跳过
+  //   - 其他失败（RPC/网络/编码问题）→ 明确抛错，不再静默继续
   try {
     const ORACLE_ROLE = '0x68e79a7bf1e0bc45d0a330c573bc367f9cf464fd326078812f301165fbda4ef1';
     const hasRole = await contract.hasRole(ORACLE_ROLE, signer.address);
@@ -431,8 +475,14 @@ async function initBlockchain(healthCheckServerRef) {
     if (e.message && e.message.includes('没有 ORACLE_ROLE')) {
       throw e;
     }
-    // 合约可能没有 hasRole 函数 — 记录但不阻断
-    secureLog.warn('[Blockchain] 无法验证 ORACLE_ROLE（合约可能不支持 AccessControl）');
+    const isMissingFunction =
+      e.code === 'CALL_EXCEPTION' &&
+      (e.data === '0x' || e.data === undefined || e.data === null);
+    if (isMissingFunction) {
+      secureLog.warn('[Blockchain] 合约未实现 hasRole（可能未启用 AccessControl），跳过 ORACLE_ROLE 校验');
+    } else {
+      throw new Error(`ORACLE_ROLE 校验失败: ${e.message}`);
+    }
   }
 
   secureLog.info(
@@ -447,7 +497,7 @@ async function initBlockchain(healthCheckServerRef) {
 // ==================== Merkle Root 链上同步 ====================
 
 async function syncMerkleRootToChain(merkleRoot, totalAddresses, auditLogger) {
-  if (!contract || !signer || !provider)
+  if (!contract || !signer || !provider || !nonceManager)
     throw new Error('区块链组件未初始化');
 
   // [M-2 FIX] 读取当前 root 用 merkleRoot()（ABI 已对齐真实合约）
@@ -457,7 +507,10 @@ async function syncMerkleRootToChain(merkleRoot, totalAddresses, auditLogger) {
     return { txHash: null, skipped: true };
   }
 
-  const nonce = await nonceManager.getNonce();
+  // [P0 修复] NonceManager 的真实 API 是 getNextNonce/markSubmitted/markCompleted/
+  // syncFromChain。旧代码调用不存在的 getNonce() → 本函数在广播 Merkle root 之前
+  // 抛 TypeError → 每轮同步以 SYNC_FAILED 结束，链上 Merkle root 永不更新。
+  const nonce = await nonceManager.getNextNonce();
 
   // [M-2 FIX] 调用 ORACLE_ROLE 专用入口 updateMerkleRootFromOracle(bytes32)
   // （原三参数 updateMerkleRoot(bytes32,uint256,uint256) 在仓库内不存在对应合约）
@@ -496,24 +549,44 @@ async function syncMerkleRootToChain(merkleRoot, totalAddresses, auditLogger) {
   }
 
   const signedTx = await signer.signTransaction(unsignedTx);
-  const tx = await provider.broadcastTransaction(signedTx);
+  let tx;
+  try {
+    tx = await provider.broadcastTransaction(signedTx);
+  } catch (err) {
+    // 广播失败 → 该 nonce 已被占用但没有对应交易；交由 60 秒定时 syncFromChain 回收
+    secureLog.warn('[Sync] 交易广播失败:', err.message);
+    throw err;
+  }
+
+  // [P0 修复] 用真实 API 跟踪 pending 交易
+  nonceManager.markSubmitted(tx.hash, nonce);
 
   secureLog.info(`[Sync] 交易已广播: ${tx.hash}, nonce=${nonce}`);
 
   // [Audit-Fix #9] Use configurable MIN_CONFIRMATIONS instead of hardcoded 2
-  const receipt = await Promise.race([
-    tx.wait(MIN_CONFIRMATIONS),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(`Transaction confirmation timeout after 5 minutes (waiting for ${MIN_CONFIRMATIONS} confirmations)`)), 300000)
-    ),
-  ]);
+  // [findings/16 P2-9 修复] 超时分支此前既不回收 nonce 也不告警：交易可能稍后仍会上链，
+  //   本地 nonce 留在链上之后会让下一轮复用已消费 nonce（nonce too low /
+  //   replacement transaction underpriced），链上发布静默停滞。
+  //   现在超时与 tx.wait() 抛错都走 syncFromChain() + 告警，与回滚分支一致。
+  let receipt;
+  try {
+    receipt = await waitForConfirmations(tx, MIN_CONFIRMATIONS);
+  } catch (error) {
+    await nonceManager.syncFromChain();
+    await sendAlert(`[CRITICAL] Merkle root 交易确认失败: ${tx.hash} — ${error.message}`)
+      .catch((alertError) => secureLog.error('[Sync] 告警发送失败:', alertError.message));
+    throw error;
+  }
 
   if (receipt === null || receipt.status !== 1) {
     await nonceManager.syncFromChain(); // Re-sync nonce from chain
+    await sendAlert(`[CRITICAL] Merkle root 交易回滚: ${tx.hash}`)
+      .catch((alertError) => secureLog.error('[Sync] 告警发送失败:', alertError.message));
     throw new Error(`交易回滚: ${tx.hash}`);
   }
 
-  nonceManager.confirmNonce(nonce);
+  // [P0 修复] 旧代码调用不存在的 confirmNonce()
+  nonceManager.markCompleted(tx.hash, true);
 
   // [M-2 FIX] 版本号不再依赖合约（链下审计承载 totalAddresses/版本语义）
   secureLog.info(
@@ -545,13 +618,28 @@ function getNonceManager() {
   return nonceManager;
 }
 
+/**
+ * [测试接缝] 仅供单元测试注入桩（生产代码不调用）
+ * 避免契约测试依赖真实 RPC / 私钥
+ */
+function __setBlockchainForTest(state = {}) {
+  if ('provider' in state) provider = state.provider;
+  if ('signer' in state) signer = state.signer;
+  if ('contract' in state) contract = state.contract;
+  if ('nonceManager' in state) nonceManager = state.nonceManager;
+}
+
 module.exports = {
   RISK_REGISTRY_ABI,
   KMSSigner,
   parseDerSignature,
   initBlockchain,
   syncMerkleRootToChain,
+  // [findings/16 P2-9] 测试接缝：超时推导与等待逻辑需要可被单元测试直接断言
+  CONFIRMATION_TIMEOUT_MS,
+  waitForConfirmations,
   getProvider,
   getSigner,
   getNonceManager,
+  __setBlockchainForTest,
 };

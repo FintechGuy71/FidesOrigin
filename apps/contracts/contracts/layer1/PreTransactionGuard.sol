@@ -27,13 +27,14 @@ contract PreTransactionGuard is IPreTransactionGuard, AccessControl {
     
     function assessAddress(address addr) external view override returns (RiskAssessment memory) {
         if (addr == address(0)) revert InvalidAddress();
-        if (sanctionedCache[addr]) return RiskAssessment(Action.BLOCK, 100, 100, "Sanctioned", block.timestamp);
+        if (sanctionedCache[addr]) return RiskAssessment(Action.BLOCK, 100, 100, "Sanctioned", block.timestamp, true);
         (uint256 score,,,,, bool sanctioned, bool exists,) = riskRegistry.getProfile(addr);
-        if (!exists) return RiskAssessment(Action.ALLOW, 0, 0, "No data", block.timestamp);
+        if (!exists) return RiskAssessment(Action.ALLOW, 0, 0, "No data", block.timestamp, false);
         Action a = Action.ALLOW;
         if (sanctioned || score >= blockThreshold) a = Action.BLOCK;
         else if (score >= warnThreshold) a = Action.WARN;
-        return RiskAssessment(a, score, 80, a == Action.BLOCK ? "High risk" : "Medium risk", block.timestamp);
+        // [P1-9 FIX] 显式回传受制裁标志（不再由下游用 riskScore >= 100 反推）。
+        return RiskAssessment(a, score, 80, a == Action.BLOCK ? "High risk" : "Medium risk", block.timestamp, sanctioned);
     }
     
     function assessTransaction(TransactionIntent calldata intent) external view override returns (RiskAssessment memory) {
@@ -44,7 +45,7 @@ contract PreTransactionGuard is IPreTransactionGuard, AccessControl {
         uint256 maxScore = r1.riskScore > r2.riskScore ? r1.riskScore : r2.riskScore;
         Action a = r1.action;
         if (uint(r2.action) > uint(a)) a = r2.action;
-        return RiskAssessment(a, maxScore, 80, "Transaction checked", block.timestamp);
+        return RiskAssessment(a, maxScore, 80, "Transaction checked", block.timestamp, r1.sanctioned || r2.sanctioned);
     }
     
     function assessBatch(address[] calldata addrs) external view override returns (RiskAssessment[] memory results) {
@@ -60,6 +61,18 @@ contract PreTransactionGuard is IPreTransactionGuard, AccessControl {
         sanctionedCache[addr] = sanctioned;
     }
     
-    function setBlockThreshold(uint256 t) external onlyRole(ADMIN_ROLE) { blockThreshold = t; }
-    function setWarnThreshold(uint256 t) external onlyRole(ADMIN_ROLE) { warnThreshold = t; }
+    /// @dev [AUDIT 2026-12-07] 原 setter 无任何边界校验：blockThreshold 可被设成 0
+    ///      （阻断一切）或 > 100（永不阻断），warnThreshold 同理；两者还可交叉成
+    ///      warn > block，使 WARN 判定永远不可达。风险分定义域是 0..100。
+    error InvalidThreshold(uint256 value);
+
+    function setBlockThreshold(uint256 t) external onlyRole(ADMIN_ROLE) {
+        if (t > 100 || t < warnThreshold) revert InvalidThreshold(t);
+        blockThreshold = t;
+    }
+
+    function setWarnThreshold(uint256 t) external onlyRole(ADMIN_ROLE) {
+        if (t > 100 || t > blockThreshold) revert InvalidThreshold(t);
+        warnThreshold = t;
+    }
 }

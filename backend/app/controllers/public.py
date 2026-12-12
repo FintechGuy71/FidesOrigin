@@ -32,6 +32,25 @@ async def _count(db: AsyncSession, stmt) -> int:
     return int(result.scalar() or 0)
 
 
+# [AUDIT FIX 2026-12-09 P1] 免鉴权全表 COUNT 无缓存。
+#   本端点此前对 address_risks 与 transactions 各做一次无 WHERE 的全表 COUNT 且
+#   无任何缓存 —— 匿名请求可反复触发全表扫描。索引已在 models.py + 迁移 007 补齐
+#   （ix_address_risks_risk_level / ix_address_risks_risk_score），但索引只加速
+#   带 WHERE 的查询，不能消除全表 COUNT 的成本。
+#   统计口径本身是「量级数字」，30 秒陈旧度可接受。
+_STATS_CACHE_TTL_SECONDS = 30
+_STATS_CACHE_KEY = "fidesorigin:public:stats:v1"
+
+
+def _get_cache():
+    """取共享 CacheService；容器未就绪时返回 None，调用方降级为直查。"""
+    try:
+        from app.core.di import get_container
+        return get_container().cache
+    except Exception:  # pragma: no cover - 容器未就绪
+        return None
+
+
 @router.get(
     "/stats",
     summary="公开聚合统计",
@@ -48,6 +67,15 @@ async def get_public_stats(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]
     - monitored_transactions: transactions 表总数
     - blocked_today: risk_events 表今日 HIGH/CRITICAL 事件数
     """
+    cache = _get_cache()
+    if cache is not None:
+        try:
+            cached = await cache.get_json(_STATS_CACHE_KEY)
+            if isinstance(cached, dict) and "risk_addresses_total" in cached:
+                return cached
+        except Exception as e:  # 缓存读失败不应让统计端点 500
+            logger.warning("public_stats_cache_read_failed", error=str(e))
+
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -67,10 +95,16 @@ async def get_public_stats(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]
         ),
     )
 
-    return {
+    payload = {
         "risk_addresses_total": risk_total,
         "risk_addresses_high": risk_high,
         "monitored_transactions": monitored_total,
         "blocked_today": blocked_today,
         "generated_at": now.isoformat(),
     }
+    if cache is not None:
+        try:
+            await cache.set_json(_STATS_CACHE_KEY, payload, expire=_STATS_CACHE_TTL_SECONDS)
+        except Exception as e:  # 缓存写失败不应让统计端点 500
+            logger.warning("public_stats_cache_write_failed", error=str(e))
+    return payload

@@ -8,6 +8,9 @@ const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 
+// [FIX 2026-12-09 P3] 原子写：避免崩溃把基线 JSON 截断
+const { writeJsonAtomic } = require('../src/utils/atomicWrite');
+
 const CONFIG = {
   cacheDir: path.join(__dirname, '../cache'),
 };
@@ -72,8 +75,13 @@ class OpenSourceAggregator {
       { address: '0x6b175474e89094c44da98b954eedeac495271d0f', label: 'Dai_Stablecoin', category: 'WHITELIST' },
       { address: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599', label: 'Wrapped_BTC', category: 'WHITELIST' },
       { address: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', label: 'Wrapped_ETH', category: 'WHITELIST' },
-      // 已知的黑客/诈骗地址（社区标记）
-      { address: '0x1f9c2d7c0b5e4a8f3d6e9b2c5a7d8e4f1b3c6a9d', label: 'Phishing_Historic', category: 'BLACKLIST' },
+      // [FIX 2026-12-09 P3] 移除伪造黑名单条目 0x1f9c2d7c0b5e4a8f3d6e9b2c5a7d8e4f1b3c6a9d
+      //   （原 label 'Phishing_Historic'，category BLACKLIST → riskScore 100，可上链）。
+      //   该地址是手工拼出的 40 hex 占位符：无来源 id、无 provenance、无任何可核验依据，
+      //   一旦聚合结果被写链就会把一个不存在的地址发布为「已制裁」。
+      //   与 expand-library.js / importEtherscanStatic.js 的同类修复保持一致：
+      //   硬编码黑名单行必须来自规范地址表（src/adapters/canonicalAddresses.js）。
+      //   本数组其余 6 条都是公开标签的【非制裁】合约（WHITELIST/0），保留。
     ];
     
     for (const item of knownLabels) {
@@ -191,7 +199,7 @@ class OpenSourceAggregator {
     }));
     
     const outputFile = path.join(CONFIG.cacheDir, 'aggregated-risk-data.json');
-    fs.writeFileSync(outputFile, JSON.stringify(output, null, 2));
+    writeJsonAtomic(outputFile, output);
     
     // 同时更新 daily-sync 用的格式
     const dailySyncFormat = output.map(a => ({
@@ -203,7 +211,7 @@ class OpenSourceAggregator {
     }));
     
     const dailyFile = path.join(CONFIG.cacheDir, 'risk-database.json');
-    fs.writeFileSync(dailyFile, JSON.stringify(dailySyncFormat, null, 2));
+    writeJsonAtomic(dailyFile, dailySyncFormat);
     
     console.log(`\n💾 已保存:`);
     console.log(`   ${outputFile} (${output.length} 条)`);
@@ -211,4 +219,8 @@ class OpenSourceAggregator {
   }
 }
 
-new OpenSourceAggregator().aggregateAll().catch(console.error);
+// [FIX 2026-12-09 P2] 入口失败必须以非 0 退出码结束（此前 .catch(console.error) → exit 0）
+new OpenSourceAggregator().aggregateAll().catch((error) => {
+  console.error('❌ 开源数据聚合失败:', error);
+  process.exit(1);
+});

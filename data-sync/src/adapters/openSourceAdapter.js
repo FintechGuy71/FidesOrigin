@@ -39,6 +39,9 @@ class OpenSourceAdapter {
     let requestCount = 0;
     const MAX_REQUESTS_PER_MINUTE = 30; // GitHub API 限制
     const requestTimestamps = [];
+    // [FIX 2026-12-08 P2] 被抓取但无法表示为地址记录的来源必须显式记为「已跳过」，
+    // 不能只在 stdout 打一个数字就丢弃 —— 操作者会误以为钓鱼域名已被覆盖。
+    this.skippedSources = [];
     
     for (const source of this.sources) {
       try {
@@ -68,6 +71,11 @@ class OpenSourceAdapter {
     
     // 去重
     const uniqueAddresses = this.deduplicate(allAddresses);
+    
+    // 显式汇报被跳过的来源（抓到了但无法入库）
+    for (const s of this.skippedSources || []) {
+      console.warn(`[${this.name}] ⚠️ 跳过来源 ${s.name}: ${s.count} 条 — ${s.reason}`);
+    }
     
     console.log(`[${this.name}] 获取完成: ${uniqueAddresses.length} 个唯一地址`);
     return uniqueAddresses;
@@ -164,6 +172,14 @@ class OpenSourceAdapter {
     // 但我们可以记录这些域名用于前端拦截
     if (data.blacklist) {
       console.log(`[${this.name}] MetaMask: ${data.blacklist.length} 个黑名单域名`);
+      // [FIX 2026-12-08 P2] 域名无法用地址记录表示（当前无域名/白名单存储模型），
+      // 因此显式登记为「已跳过」来源，避免让操作者误以为该来源已被覆盖。
+      this.skippedSources = this.skippedSources || [];
+      this.skippedSources.push({
+        name: source.name,
+        reason: 'domain blacklist cannot be represented as an address record (no domain model)',
+        count: data.blacklist.length,
+      });
     }
     
     return addresses;

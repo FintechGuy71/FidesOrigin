@@ -3,12 +3,21 @@
 /**
  * 综合数据导入脚本
  * 同时导入多个数据源
+ *
+ * [FIX 2026-12-08 P1] 修复：
+ *   1) OpenSourceAdapter 从 enhanced 模块导出 → 实际不存在 → new undefined() 直接崩溃；
+ *      改为 OpenSourceEnhancedAdapter（openSourceEnhancedAdapter.js 的真实导出名）；
+ *   2) importOFAC() 实调的是 opensource 适配器的 getOFACAddresses()，
+ *      而生产 OFAC 源已切到结构化 XML 版 OFACAdapter（src/adapters/ofacAdapter.js）——
+ *      改为 await this.adapters.ofac.fetchSanctions()（失败即抛错，不再静默返回空名单）；
+ *   3) 各数据源失败此前只打印一行、sync log 硬编码 status: 'SUCCESS'；
+ *      现按失败累积出 PARTIAL/FAILED + 明细，并在失败时以非 0 退出码结束。
  */
 
 const { PrismaClient } = require('@prisma/client');
-const { OpenSourceAdapter } = require('../src/adapters/openSourceEnhancedAdapter');
+const { OpenSourceEnhancedAdapter } = require('../src/adapters/openSourceEnhancedAdapter');
 const { EtherscanAdapter } = require('../src/adapters/etherscanAdapter');
-const { OFACSimpleAdapter } = require('../src/adapters/ofacSimpleAdapter');
+const { OFACAdapter } = require('../src/adapters/ofacAdapter');
 const { ChainalysisAdapter } = require('../src/adapters/chainalysisAdapter');
 require('dotenv').config();
 
@@ -17,10 +26,10 @@ const prisma = new PrismaClient();
 class ComprehensiveDataImporter {
   constructor() {
     this.adapters = {
-      opensource: new OpenSourceAdapter(),
+      opensource: new OpenSourceEnhancedAdapter(),
       etherscan: new EtherscanAdapter(),
-      ofac: new OFACSimpleAdapter(),
-      chainalysis: new ChainalysisAdapter(),
+      ofac: new OFACAdapter(),
+      chainalysis: new ChainalysisAdapter(process.env.CHAINALYSIS_API_KEY),
     };
     
     this.stats = {
@@ -34,6 +43,15 @@ class ComprehensiveDataImporter {
         WHITELIST: 0,
       },
     };
+
+    // [FIX 2026-12-09 P2] --dry-run：只抓取与统计，不写库、不写审计日志。
+    //   此前批量写库既无 dry-run 也无确认/快照 —— 一次跑错范围就会静默改写
+    //   所有既有地址的 category/riskScore，且没有任何回滚产物。
+    this.dryRun = process.argv.includes('--dry-run');
+
+    // [FIX 2026-12-08 P1] 失败必须被累积并反映到审计日志里（此前只 console.error 一行）
+    this.failures = [];
+    this.skipped = [];
   }
 
   async importAll() {
@@ -49,16 +67,17 @@ class ComprehensiveDataImporter {
     // 2. 导入Etherscan数据（如果配置了API Key）
     await this.importEtherscan();
     
-    // 3. 导入OFAC数据
+    // 3. 导入OFAC数据（结构化 XML 适配器，失败即抛错）
     await this.importOFAC();
     
     // 4. 导入Chainalysis数据（备用地址）
     await this.importChainalysis();
     
-    // 打印统计
-    await this.printStats(startTime);
+    // 打印统计（同时写审计日志并返回真实状态）
+    const result = await this.printStats(startTime);
     
     await prisma.$disconnect();
+    return result;
   }
 
   async importOpenSource() {
@@ -74,6 +93,7 @@ class ComprehensiveDataImporter {
       
     } catch (error) {
       console.error(`   ❌ 失败:`, error.message);
+      this.failures.push({ source: 'OpenSource', error: error.message });
     }
   }
 
@@ -84,6 +104,7 @@ class ComprehensiveDataImporter {
     if (!this.adapters.etherscan.isAvailable()) {
       console.log('   ⏭️  跳过: API Key未配置');
       console.log('   💡 提示: 在.env中设置 ETHERSCAN_API_KEY');
+      this.skipped.push({ source: 'Etherscan', reason: 'API key not configured' });
       return;
     }
     
@@ -96,6 +117,7 @@ class ComprehensiveDataImporter {
       
     } catch (error) {
       console.error(`   ❌ 失败:`, error.message);
+      this.failures.push({ source: 'Etherscan', error: error.message });
     }
   }
 
@@ -104,8 +126,9 @@ class ComprehensiveDataImporter {
     console.log('─────────────────────────────────');
     
     try {
-      // 使用简单适配器获取已知地址
-      const addresses = this.adapters.opensource.getOFACAddresses();
+      // [FIX 2026-12-08 P1] 生产 OFAC 源 = 结构化 XML 适配器（src/adapters/ofacAdapter.js）
+      //   它在所有源都拉取失败时【抛错】—— 不再返回空名单冒充「查过了，都不制裁」。
+      const addresses = await this.adapters.ofac.fetchSanctions();
       const result = await this.saveToDatabase(addresses, 'OFAC');
       
       this.stats.bySource['OFAC'] = result;
@@ -113,6 +136,7 @@ class ComprehensiveDataImporter {
       
     } catch (error) {
       console.error(`   ❌ 失败:`, error.message);
+      this.failures.push({ source: 'OFAC', error: error.message });
     }
   }
 
@@ -121,6 +145,7 @@ class ComprehensiveDataImporter {
     console.log('─────────────────────────────────');
     
     try {
+      // [FIX 2026-12-08 P1] chainalysisAdapter 失败即抛错（不再静默返回空名单）
       const addresses = await this.adapters.chainalysis.fetchSanctions();
       const result = await this.saveToDatabase(addresses, 'Chainalysis');
       
@@ -129,13 +154,22 @@ class ComprehensiveDataImporter {
       
     } catch (error) {
       console.error(`   ❌ 失败:`, error.message);
+      this.failures.push({ source: 'Chainalysis', error: error.message });
     }
   }
 
   async saveToDatabase(addresses, source) {
     let newCount = 0;
     let updatedCount = 0;
-    
+    const writeErrors = [];
+
+    // [FIX 2026-12-09 P2] dry-run 完全不碰数据库（既不 findUnique 也不 create/update）
+    if (this.dryRun) {
+      console.log(`   🧪 [DRY-RUN] ${source}: 抓到 ${addresses.length} 个地址（未写库）`);
+      this.stats.totalImported += addresses.length;
+      return { newCount: 0, updatedCount: 0, total: addresses.length, writeErrors: [], dryRun: true };
+    }
+
     for (const addr of addresses) {
       try {
         const existing = await prisma.riskAddress.findUnique({
@@ -170,6 +204,7 @@ class ComprehensiveDataImporter {
         
       } catch (error) {
         console.error(`   保存失败 ${addr.address}:`, error.message);
+        writeErrors.push({ address: addr.address, error: error.message });
       }
     }
     
@@ -177,7 +212,11 @@ class ComprehensiveDataImporter {
     this.stats.newCount += newCount;
     this.stats.updatedCount += updatedCount;
     
-    return { newCount, updatedCount, total: addresses.length };
+    if (writeErrors.length) {
+      this.failures.push({ source, error: `${writeErrors.length} 条写入失败`, details: writeErrors });
+    }
+    
+    return { newCount, updatedCount, total: addresses.length, writeErrors };
   }
 
   mergeSources(existing, new_) {
@@ -194,6 +233,14 @@ class ComprehensiveDataImporter {
 
   async printStats(startTime) {
     const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+
+    // [FIX 2026-12-09 P2] dry-run 不查库、不写审计日志（logged=false 是如实反映）
+    if (this.dryRun) {
+      console.log('\n🧪 [DRY-RUN] 未写库、未写审计日志');
+      console.log(`   抓取到 ${this.stats.totalImported} 个地址；失败源 ${this.failures.length} 个；跳过 ${this.skipped.length} 个`);
+      for (const f of this.failures) console.error(`   - ${f.source}: ${f.error}`);
+      return { logged: false, dryRun: true, status: 'DRY_RUN' };
+    }
     
     // 获取数据库最新统计
     const totalInDb = await prisma.riskAddress.count();
@@ -220,29 +267,75 @@ class ComprehensiveDataImporter {
     console.log(`   ├─ 白名单: ${whitelistCount}`);
     console.log(`   └─ 待同步: ${pendingSync}`);
     
-    // 记录同步日志
-    await prisma.syncLog.create({
-      data: {
-        source: 'Comprehensive_Import',
-        addressesCount: this.stats.totalImported,
-        newCount: this.stats.newCount,
-        updatedCount: this.stats.updatedCount,
-        status: 'SUCCESS',
-        details: JSON.stringify({
-          duration: `${duration}s`,
-          bySource: this.stats.bySource,
-          byCategory: this.stats.byCategory,
-        }),
-      },
-    });
+    // [FIX 2026-12-08 P1] 状态反映真实结果，不再硬编码 SUCCESS
+    const succeeded = Object.keys(this.stats.bySource).length;
+    const status = this.failures.length === 0
+      ? 'SUCCESS'
+      : (succeeded > 0 ? 'PARTIAL' : 'FAILED');
+    
+    // 记录同步日志（prisma.syncLog）
+    let logged = true;
+    try {
+      await prisma.syncLog.create({
+        data: {
+          source: 'Comprehensive_Import',
+          addressesCount: this.stats.totalImported,
+          newCount: this.stats.newCount,
+          updatedCount: this.stats.updatedCount,
+          status,
+          details: JSON.stringify({
+            duration: `${duration}s`,
+            bySource: this.stats.bySource,
+            byCategory: this.stats.byCategory,
+            failures: this.failures,
+            skipped: this.skipped,
+          }),
+        },
+      });
+    } catch (error) {
+      logged = false;
+      console.error('❌ 审计日志写入失败（prisma.syncLog）:', error.message);
+    }
+    
+    if (this.failures.length) {
+      console.error(`\n❌ ${this.failures.length} 个数据源失败 —— 审计状态: ${status}`);
+      for (const f of this.failures) {
+        console.error(`   - ${f.source}: ${f.error}`);
+      }
+    }
     
     console.log('\n✅ 所有数据已导入完成！');
     console.log('\n下一步:');
     console.log('   1. 运行链上同步: node scripts/syncToChain.js');
     console.log('   2. 查看系统状态: node scripts/checkStatus.js\n');
+
+    return { logged, status };
   }
 }
 
 // 运行导入
 const importer = new ComprehensiveDataImporter();
-importer.importAll().catch(console.error);
+importer.importAll()
+  .then((result) => {
+    // [FIX 2026-12-09 P2] dry-run：只要有源失败就以非 0 退出，但不因「没写审计日志」而失败
+    if (result && result.dryRun) {
+      if (importer.failures.length > 0) {
+        console.error(`❌ [DRY-RUN] ${importer.failures.length} 个数据源失败`);
+        process.exit(1);
+      }
+      return;
+    }
+    // [FIX 2026-12-08 P1] 失败必须以非 0 退出码结束（此前是 .catch(console.error)）
+    if (!result || !result.logged) {
+      console.error('❌ 审计日志写入失败 —— 整轮失败');
+      process.exit(1);
+    }
+    if (importer.failures.length > 0) {
+      console.error(`❌ ${importer.failures.length} 个数据源失败 —— 整轮失败`);
+      process.exit(1);
+    }
+  })
+  .catch((error) => {
+    console.error('❌ 综合导入失败:', error);
+    process.exit(1);
+  });

@@ -62,8 +62,23 @@ contract PolicyEngineV2 is Initializable, AccessControlUpgradeable, UUPSUpgradea
         return (ActionType.ALLOW, "No match");
     }
 
-    function recordTx(address addr) external {
-        txTimestamps[addr].push(block.timestamp);
+    /// @dev [AUDIT 2026-12-07] 原实现 `function recordTx(address addr) external`
+    ///      无鉴权且无上限：任何地址可对任意账户无限追加时间戳，txTimestamps 单调
+    ///      增长直至交易 gas 上限，构成无成本存储膨胀与 DoS 面。改为
+    ///      RULE_MANAGER_ROLE 限定 + 保留窗口裁剪（与 maxTxPerHour 的滚动窗口语义一致）。
+    uint256 public constant MAX_TX_TIMESTAMPS = 256;
+
+    function recordTx(address addr) external onlyRole(RULE_MANAGER_ROLE) {
+        uint256[] storage ts = txTimestamps[addr];
+        if (ts.length >= MAX_TX_TIMESTAMPS) {
+            // 丢弃最旧的一条，保持数组长度有界（O(n) 搬移，n <= 256）
+            for (uint256 i = 0; i + 1 < ts.length; i++) {
+                ts[i] = ts[i + 1];
+            }
+            ts[ts.length - 1] = block.timestamp;
+        } else {
+            ts.push(block.timestamp);
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyRole(DEFAULT_ADMIN_ROLE) {}

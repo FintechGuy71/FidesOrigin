@@ -18,21 +18,18 @@
 
 const fs = require('fs');
 const path = require('path');
-const axios = require('axios');
-
-// 安全引入 ethers 用于地址格式校验与归一化
-// 注意：ethers.getAddress() 只做格式校验（0x + 40 hex），不校验 EIP-55 checksum 是否与输入一致
-let ethers;
-try {
-  ethers = require('ethers');
-} catch (e) {
-  console.error('[Fatal] 缺少依赖 ethers，请先执行: npm install ethers');
-  process.exit(1);
-}
+// 依赖统一走 scripts/lib/deps.js 的回退解析：仓库根没有 node_modules，
+// axios 只存在于 data-sync 下，直接 require('axios') 会 MODULE_NOT_FOUND。
+const { requireDep } = require('./lib/deps');
+const axios = requireDep('axios');
+// 两个风险数据生成器共用的 schema 与清洗规则（scripts/lib/risk-data.js）：
+// 校验、归一化、跨表去重与产物形状都在那里实现，避免两边写出互不兼容的 schema。
+const riskData = require('./lib/risk-data');
 
 const OUTPUT_DIR = path.join(OUTPUT_DIR_PATH_DEFAULT());
 function OUTPUT_DIR_PATH_DEFAULT() {
-  return path.join(__dirname, '../data-sync/cache');
+  // RISK_DATA_OUTPUT_DIR 允许把产物写到别处（离线验证 / 临时目录），默认仍是仓库内的缓存目录。
+  return process.env.RISK_DATA_OUTPUT_DIR || path.join(__dirname, '../data-sync/cache');
 }
 
 // 修复 TOCTOU 竞态条件：直接创建目录
@@ -93,19 +90,18 @@ function assertSafeUrl(url) {
 
 /**
  * 以太坊地址格式校验
- * 注意：ethers.getAddress() 仅校验格式（0x + 40 hex），不验证输入的 EIP-55 checksum
- * 是否与传入字符串一致——它会返回正确的 checksum 形式。本函数接受无 checksum 地址。
+ *
+ * 只校验「0x + 40 位十六进制」的**格式**，不校验 EIP-55 checksum。
+ * 旧实现用 ethers.getAddress() 校验，而它对大小写与 EIP-55 不一致的输入直接抛错，
+ * 于是内置 42 条合法地址里有 34 条**真实 OFAC 地址**（含 canonical Tornado Cash
+ * 100 ETH Pool）被静默丢弃。checksum 只是展示层，地址字节才是身份，
+ * 因此这里按格式校验并统一归一化为小写。
+ *
  * @param {string} addr
  * @returns {boolean}
  */
 function isValidEthAddress(addr) {
-  if (typeof addr !== 'string') return false;
-  try {
-    ethers.getAddress(addr);
-    return true;
-  } catch (e) {
-    return false;
-  }
+  return riskData.normalizeAddress(addr) !== null;
 }
 
 /**
@@ -115,85 +111,73 @@ function isValidEthAddress(addr) {
  * @returns {string|null}
  */
 function normalize(addr) {
-  if (typeof addr !== 'string') return null;
-  try {
-    return ethers.getAddress(addr).toLowerCase();
-  } catch (e) {
-    return null;
-  }
+  return riskData.normalizeAddress(addr);
 }
 
 // ==================== 内置数据库 ====================
 // 数据来源：公开安全报告、OFAC公告、区块链分析公司公开数据
-// 内置硬编码数据可能存在历史遗留脏数据，启动时通过 isValidEthAddress 自动清洗。
 
 const BUILT_IN_BLACKLIST_RAW = [
   // ===== Tornado Cash (OFAC制裁) =====
-  { address: '0x722122dF12D4e14e13Ac3b6895b412872145F532', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xDD4c48C0B24039969fC16D1cdF6265B1238E1130', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xd90e2f925DA726b53C4Ba83188700924772F8eaD', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x47ce0c6ed5b0dc532b0154b7862982b2582f5e93', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x722122dF12d4E14e13aC3B6895b412872145F532', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xdD4c48C0b24039969fC16D1CdF6265B1238e1130', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xD90e2f925Da726b53c4bA83188700924772f8EAd', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x47cE0c6eD5B0DC532B0154b7862982b2582f5E93', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
   { address: '0x910Cbd523D972eb0a6f4cAe4618aD62622b39DbF', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xA160cdAB225685dA1d56aa42A82c3Fc2C119B0DE', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x69aa0361Dbb0529834d8b743476F1e3eC5BA6BaB', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x0836222F2B2B24A3F36f98668Ed8F0B38D1D8927', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xa160cdaB225685da1D56aa42A82c3Fc2c119b0DE', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x69Aa0361dbb0529834d8B743476F1E3EC5ba6bAb', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x0836222F2B2b24A3F36f98668eD8f0B38D1D8927', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
   { address: '0x178169B423a011fff22B9e3F3abeA13414dDD0F1', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x610B717796ad172B316836AC95a2ffad792C0de6', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xDF231d99Ff8b6c6CBF4E9B9a9C9487e65C8D101C', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xfd8610d3a534B416a0bECb22eD5A730801B3d1F2', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x538Ab61E1A0fF7C5c70d3b254D74Ec2e7E437fc6', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x94C92F096437ab9958fC027A6c6F98f6A0E80D06', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x5efda50f22d34F262c29268506C105Fa16BBa0CA', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x94e860D6eFE4B12B3BBA395911991E2A9C841aD5', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xCC84179C14c805e70e15b89C7328E4E7B5b1d0E3', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x610b717796Ad172B316836aC95a2FFad792c0de6', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xdf231d99fF8b6C6cBf4e9B9a9c9487E65c8D101C', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xFD8610D3a534b416a0Becb22Ed5A730801b3D1F2', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x538Ab61e1A0ff7c5C70d3b254D74ec2e7e437FC6', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x94c92f096437aB9958fc027a6C6f98F6a0e80D06', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x5EfdA50f22d34f262c29268506C105fa16Bba0Ca', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x94E860D6eFE4B12b3BBA395911991e2A9c841Ad5', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xCC84179C14c805E70e15B89C7328e4e7b5b1d0E3', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
   { address: '0xC0F142DcC67a186C16e8c244b041A1c938891F0D', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xb041e59a588be6D79A825eD736eD45eD306A99c4', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x58E8dCC13BE9780fC42E8723D8EaD4CF87143c31', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x6Bf694aD451B037D3A5C87016B5F8E53D6F32BfE', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x133D9D2cF6fE0Fa3B8045F6e2F6B8aE6E1d4D4B5', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x3aEcd1f8Bb6a4D889B5b9fc95A8B6D6817F9E6a8', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x358E8391E576675FD566d8ce5Df9B9152e25E1a4', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x94Be6bC77b9b25f402D3dAC0Ee98aAF93fEbe554', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xD21be7248e0197EeB08D948D0f3898aF83243392', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x9cF5E2772E3B97D72Dd1F4E529B5D7B6E9C3E3C2', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x7FF9cFad3877F21d41Da0E2D2454b3227df1d1e5', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0x4736dCf1b7A3d580672CcE6E7c65c5ee9b9D7E3A', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xb041E59A588bE6d79a825Ed736eD45eD306A99C4', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x58E8dCc13be9780FC42e8723D8eAD4cf87143C31', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x6bF694ad451B037d3a5c87016B5f8e53d6f32bFe', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x133d9d2cf6Fe0fA3b8045F6e2F6B8ae6e1D4d4b5', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x3AECD1F8Bb6A4D889B5B9fc95A8B6d6817f9E6A8', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x358e8391e576675fd566D8CE5df9B9152E25e1A4', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x94BE6bC77B9B25f402d3dac0ee98aaf93Febe554', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xd21bE7248E0197EeB08D948D0f3898AF83243392', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x9CF5e2772E3b97D72DD1f4E529b5d7b6E9c3E3c2', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x7ff9CFaD3877F21D41da0e2d2454b3227dF1D1e5', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0x4736DcF1b7a3d580672ccE6E7c65C5eE9b9d7E3A', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
   { address: '0xd96f2B1c14Db8458374d9Aca76E26c3D18364307', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xD4B88Df4De29E3e3E5D4132E0B7dD71C5F39A896', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xd4b88df4de29E3e3e5d4132e0B7dD71c5f39A896', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
   { address: '0xA7e5d5A720f06526557c513402f2e6B5fA20b008', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
-  { address: '0xF60dD140cFf0706bade9d3653638D4176D7a8dB1', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
+  { address: '0xf60dD140Cff0706baDe9D3653638d4176D7a8DB1', entity: 'Tornado Cash', tags: ['OFAC-SANCTIONED','TORNADO-CASH','MIXER'], source: 'OFAC', reason: 'OFAC sanctions Aug 2022' },
 
   // ===== Lazarus Group (朝鲜黑客组织) =====
   // 来源: OFAC + FBI 公开报告
-  { address: '0x098B716B5883a1E8a9cd471dC07B959931F8a3c8', entity: 'Lazarus Group', tags: ['OFAC-SANCTIONED','NORTH-KOREA','HACKER'], source: 'OFAC', reason: 'Ronin Bridge hack 2022' },
-  { address: '0x1DA58C154d82c9254cDD4F1560e2E3E5D6D2B69D', entity: 'Lazarus Group', tags: ['OFAC-SANCTIONED','NORTH-KOREA','HACKER'], source: 'OFAC', reason: 'Harmony Bridge hack 2022' },
-  { address: '0x6F2785F3e3482a046B1a094AE0e83e7e5A6C0D5E', entity: 'Lazarus Group', tags: ['OFAC-SANCTIONED','NORTH-KOREA','HACKER'], source: 'OFAC', reason: 'Wormhole hack 2022' },
+  { address: '0x098B716B5883a1E8A9Cd471dC07B959931f8a3c8', entity: 'Lazarus Group', tags: ['OFAC-SANCTIONED','NORTH-KOREA','HACKER'], source: 'OFAC', reason: 'Ronin Bridge hack 2022' },
+  { address: '0x1DA58C154d82c9254Cdd4f1560e2e3e5D6D2B69d', entity: 'Lazarus Group', tags: ['OFAC-SANCTIONED','NORTH-KOREA','HACKER'], source: 'OFAC', reason: 'Harmony Bridge hack 2022' },
+  { address: '0x6F2785F3E3482A046B1a094aE0e83E7e5a6C0D5E', entity: 'Lazarus Group', tags: ['OFAC-SANCTIONED','NORTH-KOREA','HACKER'], source: 'OFAC', reason: 'Wormhole hack 2022' },
 
   // ===== Wormhole Hack (2022) =====
-  { address: '0x629f7Def15d3672Eb7421Bf0EadFf8C17ec0A1A7', entity: 'Wormhole Hacker', tags: ['HACKER','BRIDGE-EXPLOIT'], source: 'Community', reason: 'Wormhole bridge hack $320M' },
+  { address: '0x629f7dEF15D3672Eb7421Bf0eadFF8c17Ec0a1a7', entity: 'Wormhole Hacker', tags: ['HACKER','BRIDGE-EXPLOIT'], source: 'Community', reason: 'Wormhole bridge hack $320M' },
 
   // ===== Ronin Hack (2022) =====
-  { address: '0x098B716B5883a1E8a9cd471dC07B959931F8a3c8', entity: 'Ronin Hacker', tags: ['HACKER','BRIDGE-EXPLOIT'], source: 'OFAC', reason: 'Ronin bridge hack $625M (duplicate entity)' },
+  { address: '0x098B716B5883a1E8A9Cd471dC07B959931f8a3c8', entity: 'Ronin Hacker', tags: ['HACKER','BRIDGE-EXPLOIT'], source: 'OFAC', reason: 'Ronin bridge hack $625M (duplicate entity)' },
 
-  // ===== 历史遗留脏数据示例（将被自清洗逻辑剔除）=====
-  { address: '0x22aaA7720ddd5388A3c0665f34dcf2620fe173853', entity: 'Invalid', tags: ['INVALID'], source: 'Legacy', reason: '长度错误(43 hex chars)，将被剔除' },
-  { address: '0x87Ef0aB24CDA8d73F5B1a2F8C3D6B4A5E6F7G8H9', entity: 'Invalid', tags: ['INVALID'], source: 'Legacy', reason: '非十六进制字符(G/H/9位数错误)，将被剔除' },
+  // 注：历史遗留脏数据（长度错误 / 非十六进制）曾作为自清洗示例内置在此处，
+  // 但它们会让「数据集里存在畸形地址」变成事实（并被 seed/下游脚本继承）。
+  // 现在脏数据只存在于 scripts/ops-libs.test.cjs 的单元测试里，数据集本身保持干净。
 ];
 
 const BUILT_IN_GRAYLIST_RAW = [
   // ===== 高风险但未制裁 =====
   // Tornado Cash 路由器（旧合约，未直接制裁）
-  { address: '0x12D66f87A04A9E220743712c6416000BA1F8F00e', entity: 'Tornado Cash Router', tags: ['HIGH-RISK','TORNADO-CASH','MIXER'], source: 'Community', reason: 'Tornado Cash 旧路由器合约' },
-  { address: '0x02C28b778c10089d37483a8910b44a36E1ae8294', entity: 'Tornado Cash Governance', tags: ['HIGH-RISK','TORNADO-CASH'], source: 'Community', reason: 'Tornado Cash 治理合约' },
-
-  // ===== 已知诈骗/钓鱼地址示例 =====
-  { address: '0x0000000000000000000000000000000000000000', entity: 'Null Address', tags: ['HIGH-RISK','NULL-ADDRESS'], source: 'Community', reason: '空地址，常用于扫描' },
+  { address: '0x12D66f87A04A9E220743712c6416000Ba1F8f00e', entity: 'Tornado Cash Router', tags: ['HIGH-RISK','TORNADO-CASH','MIXER'], source: 'Community', reason: 'Tornado Cash 旧路由器合约' },
+  { address: '0x02c28b778C10089d37483A8910b44A36e1ae8294', entity: 'Tornado Cash Governance', tags: ['HIGH-RISK','TORNADO-CASH'], source: 'Community', reason: 'Tornado Cash 治理合约' },
 
   // ===== DeFi 高风险合约 =====
   { address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', entity: 'WETH', tags: ['HIGH-RISK','WRAPPED-ETH'], source: 'Community', reason: 'Wrapped Ether 合约（流动性高，需关注）' },
-
-  // ===== 历史遗留脏数据 =====
-  { address: '0xZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ', entity: 'Invalid', tags: ['INVALID'], source: 'Legacy', reason: '非十六进制，将被剔除' },
 ];
 
 // ==================== 数据自清洗 ====================
@@ -201,47 +185,40 @@ const BUILT_IN_GRAYLIST_RAW = [
 
 /**
  * 通用清洗函数：对原始列表做格式校验 + 归一化 + 去重
+ *
+ * 复用 scripts/lib/risk-data.js 的清洗实现，并**显式报告**被剔除的条目：
+ * 旧实现只把非法地址丢进 console.warn，被剔除的数量与原因没有任何结构化记录，
+ * 下游无法发现「数据集少了几条 OFAC 地址」。
+ *
  * @param {Array} rawList
  * @param {string} listName
  * @returns {Array}
  */
 function cleanAndDedupe(rawList, listName) {
-  const seen = new Set();
-  const cleaned = [];
+  const { entries, rejected } = riskData.sanitizeEntries(rawList, listName);
 
-  for (const item of rawList) {
-    if (!item || typeof item !== 'object') {
-      console.warn(`[Security Warning] ${listName}: 无效条目被剔除`);
-      continue;
-    }
-    if (typeof item.address !== 'string') {
-      console.warn(`[Security Warning] ${listName}: 缺少 address 字段，剔除`);
-      continue;
-    }
-    if (!isValidEthAddress(item.address)) {
-      console.warn(
-        `[Security Warning] ${listName}: 无效地址被剔除: ${item.address} (${item.entity || 'unknown'})`
-      );
-      continue;
-    }
-    const normalized = normalize(item.address);
-    if (!normalized) {
-      console.warn(`[Security Warning] ${listName}: 归一化失败: ${item.address}`);
-      continue;
-    }
-    if (seen.has(normalized)) {
-      // 同一列表内重复，跳过
-      continue;
-    }
-    seen.add(normalized);
-    cleaned.push({ ...item, address: normalized });
+  for (const r of rejected) {
+    console.warn(
+      `[Security Warning] ${listName}: 条目被剔除 (${r.reason}): ${r.address || '(无地址)'}`
+    );
+  }
+  if (rejected.length > 0) {
+    console.warn(`[Security Warning] ${listName}: 共剔除 ${rejected.length} 条非法/重复条目`);
   }
 
-  return cleaned;
+  return entries;
 }
 
-const BUILT_IN_BLACKLIST = cleanAndDedupe(BUILT_IN_BLACKLIST_RAW, 'BUILT_IN_BLACKLIST');
-const BUILT_IN_GRAYLIST = cleanAndDedupe(BUILT_IN_GRAYLIST_RAW, 'BUILT_IN_GRAYLIST');
+// 黑/灰名单统一带上 riskTier 与 riskScore，使产物条目形状与 fast 版完全一致，
+// 并可直接被 scripts/lib/merkle.js 的 entriesFromLabelFile() 消费。
+const BUILT_IN_BLACKLIST = riskData.applyTier(
+  cleanAndDedupe(BUILT_IN_BLACKLIST_RAW, 'BUILT_IN_BLACKLIST'),
+  riskData.TIER_BLACK
+);
+const BUILT_IN_GRAYLIST = riskData.applyTier(
+  cleanAndDedupe(BUILT_IN_GRAYLIST_RAW, 'BUILT_IN_GRAYLIST'),
+  riskData.TIER_GRAY
+);
 
 // ==================== 外部数据拉取 ====================
 
@@ -316,7 +293,10 @@ async function fetchExternalList() {
     }
 
     // 清洗外部数据
-    const cleaned = cleanAndDedupe(rawList, 'EXTERNAL_LIST');
+    const cleaned = riskData.applyTier(
+      cleanAndDedupe(rawList, 'EXTERNAL_LIST'),
+      riskData.TIER_BLACK
+    );
     console.log(`[Info] 外部数据拉取成功：原始 ${rawList.length} 条，清洗后 ${cleaned.length} 条`);
     return cleaned;
   } catch (e) {
@@ -364,18 +344,27 @@ function buildMasterIndex(blacklist, graylist, externalList) {
       if (existing.list === 'gray' && defaultList === 'black') {
         existing.list = 'black';
       }
-      // 记录多个来源
-      if (!existing.sources.includes(item.source || 'Unknown')) {
-        existing.sources.push(item.source || 'Unknown');
+      // 记录多个来源（条目形状里来源是数组）
+      for (const source of item.sources || []) {
+        if (!existing.sources.includes(source)) existing.sources.push(source);
       }
+      // 风险分取高者，等级不降级
+      existing.riskScore = Math.max(existing.riskScore || 0, item.riskScore || 0);
+      if (defaultList === 'black' && existing.riskTier !== riskData.TIER_BLACK) {
+        existing.riskTier = riskData.TIER_BLACK;
+      }
+      if (!existing.reason && item.reason) existing.reason = item.reason;
     } else {
       master.set(norm, {
         address: norm,
         entity: item.entity || 'Unknown',
         tags: Array.from(new Set(item.tags || [])),
         list: defaultList,
-        sources: [item.source || 'Unknown'],
+        sources: Array.from(new Set(item.sources && item.sources.length ? item.sources : ['Unknown'])),
         reason: item.reason || '',
+        riskScore: item.riskScore || 0,
+        riskTier: item.riskTier || riskData.TIER_UNKNOWN,
+        lastUpdated: item.lastUpdated,
       });
     }
   }
@@ -444,45 +433,39 @@ async function main() {
   console.log(`[Info] 去重后黑名单: ${dedupedBlacklist.length}`);
   console.log(`[Info] 去重后灰名单: ${dedupedGraylist.length}`);
 
-  // 输出 1: 黑名单（已去重，合并外部数据）
-  const blacklistOutput = dedupedBlacklist.map((e) => ({
+  // 统一条目形状（与 fast 版逐字段一致，schema 由 scripts/lib/risk-data.js 保证）
+  const toEntry = (e) => ({
     address: e.address,
     entity: e.entity,
     tags: e.tags,
     sources: e.sources,
     reason: e.reason,
-  }));
-  writeJson('sanctions-blacklist.json', {
-    generatedAt: new Date().toISOString(),
-    description: 'OFAC sanctions / hacker / theft addresses (deduplicated)',
-    count: blacklistOutput.length,
-    addresses: blacklistOutput,
+    riskScore: e.riskScore || 0,
+    riskTier: e.riskTier || riskData.TIER_UNKNOWN,
+    lastUpdated: e.lastUpdated,
   });
+
+  // 输出 1: 黑名单（已去重，合并外部数据）
+  const blacklistOutput = dedupedBlacklist.map(toEntry);
+  writeJson('sanctions-blacklist.json', riskData.buildListFile({
+    description: 'OFAC sanctions / hacker / theft addresses (deduplicated)',
+    entries: blacklistOutput,
+  }));
 
   // 输出 2: 灰名单
-  const graylistOutput = dedupedGraylist.map((e) => ({
-    address: e.address,
-    entity: e.entity,
-    tags: e.tags,
-    sources: e.sources,
-    reason: e.reason,
-  }));
-  writeJson('sanctions-graylist.json', {
-    generatedAt: new Date().toISOString(),
+  const graylistOutput = dedupedGraylist.map(toEntry);
+  writeJson('sanctions-graylist.json', riskData.buildListFile({
     description: 'High-risk / suspicious addresses (deduplicated)',
-    count: graylistOutput.length,
-    addresses: graylistOutput,
-  });
+    entries: graylistOutput,
+  }));
 
   // 输出 3: 完整主索引（去重）
-  writeJson('address-labels-master.json', {
-    generatedAt: new Date().toISOString(),
+  writeJson('address-labels-master.json', riskData.buildMasterFile({
     description: 'Master index of all labeled addresses (deduplicated, merged)',
-    totalUnique: master.length,
+    entries: master.map(toEntry),
     blacklistCount: dedupedBlacklist.length,
     graylistCount: dedupedGraylist.length,
-    addresses: master,
-  });
+  }));
 
   // 输出 4: 统计报告
   // 修复：totalBlacklist 使用去重后的数量，避免虚高
@@ -508,11 +491,9 @@ async function main() {
         master.length,
     },
     sources: Array.from(
-      new Set([
-        ...BUILT_IN_BLACKLIST.map((e) => e.source),
-        ...BUILT_IN_GRAYLIST.map((e) => e.source),
-        ...externalList.map((e) => e.source),
-      ])
+      new Set(
+        [...BUILT_IN_BLACKLIST, ...BUILT_IN_GRAYLIST, ...externalList].flatMap((e) => e.sources || [])
+      )
     ),
     outputFiles: [
       'sanctions-blacklist.json',

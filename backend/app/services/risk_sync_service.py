@@ -12,6 +12,7 @@ P1-2 Fix: 引入消息队列
 - 消息确认机制确保 at-least-once delivery
 """
 import asyncio
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,29 @@ from app.services.cache_service import CacheService
 
 logger = get_logger(__name__)
 settings = get_settings()
+
+
+def _level_from_score(score: Any) -> RiskLevel:
+    """按分数推导风险等级（阈值与 RiskEngineService.RISK_THRESHOLDS 对齐）。
+
+    [AUDIT FIX 2026-12-08 P3] 用于未知 tier 的安全降级：确认类消息不应因
+    tier 拼写/取值异常被丢弃（原文抛 ValueError → 3 次重试后进 DLQ）。
+    """
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        return RiskLevel.UNKNOWN
+    if not math.isfinite(value):
+        return RiskLevel.UNKNOWN
+    if value >= 95:
+        return RiskLevel.CRITICAL
+    if value >= 80:
+        return RiskLevel.HIGH
+    if value >= 50:
+        return RiskLevel.MEDIUM
+    if value >= 30:
+        return RiskLevel.LOW
+    return RiskLevel.UNKNOWN
 
 
 class RiskSyncService:
@@ -336,7 +360,22 @@ class RiskSyncService:
         # RiskLevel 传入（create_or_update 期望枚举）→ 若被调用必 TypeError。
         # A delivery confirmation is not a new analysis: preserve the existing
         # factors, tags and review status instead of replacing them with empty values.
-        level = tier if isinstance(tier, RiskLevel) else RiskLevel(str(tier).upper())
+        # [AUDIT FIX 2026-12-08 P3] 未知 tier 原抛 ValueError → 消息队列重试
+        # 3 次后进 DLQ（确认类消息被丢弃）。现降级为按分数推导的安全等级并告警。
+        if isinstance(tier, RiskLevel):
+            level = tier
+        else:
+            try:
+                level = RiskLevel(str(tier).upper())
+            except (ValueError, AttributeError):
+                level = _level_from_score(score)
+                logger.warning(
+                    "risk_sync_unknown_tier_degraded",
+                    address=address,
+                    tier=str(tier)[:32],
+                    score=score,
+                    resolved_level=level.value,
+                )
         await self.address_repo.create_or_update(
             address=address,
             chain=chain,

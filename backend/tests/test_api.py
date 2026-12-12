@@ -213,8 +213,11 @@ async def test_get_transaction_not_found(client):
     response = await client.get(
         "/api/v1/transaction/0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
     )
-    # 由于会尝试从 Blockscout 获取，可能返回 404 或 500
-    assert response.status_code in [404, 500, 200]
+    # [AUDIT 2026-12-09 P2] 原实现接受 200：随机哈希不可能查到交易，200 意味着
+    # 交易查询功能被整个移除也能通过。查不到是 404，Blockscout 上游失败是 500。
+    assert response.status_code in (404, 500), response.text
+    body = response.json()
+    assert "error" in body, body
 
 
 @pytest.mark.asyncio

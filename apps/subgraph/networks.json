@@ -19,6 +19,10 @@
     "CompliantStableCoin": {
       "address": "0x2245A8FCf6aca017327eA8950Ba510e9596595E9",
       "startBlock": 11550000
+    },
+    "QuarantineVault": {
+      "address": "0xa5Db586Fd93F49582405803eaB99C147267EfCbE",
+      "startBlock": 11730000
     }
   },
   "mainnet": {

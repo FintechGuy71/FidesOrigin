@@ -9,6 +9,8 @@ import {
   ComplianceRule,
   WebSocketConfig,
   FidesOriginConfig,
+  FidesOriginClientConfig,
+  Chain,
   RiskLevel,
   RiskCheckOptions,
   BatchRiskCheckRequest,
@@ -21,6 +23,7 @@ import {
   UpdateRuleRequest,
 } from "./types";
 import { FidesOriginWebSocket } from "./websocket";
+import { sanitizeApiKey } from "./utils";
 import { toAddressRisk, toBatchRiskCheckResponse } from "./risk-mapper";
 import { normalizeRule, normalizeRuleList } from "./rule-mapper";
 
@@ -137,6 +140,29 @@ async function hmacSha256Hex(secret: string, payload: string): Promise<string> {
   return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * [R2] 一次性请求 nonce（128 bit 随机）。
+ *
+ * 后端把 nonce 纳入签名串并用 Redis SET NX EX 300 去重
+ * （backend/app/core/security.py:447-450、:576、:611-620），未携带 nonce 的
+ * 签名请求在 ±300s 窗口内可被原样重放。SDK 此前从不发送 nonce，
+ * 后端为此专门加的防重放能力对 SDK 流量完全未生效。
+ *
+ * 必须在「每次尝试」内重新生成：重试若复用同一 nonce，后端会返回
+ * 401 "Request replay detected"。
+ */
+function generateNonce(): string {
+  if (!globalThis.crypto?.getRandomValues) {
+    throw new FidesOriginError(
+      "Web Crypto is unavailable; cannot generate a request nonce",
+      "CONFIG_ERROR",
+    );
+  }
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 // ─── Sensitive Data Redaction (M-01) ─────────────────────────────────────────
 
 const SENSITIVE_PATTERNS: Array<{ re: RegExp; repl: string }> = [
@@ -171,8 +197,13 @@ async function fetchWithRetry<T>(
   apiKey?: string,
   timeoutMs: number = 15000,
   signing?: SigningInput,
+  extraHeaders?: Record<string, string>,
+  debug?: boolean,
+  requestOptions?: { expectBody?: string; replayProtection?: boolean },
 ): Promise<T> {
   const { maxRetries, baseDelayMs, maxDelayMs, retryableStatusCodes } = retryConfig;
+  const expectBody = requestOptions?.expectBody;
+  const replayProtection = requestOptions?.replayProtection === true;
 
   let lastError: Error | null = null;
 
@@ -193,11 +224,23 @@ async function fetchWithRetry<T>(
         userHeaders.forEach((value, key) => headers.set(key, value));
       }
 
+      // [P2-6] config.headers 被文档化但此前被忽略 —— 现在合并进每个请求
+      if (extraHeaders) {
+        for (const [key, value] of Object.entries(extraHeaders)) {
+          headers.set(key, value);
+        }
+      }
+
       if (signing) {
         const timestamp = Math.floor(Date.now() / 1000).toString();
         const body = signing.body ?? "";
-        const payload = `${signing.method.toUpperCase()}\n${signing.path}\n${timestamp}\n${body}`;
+        // [R2] nonce 必须在每次尝试内重新生成（见 generateNonce 注释）。
+        const nonce = replayProtection ? generateNonce() : undefined;
+        const payload = nonce
+          ? `${signing.method.toUpperCase()}\n${signing.path}\n${timestamp}\n${nonce}\n${body}`
+          : `${signing.method.toUpperCase()}\n${signing.path}\n${timestamp}\n${body}`;
         headers.set("X-Request-Timestamp", timestamp);
+        if (nonce) headers.set("X-Request-Nonce", nonce);
         headers.set("X-Request-Signature", await hmacSha256Hex(signing.secret, payload));
       }
 
@@ -212,7 +255,15 @@ async function fetchWithRetry<T>(
         headers,
       };
 
+      if (debug) {
+        console.log('[FidesOriginClient]', fetchOptions.method || 'GET', url);
+      }
+
       const response = await fetch(url, fetchOptions);
+
+      if (debug) {
+        console.log('[FidesOriginClient] <-', response.status, url);
+      }
 
       if (!response.ok) {
         // [M-01 修复] 读取响应体但在错误消息中仅保留脱敏后的简短预览，不向调用方暴露敏感内容
@@ -231,9 +282,10 @@ async function fetchWithRetry<T>(
           getErrorCode(response.status),
           { status: response.status }
         );
-        // rawBody 仅在内部对象上保留，不参与 toJSON 序列化
+        // [P1-6] rawBody 只保留脱敏且截断后的副本：原始响应体可能含 API key、
+        // 监控地址或内部堆栈，转发到日志/Sentry 会造成敏感信息外泄。
         Object.defineProperty(err, "rawBody", {
-          value: errorBody,
+          value: redactSecrets(errorBody.slice(0, 500)),
           enumerable: false,
           writable: false,
           configurable: false,
@@ -244,10 +296,33 @@ async function fetchWithRetry<T>(
 
       // [AUDIT FIX 2026-09-18 R3-M17] 204/空 body 时 response.json() 抛
       // SyntaxError 会落入 NETWORK_ERROR 重试 → 实际成功的 DELETE 被重试。
-      if (response.status === 204) return undefined as T;
-      const text = await response.text();
-      if (!text) return undefined as T;
-      return JSON.parse(text) as T;
+      const text = response.status === 204 ? "" : await response.text();
+      if (!text) {
+        // [R7] 调用方声明必须有响应体时，空 body 直接抛带真实状态码的 SDK 错误。
+        // 此前统一返回 undefined：mapper 解引用抛裸 TypeError（消费方的
+        // `err instanceof FidesOriginError` 判定失败、err.code/err.status 全为
+        // undefined），normalizeRuleList 则静默产出「没有规则」的空列表。
+        if (expectBody) {
+          throw new FidesOriginError(
+            `Empty response body for ${expectBody}`,
+            "API_ERROR",
+            { status: response.status },
+          );
+        }
+        return undefined as T;
+      }
+      // [P2-3] 解析失败是响应契约问题，不是网络故障：单独捕获，抛 API_ERROR 并带上
+      // 真实状态码，且不进入可重试分支（API_ERROR 不在 retryableStatusCodes 内）。
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        const preview = redactSecrets(text.slice(0, 200).replace(/[\r\n]+/g, " "));
+        throw new FidesOriginError(
+          `API error ${response.status}${preview ? `: ${preview}` : ": response body is not valid JSON"}`,
+          "API_ERROR",
+          { status: response.status }
+        );
+      }
     } catch (error) {
       if (error instanceof FidesOriginError) {
         lastError = error;
@@ -326,13 +401,6 @@ export function validateAddress(address: string): string {
  * - 数字必须为整数（拒绝 1.5）
  * - 必须落在合理的 EVM chainId 范围内
  */
-const KNOWN_CHAIN_IDS = new Set<number>([
-  // Mainnets
-  1, 10, 25, 56, 137, 250, 42161, 43114, 8453, 7777777, 324, 59144, 5000, 42220, 33139,
-  // Testnets
-  5, 11155111, 80001, 421613, 84532, 17000, 1440002,
-]);
-
 // ─── Chain Name → Chain ID Mapping (C-02 fix) ──────────────────────────────
 
 const CHAIN_NAME_TO_ID: Record<string, number> = {
@@ -346,6 +414,13 @@ const CHAIN_NAME_TO_ID: Record<string, number> = {
   zksync: 324,
   linea: 59144,
 };
+
+/**
+ * [P2-4] The request builder maps a chain ID back to a chain *name* for the
+ * backend `chain` query parameter, so an ID without a name can never be sent.
+ * The helper therefore accepts exactly the chain IDs the client can address.
+ */
+const KNOWN_CHAIN_IDS = new Set<number>(Object.values(CHAIN_NAME_TO_ID));
 
 const CHAIN_ID_TO_NAME = Object.fromEntries(
   Object.entries(CHAIN_NAME_TO_ID).map(([name, id]) => [id, name]),
@@ -375,13 +450,22 @@ export function isValidChainId(chainId: number | string): boolean {
     id = chainId;
   }
   if (!Number.isSafeInteger(id) || id <= 0) return false;
-  // 允许白名单中的 chainId；对于未知链，仍允许但要求在合理范围（1 ~ 2^32）
-  // 这里不做严格白名单（避免阻碍新链），但保证数值合理
   if (id > MAX_EIP155_CHAIN_ID) return false;
-  // 已知链直接放行
-  if (KNOWN_CHAIN_IDS.has(id)) return true;
-  // 未知链仍允许，但保留可扩展的告警钩子
-  return true;
+  // [P2-4] 只放行能被映射成后端 chain 参数的 chainId —— 与请求构造器保持一致
+  return KNOWN_CHAIN_IDS.has(id);
+}
+
+/**
+ * Resolve a chain name to the chain ID used by the client.
+ *
+ * @throws {FidesOriginError} INVALID_CHAIN_ID when the chain is not supported
+ */
+export function resolveChainId(chain: string): number {
+  const id = CHAIN_NAME_TO_ID[chain.toLowerCase()];
+  if (id === undefined) {
+    throw new FidesOriginError(`Unsupported chain: ${chain}`, "INVALID_CHAIN_ID");
+  }
+  return id;
 }
 
 export function validateChainId(chainId: number | string): number {
@@ -410,6 +494,40 @@ export function validateAmount(amount: string): string {
   return amount;
 }
 
+/** Backend `page_size` range is 1-100 (backend/app/controllers/rules.py). */
+function clampPageSize(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 20;
+  return Math.min(100, Math.max(1, Math.floor(value)));
+}
+
+// ─── Response Body Guard ───────────────────────────────────────────────────
+
+/**
+ * [P2-2] An empty (or 204) response must never surface as a raw TypeError
+ * downstream — the mapper would dereference `undefined`.
+ */
+function requireBody<T>(value: T | undefined | null, context: string): T {
+  if (value === undefined || value === null) {
+    throw new FidesOriginError(`Empty response body for ${context}`, "API_ERROR");
+  }
+  return value;
+}
+
+// ─── Dashboard Response Shapes (GET /api/v1/dashboard/summary) ───────────────
+
+interface DashboardMetricResponse {
+  value: number | null;
+  change: number | null;
+}
+
+interface DashboardSummaryResponse {
+  today_blocked?: DashboardMetricResponse;
+  risk_addresses?: DashboardMetricResponse;
+  compliance_rate?: DashboardMetricResponse;
+  monitored_transactions?: DashboardMetricResponse;
+  generated_at?: string;
+}
+
 // ─── FidesOriginClient ───────────────────────────────────────────────────────
 
 export class FidesOriginClient {
@@ -418,22 +536,31 @@ export class FidesOriginClient {
   private readonly retryConfig: RetryConfig;
   private readonly wsUrl: string;
   private readonly timeoutMs: number;
-  private readonly allowBrowserUsage: boolean;
   private readonly hmacSecret?: string;
+  private readonly debug: boolean;
+  private readonly extraHeaders: Record<string, string>;
+  private readonly replayProtection: boolean;
 
-  /** Public readonly config accessor */
-  get config(): FidesOriginConfig {
+  /**
+   * Public readonly config accessor.
+   *
+   * [P2-7] Secrets are never returned in plaintext: the API key is sanitized
+   * and the HMAC secret is reduced to a boolean flag.
+   */
+  get config(): FidesOriginClientConfig {
     return {
       baseUrl: this.baseUrl,
-      apiKey: this.apiKey,
-      hmacSecret: this.hmacSecret,
+      apiKey: this.apiKey ? sanitizeApiKey(this.apiKey) : undefined,
+      hmacSecret: this.hmacSecret !== undefined,
       timeout: this.timeoutMs,
-      debug: false,
+      debug: this.debug,
+      replayProtection: this.replayProtection,
       retryConfig: this.retryConfig,
+      headers: Object.keys(this.extraHeaders).length > 0 ? { ...this.extraHeaders } : undefined,
     };
   }
 
-  constructor(config: FidesOriginConfig & { allowBrowserUsage?: boolean; timeoutMs?: number } = {}) {
+  constructor(config: FidesOriginConfig & { timeoutMs?: number } = {}) {
     // [LOW-24 FIX] baseUrl 必须显式配置，不再提供默认生产 URL
     this.baseUrl = (config.baseUrl || DEFAULT_API_BASE_URL).replace(/\/$/, "");
     if (!this.baseUrl) {
@@ -445,13 +572,17 @@ export class FidesOriginClient {
     }
     this.apiKey = config.apiKey;
     this.hmacSecret = config.hmacSecret;
+    // [P2-6] headers / debug 此前被文档化但从未生效
+    this.debug = config.debug === true;
+    this.extraHeaders = { ...(config.headers ?? {}) };
+    // [R2] opt-in：默认关闭，早于 nonce 改造的后端会拒绝带 nonce 的签名。
+    this.replayProtection = config.replayProtection === true;
     this.retryConfig = {
       ...DEFAULT_RETRY_CONFIG,
       ...config.retryConfig,
     };
     this.wsUrl = this.baseUrl.replace(/^https/i, "wss").replace(/^http/i, "ws") + "/api/v1/monitor/stream";
     this.timeoutMs = config.timeoutMs ?? config.timeout ?? 30000;
-    this.allowBrowserUsage = config.allowBrowserUsage === true;
 
     const { maxRetries, baseDelayMs, maxDelayMs, retryableStatusCodes } = this.retryConfig;
     if (!Number.isInteger(maxRetries) || maxRetries < 0) {
@@ -468,22 +599,24 @@ export class FidesOriginClient {
     }
 
     // [H-01 修复] 浏览器/Worker 环境下，禁止使用服务端 Secret API Key
-    // [MEDIUM-7 FIX] 完全阻止非 pk_ 前缀的 key 在浏览器中使用，无论 allowBrowserUsage 设置
+    // [P2-5] 后端没有 pk_（公开令牌）概念，允许 pk_ 开头只是自造的服务端能力。
+    // 因此浏览器端一律要求走后端代理：代理在服务端注入 X-API-Key / HMAC 签名。
     const isBrowser =
       typeof window !== 'undefined' &&
       typeof window.document !== 'undefined' &&
       typeof window.document.createElement === 'function';
 
-    if (isBrowser && this.apiKey && !this.apiKey.startsWith('pk_')) {
+    if (isBrowser && this.apiKey) {
       throw new FidesOriginError(
-        "[FidesOriginClient] Secret API keys are strictly forbidden in browser environments. " +
-        "Use a backend proxy or a public token (pk_*) instead.",
+        "[FidesOriginClient] API keys must never be used in browser environments. " +
+        "Route requests through a backend proxy that injects the X-API-Key header server-side.",
         "UNAUTHORIZED"
       );
     }
     if (isBrowser && this.hmacSecret) {
       throw new FidesOriginError(
-        "[FidesOriginClient] hmacSecret must never be used in a browser environment.",
+        "[FidesOriginClient] hmacSecret must never be used in a browser environment. " +
+        "Route requests through a backend proxy.",
         "UNAUTHORIZED"
       );
     }
@@ -510,12 +643,19 @@ export class FidesOriginClient {
       params.amount = validateAmount(input.amount);
     }
 
-    return fetchWithRetry<RiskCheckResult>(
-      buildUrl(this.baseUrl, '/api/v1/address/' + account + '/risk', params),
-      { method: 'GET' },
-      this.retryConfig,
-      this.apiKey,
-      this.timeoutMs
+    return requireBody(
+      await fetchWithRetry<RiskCheckResult>(
+        buildUrl(this.baseUrl, '/api/v1/address/' + account + '/risk', params),
+        { method: 'GET', signal: input.signal },
+        this.retryConfig,
+        this.apiKey,
+        this.timeoutMs,
+        undefined,
+        this.extraHeaders,
+        this.debug,
+        { expectBody: 'address risk', replayProtection: this.replayProtection }
+      ),
+      'address risk'
     );
   }
 
@@ -534,33 +674,76 @@ export class FidesOriginClient {
 
     const path = '/api/v1/address/batch-check';
     const serializedBody = JSON.stringify(body);
-    return fetchWithRetry<BatchRiskCheckResult>(
-      buildUrl(this.baseUrl, path),
-      { method: 'POST', body: serializedBody },
-      this.retryConfig,
-      this.apiKey,
-      this.timeoutMs,
-      this.signingFor('POST', path, serializedBody),
+    return requireBody(
+      await fetchWithRetry<BatchRiskCheckResult>(
+        buildUrl(this.baseUrl, path),
+        { method: 'POST', body: serializedBody, signal: input.signal },
+        this.retryConfig,
+        this.apiKey,
+        this.timeoutMs,
+        this.signingFor('POST', path, serializedBody),
+        this.extraHeaders,
+        this.debug,
+        { expectBody: 'batch risk', replayProtection: this.replayProtection }
+      ),
+      'batch risk'
     );
   }
 
   /**
    * 查询某地址的最新风险快照
+   *
+   * @param address - Address to assess
+   * @param options - Optional abort signal and chain (defaults to Ethereum)
    */
-  async getAddressRisk(address: string): Promise<AddressRisk> {
-    return toAddressRisk(await this.checkRisk({ address, chainId: 1 }));
+  async getAddressRisk(
+    address: string,
+    options?: { signal?: AbortSignal; chain?: Chain }
+  ): Promise<AddressRisk> {
+    return toAddressRisk(await this.checkRisk({
+      address,
+      chainId: options?.chain ?? 1,
+      signal: options?.signal,
+    }));
   }
 
   // ─── Dashboard / Stats ───────────────────────────────────────────────────
 
+  /**
+   * Dashboard statistics.
+   *
+   * [P1-2] 调用真正的风险看板端点 `/api/v1/dashboard/summary`（此前错误地调用了
+   * `/api/v1/monitor/stats`，后者返回的是 WebSocket 连接统计）。
+   */
   async getDashboardStats(): Promise<DashboardStats> {
-    return fetchWithRetry<DashboardStats>(
-      buildUrl(this.baseUrl, '/api/v1/monitor/stats'),
-      { method: 'GET' },
-      this.retryConfig,
-      this.apiKey,
-      this.timeoutMs
+    const raw = requireBody(
+      await fetchWithRetry<DashboardSummaryResponse>(
+        buildUrl(this.baseUrl, '/api/v1/dashboard/summary'),
+        { method: 'GET' },
+        this.retryConfig,
+        this.apiKey,
+        this.timeoutMs,
+        undefined,
+        this.extraHeaders,
+        this.debug,
+        { expectBody: 'dashboard summary', replayProtection: this.replayProtection }
+      ),
+      'dashboard summary'
     );
+
+    const riskAddresses = raw.risk_addresses?.value ?? 0;
+    return {
+      todayBlocked: raw.today_blocked?.value ?? 0,
+      todayBlockedChange: raw.today_blocked?.change ?? null,
+      riskAddresses,
+      riskAddressesChange: raw.risk_addresses?.change ?? null,
+      complianceRate: raw.compliance_rate?.value ?? null,
+      complianceRateChange: raw.compliance_rate?.change ?? null,
+      monitoredTransactions: raw.monitored_transactions?.value ?? 0,
+      monitoredTransactionsChange: raw.monitored_transactions?.change ?? null,
+      highRiskCount: riskAddresses,
+      lastUpdated: raw.generated_at ?? new Date().toISOString(),
+    };
   }
 
   // ─── Compliance Rules ────────────────────────────────────────────────────
@@ -570,11 +753,34 @@ export class FidesOriginClient {
     return response.rules;
   }
 
+  /**
+   * List compliance rules.
+   *
+   * [P1-3] 后端只接受 active_only / category / rule_type / page / page_size
+   * （backend/app/controllers/rules.py）；FastAPI 会静默忽略未知参数，因此此前
+   * 发送 limit/offset/status 导致分页不生效、status:'inactive' 反而返回启用规则。
+   */
   async listRules(options: RuleListOptions = {}): Promise<RuleListResponse> {
     const params: Record<string, string> = {};
-    if (options.limit !== undefined) params.limit = String(options.limit);
-    if (options.offset !== undefined) params.offset = String(options.offset);
-    if (options.status) params.status = options.status;
+
+    if (options.status === 'draft') {
+      throw new FidesOriginError(
+        "The backend only supports active/inactive rule filtering; 'draft' cannot be requested.",
+        'BAD_REQUEST'
+      );
+    }
+
+    const activeOnly = options.activeOnly
+      ?? (options.status ? options.status === 'active' : undefined);
+    if (activeOnly !== undefined) params.active_only = String(activeOnly);
+    if (options.category) params.category = options.category;
+    if (options.ruleType) params.rule_type = options.ruleType;
+
+    const pageSize = clampPageSize(options.pageSize ?? options.limit);
+    params.page_size = String(pageSize);
+    const page = options.page
+      ?? (options.offset !== undefined ? Math.floor(options.offset / pageSize) + 1 : 1);
+    params.page = String(Math.max(1, page));
 
     const query = new URLSearchParams(params).toString();
     const path = '/api/v1/rules/' + (query ? `?${query}` : '');
@@ -585,8 +791,13 @@ export class FidesOriginClient {
       this.apiKey,
       this.timeoutMs,
       this.signingFor('GET', path),
+      this.extraHeaders,
+      this.debug,
+      { expectBody: 'rule list', replayProtection: this.replayProtection }
     );
-    return normalizeRuleList(response);
+    // [R3] 空 body 此前被 normalizeRuleList 静默映射成 { rules: [], total: 0 }，
+    // 调用方会把「后端没给数据」当成「没有规则」。
+    return normalizeRuleList(requireBody(response, 'rule list'));
   }
 
   async createRule(req: CreateRuleRequest): Promise<Rule> {
@@ -603,8 +814,19 @@ export class FidesOriginClient {
       'reported_address', 'high_frequency_transactions', 'new_address',
       'large_amount_transfer', 'sanctioned_list', 'scam_list',
     ]);
-    if (!strategies.has(req.name) && req.condition.always_apply !== true) {
-      throw new FidesOriginError('Rule is not executable by the backend risk engine', 'NON_EXECUTABLE_RULE');
+    /* [Audit 2026-12-07 #18 P3] 这个守卫此前比后端严格：后端只对三个内置策略名
+       （high_frequency_transactions / new_address / large_amount_transfer）
+       要求阈值校验（backend/app/schemas.py:347-360），其余 name 只要配一个
+       非空 condition 就能创建。SDK 却要求 name 必须是 6 个注册策略之一，
+       否则必须显式写 condition.always_apply=true → 自定义规则根本创建不了。
+       现在放宽为「注册策略名 或 非空 condition」，与后端口径一致。 */
+    const hasCondition =
+      req.condition && typeof req.condition === 'object' && Object.keys(req.condition).length > 0;
+    if (!strategies.has(req.name) && !hasCondition) {
+      throw new FidesOriginError(
+        'Rule needs a registered strategy name or a non-empty condition',
+        'NON_EXECUTABLE_RULE'
+      );
     }
     const aliases: Record<string, string> = {
       custom: 'PATTERN', sanctions: 'PATTERN', threat_intelligence: 'PATTERN',
@@ -623,8 +845,12 @@ export class FidesOriginClient {
       this.apiKey,
       this.timeoutMs,
       this.signingFor('POST', path, body),
+      this.extraHeaders,
+      this.debug,
+      { expectBody: 'rule', replayProtection: this.replayProtection }
     );
-    return normalizeRule(response);
+    // [R3] 空 body 此前让 normalizeRule(undefined) 抛裸 TypeError（读 raw.id）。
+    return normalizeRule(requireBody(response, 'rule'));
   }
 
   async updateRule(id: string, req: UpdateRuleRequest): Promise<Rule> {
@@ -643,8 +869,12 @@ export class FidesOriginClient {
       this.apiKey,
       this.timeoutMs,
       this.signingFor('PATCH', path, body),
+      this.extraHeaders,
+      this.debug,
+      { expectBody: 'rule', replayProtection: this.replayProtection }
     );
-    return normalizeRule(response);
+    // [R3] 同 createRule：空 body 不得抛裸 TypeError。
+    return normalizeRule(requireBody(response, 'rule'));
   }
 
   async deleteRule(id: string): Promise<void> {
@@ -659,6 +889,9 @@ export class FidesOriginClient {
       this.apiKey,
       this.timeoutMs,
       this.signingFor('DELETE', path),
+      this.extraHeaders,
+      this.debug,
+      { replayProtection: this.replayProtection }
     );
   }
 
@@ -667,6 +900,7 @@ export class FidesOriginClient {
     return toAddressRisk(await this.checkRisk({
       address,
       chainId: options.chain || 1,
+      signal: options.signal,
     }));
   }
 
@@ -684,7 +918,7 @@ export class FidesOriginClient {
   }
 
   createWebSocket(config: WebSocketConfig = {}): FidesOriginWebSocket {
-    const { addresses, ...options } = config;
+    const { addresses, subscriptions, ...options } = config;
     const url = new URL(options.url || this.wsUrl);
     if (addresses !== undefined) {
       if (!Array.isArray(addresses) || addresses.length === 0 || addresses.length > 100) {
@@ -699,6 +933,7 @@ export class FidesOriginClient {
       ...options,
       url: url.toString(),
       apiKey: this.apiKey,
+      subscriptions,
     });
   }
 }

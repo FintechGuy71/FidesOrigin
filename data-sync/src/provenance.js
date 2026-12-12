@@ -20,12 +20,17 @@ const path = require('path');
 const { ethers } = require('ethers');
 const {
   TAG_BY_STRING,
-  categoryOfSource,
+  SOURCE_AUTHORITY,
+  categoryOfSources,
   grade,
+  isLowConfidence,
   tagsForEntry,
   checkBytes32Safe,
   MAX_TAGS_PER_ADDRESS,
 } = require('./riskGrading');
+const { createLogger } = require('./utils/logger');
+
+const logger = createLogger('provenance');
 
 // ==================== 1. 来源注册表（全量自动发现） ====================
 
@@ -58,7 +63,9 @@ const SOURCE_REGISTRY = Object.freeze([
     expectMin: 50,
     mergeIntoChain: true,
     primary: true,
-    sourceTags: ['OFAC_SDN_ADVANCED', 'STATIC_CACHE', 'STATIC_SNAPSHOT'],
+    // [FIX 2026-12-08] 补入适配器实际产出的来源标识（OFAC_SDN / OFAC_SDN_FALLBACK），
+    // 否则这些记录会被判为「归属错配」并持续告警。
+    sourceTags: ['OFAC_SDN_ADVANCED', 'STATIC_CACHE', 'STATIC_SNAPSHOT', 'OFAC_SDN', 'OFAC_SDN_FALLBACK'],
   },
   {
     id: 'hmt',
@@ -141,23 +148,40 @@ function validateRecord(item, ctx = {}) {
   const address = typeof rawAddr === 'string' ? rawAddr.toLowerCase() : null;
 
   // EIP-55 校验和一致性（源若给了混合大小写，checksum 不符说明数据被篡改/损坏）
-  if (address && /[A-F]/.test(rawAddr) && /[a-f]/.test(rawAddr)) {
+  // [FIX 2026-12-08] 原实现不可达：
+  //   1) ethers.getAddress(rawAddr) 与 ethers.getAddress(address) 比较的是同一个地址的
+  //      两次归一化结果 → 永远相等，mismatch 分支永不触发；
+  //   2) ethers v6 对 checksum 不符的混合大小写地址【抛 "bad address checksum"】，
+  //      而 catch 分支把它静默吞掉 → 篡改地址无任何告警地入库。
+  // 现改为：统一用 ethers.getAddress 归一化比较，异常必须转成告警（不能静默通过）。
+  if (address) {
+    let canonical = null;
     try {
-      if (ethers.getAddress(rawAddr) !== ethers.getAddress(address)) {
-        warnings.push(`address checksum mismatch: ${rawAddr}`);
-      }
-    } catch {
-      /* 非混合大小写则跳过 */
+      canonical = ethers.getAddress(rawAddr);
+    } catch (e) {
+      warnings.push(`address checksum invalid: ${rawAddr} (${e.message})`);
+    }
+    if (
+      canonical &&
+      canonical !== rawAddr &&
+      /[A-F]/.test(rawAddr) &&
+      /[a-f]/.test(rawAddr)
+    ) {
+      warnings.push(`address checksum mismatch: ${rawAddr}`);
     }
   }
 
   // --- ② 字段完整性 + 值域：riskScore ---
-  const score = Number(item.riskScore);
-  if (!Number.isFinite(score)) {
+  // [FIX 2026-12-08] 先按原值做值域校验，再【一次性取整】；
+  // 原实现用未取整值推导 tier、用取整值存 riskScore → 边界处（29.5/79.5…）
+  // 落库的 score 与 tier 属于不同档位，链上 merkleBuilder.scoreToTier 也会与落库 tier 不符。
+  const rawScore = Number(item.riskScore);
+  if (!Number.isFinite(rawScore)) {
     issues.push(`riskScore not a finite number: ${JSON.stringify(item.riskScore)}`);
-  } else if (score < 0 || score > 100) {
-    issues.push(`riskScore out of range [0,100]: ${score}`);
+  } else if (rawScore < 0 || rawScore > 100) {
+    issues.push(`riskScore out of range [0,100]: ${rawScore}`);
   }
+  const score = Number.isFinite(rawScore) ? Math.round(rawScore) : 0;
 
   // --- ③ 来源标识：必须存在且在受控词表内 ---
   const srcs = Array.isArray(item.sources) && item.sources.length
@@ -186,12 +210,33 @@ function validateRecord(item, ctx = {}) {
     }
   }
 
+  // --- ③b 低置信标记：自由文本正则抓取 ≠ 结构化名单交叉验证 ---
+  // [FIX 2026-12-08] 适配器写了 low_confidence 字段但下游无人读取（no-op），
+  // 正则抓到的任意 0x+40hex 都被当作已核验的 OFAC 制裁地址入库（riskScore 100）。
+  // 现：告警 + 落库字段 + 受控标签（low_confidence），使低置信在下游可见、可过滤。
+  const lowConfidence = isLowConfidence(item);
+  if (lowConfidence) {
+    warnings.push(`low confidence record (unverified extraction): ${rawAddr}`);
+  }
+
   // --- ④ 时间戳：逐条落库（可信度溯源的最小要素） ---
+  // [FIX 2026-12-08]
+  //   1) authority/category 原先用「抓取管道」的 sourceId 与 srcs[0] 决定：
+  //      STATIC_CACHE 这类本地快照被标成 authority=official、category 取自 srcs[0]
+  //      （与 riskGrading.tagsForEntry 的「制裁优先」判定不一致 → 同一条记录两个分类）。
+  //   2) 现按记录自身来源判定：realSource 优先，静态/缓存/兜底来源显式 degraded。
+  const DEGRADED_RE = /STATIC|CACHE|LOCAL|FALLBACK/i;
+  const realSource = srcs.find((s) => !DEGRADED_RE.test(String(s))) || srcs[0] || null;
+  const degraded = srcs.some((s) => DEGRADED_RE.test(String(s)));
   const provenance = {
-    fetchedAt,
+    fetchedAt: item.fetchedAt || fetchedAt,
     sourceId,
-    authority: sourceId ? (getSource(sourceId) || {}).authority || null : null,
-    category: srcs.length ? categoryOfSource(srcs[0]) : (item.category || null),
+    attributionSource: realSource,
+    authority: (realSource && SOURCE_AUTHORITY[String(realSource)])
+      || (sourceId ? (getSource(sourceId) || {}).authority || null : null),
+    category: srcs.length ? categoryOfSources(srcs) : (item.category || null),
+    degraded,
+    lowConfidence,
   };
   if (!provenance.fetchedAt || Number.isNaN(Date.parse(provenance.fetchedAt))) {
     issues.push(`invalid fetchedAt timestamp: ${provenance.fetchedAt}`);
@@ -202,7 +247,14 @@ function validateRecord(item, ctx = {}) {
   }
 
   // --- ⑤ 标签规范：受控词表 + bytes32 可编码 + 数量上限 ---
-  const tags = tagsForEntry({ sources: srcs, category: item.category });
+  // [FIX 2026-12-08] 必须把低置信信号传给 tagsForEntry，否则 low_confidence 标记
+  // 只停在 warning 上、不会进入标签集（下游仍看不到）。
+  const tags = tagsForEntry({
+    sources: srcs,
+    category: item.category,
+    low_confidence: lowConfidence,
+    metadata: item.metadata,
+  });
   if (tags.length > MAX_TAGS_PER_ADDRESS) {
     issues.push(`too many tags (${tags.length} > ${MAX_TAGS_PER_ADDRESS})`);
   }
@@ -232,7 +284,8 @@ function validateRecord(item, ctx = {}) {
   const record = ok
     ? {
         address,
-        riskScore: Number.isFinite(score) ? Math.round(score) : 0,
+        riskScore: score,
+        lowConfidence,
         tier: g.tier,
         tierName: g.tierName,
         riskLevel: g.riskLevel,
@@ -322,7 +375,12 @@ function compareWithPrevious(sourceId, currentCount, opts = {}) {
         // 基线优先取 accepted（本轮实际入库的有效条数），兼容旧记录的 count 字段。
         // [FIX] 原实现只读 hist.count，而 writeProvenance 落盘的是 validateBatch 的
         // stats（含 input/accepted，无 count）→ previous 恒为 null，跨轮次比对形同虚设。
-        const base = Number.isFinite(hist.accepted) ? hist.accepted : hist.count;
+        // [FIX 2026-12-08] 基线只接受【正数】：
+        // 原实现接受 hist.accepted=0 → 上一轮失败（accepted=0）会把基线清零，
+        // 之后 previous>0 的跌落检测被永久禁用（source outage 无法被发现）。
+        const base = (Number.isFinite(hist.accepted) && hist.accepted > 0)
+          ? hist.accepted
+          : ((Number.isFinite(hist.count) && hist.count > 0) ? hist.count : null);
         previous = Number.isFinite(base) ? Number(base) : null;
       }
     } catch (e) {
@@ -353,13 +411,50 @@ function compareWithPrevious(sourceId, currentCount, opts = {}) {
  */
 function writeProvenance(sourceId, stats, snapshotDir) {
   if (!snapshotDir) return null;
+  const file = path.join(snapshotDir, `provenance-${sourceId}.json`);
   try {
     if (!fs.existsSync(snapshotDir)) fs.mkdirSync(snapshotDir, { recursive: true });
-    const file = path.join(snapshotDir, `provenance-${sourceId}.json`);
-    fs.writeFileSync(file, JSON.stringify({ ...stats, writtenAt: new Date().toISOString() }, null, 2));
+    const payload = { ...stats, writtenAt: new Date().toISOString() };
+
+    // [FIX 2026-12-08] 失败/空轮次不得污染基线。
+    // 调用方（scripts/daily-sync.js）在源抓取抛错时仍会写 provenance（accepted=0），
+    // 原实现无条件覆盖基线 → 下一轮 previous=0 → 跌落检测被永久禁用。
+    // 现：accepted=0（或缺失）且已有非零基线时，保留最后已知良好基线。
+    const prevBaseline = readBaseline(file);
+    const curAccepted = Number(payload.accepted);
+    const failedRound = !Number.isFinite(curAccepted) || curAccepted === 0;
+    if (failedRound && prevBaseline !== null) {
+      payload.accepted = prevBaseline;
+      payload.acceptedThisRound = Number.isFinite(curAccepted) ? curAccepted : 0;
+      payload.baselineKept = true;
+      payload.baselineNote =
+        'failed/empty round — last known-good baseline preserved (cross-round drop detection stays armed)';
+    }
+
+    fs.writeFileSync(file, JSON.stringify(payload, null, 2));
     return file;
   } catch (e) {
+    // [P3 FIX] 原实现静默返回 {error}，调用方不检查 → 审计记录缺失无任何痕迹
+    logger.error(`[Provenance] 写入失败 ${file}: ${e.message}`);
     return { error: e.message };
+  }
+}
+
+/**
+ * 读取上一轮的已知良好基线（只认正数）。
+ * @returns {number|null}
+ */
+function readBaseline(file) {
+  try {
+    if (!fs.existsSync(file)) return null;
+    const hist = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const accepted = Number(hist.accepted);
+    if (Number.isFinite(accepted) && accepted > 0) return accepted;
+    const count = Number(hist.count);
+    if (Number.isFinite(count) && count > 0) return count;
+    return null;
+  } catch (e) {
+    return null;
   }
 }
 

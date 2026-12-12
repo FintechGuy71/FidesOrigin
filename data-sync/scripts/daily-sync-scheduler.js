@@ -12,10 +12,16 @@ const { sendAlert } = require('../src/alertManager');
 const hour = Number(process.env.DAILY_SYNC_HOUR || 3);
 const minute = Number(process.env.DAILY_SYNC_MINUTE || 37);
 const timeoutMs = Number(process.env.DAILY_SYNC_TIMEOUT_MS || 30 * 60 * 1000);
-const retryDelayMs = Number(process.env.DAILY_SYNC_RETRY_DELAY_MS || 15 * 60 * 1000);
+// [FIX 2026-12-09 P2] 原默认 15 分钟 < MerkleRiskRegistry.MIN_ORACLE_UPDATE_INTERVAL（1 小时）：
+//   因根推送冲突而失败的重试，在 45 分钟内必然再次撞上同一个 oracle 窗口，三次尝试全部
+//   注定失败，当天的根就丢了。现默认 70 分钟（间隔 + 10 分钟余量），仍可用 env 覆盖。
+const retryDelayMs = Number(process.env.DAILY_SYNC_RETRY_DELAY_MS || 70 * 60 * 1000);
 const maxAttempts = Number(process.env.DAILY_SYNC_MAX_ATTEMPTS || 3);
 const stateFile = process.env.DAILY_SYNC_STATE_FILE || path.join(app, 'cache', 'daily-sync-scheduler-state.json');
 const logFile = process.env.DAILY_SYNC_LOG_FILE || path.join(app, 'logs', 'daily-sync-scheduler.log');
+// [FIX 2026-12-09 P2] 记录【实际】调度基准时区（dailySchedule 用本地 setHours 排程），
+//   不再用写死的 'Asia/Shanghai' 冒充 —— 运维据此外推触发时间会得到错误结论。
+const resolvedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown';
 const liveLogFile = process.env.DAILY_SYNC_LIVE_LOG_FILE || path.join(app, 'logs', 'daily-sync-live.log');
 fs.mkdirSync(path.dirname(stateFile), { recursive: true });
 fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -43,7 +49,7 @@ function saveState(status) {
     schedulerPid: process.pid,
     syncPid: child ? child.pid : null,
     nextRun: nextRun ? nextRun.toISOString() : null,
-    timezone: process.env.TZ || 'Asia/Shanghai',
+    timezone: resolvedTimezone,
     schedule: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} daily`,
     updatedAt: new Date().toISOString(),
   };
@@ -53,8 +59,30 @@ function saveState(status) {
   fs.renameSync(temp, stateFile);
 }
 
+// [FIX 2026-12-09 P3] 日志此前只追加不轮转：调度器长期驻留，磁盘会无上限增长；
+//   写满后 saveState() 也会失败，而那条失败没有任何告警。
+const LOG_MAX_BYTES = Number(process.env.DAILY_SYNC_LOG_MAX_BYTES) || 10 * 1024 * 1024;
+const LOG_MAX_ROTATIONS = Number(process.env.DAILY_SYNC_LOG_MAX_ROTATIONS) || 3;
+
+function rotateLogIfNeeded() {
+  try {
+    const stat = fs.statSync(logFile);
+    if (stat.size < LOG_MAX_BYTES) return;
+    for (let i = LOG_MAX_ROTATIONS - 1; i >= 1; i--) {
+      const from = `${logFile}.${i}`;
+      const to = `${logFile}.${i + 1}`;
+      if (fs.existsSync(from)) fs.renameSync(from, to);
+    }
+    fs.renameSync(logFile, `${logFile}.1`);
+  } catch (error) {
+    // 轮转失败不能打挂调度器：继续追加，并让下一条 stderr 里能看到。
+    process.stderr.write(`[scheduler] log rotation failed: ${error.message}\n`);
+  }
+}
+
 function log(message) {
   const line = `${new Date().toISOString()} ${message}\n`;
+  rotateLogIfNeeded();
   fs.appendFileSync(logFile, line);
   process.stdout.write(line);
 }
@@ -72,7 +100,9 @@ function runSync(scheduledFor) {
   state.lastResult = { scheduledFor: scheduledIso, startedAt, attempt };
   saveState('running');
   log(`Starting daily-sync for ${scheduledIso}, attempt=${attempt}/${maxAttempts}`);
-  const output = fs.createWriteStream(liveLogFile, { flags: 'a' });
+  // [FIX 2026-12-09 P3] 每次运行截断重写（原为 flags:'a' 无限追加）：
+  //   live 日志的用途是「看最近一次运行」，保留历史只会让磁盘无上限增长。
+  const output = fs.createWriteStream(liveLogFile, { flags: 'w' });
   child = spawn(process.execPath, [path.join(app, 'scripts', 'daily-sync.js')], {
     cwd: app,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },

@@ -1,4 +1,4 @@
-# [Medium Fix #59] PVC for CronJob — ensures data persistence across sync runs.
+# [Medium Fix #59] PVC for CronJob - ensures data persistence across sync runs.
 # TODO: For multi-replica scenarios, use ReadWriteMany (if storage class supports it)
 # or switch to an S3-compatible object store for shared state.
 apiVersion: v1
@@ -7,7 +7,8 @@ metadata:
   name: fidesorigin-sync-data
   namespace: fidesorigin
   labels:
-    app: fidesorigin-data-publisher
+    app: fidesorigin-batch-sync
+    job-type: batch-sync
 spec:
   accessModes:
     - ReadWriteOnce
@@ -22,7 +23,7 @@ metadata:
   name: fidesorigin-batch-sync
   namespace: fidesorigin
   labels:
-    app: fidesorigin-data-publisher
+    app: fidesorigin-batch-sync
     job-type: batch-sync
 spec:
   # Daily at 03:30 UTC (adjust timezone as needed)
@@ -40,7 +41,13 @@ spec:
       template:
         metadata:
           labels:
-            app: fidesorigin-data-publisher
+            # [P2-1 Fix] Distinct app label. The batch pod used to carry
+            # app=fidesorigin-data-publisher, which made the Service
+            # (k8s/service.yaml) and the PodDisruptionBudget
+            # (k8s/pod-disruption-budget.yaml) treat it as a serving replica:
+            # the PDB counted it as healthy, so disruptionsAllowed became 2 and
+            # a node drain could evict two of the three serving replicas.
+            app: fidesorigin-batch-sync
             job-type: batch-sync
         spec:
           serviceAccountName: fidesorigin-publisher
@@ -53,11 +60,11 @@ spec:
               type: RuntimeDefault
           containers:
             - name: batch-sync
-              # [K3-Audit Fix] Image digest MUST be pinned at deploy time.
-              # CI/CD replaces ${IMAGE_DIGEST} with the actual sha256 digest.
-              # DO NOT commit a real digest here — it will go stale.
-              # If this placeholder is not replaced, the CronJob will fail to pull.
-              image: fidesorigin/data-publisher@sha256:${IMAGE_DIGEST}
+              # [P0-2 Fix] Digest-pinned image. The digest is a placeholder that
+              # the API server rejects, so an unresolved manifest fails closed.
+              # Resolve it with:  node k8s/resolve-image-digest.mjs --resolve ...
+              # and apply with:   kubectl apply -k k8s/
+              image: wesley1996/data-publisher@sha256:c0403bd5cc0816c802f4af9dbab5e63dcc2517e80e98e06d38159279f0ef49f0
               imagePullPolicy: IfNotPresent
               command:
                 - node
@@ -66,56 +73,62 @@ spec:
                 - configMapRef:
                     name: fidesorigin-config
               env:
-                # [P2-fix] PUBLISHER_PRIVATE_KEY removed from production K8s — plaintext keys
-                # should NEVER be used in production. Use KMS or Vault instead.
-                # For dev environments, inject via ConfigMap or env manually.
-                - name: KMS_PROVIDER
+                # [P2-fix] PUBLISHER_PRIVATE_KEY removed from production K8s -
+                # plaintext keys should NEVER be used in production. Use KMS or
+                # Vault instead.
+                #
+                # [P2-5 Fix] The previous env block pointed at ConfigMap keys
+                # that do not exist (kms-provider, kms-key-id, vault-addr,
+                # vault-secret-path, vault-key-name) with optional: true, so
+                # every miss became a silent no-op and VAULT_ADDR / KMS_KEY_ID
+                # stayed empty. Everything that comes from the ConfigMap is
+                # already injected by envFrom above (SCREAMING_SNAKE keys), so
+                # only the Secret values are listed here - all NON-OPTIONAL so
+                # a missing Secret fails the pod visibly.
+                - name: RISK_REGISTRY_ADDRESS
                   valueFrom:
-                    configMapKeyRef:
-                      name: fidesorigin-config
-                      key: kms-provider
-                      optional: true
+                    secretKeyRef:
+                      name: fidesorigin-publisher-config
+                      key: risk-registry-address
+                - name: FATF_RISK_REGISTRY_ADDRESS
+                  valueFrom:
+                    secretKeyRef:
+                      name: fidesorigin-publisher-config
+                      key: fatf-risk-registry-address
                 - name: KMS_KEY_ID
                   valueFrom:
-                    configMapKeyRef:
-                      name: fidesorigin-config
+                    secretKeyRef:
+                      name: fidesorigin-publisher-config
                       key: kms-key-id
-                      optional: true
+                - name: REDIS_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fidesorigin-redis
+                      key: redis-url
                 - name: AWS_ACCESS_KEY_ID
                   valueFrom:
                     secretKeyRef:
                       name: fidesorigin-cloud-keys
                       key: aws-access-key-id
-                      optional: true
                 - name: AWS_SECRET_ACCESS_KEY
                   valueFrom:
                     secretKeyRef:
                       name: fidesorigin-cloud-keys
                       key: aws-secret-access-key
-                      optional: true
-                - name: VAULT_ADDR
-                  valueFrom:
-                    configMapKeyRef:
-                      name: fidesorigin-config
-                      key: vault-addr
-                      optional: true
+                # Only needed when KMS_PROVIDER="vault".
                 - name: VAULT_TOKEN
                   valueFrom:
                     secretKeyRef:
                       name: fidesorigin-vault-keys
                       key: vault-token
                       optional: true
-                - name: VAULT_SECRET_PATH
+                # In-process alert rules (data-publisher/src/monitor.ts) only
+                # deliver a webhook when this is set. Optional.
+                - name: ALERT_WEBHOOK_URL
                   valueFrom:
-                    configMapKeyRef:
-                      name: fidesorigin-config
-                      key: vault-secret-path
-                      optional: true
-                - name: VAULT_KEY_NAME
-                  valueFrom:
-                    configMapKeyRef:
-                      name: fidesorigin-config
-                      key: vault-key-name
+                    secretKeyRef:
+                      name: fidesorigin-publisher-config
+                      key: alert-webhook-url
                       optional: true
               resources:
                 # [L-20 Fix] CronJob memory limit raised to match Deployment (1Gi)

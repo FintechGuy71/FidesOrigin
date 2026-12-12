@@ -1,6 +1,6 @@
 require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const {ethers, network} = require('hardhat');
+const {ethers} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 
 describe('FidesOriginTimelock', function () {
@@ -45,8 +45,8 @@ describe('FidesOriginTimelock', function () {
         .to.emit(timelock, 'EmergencyModeEnabled')
         .withArgs(owner.address);
 
-      await network.provider.send('evm_increaseTime', [minDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [minDelay + 1]);
+      await ethers.provider.send('evm_mine');
 
       await expect(timelock.executeEmergencyModeChange()).to.emit(
         timelock,
@@ -58,8 +58,8 @@ describe('FidesOriginTimelock', function () {
 
     it('should disable emergency mode', async function () {
       await timelock.proposeEnableEmergencyMode();
-      await network.provider.send('evm_increaseTime', [minDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [minDelay + 1]);
+      await ethers.provider.send('evm_mine');
       await timelock.executeEmergencyModeChange();
       expect(await timelock.emergencyMode()).to.be.true;
 
@@ -67,8 +67,8 @@ describe('FidesOriginTimelock', function () {
         .to.emit(timelock, 'EmergencyModeDisabled')
         .withArgs(owner.address);
 
-      await network.provider.send('evm_increaseTime', [minDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [minDelay + 1]);
+      await ethers.provider.send('evm_mine');
 
       await expect(timelock.executeEmergencyModeChange()).to.emit(
         timelock,
@@ -80,8 +80,8 @@ describe('FidesOriginTimelock', function () {
 
     it('should reject enable when already enabled', async function () {
       await timelock.proposeEnableEmergencyMode();
-      await network.provider.send('evm_increaseTime', [minDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [minDelay + 1]);
+      await ethers.provider.send('evm_mine');
       await timelock.executeEmergencyModeChange();
 
       await expect(timelock.proposeEnableEmergencyMode())
@@ -105,8 +105,8 @@ describe('FidesOriginTimelock', function () {
       expect(await timelock.getEffectiveDelay()).to.equal(minDelay);
 
       await timelock.proposeEnableEmergencyMode();
-      await network.provider.send('evm_increaseTime', [minDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [minDelay + 1]);
+      await ethers.provider.send('evm_mine');
       await timelock.executeEmergencyModeChange();
 
       expect(await timelock.getEffectiveDelay()).to.equal(emergencyDelay);
@@ -174,8 +174,17 @@ describe('FidesOriginTimelock', function () {
     it('should have correct roles', async function () {
       const defaultAdminRole = await timelock.DEFAULT_ADMIN_ROLE();
       const proposerRole = await timelock.PROPOSER_ROLE();
+      const executorRole = await timelock.EXECUTOR_ROLE();
+      const cancellerRole = await timelock.CANCELLER_ROLE();
 
       expect(await timelock.hasRole(defaultAdminRole, owner.address)).to.be.true;
+      // [AUDIT 2026-12-07 05-P3] 原用例取了 proposerRole 却从未断言它。夹具以
+      // proposers=[owner] / executors=[owner] 部署（shared/fixtures.js:172-175），OZ
+      // TimelockController 构造器据此授予 PROPOSER/EXECUTOR；FidesOriginTimelock 构造器
+      // （FidesOriginTimelock.sol:80-82，R3-M2 FIX）额外给每个 executor 授 CANCELLER_ROLE。
+      expect(await timelock.hasRole(proposerRole, owner.address)).to.be.true;
+      expect(await timelock.hasRole(executorRole, owner.address)).to.be.true;
+      expect(await timelock.hasRole(cancellerRole, owner.address)).to.be.true;
     });
 
     it('should allow admin to grant roles', async function () {
@@ -204,8 +213,8 @@ describe('FidesOriginTimelock', function () {
 
       // 进入紧急模式
       await timelock.proposeEnableEmergencyMode();
-      await network.provider.send('evm_increaseTime', [emergencyDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [emergencyDelay + 1]);
+      await ethers.provider.send('evm_mine');
       await timelock.executeEmergencyModeChange();
       expect(await timelock.emergencyMode()).to.be.true;
     });
@@ -223,8 +232,8 @@ describe('FidesOriginTimelock', function () {
       ).to.be.revertedWithCustomError(timelock, 'TimelockUnexpectedOperationState');
 
       // 4h 后就绪且可执行
-      await network.provider.send('evm_increaseTime', [emergencyDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [emergencyDelay + 1]);
+      await ethers.provider.send('evm_mine');
       expect(await timelock.isEmergencyOperationReady(operationId)).to.be.true;
       await timelock.execute(target, value, data, predecessor, salt);
       expect(await timelock.isOperationDone(operationId)).to.be.true;
@@ -240,8 +249,8 @@ describe('FidesOriginTimelock', function () {
     it('should reject emergency scheduling outside emergency mode', async function () {
       // 退出紧急模式
       await timelock.proposeDisableEmergencyMode();
-      await network.provider.send('evm_increaseTime', [emergencyDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [emergencyDelay + 1]);
+      await ethers.provider.send('evm_mine');
       await timelock.executeEmergencyModeChange();
 
       await expect(
@@ -255,8 +264,8 @@ describe('FidesOriginTimelock', function () {
       expect(await timelock.isOperationPending(operationId)).to.be.true;
 
       await timelock.proposeDisableEmergencyMode();
-      await network.provider.send('evm_increaseTime', [emergencyDelay + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [emergencyDelay + 1]);
+      await ethers.provider.send('evm_mine');
       await expect(timelock.executeEmergencyModeChange())
         .to.emit(timelock, 'EmergencyModeChangeAffected')
         .withArgs(owner.address, 1);

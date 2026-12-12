@@ -10,12 +10,18 @@ type RiskProfile @entity(immutable: false) {
   isSanctioned: Boolean!
   sanctionedAt: BigInt
   sanctionReason: String
-  updates: [RiskProfileUpdate!]! @derivedFrom(field: "account")
+  # [P2-7 FIX] 移除 updates 反查（@derivedFrom 依赖实体引用）。
+  # 物理删除 RiskProfile 会让 RiskProfileUpdate.account 形成悬空引用；
+  # account 改为普通字符串后审计行不再依赖父实体存活，反查能力随之移除
+  # （仓库内无任何消费方查询 riskProfile { updates } / riskProfileUpdates）。
 }
 
 type RiskProfileUpdate @entity(immutable: false) {
   id: ID!                              # txHash-logIndex
-  account: RiskProfile!
+  # [P2-7 FIX] 原为 `account: RiskProfile!`（非空实体引用）。handleRiskProfileRemoved
+  # 物理删除父实体后，历史 RiskProfileUpdate 仍指向不存在的父实体 → 悬空引用。
+  # 改为普通字符串（地址 hex），审计轨迹不再依赖父实体存活。
+  account: String!                     # 账户地址（hex），非实体引用
   riskScore: BigInt!
   tier: RiskTier!
   tags: [String!]!
@@ -29,10 +35,14 @@ type ComplianceCheck @entity(immutable: false) {
   id: ID!                              # txHash-logIndex
   operator: String! @index
   from: String! @index
-  to: String! @index
-  amount: BigInt!
+  # [P2-8 FIX] ComplianceCheckPerformed 事件只有 addr 一个地址，没有 to / amount / reason；
+  # 原实现写 `to = ''`（被索引字段写成常量空串 → 该索引失效）且 reason 复用 checkType。
+  # 三个字段改为可空：事件里没有的信息留 null，不用常量占位。
+  # TransactionBlocked 事件仍会写入真实的 to / amount / reason。
+  to: String @index
+  amount: BigInt
   decision: Decision!
-  reason: String!
+  reason: String
   riskScore: BigInt
   checkType: String
   assetContract: String

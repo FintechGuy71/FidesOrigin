@@ -2,6 +2,7 @@
 FidesOrigin 规则 Repository（重构版）
 数据访问层：封装所有风险规则相关的数据库操作
 """
+import re
 from typing import List, Optional, Tuple
 
 from sqlalchemy import func, select
@@ -13,6 +14,28 @@ from app.core.logging import get_logger
 from app.models import RiskRule
 
 logger = get_logger(__name__)
+
+# [AUDIT FIX 2026-12-08 P1] API Key 明文曾被写入 risk_rules.created_by /
+# updated_by，并在 API 响应与日志中回显。仓储边界统一净化一次：
+#   - `apikey:<id>` 形式的安全主体标识 → 原样保留；
+#   - 形似不透明令牌（>=32 位、无空白）→ 视为密钥本体，遮蔽为 "apikey:***"；
+#   - 其余（用户名等）→ 原样保留。
+_APIKEY_PRINCIPAL_RE = re.compile(r"^apikey:[A-Za-z0-9_\-]{1,64}$")
+_OPAQUE_PRINCIPAL_RE = re.compile(r"^[A-Za-z0-9_\-]{32,}$")
+
+
+def safe_audit_principal(value: Optional[str]) -> str:
+    """返回一个可安全落库 / 回显 / 记日志的审计主体。"""
+    if value is None or not isinstance(value, str):
+        return "unknown"
+    stripped = value.strip()
+    if not stripped:
+        return "unknown"
+    if _APIKEY_PRINCIPAL_RE.match(stripped):
+        return stripped
+    if _OPAQUE_PRINCIPAL_RE.match(stripped):
+        return "apikey:***"
+    return stripped
 
 
 class RuleRepository:
@@ -26,6 +49,9 @@ class RuleRepository:
     - 状态切换
     """
     
+    #: [AUDIT FIX 2026-12-08 P2] 单次风险计算可评估的规则数上限（同旧引擎）
+    MAX_ACTIVE_RULES = 50
+
     def __init__(self, db: AsyncSession):
         self.db = db
     
@@ -59,6 +85,8 @@ class RuleRepository:
         created_by: str = "system"
     ) -> RiskRule:
         """创建规则"""
+        # [AUDIT FIX 2026-12-08 P1] 审计主体净化（防止 API Key 明文落库）
+        created_by = safe_audit_principal(created_by)
         # 检查名称是否已存在
         existing = await self.get_by_name(name)
         if existing:
@@ -77,11 +105,14 @@ class RuleRepository:
             tags=tags or [],
             created_by=created_by
         )
-        self.db.add(rule)
+        # [AUDIT FIX 2026-12-08 P2] 原实现用 await self.db.rollback() 兜底：
+        # 那会回滚整个请求级事务，丢弃同请求内其他待写数据。改用 SAVEPOINT
+        # （nested transaction）：冲突只回滚本条 INSERT，外层事务保持可用。
         try:
-            await self.db.flush()
+            async with self.db.begin_nested():
+                self.db.add(rule)
+                await self.db.flush()
         except IntegrityError as exc:
-            await self.db.rollback()
             raise ConflictException(f"Rule name already exists: {name}") from exc
         await self.db.refresh(rule)
         logger.info("rule_created", rule_id=str(rule.id), name=name, created_by=created_by)
@@ -127,11 +158,12 @@ class RuleRepository:
         if tags is not None:
             rule.tags = tags
         
-        rule.updated_by = updated_by
+        rule.updated_by = safe_audit_principal(updated_by)
+        # [AUDIT FIX 2026-12-08 P2] 同 create：savepoint 代替整事务回滚
         try:
-            await self.db.flush()
+            async with self.db.begin_nested():
+                await self.db.flush()
         except IntegrityError as exc:
-            await self.db.rollback()
             raise ConflictException(f"Rule name already exists: {name}") from exc
         await self.db.refresh(rule)
         logger.info("rule_updated", rule_id=str(rule_id), name=rule.name, updated_by=updated_by)
@@ -154,7 +186,7 @@ class RuleRepository:
             raise NotFoundException("RiskRule", str(rule_id))
         
         rule.is_active = not rule.is_active
-        rule.updated_by = updated_by
+        rule.updated_by = safe_audit_principal(updated_by)
         await self.db.flush()
         await self.db.refresh(rule)
         logger.info(
@@ -210,13 +242,33 @@ class RuleRepository:
         return total, list(items)
     
     async def get_active_rules(self) -> List[RiskRule]:
-        """获取所有活跃规则（按优先级排序）"""
+        """获取所有活跃规则（按优先级排序，受 MAX_ACTIVE_RULES 上限保护）
+
+        [AUDIT FIX 2026-12-08 P2] 旧引擎（app/services/risk_engine.py）用
+        MAX_RULES_EVALUATION=50 限制单次评估的规则数，重构后的生产引擎丢失了
+        该上限 → 规则集无界，每次风险计算都要评估全部规则。
+
+        [AUDIT FIX 2026-12-10 P2] 多取 1 条用于判定是否真的发生截断：只看
+        `len(rules) >= MAX_ACTIVE_RULES` 分不清「恰好有 50 条」和「还有更多被
+        截掉」，前者会天天误报。截断必须告警 —— 否则规则管理员会以为自己的
+        规则在参与评分，实际被静默丢弃。返回的规则集与修复前完全一致。
+        """
         result = await self.db.execute(
             select(RiskRule)
             .where(RiskRule.is_active == True)
             .order_by(RiskRule.priority)
+            .limit(self.MAX_ACTIVE_RULES + 1)
         )
-        return list(result.scalars().all())
+        rules = list(result.scalars().all())
+        if len(rules) > self.MAX_ACTIVE_RULES:
+            rules = rules[: self.MAX_ACTIVE_RULES]
+            logger.warning(
+                "active_rules_truncated",
+                limit=self.MAX_ACTIVE_RULES,
+                hint="more than MAX_ACTIVE_RULES active rules exist; "
+                "lower-priority rules are skipped by risk evaluation",
+            )
+        return rules
     
     async def get_categories(self) -> List[str]:
         """获取所有规则类别"""

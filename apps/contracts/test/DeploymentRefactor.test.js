@@ -8,17 +8,50 @@ const { readImplementationAddress } = require('../scripts/lib/proxy.cjs');
 describe('Linked deployment helpers', function () {
   it('preserves Merkle verification without mutable helper configuration', async function () {
     const { complianceEngine, owner } = await deployFidesOriginFixture();
-    const leaf = ethers.keccak256(ethers.solidityPacked(
-      ['bytes32'],
-      [ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
-        ['address', 'uint256', 'uint8'], [owner.address, 20, 1]
-      ))]
-    ));
-    const [valid, compliant] = await complianceEngine.verifyMerkleRisk(owner.address, 20, 1, [], leaf);
+    const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
+    // 与 ComplianceViews.verifyMerkleRisk 的 leaf 规范一致：
+    // keccak256(bytes.concat(keccak256(abi.encode(account, riskScore, riskTier))))
+    const leafOf = (addr, score, tier) =>
+      ethers.keccak256(ethers.keccak256(ABI_CODER.encode(['address', 'uint256', 'uint8'], [addr, score, tier])));
+    // 与 OZ MerkleProof._hashPair 一致：按字典序排序后 keccak256(left ‖ right)。
+    const pair = (x, y) => {
+      const [a, b] = BigInt(x) <= BigInt(y) ? [x, y] : [y, x];
+      return ethers.keccak256(ethers.concat([a, b]));
+    };
+
+    // [AUDIT 2026-12-07 05-P2] 原用例给 verifyMerkleRisk 传空 proof（`[]`），并把 leaf 本身
+    // 当作 merkleRoot 传入。空 proof 下 MerkleProof.verify 直接返回 leaf，与该 "root" 恒等，
+    // 因此该用例只验证了 leaf 哈希的确定性——从未验证任何兄弟路径，也从未验证篡改拒绝。
+    // 改为构建真实的 4 叶树、传入真实 sibling path，并补一条篡改 leaf 的负例。
+    const entries = [
+      [owner.address, 20, 1],
+      ['0x1234567890123456789012345678901234567890', 80, 1],
+      ['0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B', 50, 2],
+      ['0xdAC17F958D2ee523a2206206994597C13D831ec7', 95, 4],
+    ];
+    const leaves = entries.map(([a, s, t]) => leafOf(a, s, t));
+    const layer1 = [pair(leaves[0], leaves[1]), pair(leaves[2], leaves[3])];
+    const root = pair(layer1[0], layer1[1]);
+
+    // index 0 的兄弟路径：layer0 的 leaves[1]，再上一层 layer1 的 layer1[1]。
+    const [valid, compliant] = await complianceEngine.verifyMerkleRisk(
+      owner.address, 20, 1, [leaves[1], layer1[1]], root
+    );
     expect(valid).to.equal(true);
     expect(compliant).to.equal(true);
-    const [, blocked] = await complianceEngine.verifyMerkleRisk(owner.address, 80, 1, [], leaf);
-    expect(blocked).to.equal(false);
+
+    // 同一棵树上 80 分的叶子：proof 仍然有效，但 isCompliant 要求 riskScore < 80。
+    const [validHigh, compliantHigh] = await complianceEngine.verifyMerkleRisk(
+      '0x1234567890123456789012345678901234567890', 80, 1, [leaves[0], layer1[1]], root
+    );
+    expect(validHigh).to.equal(true);
+    expect(compliantHigh).to.equal(false);
+
+    // 篡改：把分数改成 21，leaf 不再在树中，同一条 proof 必须失效。
+    const [validTampered] = await complianceEngine.verifyMerkleRisk(
+      owner.address, 21, 1, [leaves[1], layer1[1]], root
+    );
+    expect(validTampered).to.equal(false);
   });
 
   it('keeps view behavior and history through UUPS upgrades', async function () {
@@ -33,7 +66,19 @@ describe('Linked deployment helpers', function () {
     await ethers.provider.send('evm_mine');
     await complianceEngine.upgradeToAndCall(next.target, '0x');
     expect(await complianceEngine.getCheckHistoryLength()).to.equal(before);
-    expect(await complianceEngine.getWalletPolicy(ethers.ZeroAddress)).to.not.be.null;
+    // [AUDIT 2026-12-07 P1] getWalletPolicy 返回的是 struct，to.not.be.null 对任何非空对象都
+    // 成立，即使每个字段都被清零也照样通过。现改为逐字段断言。
+    const walletPolicy = await complianceEngine.getWalletPolicy(ethers.ZeroAddress);
+    expect(walletPolicy.maxTxValue).to.equal(0n);
+    expect(walletPolicy.maxTokenTxAmount).to.equal(0n);
+    expect(walletPolicy.dailyEthLimit).to.equal(0n);
+    expect(walletPolicy.dailyTokenLimit).to.equal(0n);
+    expect(walletPolicy.blockContractCalls).to.be.false;
+    expect(walletPolicy.blockUnknownTokens).to.be.false;
+    expect(walletPolicy.requireWhitelist).to.be.false;
+    expect(walletPolicy.allowedDex.length).to.equal(0);
+    expect(walletPolicy.blockedContracts.length).to.equal(0);
+    expect(walletPolicy.whitelistedContracts.length).to.equal(0);
     expect(await readImplementationAddress(ethers.provider, await complianceEngine.getAddress()))
       .to.equal(await next.getAddress());
   });
