@@ -43,7 +43,7 @@ jobs:
         #      双跑可同时守住两条构建路径，也能暴露版本相关回归）
         node-version: ['20', '22']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [INFO-4 FIX: pin]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4 [INFO-4 FIX: pin]
 
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 [INFO-4 FIX: pin]
