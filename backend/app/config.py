@@ -2,12 +2,65 @@
 FidesOrigin 配置管理（重构版）
 集中管理所有环境变量，消除分散的 os.getenv 调用
 """
+import json
+import logging
 import os
 from functools import cached_property, lru_cache
-from typing import List, Optional
+from typing import Annotated, Any, List, Optional
 
-from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+# 注意：不能用 app.core.logging —— 它 import app.config，会形成循环 import。
+logger = logging.getLogger(__name__)
+
+
+def _parse_list_setting(value: Any) -> List[str]:
+    """把逗号分隔字符串 / JSON 数组 / 序列统一归一化成字符串列表。
+
+    [AUDIT FIX 2026-12-08 P0] pydantic-settings 对 complex 字段默认走
+    json.loads()，所以 .env.example 里的
+    CORS_ORIGINS=https://a,https://b 这种逗号写法会让 Settings() 直接抛
+    SettingsError（error parsing value for field CORS_ORIGINS）——仓库自己的
+    .env.example 就是这个格式，复制成 .env 即可让进程启动即崩。
+
+    修复：List[str] 字段统一加 NoDecode（settings source 不再自动 JSON 解码），
+    由本函数在 mode="before" 校验器里同时支持逗号分隔与 JSON 数组两种写法。
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"invalid JSON array for list setting: {exc}") from exc
+            if not isinstance(parsed, list):
+                raise ValueError("list setting must be a JSON array")
+            return [str(item).strip() for item in parsed if str(item).strip()]
+        return [item.strip() for item in text.split(",") if item.strip()]
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return [str(value)]
+
+
+# [AUDIT 2026-12-09 P2] backend/.env.example 公开发布的安全占位符。
+# validate_security() 原本只拒绝 ADMIN_PASSWORD 与 API_KEY 的两个硬编码占位符；
+# .env.example 里的 SECRET_KEY 占位符有 51 字符，能通过「>= 32 字符」的长度校验，
+# API_KEY / API_KEY_PEPPER / HMAC_SECRET 的占位符同样能通过 → 运维只改
+# DB_PASSWORD / ADMIN_PASSWORD 就能上线一个密钥全部公开的生产实例。
+# 这里把仓库自己发布的占位符一并列入拒绝名单（仅生产环境生效，开发/测试不变）。
+_PLACEHOLDER_SECRETS = frozenset(
+    {
+        "YOUR_32CHAR_PLUS_RANDOM_SECRET_KEY_HERE_CHANGE_THIS",
+        "YOUR_API_KEY_HERE_CHANGE_THIS",
+        "YOUR_API_KEY_PEPPER_HERE_CHANGE_THIS",
+        "YOUR_HMAC_SECRET_KEY_HERE_CHANGE_THIS",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -37,11 +90,19 @@ class Settings(BaseSettings):
     DB_POOL_RECYCLE: int = Field(default=3600, description="连接回收时间")
 
     # Explicit deployment URLs are honored before host/user/password expansion.
+    # [AUDIT FIX 2026-12-08 P2] AliasChoices 同时接受 DATABASE_URL /
+    # DATABASE_URL_VALUE（同步库同理）。原实现 validation_alias 只认
+    # DATABASE_URL_SYNC，而 .env.example 写的是 DATABASE_URL_SYNC_VALUE
+    # → 该变量被静默忽略，Alembic 会连到与应用不同的库。
     DATABASE_URL_VALUE: Optional[str] = Field(
-        default=None, validation_alias="DATABASE_URL", description="异步数据库URL"
+        default=None,
+        validation_alias=AliasChoices("DATABASE_URL", "DATABASE_URL_VALUE"),
+        description="异步数据库URL",
     )
     DATABASE_URL_SYNC_VALUE: Optional[str] = Field(
-        default=None, validation_alias="DATABASE_URL_SYNC", description="同步数据库URL"
+        default=None,
+        validation_alias=AliasChoices("DATABASE_URL_SYNC", "DATABASE_URL_SYNC_VALUE"),
+        description="同步数据库URL",
     )
 
     @cached_property
@@ -102,22 +163,24 @@ class Settings(BaseSettings):
     BLOCKSCOUT_RATE_LIMIT: int = Field(default=5, description="并发请求限制")
 
     # ==================== CORS 配置 ====================
-    CORS_ORIGINS: List[str] = Field(
+    # [AUDIT FIX 2026-12-08 P0] NoDecode：settings source 不再对这些字段做
+    # json.loads()，改由 _parse_list_setting 同时接受逗号分隔与 JSON 数组。
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = Field(
         default_factory=lambda: [
             "https://fidesorigin.com",
             "https://www.fidesorigin.com",
             "https://fidesorigin-demo.vercel.app",
             # [MEDIUM-2 NOTE] localhost origins are development-only and MUST NOT be used in production.
-            # Production validation in validate_cors_origins will reject them when APP_ENV=production.
+            # Production rules live in _apply_production_cors_rules (model value based).
         ],
-        description="允许的 CORS 来源"
+        description="允许的 CORS 来源（逗号分隔或 JSON 数组）"
     )
     CORS_ALLOW_CREDENTIALS: bool = Field(default=True, description="允许携带凭证")
-    CORS_ALLOW_METHODS: List[str] = Field(
+    CORS_ALLOW_METHODS: Annotated[List[str], NoDecode] = Field(
         default_factory=lambda: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-        description="允许的 HTTP 方法"
+        description="允许的 HTTP 方法（逗号分隔或 JSON 数组）"
     )
-    CORS_ALLOW_HEADERS: List[str] = Field(
+    CORS_ALLOW_HEADERS: Annotated[List[str], NoDecode] = Field(
         # [MEDIUM Fix #21] 将默认值从 ["*"] 改为具体的头列表
         default_factory=lambda: [
             "Accept",
@@ -128,35 +191,62 @@ class Settings(BaseSettings):
             "X-Request-ID",
             "X-Request-Timestamp",
             "X-Request-Signature",
+            "X-Request-Nonce",
         ],
-        description="允许的 HTTP 头"
+        description="允许的 HTTP 头（逗号分隔或 JSON 数组）"
     )
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def validate_cors_origins(cls, v):
-        """验证 CORS 配置，生产环境禁止 * 和 localhost"""
-        if isinstance(v, str):
-            origins = [origin.strip() for origin in v.split(",")]
-        else:
-            origins = list(v) if v else []
+        """归一化 CORS 来源：逗号分隔或 JSON 数组都接受。
 
-        # [MEDIUM-2 FIX] 生产环境自动过滤 localhost 来源
-        if os.environ.get("APP_ENV") == "production":
-            filtered = [o for o in origins if not o.startswith("http://localhost")]
-            if len(filtered) != len(origins):
-                print("[SECURITY] Removed localhost origins from CORS in production environment")
-            origins = filtered
-            if "*" in origins:
-                raise ValueError("CORS_ORIGINS cannot contain '*' in production")
-        return origins
+        [AUDIT FIX 2026-12-08 P0] 生产环境的规则（原 os.environ 判定 +
+        localhost 过滤 + 禁止 "*"）已移到 _apply_production_cors_rules，
+        因为本校验器拿不到已解析的 APP_ENV（.env 里的 APP_ENV 不会进入
+        os.environ，原实现因此会跳过生产过滤）。
+        """
+        return _parse_list_setting(v)
+
+    @field_validator("CORS_ALLOW_METHODS", "CORS_ALLOW_HEADERS", "TRUSTED_PROXIES", mode="before")
+    @classmethod
+    def validate_list_settings(cls, v):
+        """逗号分隔 / JSON 数组统一的列表字段解析。"""
+        return _parse_list_setting(v)
+
+    @model_validator(mode="after")
+    def _apply_production_cors_rules(self) -> "Settings":
+        """[AUDIT FIX 2026-12-08 P3] 生产判定改用模型值 self.APP_ENV。
+
+        原实现读 os.environ.get("APP_ENV")，而 pydantic-settings 读取 .env
+        时不会把变量导出到 os.environ → .env 驱动的生产部署（.env.example
+        的标准用法）会跳过 localhost 来源过滤与 "*" 拒绝。
+        """
+        if self.APP_ENV != "production":
+            return self
+
+        origins = list(self.CORS_ORIGINS)
+        filtered = [o for o in origins if not o.startswith("http://localhost")]
+        if len(filtered) != len(origins):
+            logger.warning(
+                "cors_localhost_origins_removed removed=%s",
+                len(origins) - len(filtered),
+            )
+            self.CORS_ORIGINS = filtered
+
+        if "*" in self.CORS_ORIGINS:
+            raise ValueError("CORS_ORIGINS cannot contain '*' in production")
+        return self
 
     # ==================== 登录安全配置 ====================
     LOGIN_MAX_ATTEMPTS: int = Field(default=5, description="登录失败最大尝试次数")
     LOGIN_LOCKOUT_MINUTES: int = Field(default=15, description="登录锁定时间（分钟）")
 
     # ==================== 速率限制 / 代理配置 ====================
-    TRUSTED_PROXIES: List[str] = Field(
+    # [AUDIT FIX 2026-12-08 P0/P1] NoDecode：支持逗号分隔与 JSON 数组两种写法。
+    # [AUDIT FIX 2026-12-08 P1] 默认为空 → nginx→backend 拓扑下所有用户共用
+    # 一个 60 req/min 桶；生产环境必须在 .env 中配置（见 .env.example）。
+    TRUSTED_PROXIES: Annotated[List[str], NoDecode] = Field(
         default_factory=list,
         description="可信代理 IP 列表（CIDR 或精确 IP），用于解析 X-Forwarded-For"
     )
@@ -224,6 +314,10 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=True,
+        # [AUDIT FIX 2026-12-08 P2] 允许用字段名初始化（populate_by_name），
+        # 这样 DATABASE_URL_SYNC_VALUE / DATABASE_URL_VALUE 这类字段名与
+        # AliasChoices 里的别名都能被接受。
+        populate_by_name=True,
         # [CRITICAL Fix #1] Settings 通过工厂模式获取，启动时显式验证，
         # 运行时不应被修改（依靠约定和显式验证，而非 pydantic frozen 模式，
         # 以便测试可以 monkeypatch）
@@ -279,6 +373,15 @@ class Settings(BaseSettings):
                 missing.append("API_KEY_PEPPER (must be >= 32 chars)")
             if self.CORS_ORIGINS == ["*"]:
                 missing.append("CORS_ORIGINS (cannot be '*')")
+            # [AUDIT FIX 2026-12-08 P1] TRUSTED_PROXIES 为空时，nginx→backend
+            # 拓扑下所有客户端共用同一个 IP 限流桶（60 req/min），一个客户端
+            # 即可耗尽全站配额。生产环境必须显式声明可信代理网段。
+            if not self.TRUSTED_PROXIES:
+                logger.error(
+                    "trusted_proxies_empty_in_production: set TRUSTED_PROXIES to the "
+                    "reverse-proxy CIDR, e.g. ['172.16.0.0/12']"
+                )
+                missing.append("TRUSTED_PROXIES (required in production; see .env.example)")
 
             # [CRITICAL Fix] 拒绝使用默认/占位符密码
             admin_pwd = os.environ.get("ADMIN_PASSWORD", "")
@@ -288,6 +391,13 @@ class Settings(BaseSettings):
                 self.validate_admin_password(admin_pwd)
             else:
                 missing.append("ADMIN_PASSWORD")
+
+            # [AUDIT 2026-12-09 P2] 拒绝 .env.example 发布的占位符密钥。
+            for _field in ("SECRET_KEY", "API_KEY", "API_KEY_PEPPER", "HMAC_SECRET"):
+                if getattr(self, _field) in _PLACEHOLDER_SECRETS:
+                    missing.append(
+                        f"{_field} (still set to the placeholder published in .env.example)"
+                    )
 
             if missing:
                 raise ValueError(

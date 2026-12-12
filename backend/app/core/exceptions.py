@@ -36,6 +36,26 @@ class ErrorCode(str, Enum):
     PERMISSION_DENIED = "PERMISSION_DENIED"
 
 
+def error_envelope(error: Dict[str, Any]) -> Dict[str, Any]:
+    """在既有 error 对象之上**追加**顶层 code / message（additive，向后兼容）。
+
+    [AUDIT FIX 2026-12-08 跨服务错误契约统一] apps/api 网关已把错误信封统一为
+    顶层 { code, message, details? }（apps/api/api/_lib/utils.js 的 sendError /
+    normalizeErrorBody），而 backend 原本只返回
+    { "error": { code, message, details, trace_id } } → 客户端直连后端与经网关
+    会看到两种形状，无法用同一套解析逻辑。
+
+    这里**只做新增**：传入的 error 对象原样保留（不删除、不改名、不改结构），
+    顶层再补上 code / message，且顶层 code == error.code、
+    顶层 message == error.message —— 旧客户端不受影响。
+    """
+    return {
+        "code": error.get("code", "UNKNOWN"),
+        "message": error.get("message", ""),
+        "error": error,
+    }
+
+
 class FidesException(Exception):
     """
     基础异常类

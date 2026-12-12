@@ -27,7 +27,12 @@ import "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
  * - Slot 0-7: 与 v0.2.1 完全一致(_packedProfiles, _lastUpdateTime, _profileTags,
  *   sanctionedAddresses, _addressTags, _addressTagList, contractRegistry, entityAddresses)
  * - Slot 8+: 新增变量(totalProfiles, totalHighRisk 等)
- * - __gap: 39(未改变)
+ * - __gap: 50（与实现一致；原注释写 39，系 P2 FIX 统一为 50 后未同步）
+ *
+ * 槽位核算依据：openzeppelin/contracts-upgradeable 5.6.1 的 Initializable /
+ * AccessControlUpgradeable / PausableUpgradeable / UUPSUpgradeable 全部使用
+ * ERC-7201 命名空间存储，不占用顺序槽，因此顺序槽从本合约首个状态变量起算，
+ * 上述 Slot 0-7 的映射声明顺序与实际布局一致。
  */
 
 contract RiskRegistryV2 is
@@ -210,6 +215,8 @@ contract RiskRegistryV2 is
     // L-09 FIX: RiskRegistryV2 now uses UPGRADE_TIMELOCK for upgrades
     function proposeUpgrade(address newImplementation) external onlyRole(ADMIN_ROLE) {
         require(newImplementation != address(0), "Zero address");
+        // [P1-4 FIX] 防升级到无代码地址永久砖化 UUPS 代理（见 RiskRegistry 同名修复）。
+        require(newImplementation.code.length > 0, "Not a contract");
         bytes32 proposalId = keccak256(abi.encode(newImplementation, block.chainid, address(this)));
         upgradeProposals[proposalId] = block.timestamp + UPGRADE_TIMELOCK;
         emit UpgradeProposed(newImplementation, block.timestamp, "RiskRegistryV2 upgrade proposal");
@@ -220,6 +227,9 @@ contract RiskRegistryV2 is
         // 确保 RiskRegistryV2 仅从 V2.x 或其他兼容版本升级
         // V1.x 使用不同的存储布局(struct-based vs bit-packed),直接升级会导致数据损坏
         require(version >= UPGRADE_FROM_VERSION, "Incompatible upgrade: must be V2 or higher");
+
+        // [P1-4 FIX] 执行时复核代码存在，防止提案后被 selfdestruct。
+        require(newImplementation.code.length > 0, "Not a contract");
 
         // H-02 FIX: 版本兼容性检查 - 防止从不兼容的版本直接升级
         // 确保 RiskRegistryV2 仅从 v0.2.1 或其他 V2.x 版本升级

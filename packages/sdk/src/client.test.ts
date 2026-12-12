@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FidesOriginClient } from './client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FidesOriginClient, isValidChainId } from './client';
 import { isSafe } from './risk';
 import { toAddressRisk } from './risk-mapper';
+import { FidesOriginError } from './error';
 
 const ADDRESS = '0x742d35cc6634c0532925a3b844bc9e7595f8deee';
 const mockFetch = vi.fn();
@@ -17,6 +18,10 @@ function jsonResponse(data: unknown, status = 200) {
 
 describe('FidesOriginClient contracts', () => {
   let client: FidesOriginClient;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   beforeEach(() => {
     mockFetch.mockReset();
@@ -182,5 +187,225 @@ describe('FidesOriginClient contracts', () => {
     const url = new URL((socket as any).options.url);
     expect(url.searchParams.get('addresses')?.toLowerCase()).toBe(ADDRESS);
     expect(() => client.createWebSocket()).toThrow('addresses are required');
+  });
+});
+
+describe('FidesOriginClient endpoint contracts', () => {
+  let client: FidesOriginClient;
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    client = new FidesOriginClient({
+      baseUrl: 'https://api.fidesorigin.com',
+      apiKey: 'test-api-key',
+      hmacSecret: 'audit-hmac-secret-at-least-32-characters',
+      retryConfig: { maxRetries: 0 },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // [P1-2] getDashboardStats() called the WebSocket connection metrics endpoint
+  // while claiming to return the risk dashboard summary.
+  it('reads the real dashboard summary endpoint and maps its payload', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      today_blocked: { value: 3, change: -1 },
+      risk_addresses: { value: 7, change: null },
+      compliance_rate: { value: 92.5, change: null },
+      monitored_transactions: { value: 120, change: 4 },
+      generated_at: '2026-12-07T10:00:00Z',
+    }));
+
+    const stats = await client.getDashboardStats();
+
+    const [url] = mockFetch.mock.calls[0];
+    expect(url).toContain('/api/v1/dashboard/summary');
+    expect(url).not.toContain('/api/v1/monitor/stats');
+    expect(stats.todayBlocked).toBe(3);
+    expect(stats.todayBlockedChange).toBe(-1);
+    expect(stats.riskAddresses).toBe(7);
+    expect(stats.highRiskCount).toBe(7);
+    expect(stats.complianceRate).toBe(92.5);
+    expect(stats.complianceRateChange).toBeNull();
+    expect(stats.monitoredTransactions).toBe(120);
+    expect(stats.monitoredTransactionsChange).toBe(4);
+    expect(stats.lastUpdated).toBe('2026-12-07T10:00:00Z');
+  });
+
+  // [P1-3] The backend only accepts active_only / category / rule_type / page /
+  // page_size; FastAPI silently ignored the previous limit/offset/status params.
+  it('translates rule list options to the backend contract', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ items: [], total: 0, page: 2, page_size: 50 }));
+
+    await client.listRules({
+      page: 2,
+      pageSize: 50,
+      activeOnly: false,
+      category: 'compliance',
+      ruleType: 'PATTERN',
+    });
+
+    const [url] = mockFetch.mock.calls[0];
+    expect(url).toContain('page=2');
+    expect(url).toContain('page_size=50');
+    expect(url).toContain('active_only=false');
+    expect(url).toContain('category=compliance');
+    expect(url).toContain('rule_type=PATTERN');
+    expect(url).not.toContain('limit=');
+    expect(url).not.toContain('offset=');
+    expect(url).not.toContain('status=');
+  });
+
+  it('maps the legacy status filter onto active_only', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ items: [], total: 0 }));
+
+    await client.listRules({ status: 'inactive' });
+
+    expect(mockFetch.mock.calls[0][0]).toContain('active_only=false');
+  });
+
+  it('converts a legacy offset into the backend page parameter', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ items: [], total: 0 }));
+
+    await client.listRules({ offset: 40, limit: 20 });
+
+    const [url] = mockFetch.mock.calls[0];
+    expect(url).toContain('page=3');
+    expect(url).toContain('page_size=20');
+  });
+
+  it('refuses a draft filter the backend cannot express', async () => {
+    await expect(client.listRules({ status: 'draft' })).rejects.toThrow('draft');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  // [P2-2] An empty body used to surface as a raw TypeError from the mapper.
+  it('throws a FidesOriginError when the risk body is empty', async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 200, text: () => Promise.resolve('') });
+
+    await expect(client.getAddressRisk(ADDRESS)).rejects.toBeInstanceOf(FidesOriginError);
+    await expect(client.getAddressRisk(ADDRESS)).rejects.toMatchObject({ code: 'API_ERROR' });
+  });
+
+  // [P2-3] A 200 with a non-JSON body was classified as NETWORK_ERROR and retried.
+  it('classifies a non-JSON 200 response as an API error without retrying', async () => {
+    client = new FidesOriginClient({
+      baseUrl: 'https://api.fidesorigin.com',
+      retryConfig: { maxRetries: 3, baseDelayMs: 0, maxDelayMs: 0 },
+    });
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve('<html>gateway</html>'),
+    });
+
+    await expect(client.checkRisk({ address: ADDRESS, chainId: 11155111 }))
+      .rejects.toMatchObject({ code: 'API_ERROR', status: 200 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  // [P1-6] The error object kept the full unredacted server body on rawBody.
+  it('never keeps the unredacted server body on the error object', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ token: 'sk-live-abcdefghijklmnop' }, 500));
+
+    const error = await client
+      .checkRisk({ address: ADDRESS, chainId: 11155111 })
+      .then(() => null, (reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(FidesOriginError);
+    const rawBody = (error as unknown as { rawBody?: string }).rawBody;
+    expect(rawBody).toBeDefined();
+    expect(rawBody).not.toContain('sk-live-abcdefghijklmnop');
+    expect((rawBody ?? '').length).toBeLessThanOrEqual(500);
+  });
+
+  // [P2-4] isValidChainId accepted any id in 1..2^32 while the request builder
+  // could only send the chains it has a name for.
+  it('accepts only chain IDs the request builder can actually send', () => {
+    expect(isValidChainId(1)).toBe(true);
+    expect(isValidChainId(11155111)).toBe(true);
+    expect(isValidChainId(137)).toBe(true);
+    expect(isValidChainId('polygon')).toBe(true);
+    expect(isValidChainId(999999)).toBe(false);
+    expect(isValidChainId(0)).toBe(false);
+    expect(isValidChainId(-1)).toBe(false);
+  });
+
+  it('rejects a chain ID that cannot be turned into a backend chain name', async () => {
+    await expect(client.checkRisk({ address: ADDRESS, chainId: 999999 }))
+      .rejects.toMatchObject({ code: 'INVALID_CHAIN_ID' });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  // [P2-6] config.headers were documented but never merged into requests.
+  it('merges configured headers into every request', async () => {
+    client = new FidesOriginClient({
+      baseUrl: 'https://api.fidesorigin.com',
+      headers: { 'X-Tenant': 'acme' },
+    });
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      address: ADDRESS, chain: 'sepolia', risk_level: 'unknown',
+    }));
+
+    await client.checkRisk({ address: ADDRESS, chainId: 11155111 });
+
+    expect(mockFetch.mock.calls[0][1].headers.get('X-Tenant')).toBe('acme');
+  });
+
+  // [P2-6] config.debug was documented but never honoured.
+  it('honours the debug flag', async () => {
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    client = new FidesOriginClient({ baseUrl: 'https://api.fidesorigin.com', debug: true });
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      address: ADDRESS, chain: 'sepolia', risk_level: 'unknown',
+    }));
+
+    await client.checkRisk({ address: ADDRESS, chainId: 11155111 });
+
+    expect(logs).toHaveBeenCalled();
+    logs.mockRestore();
+  });
+
+  // [P2-7] client.config exposed apiKey and hmacSecret in plaintext.
+  it('never exposes secrets in plaintext through client.config', () => {
+    const config = client.config;
+
+    expect(config.apiKey).not.toBe('test-api-key');
+    expect(config.apiKey).toBe('test...-key');
+    expect(config.hmacSecret).toBe(true);
+    expect(JSON.stringify(config)).not.toContain('audit-hmac-secret-at-least-32-characters');
+    expect(JSON.stringify(config)).not.toContain('test-api-key');
+  });
+
+  // [P2-9] No public API accepted an AbortSignal.
+  it('forwards an abort signal to the transport', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      address: ADDRESS, chain: 'sepolia', risk_level: 'unknown',
+    }));
+
+    await client.checkRisk({ address: ADDRESS, chainId: 11155111, signal: controller.signal });
+
+    expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
+  });
+
+  // [P2-5] The browser guard required a "pk_" prefix that the backend does not
+  // know about, while allowBrowserUsage was accepted and never read.
+  it('refuses a secret API key in a browser environment', () => {
+    vi.stubGlobal('window', { document: { createElement: () => ({}) } });
+
+    expect(() => new FidesOriginClient({
+      baseUrl: 'https://api.fidesorigin.com',
+      apiKey: 'sk-live-1234567890',
+    })).toThrow(/backend proxy/);
+  });
+
+  it('allows a browser client without any secret', () => {
+    vi.stubGlobal('window', { document: { createElement: () => ({}) } });
+
+    expect(() => new FidesOriginClient({ baseUrl: 'https://proxy.internal' })).not.toThrow();
   });
 });

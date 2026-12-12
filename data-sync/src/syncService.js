@@ -1,10 +1,18 @@
 /**
  * 风险数据同步服务
  * 协调各个数据源适配器，进行数据聚合和存储
+ *
+ * [FIX 2026-12-08 P1] 生产路径改用【加固版】OFAC 适配器（src/adapters/ofacAdapter.js，
+ * 解析 OFAC SDN XML）：
+ *   审查确认此前的生产路径用的是 ofacSimpleAdapter（自由文本正则抓取），
+ *   导致 SAX 解析 / 链维度去重 / SSRF 防护 / 体积上限 / 单条故障隔离等加固全部落空，
+ *   而实际生效的路径保留了「正则抓到任意 0x+40hex 即当作已核验制裁地址」的弱点。
+ *   现：生产 OFAC 源 = OFACAdapter（结构化、高置信、失败即抛错）。
+ *   ofacSimpleAdapter 降级为【仅辅助】，其产出一律标注 low_confidence，不再作为生产源注册。
  */
 
 const crypto = require('crypto');
-const { OFACSimpleAdapter } = require('./adapters/ofacSimpleAdapter');
+const { OFACAdapter } = require('./adapters/ofacAdapter');
 const { ChainalysisAdapter } = require('./adapters/chainalysisAdapter');
 const { OpenSourceEnhancedAdapter } = require('./adapters/openSourceEnhancedAdapter');
 const { EtherscanAdapter } = require('./adapters/etherscanAdapter');
@@ -14,14 +22,34 @@ require('dotenv').config();
 class RiskDataSyncService {
   constructor() {
     this.db = new DatabaseService();
-    
+
     // 初始化适配器
     this.adapters = {
-      ofac: new OFACSimpleAdapter(),
+      ofac: new OFACAdapter(),
       chainalysis: new ChainalysisAdapter(process.env.CHAINALYSIS_API_KEY),
       opensource: new OpenSourceEnhancedAdapter(),
       etherscan: new EtherscanAdapter(),
     };
+  }
+
+  /**
+   * 按能力分派抓取入口。
+   *
+   * [FIX 2026-12-08 P2] 不同适配器暴露的入口名不同：
+   *   ofac/chainalysis → fetchSanctions()
+   *   opensource        → fetchAllRiskAddresses()
+   *   etherscan         → fetchKnownRiskAddresses()
+   * 原实现无条件调用 fetchSanctions() → 导入 etherscan / opensource 时抛
+   * "adapter.fetchSanctions is not a function"，两个源在 CLI 路径上完全不可用。
+   */
+  async fetchAddresses(adapter) {
+    if (!adapter) throw new Error('适配器不存在');
+    if (typeof adapter.fetchSanctions === 'function') return adapter.fetchSanctions();
+    if (typeof adapter.fetchAllRiskAddresses === 'function') return adapter.fetchAllRiskAddresses();
+    if (typeof adapter.fetchKnownRiskAddresses === 'function') return adapter.fetchKnownRiskAddresses();
+    throw new Error(
+      '适配器未实现任何抓取入口（fetchSanctions / fetchAllRiskAddresses / fetchKnownRiskAddresses）'
+    );
   }
 
   /**
@@ -36,23 +64,23 @@ class RiskDataSyncService {
     const results = {};
 
     try {
-      // 1. OFAC SDN 数据
+      // 1. OFAC SDN 数据（加固版：结构化 XML 解析）
       console.log('【数据源 1/3】OFAC SDN 官方制裁名单');
-      const ofacAddresses = await this.adapters.ofac.fetchSanctions();
+      const ofacAddresses = await this.fetchAddresses(this.adapters.ofac);
       if (ofacAddresses.length > 0) {
         results.ofac = await this.db.saveAddresses(ofacAddresses, 'OFAC_SDN');
       }
 
       // 2. Chainalysis 数据
       console.log('\n【数据源 2/3】Chainalysis Sanctions');
-      const chainalysisAddresses = await this.adapters.chainalysis.fetchSanctions();
+      const chainalysisAddresses = await this.fetchAddresses(this.adapters.chainalysis);
       if (chainalysisAddresses.length > 0) {
         results.chainalysis = await this.db.saveAddresses(chainalysisAddresses, 'Chainalysis');
       }
 
       // 3. 开源社区数据
       console.log('\n【数据源 3/3】开源社区');
-      const openSourceAddresses = await this.adapters.opensource.fetchAllRiskAddresses();
+      const openSourceAddresses = await this.fetchAddresses(this.adapters.opensource);
       if (openSourceAddresses.length > 0) {
         results.opensource = await this.db.saveAddresses(openSourceAddresses, 'OpenSource');
       }
@@ -61,7 +89,7 @@ class RiskDataSyncService {
       console.log('\n========================================');
       console.log('导入完成！');
       console.log('========================================');
-      
+
       const stats = await this.db.getStats();
       console.log('\n数据库统计:');
       console.log(`  总地址数: ${stats.total}`);
@@ -103,8 +131,9 @@ class RiskDataSyncService {
     }
 
     console.log(`\n【同步】${sourceName}`);
-    const addresses = await adapter.fetchSanctions();
-    
+    // 失败（API 不可用等）会在这里抛错 → 不再产出「成功的空名单」
+    const addresses = await this.fetchAddresses(adapter);
+
     if (addresses.length === 0) {
       console.log(`  无新数据`);
       return { success: true, count: 0 };
@@ -112,7 +141,7 @@ class RiskDataSyncService {
 
     const result = await this.db.saveAddresses(addresses, sourceName);
     console.log(`  完成: 新增 ${result.newCount}, 更新 ${result.updatedCount}`);
-    
+
     return { success: true, ...result };
   }
 
@@ -121,14 +150,14 @@ class RiskDataSyncService {
    */
   async getDataSourceStatus() {
     const status = {};
-    
+
     for (const [name, adapter] of Object.entries(this.adapters)) {
       status[name] = {
         available: true,
         hasApiKey: !!process.env.CHAINALYSIS_API_KEY || name !== 'chainalysis',
       };
     }
-    
+
     return status;
   }
 }
@@ -136,7 +165,7 @@ class RiskDataSyncService {
 // 如果直接运行此文件
 if (require.main === module) {
   const service = new RiskDataSyncService();
-  
+
   // 默认运行历史数据导入
   service.runHistoricalImport().then(result => {
     if (result.success) {

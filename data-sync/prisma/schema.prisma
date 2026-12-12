@@ -2,28 +2,36 @@
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 // ==================== 数据库配置说明 ====================
-// [INFO-3 FIX] provider 由 scripts/switch-db.js 管理切换（Prisma 要求 provider
-// 为字面量，不能读环境变量）：
-//   - 开发（默认）：SQLite
-//   - 生产：执行 `node scripts/switch-db.js postgres` 后 DATABASE_URL 指向
-//     PostgreSQL 实例（原实现注释声称"生产使用 PostgreSQL"但 provider 硬编码
-//     sqlite，切换需要手工改 schema 且无文档，属部署陷阱）
+// 这是【SQLite】schema —— 默认路径（本地开发 / CI / 单机部署）。
+//
+// 两种 datasource provider 各有一套 schema + 迁移集：
+//   Prisma 要求 provider 是字面量，且迁移历史按 provider 锁定在 migration_lock.toml；
+//   原先仓库只有 sqlite 一套，而文档承诺的"生产 PostgreSQL"路径无法引导
+//   （the migration provider is sqlite does not match the datasource provider postgresql）。
+// 现在：
+//   - prisma/schema.prisma          + prisma/migrations/           → SQLite
+//   - prisma/postgres/schema.prisma + prisma/postgres/migrations/  → PostgreSQL（生产）
+//
+// 两份 schema 的模型定义必须完全一致（仅 datasource 块不同）：
+//   node scripts/switch-db.js postgres   # 生成/刷新 PostgreSQL 那套
+//   node scripts/verify-migrations.js    # 校验两套迁移都与各自 schema 一致（无漂移）
 //
 // 生产环境 PostgreSQL 连接示例：
 // DATABASE_URL="postgresql://user:password@localhost:5432/fidesorigin?schema=public&sslmode=require"
-//
+// 部署命令：
+//   npx prisma migrate deploy --schema prisma/postgres/schema.prisma
+
 // 数据库约束说明：
 // - 唯一索引：确保关键字段不重复（地址、配置名等）
 // - 外键约束：确保数据一致性（同步日志关联地址等）
 // - 检查约束：确保数据有效性（风险评分范围等）
-
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite" // 切换用 scripts/switch-db.js，勿手改
+  provider = "sqlite" // SQLite（默认）。PostgreSQL 用 prisma/postgres/schema.prisma，勿手改
   url      = env("DATABASE_URL")
 }
 
@@ -89,6 +97,37 @@ model SyncHistory {
   @@index([status])
   @@index([dataSourceId])
   @@map("sync_histories")
+}
+
+// 同步日志（导入脚本审计日志）
+//
+// [FIX 2026-12-08 P1] 此前 schema 里【没有】任何模型映射到 sync_logs 表：
+//   - 模型 SyncHistory 被映射到另一张表 sync_histories；
+//   - Prisma 的 delegate 名来自【模型名】，所以客户端暴露的是 prisma.syncHistory，
+//     而不是 prisma.syncLog；
+//   - 于是四个导入脚本（fetchChainalysisData / fetchEtherscanData /
+//     importComprehensive / importEtherscanStatic）在写审计日志时抛
+//     "Cannot read properties of undefined (reading 'create')"，
+//     而入口是 .catch(console.error) → 进程仍以 0 退出 → 审计轨迹静默缺失。
+//
+// 现补齐 model SyncLog（@@map("sync_logs")），字段与 20260401074407_init 迁移
+// 已创建的 sync_logs 表逐列一致（见该迁移 migration.sql:19），因此既不需要
+// 重建表，也不需要改动 src/backup.js / src/services/scheduler.js /
+// src/utils/healthCheck.js 里对 prisma.syncHistory 的既有调用。
+model SyncLog {
+  id            String   @id @default(cuid())
+  timestamp     DateTime @default(now())
+  source        String   // 数据源名称
+  addressesCount Int
+  newCount      Int      // 新增数量
+  updatedCount  Int      // 更新数量
+  status        String   // SUCCESS/PARTIAL/FAILED/ERROR
+  details       String?  // JSON 明细（错误列表、请求数等）
+
+  @@index([timestamp])
+  @@index([source])
+  @@index([status])
+  @@map("sync_logs")
 }
 
 // 地址变更记录（审计追踪）

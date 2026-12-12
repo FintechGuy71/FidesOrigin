@@ -48,6 +48,10 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable, ReentrancyGuard {
     }
 
     mapping(bytes32 => RequestInfo) public requestInfo;
+    /// @dev [AUDIT 2026-12-07 02-P3-6] 暂停期间收到的响应载荷。
+    ///      单独成映射而不是加进 RequestInfo，避免改变 requestInfo(bytes32)
+    ///      公共 getter 的返回元组形状（既有调用方不受影响）。
+    mapping(bytes32 => bytes) public deferredResponses;
     bytes32 public lastRequestId;
     uint256 public requestCount;
     uint256 public deferredCount;
@@ -109,6 +113,8 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable, ReentrancyGuard {
     error InvalidRequestType();
     error QueueFull();
     error UnauthorizedOperator(address caller);
+    /// @dev [AUDIT 2026-12-07 02-P2-4] 显式传入 DON 源码属管理员级操作。
+    error InlineSourceOverrideRequiresAdmin();
 
     // ============ Modifiers ============
     modifier onlyOperator() {
@@ -217,6 +223,12 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable, ReentrancyGuard {
         // This deprecated implementation only supports sanctions address lists.
         // Reject unsupported responses instead of reporting false fulfillment success.
         if (reqType != RequestType.SANCTIONS_SYNC) revert InvalidRequestType();
+        // [AUDIT 2026-12-07 02-P2-4] 与 RiskOracle 同一缺陷：操作员可注入任意
+        // JavaScript 由 DON 执行，并可把请求改道到另一个订阅 / gasLimit。
+        // 显式源码覆写仅 owner 可用；操作员传空串即走 setFunctionsSource 的配置。
+        if (bytes(source).length > 0 && msg.sender != owner()) {
+            revert InlineSourceOverrideRequiresAdmin();
+        }
         string memory jsSource;
         if (bytes(source).length > 0) {
             jsSource = source;
@@ -228,7 +240,10 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable, ReentrancyGuard {
         FunctionsRequest.Request memory req;
         req.initializeRequestForInlineJavaScript(jsSource);
 
-        bytes32 assignedReqId = _sendRequest(req.encodeCBOR(), subscription, gasLimitForRequest, donId);
+        // [AUDIT 2026-12-07 02-P2-4] subscription / gasLimitForRequest 形参保留
+        // 仅为 ABI 兼容，不再生效；一律使用 owner 通过 setSubscriptionId /
+        // setGasLimit 配置的值。
+        bytes32 assignedReqId = _sendRequest(req.encodeCBOR(), subscriptionId, gasLimit, donId);
 
         if (allRequestIds.length < MAX_ALL_REQUEST_IDS) {
             allRequestIds.push(assignedReqId);
@@ -271,6 +286,12 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable, ReentrancyGuard {
             info.fulfilled = true;
             info.deferred = true;
             deferredCount++;
+            // [AUDIT 2026-12-07 02-P3-6] 原实现在此分支丢弃 response，
+            // 后续 processDeferredRequests 无载荷可处理，延迟请求等于静默作废。
+            // 现保存载荷，供解除暂停后真正执行。
+            if (err.length == 0 && response.length > 0) {
+                deferredResponses[requestId] = response;
+            }
             emit FulfillmentDeferred(requestId);
         } else {
             info.fulfilled = true;
@@ -322,8 +343,19 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable, ReentrancyGuard {
         if (length > 10000) return (false, new address[](0));
         if (data.length < 64 + length * 32) return (false, new address[](0));
         
-        // Safe to decode
-        address[] memory addrs = abi.decode(data, (address[]));
+        // [AUDIT 2026-12-07 02-P3-6] 原实现直接 abi.decode(data, (address[]))。
+        // Solidity 0.8 的 ABI 解码器要求 address 字的高 96 位必须为零，任一元素
+        // 不规范就会让整笔调用 revert —— 本应「安全解码失败」的分支变成了整笔
+        // 交易回滚，整个响应被丢弃。改为逐字校验并手工组装，不规范元素走 false。
+        address[] memory addrs = new address[](length);
+        for (uint256 i = 0; i < length; i++) {
+            uint256 word;
+            assembly {
+                word := mload(add(data, add(0x60, mul(i, 0x20))))
+            }
+            if (word >> 160 != 0) return (false, new address[](0));
+            addrs[i] = address(uint160(word));
+        }
         return (true, addrs);
     }
 
@@ -381,9 +413,19 @@ contract RiskOracleLite is FunctionsClient, Ownable, Pausable, ReentrancyGuard {
             bytes32 reqId = requestIds[i];
             RequestInfo storage info = requestInfo[reqId];
             if (!info.fulfilled || !info.deferred) continue;
+            // [AUDIT 2026-12-07 02-P3-6] 仍处于暂停时保持延迟状态，不提前落库。
+            if (paused()) continue;
 
             info.deferred = false;
             if (deferredCount > 0) deferredCount--;
+
+            // [AUDIT 2026-12-07 02-P3-6] 原实现只翻转标记并递减计数，从不执行
+            // 暂停期间保存的响应 —— 延迟载荷被静默丢弃。现真正处理并释放存储。
+            bytes memory stored = deferredResponses[reqId];
+            if (stored.length > 0) {
+                delete deferredResponses[reqId];
+                _processRiskResponse(info.requestType, stored);
+            }
             emit DeferredRequestProcessed(reqId);
         }
     }

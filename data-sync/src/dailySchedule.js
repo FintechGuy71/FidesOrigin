@@ -24,7 +24,15 @@ function resolveSchedule(state, now, hour = 3, minute = 37, retryDelayMs = 15 * 
   const lastFor = last && last.scheduledFor;
   const lastFinished = last && last.finishedAt ? new Date(last.finishedAt) : null;
   const hasFinished = lastFinished && !Number.isNaN(lastFinished.getTime());
-  const sameOccurrence = lastFor === scheduledIso || (hasFinished && lastFinished >= scheduledFor);
+  // [FIX 2026-12-08 P3] 判定必须按【窗口身份】而不是完成时间：
+  // 原实现 lastFinished >= scheduledFor 会把「上一次跑的是上一个窗口、但跨过了今天的
+  // 03:37 边界才结束」误判成「今天的窗口已经跑过」→ 当天的窗口被整轮跳过
+  // （当天不发布任何制裁数据，下次尝试要等 24 小时）。
+  // 现：有 scheduledFor 时按身份比较；只有旧状态（没有 scheduledFor）才回退到
+  // finishedAt 判定（保持向后兼容）。
+  const sameOccurrence = lastFor
+    ? lastFor === scheduledIso
+    : (hasFinished && lastFinished >= scheduledFor);
 
   if (!sameOccurrence) return { runNow: true, scheduledFor, nextRun: scheduledFor };
 

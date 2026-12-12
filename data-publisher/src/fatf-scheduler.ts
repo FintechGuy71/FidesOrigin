@@ -7,6 +7,24 @@ import { config } from './config';
 import logger from './logger';
 
 /**
+ * Outcome of a single FATF pipeline run.
+ *
+ * [Audit 2026-12-07 #08 P3] runPipeline() used to return Promise<void> and
+ * swallowed every error, so a caller (cron, tests, the scheduler in
+ * index.ts) could not tell a successful run from a failed one — the only
+ * signal was a log line. The pipeline now returns a result object.
+ */
+export interface FATFPipelineResult {
+  status: 'success' | 'failed' | 'skipped';
+  error?: string;
+  addressesEnriched: number;
+  published: number;
+  failed: number;
+  skipped: number;
+  elapsedMs: number;
+}
+
+/**
  * FATFScheduler — weekly orchestrator for the full FATF pipeline:
  *
  *  1. FATFCollector.collect()           — country-level risk lists
@@ -62,11 +80,29 @@ export class FATFScheduler {
     logger.info('FATFScheduler: scheduling', { cron: cronExpr });
 
     this.task = cron.createTask(cronExpr, async () => {
-      await this.runPipeline();
+      // [Audit 2026-12-07 #08 P3] runPipeline() 现在返回结果对象而不是 void，
+      // 但原来的 cron 回调直接丢弃它 —— 每周任务失败与否依旧只有 runPipeline
+      // 内部那条 log。这里把结果落到一条结构化日志上，status 非 success 时升级为 error。
+      const result = await this.runPipeline();
+      if (result.status !== 'success') {
+        logger.error('FATFScheduler: scheduled pipeline did not complete successfully', {
+          status: result.status,
+          error: result.error,
+          addressesEnriched: result.addressesEnriched,
+          published: result.published,
+          failed: result.failed,
+          skipped: result.skipped,
+          elapsedMs: result.elapsedMs,
+        });
+      }
     }, {
       timezone: 'UTC',
       noOverlap: true,
     });
+    // node-cron v4 的 createTask() 只构造任务，不会排程；必须显式 start()。
+    // 缺少这一行时日志照样打印 "started"，但每周任务永不触发（FATF 富化链路在
+    // 生产姿态 FATF_DRY_RUN=false 下完全没有执行路径）。
+    this.task.start();
 
     logger.info('FATFScheduler: started');
   }
@@ -88,11 +124,23 @@ export class FATFScheduler {
   /**
    * Execute the full FATF enrichment pipeline.
    * Can be called manually or via cron.
+   *
+   * [Audit 2026-12-07 #08 P3] Returns a result instead of void so the caller
+   * can tell success from failure. The error is still logged (and not
+   * re-thrown) because the cron callback has nowhere to report it to.
    */
-  async runPipeline(): Promise<void> {
+  async runPipeline(): Promise<FATFPipelineResult> {
     if (this.running) {
       logger.warn('FATFScheduler: pipeline already running, skipping');
-      return;
+      return {
+        status: 'skipped',
+        error: 'A FATF pipeline run is already in progress',
+        addressesEnriched: 0,
+        published: 0,
+        failed: 0,
+        skipped: 0,
+        elapsedMs: 0,
+      };
     }
 
     this.running = true;
@@ -117,7 +165,15 @@ export class FATFScheduler {
 
       if (ofacEntries.length === 0) {
         logger.warn('FATFScheduler: no OFAC crypto entries collected, aborting pipeline');
-        return;
+        return {
+          status: 'skipped',
+          error: 'No OFAC crypto entries were collected',
+          addressesEnriched: 0,
+          published: 0,
+          failed: 0,
+          skipped: 0,
+          elapsedMs: Date.now() - startedAt,
+        };
       }
 
       // ─── Step 3: Cross-reference enrichment ───
@@ -138,7 +194,15 @@ export class FATFScheduler {
 
       if (ethAddresses.length === 0) {
         logger.warn('FATFScheduler: no Ethereum addresses to publish, aborting');
-        return;
+        return {
+          status: 'skipped',
+          error: 'No Ethereum addresses to publish',
+          addressesEnriched: enrichments.size,
+          published: 0,
+          failed: 0,
+          skipped: 0,
+          elapsedMs: Date.now() - startedAt,
+        };
       }
 
       // ─── Step 4: Publish to RiskRegistry ───
@@ -161,6 +225,9 @@ export class FATFScheduler {
       const results = await this.publisher.publish(ethEnrichments);
       const success = results.filter(r => r.status === 'success' || r.status === 'dry-run').length;
       const failed = results.filter(r => r.status === 'failed').length;
+      // [Audit 2026-12-07 #08 P2] 频率窗口内被跳过的地址单独计数，
+      // 否则它们和真正的失败混在一起，看不出制裁数据有没有写上链。
+      const skipped = results.filter(r => r.status === 'skipped').length;
 
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
       logger.info('═══════════════════════════════════════');
@@ -175,12 +242,32 @@ export class FATFScheduler {
       });
       logger.info('═══════════════════════════════════════');
 
+      return {
+        status: 'success',
+        addressesEnriched: enrichments.size,
+        published: success,
+        failed,
+        skipped,
+        elapsedMs: Date.now() - startedAt,
+      };
+
     } catch (error) {
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
       logger.error('FATFScheduler: pipeline FAILED', {
         error: (error as Error).stack,
         elapsed: `${elapsed}s`,
       });
+      // [Audit 2026-12-07 #08 P3] 错误不再被完全吞掉：结果对象里带上原因，
+      // 调用方（cron / 测试 / index.ts）可以据此判断这一轮是否成功。
+      return {
+        status: 'failed',
+        error: (error as Error).message,
+        addressesEnriched: 0,
+        published: 0,
+        failed: 0,
+        skipped: 0,
+        elapsedMs: Date.now() - startedAt,
+      };
     } finally {
       this.running = false;
     }

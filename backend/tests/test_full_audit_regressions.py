@@ -145,14 +145,17 @@ async def _redis_cache(redis):
 
 
 @pytest.mark.asyncio
-async def test_rule_score_is_clamped_to_factor_contract() -> None:
+async def test_rule_score_is_clamped_to_factor_contract(monkeypatch) -> None:
     class HugeStrategy(RiskRuleStrategy):
         async def evaluate(self, _address, _chain, _rule, _db, _blockscout):
             return 1_000, "overflow"
 
     engine = RiskEngineService(None, None, None, None, None, None, None)
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setitem(engine.STRATEGIES, "test", HugeStrategy)
+    # [AUDIT 2026-12-09 P2] 原实现手工构造 pytest.MonkeyPatch() 且从不 undo：
+    # STRATEGIES 是 RiskEngineService 的类属性（risk_engine_service.py:383），
+    # "test" 条目会一直留在整个会话里，后续任何遍历 STRATEGIES 或评估名为 test
+    # 的规则的用例都会被污染。改用内建 monkeypatch fixture（用例结束自动 undo）。
+    monkeypatch.setitem(RiskEngineService.STRATEGIES, "test", HugeStrategy)
     score, _ = await engine._evaluate_rule("0x0", "sepolia", SimpleNamespace(name="test"))
     assert score == 100
 

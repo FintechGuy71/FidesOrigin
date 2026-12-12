@@ -1,3 +1,9 @@
+/**
+ * [历史脚本 2026-12-10 标注] R3 升级的 propose 阶段脚本，2026-09-20 的 R3 升级已执行完毕。
+ * 下方 OLD_FACETS 是**被替换掉**的 preR3 facet 地址（`packages/config/deployments.json` 的
+ * `networks.sepolia.deprecated` 段），属历史记录而非配置错误；本脚本不应再执行。
+ * 现役部署/升级请走 `apps/contracts/scripts/deploy-full.js` 与治理提案流程。
+ */
 // R3 升级：单独补提 proposeDiamondCut（主脚本 ethers Result 只读数组导致失败）
 // 复用已部署的 facet 地址，selectors 从 loupe 读出后复制为普通数组
 const { ethers } = require('./lib/hardhat-runtime.cjs');

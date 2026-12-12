@@ -112,8 +112,25 @@ async function proxyToBackend(backendPath, options = {}) {
 }
 
 /**
+ * DEPRECATED — 死代码：全仓没有任何路由导入本函数（2026-12-10 全仓 grep 确认，
+ * 唯一出现处是本文件的定义、内部日志与 module.exports 导出）。
+ * ----------------------------------------------------------------------------
+ * [Audit 2026-12-07 #15 P2-5 残余] 本函数内的错误出口
+ * `res.status(500).json({ error: 'Internal proxy error' })` 是网关唯一一处
+ * 不符合统一信封 {code, message, details?} 的错误响应。P2-5 已把全部【线上】
+ * 错误出口收敛到 sendError / sendUpstreamError，但本函数未被触及 —— 它不可达，
+ * 因此线上不存在第四套信封。
+ * 正确做法是删除本函数（连同 module.exports 里的 createProxyHandler 导出）。
+ * 本机的删除命令被策略拒绝，因此按要求标注 DEPRECATED。
+ * 注意：新增路由时【不要】调用 createProxyHandler —— 它会把非统一信封的错误
+ * 响应重新带回线上。应改用 proxyToBackend + sendUpstreamError。现有 12 个模块
+ * 都是这个写法：api/v1/ 下 10 个（rules、rules/[id]、contact、contact/[id]/receipt、
+ * auth/[action]、dashboard/stats、dashboard/events、risk/check、risk/batch-check、
+ * risk/address/[address]）+ lib/public/ 下 2 个（stats、risk-check）。
+ * api/v1/public/[action].js 是不碰 proxy 的分发器，不在此列。
+ *
  * Create a handler that proxies all methods to a backend path
- * @param {string} backendPath - backend path template (use :param syntax)
+ * @param {string} backendPathTemplate - backend path template (use :param syntax)
  */
 function createProxyHandler(backendPathTemplate) {
   return async function handler(req, res) {

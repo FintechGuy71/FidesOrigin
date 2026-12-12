@@ -4,12 +4,76 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const https = require('https');
+const net = require('net');
+const dns = require('dns');
 const crypto = require('crypto');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
+// [FIX 2026-12-09 P2-15] 重定向每一跳复用共享的 SSRF 判定（与 ofacAdapter 同一份实现）。
+const { validateUrl, isPrivateIp } = require('../validators');
 
 const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
+// [FIX 2026-12-09 P2-13] 文本下载的内存上限：旧实现允许 512MB 文件被 readFileSync(..., 'utf8')
+// 整体读入 JS 字符串（UTF-16 内存再翻倍 → 瞬时 1–1.5GB），CI / 容器容易 OOM。
+const DEFAULT_MAX_TEXT_BYTES = 256 * 1024 * 1024;
 const LOCK_STALE_MS = 60 * 60 * 1000;
+
+/**
+ * [FIX 2026-12-09 P2-15] 判断 URL 的主机是否属于「内网 / 保留 / 被 SSRF 黑名单拦截」。
+ * 先用 validateUrl 做主机名级判定（数值 IP 字面量、localhost、metadata 主机、私网段），
+ * 再对非 IP 字面量的域名做 DNS 解析，逐个地址用 isPrivateIp 判定。
+ *
+ * @param {URL} url
+ * @returns {Promise<boolean>}
+ */
+async function isInternalUrl(url) {
+  try {
+    validateUrl(url.toString());
+  } catch {
+    return true;
+  }
+  const hostname = String(url.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!hostname) return true;
+  if (net.isIP(hostname)) return isPrivateIp(hostname);
+  let records = [];
+  try {
+    records = await dns.promises.lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    // 解析失败 → 交由后续真实请求自然失败；此处不额外拦截。
+    return false;
+  }
+  for (const record of records) {
+    if (record && isPrivateIp(record.address)) return true;
+  }
+  return false;
+}
+
+/**
+ * [FIX 2026-12-09 P3-6] 解析 Retry-After（秒数或 HTTP-date）为毫秒；无法解析返回 null。
+ */
+function parseRetryAfterMs(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.floor(seconds * 1000);
+  const date = Date.parse(String(value));
+  if (Number.isNaN(date)) return null;
+  return Math.max(0, date - Date.now());
+}
+
+/**
+ * [FIX 2026-12-09 P2-15] 判定并跟随一次重定向。
+ * 只要【起始 URL 是公网地址】，任何跳到内网 / 保留地址的重定向一律拒绝；
+ * 起始 URL 本身就是内网（运维显式配置的内部镜像 / 本地测试）时不拦截，
+ * 以免破坏既有的本地测试与内部部署形态。
+ */
+async function followRedirect(url, next, nextOptions, redirects, initialPublic) {
+  let publicStart = initialPublic;
+  if (publicStart === null) publicStart = !(await isInternalUrl(url));
+  if (publicStart && await isInternalUrl(next)) {
+    throw new Error(`Blocked redirect to internal/private address: ${next.hostname}`);
+  }
+  return request(next, nextOptions, redirects + 1, publicStart);
+}
 
 function assertUrl(value, allowHttp = false) {
   const url = new URL(value);
@@ -19,7 +83,7 @@ function assertUrl(value, allowHttp = false) {
   return url;
 }
 
-function request(url, options, redirects = 0) {
+function request(url, options, redirects = 0, initialPublic = null) {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const req = client.request(url, {
@@ -40,7 +104,10 @@ function request(url, options, redirects = 0) {
             }
           }
         }
-        return resolve(request(next, nextOptions, redirects + 1));
+        // [FIX 2026-12-09 P2-15] 旧实现每一跳只校验协议（assertUrl），从不复查目标主机：
+        // 上游返回 302 指向 169.254.169.254 / 127.0.0.1 / 内网服务时，下载器会替运维访问内网
+        // 并把响应体落盘（SSRF 面）。现在每一跳都重新判定目标地址。
+        return resolve(followRedirect(url, next, nextOptions, redirects, initialPublic));
       }
       resolve(response);
     });
@@ -75,8 +142,32 @@ function acquireDestinationLock(destination) {
     if (error.code !== 'EEXIST') throw error;
     const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
     if (stat && Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
-      fs.rmSync(lockPath, { force: true });
-      return { fd: fs.openSync(lockPath, 'wx'), path: lockPath };
+      // [FIX 2026-12-09 P3-8] 旧实现是「判定陈旧 → rmSync → 再 openSync('wx')」，三步之间没有原子性：
+      // 两个进程可以同时判定陈旧、都执行 rmSync、都成功重建 → 两个下载进程同时写同一个 destination，
+      // .part 互相覆盖，产物可能损坏。
+      // 现在用 rename 做原子接管：rename 是原子的，只有一个进程能把陈旧锁挪到自己的临时名，
+      // 另一个进程会得到 ENOENT 并直接判定「抢不到」；同时在删除前二次确认 mtime 未变。
+      const observedMtimeMs = stat.mtimeMs;
+      const takeoverPath = `${lockPath}.stale-${process.pid}-${Date.now()}`;
+      try {
+        fs.renameSync(lockPath, takeoverPath);
+      } catch {
+        // 另一个进程已经先一步接管（或锁被重新创建）→ 按「抢不到」处理。
+        throw new Error(`Another download is already writing ${path.basename(destination)}`);
+      }
+      const moved = fs.statSync(takeoverPath, { throwIfNoEntry: false });
+      if (!moved || moved.mtimeMs !== observedMtimeMs) {
+        // 抢到的不是我们判定陈旧的那把锁 → 放回去，不碰它。
+        try { fs.renameSync(takeoverPath, lockPath); } catch { /* 锁已被别人处理 */ }
+        throw new Error(`Another download is already writing ${path.basename(destination)}`);
+      }
+      fs.rmSync(takeoverPath, { force: true });
+      try {
+        return { fd: fs.openSync(lockPath, 'wx'), path: lockPath };
+      } catch (recreateError) {
+        if (recreateError.code !== 'EEXIST') throw recreateError;
+        throw new Error(`Another download is already writing ${path.basename(destination)}`);
+      }
     }
     throw new Error(`Another download is already writing ${path.basename(destination)}`);
   }
@@ -122,12 +213,15 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
     let lastError;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       const offset = fs.existsSync(part) ? fs.statSync(part).size : 0;
+      // [FIX 2026-12-09 P3-6] 记录本轮响应的 Retry-After，供 catch 分支决定退避时长。
+      let retryAfterHeader = null;
       try {
         const headers = {
           ...(options.headers || {}),
           ...(offset > 0 ? { Range: `bytes=${offset}-` } : {}),
         };
         const response = await request(url, { method: 'GET', headers, allowHttp, inactivityMs: options.inactivityMs });
+        retryAfterHeader = response.headers['retry-after'] || null;
         if (response.statusCode === 416 && offset > 0) {
           response.resume();
           fs.unlinkSync(part);
@@ -144,9 +238,26 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           throw new Error(`Download exceeds ${maxBytes} byte limit`);
         }
         const responseDigest = digestFromHeader(response.headers.digest);
-        if (options.requireDigest && !responseDigest && !expectedDigest) {
+        // [FIX 2026-12-09 P2-14] requireDigest 仍为显式 opt-in（默认值不改）。
+        // [实测 2026-12-10] HMT（UK Sanctions List，daily-sync.js:396）与 OpenSanctions（:509）
+        // 两个生产调用点均未传 requireDigest；经代理对两个端点发 HEAD 与 GET 实测，
+        // **两者都不返回 `Digest` 头** —— HMT 200 / 50,578,597 B；OpenSanctions 307 → 版本化产物
+        // 206 / 85,103,757 B，只有 ETag 与 x-goog-hash: md5（无标准 Digest）。
+        // 因此把默认改为强制会让制裁数据抓取整体失败 —— 该风险远大于残留的完整性缺口。
+        // 这里关闭的是「静默」这一半：无摘要时显式告警，metadata 给出 digestSource，
+        // 并提供 DOWNLOAD_REQUIRE_DIGEST=true 让运维全局打开强制校验。
+        const requireDigest = options.requireDigest === undefined
+          ? process.env.DOWNLOAD_REQUIRE_DIGEST === 'true'
+          : Boolean(options.requireDigest);
+        if (requireDigest && !responseDigest && !expectedDigest) {
           response.resume();
           throw new Error(`SHA-256 Digest is required for ${path.basename(destination)}`);
+        }
+        if (!responseDigest && !expectedDigest) {
+          console.warn(
+            `[resilientDownload] ⚠️ ${path.basename(destination)}: 上游未提供 Digest 头且未指定 expectedSha256，` +
+            '本次下载【未做任何完整性校验】（metadata.digestVerified=false）'
+          );
         }
         if (responseDigest && expectedDigest && responseDigest.toLowerCase() !== expectedDigest.toLowerCase()) {
           response.resume();
@@ -173,13 +284,26 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         if (authoritativeDigest && sha256.toLowerCase() !== authoritativeDigest.toLowerCase()) {
           throw new Error(`SHA-256 mismatch for ${path.basename(destination)}`);
         }
-        fs.renameSync(part, destination);
+        // [FIX 2026-12-09 P3-9] rename 跨文件系统会抛 EXDEV（destination 指向符号链接 /
+        // bind mount 指向别处时）。旧实现直接失败 → 进入重试循环，.part 被反复重下。
+        try {
+          fs.renameSync(part, destination);
+        } catch (renameError) {
+          if (!renameError || renameError.code !== 'EXDEV') throw renameError;
+          fs.copyFileSync(part, destination);
+          fs.rmSync(part, { force: true });
+        }
+        // [FIX 2026-12-09 P3-7] 成功后清理断点元数据：旧实现只把 part rename 成 destination，
+        // `${destination}.part.json` 永远留在磁盘上（只有「断点不可复用」分支才会删它）。
+        fs.rmSync(partMeta, { force: true });
         const metadata = {
           sourceUrl,
           destination,
           size: fs.statSync(destination).size,
           sha256,
           digestVerified: Boolean(authoritativeDigest),
+          // [FIX 2026-12-09 P2-14] 明确摘要来源；null 表示本次完全没有校验。
+          digestSource: responseDigest ? 'response-digest' : (expectedDigest ? 'head-or-expected-digest' : null),
           resumed: offset > 0,
           fetchedAt: new Date().toISOString(),
         };
@@ -191,7 +315,14 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           fs.writeFileSync(partMeta, JSON.stringify({ sourceUrl, expectedDigest, updatedAt: new Date().toISOString() }));
         }
         if (attempt < attempts) {
-          await new Promise(resolve => setTimeout(resolve, Math.min(5000, attempt * 1000)));
+          // [FIX 2026-12-09 P3-6] 旧实现退避是线性的（1s / 2s / 3s）且完全忽略 Retry-After：
+          // 对 429 / 503 的源，每轮只等 1–3 秒就重试，很容易在限流窗口内连续失败三次直接放弃。
+          // 现在：优先采用响应头 Retry-After（秒或 HTTP-date），否则指数退避 + 抖动。
+          const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+          const exponential = Math.min(60000, 1000 * Math.pow(2, attempt));
+          const jitter = Math.floor(Math.random() * 500);
+          const waitMs = retryAfterMs !== null ? Math.min(retryAfterMs, 120000) : exponential + jitter;
+          await new Promise(resolve => setTimeout(resolve, waitMs));
         }
       }
     }
@@ -204,6 +335,21 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
 
 async function downloadTextWithResume(sourceUrl, destination, options = {}) {
   const metadata = await downloadWithResume(sourceUrl, destination, options);
+  // [FIX 2026-12-09 P2-13] 旧实现无条件 readFileSync(..., 'utf8')：
+  // 512MB 上限的文件会被整体读成 JS 字符串（UTF-16 内存再翻倍），期间与磁盘文件并存 →
+  // 瞬时 1–1.5GB，CI / 容器容易 OOM；也让下载阶段的 maxBytes 限流只保护磁盘、不保护内存。
+  // 调用方（daily-sync.js）确实需要字符串（text.split / text.match），
+  // 因此改为显式上限 + fail-loud：超过 maxTextBytes 直接抛错，而不是静默 OOM。
+  const maxTextBytes = Number.isSafeInteger(options.maxTextBytes) && options.maxTextBytes > 0
+    ? options.maxTextBytes
+    : DEFAULT_MAX_TEXT_BYTES;
+  const size = Number(metadata && metadata.size) || 0;
+  if (size > maxTextBytes) {
+    throw new Error(
+      `Refusing to load ${path.basename(destination)} (${size} bytes) into memory as text: ` +
+      `exceeds maxTextBytes=${maxTextBytes}. Raise options.maxTextBytes or consume the file as a stream.`
+    );
+  }
   return { text: fs.readFileSync(destination, 'utf8'), metadata };
 }
 

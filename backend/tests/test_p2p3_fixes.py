@@ -115,12 +115,15 @@ class TestExceptionHandlingSecurity:
         response = await client.get("/api/v1/transaction/invalid-tx-hash")
         data = response.json()
         
-        # 生产环境不应包含 traceback 或内部实现细节
-        if "error" in data:
-            error_msg = str(data.get("error", ""))
-            assert "traceback" not in error_msg.lower()
-            assert "stack trace" not in error_msg.lower()
-            assert "file \"" not in error_msg.lower()
+        # [AUDIT 2026-12-09 P2] 原实现把全部断言放在 `if "error" in data:` 里且没有
+        # else：响应体不含 error 键时本用例执行零断言仍然通过。改为对整个响应体
+        # 无条件断言（比原来只查 data["error"] 更严格），并要求请求确实被拒绝。
+        body = response.text
+        lowered = body.lower()
+        assert response.status_code >= 400, body
+        assert "traceback" not in lowered, body
+        assert "stack trace" not in lowered, body
+        assert "file \"" not in lowered, body
 
     def test_fides_exception_to_dict_structure(self):
         from app.core.exceptions import FidesException, ErrorCode
@@ -153,8 +156,10 @@ class TestBlockscoutSSRFProtection:
         assert _validate_blockscout_url("https://evil.com") is False
         assert _validate_blockscout_url("https://attacker.com/api") is False
         assert _validate_blockscout_url("http://169.254.169.254") is False  # AWS metadata
-        # localhost 在白名单中（允许开发/测试环境）
-        assert _validate_blockscout_url("http://localhost:22") is True
+        # [AUDIT FIX 2026-12-08] localhost 已从白名单移除：回环地址属于内网，
+        # 一旦 BLOCKSCOUT_BASE_URL 被误设/被篡改，后端会变成针对 Pod/节点内网的
+        # SSRF 代理，且 Authorization: Bearer <API_KEY> 会随请求一起发出。
+        assert _validate_blockscout_url("http://localhost:22") is False
 
     def test_validate_blockscout_url_rejects_invalid_schemes(self):
         from app.services.blockscout_service import _validate_blockscout_url
@@ -162,10 +167,12 @@ class TestBlockscoutSSRFProtection:
         assert _validate_blockscout_url("file:///etc/passwd") is False
         assert _validate_blockscout_url("javascript:alert(1)") is False
 
-    def test_validate_blockscout_url_allows_localhost(self):
+    def test_validate_blockscout_url_rejects_loopback_hosts(self):
+        """[AUDIT FIX 2026-12-08] 回环地址一律拒绝（内网 SSRF + 凭证外泄风险）。"""
         from app.services.blockscout_service import _validate_blockscout_url
-        assert _validate_blockscout_url("http://localhost:4000") is True
-        assert _validate_blockscout_url("http://127.0.0.1:4000") is True
+        assert _validate_blockscout_url("http://localhost:4000") is False
+        assert _validate_blockscout_url("http://127.0.0.1:4000") is False
+        assert _validate_blockscout_url("http://[::1]:4000") is False
 
     def test_blockscout_service_rejects_bad_base_url(self, monkeypatch):
         """测试初始化时拒绝不在白名单中的 base_url"""
@@ -212,16 +219,26 @@ class TestCodeQuality:
         from app.services.blockscout_service import BlockscoutService
         import inspect
         
-        methods = {}
-        for name, method in inspect.getmembers(BlockscoutService, predicate=inspect.isfunction):
-            if name.startswith("_"):
-                continue
-            if name in methods:
-                pytest.fail(f"Duplicate method definition found: {name}")
-            methods[name] = method
+        # [AUDIT 2026-12-09 P2] 原实现用 inspect.getmembers 遍历，名字天然唯一
+        # （重复定义只会互相覆盖），pytest.fail 分支永远不可达 —— 重复定义恰好是
+        # 本用例要抓的缺陷，却检测不到。改用 AST 统计类体内的 def 节点。
+        import ast
+
+        tree = ast.parse(inspect.getsource(BlockscoutService))
+        class_node = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "BlockscoutService"
+        )
+        names = [
+            child.name
+            for child in class_node.body
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        duplicates = sorted({n for n in names if names.count(n) > 1})
+        assert not duplicates, f"BlockscoutService 重复定义方法: {duplicates}"
         
-        # 确认 get_address_info 只定义了一次
-        assert "get_address_info" in methods
+        assert "get_address_info" in names
 
     def test_logging_imports_are_sorted(self):
         """测试 logging.py 的 import 顺序"""
@@ -283,12 +300,26 @@ class TestP0FixesVerified:
         source = inspect.getsource(monitor_module)
         tree = ast.parse(source)
         
-        # 检查 monitor_stream 函数中 del 语句是否在 return 之前
-        found_del = False
-        for node in ast.walk(tree):
+        # [AUDIT 2026-12-09 P2] 原实现 ast.walk 整个模块找任意 ast.Delete 节点：
+        # monitor.py 里任何一处 del（与 api_key 无关、或不在 monitor_stream 里）
+        # 都能让断言通过。改为只在 monitor_stream 函数体内查找，并要求被删除的名字
+        # 包含 api_key（app/controllers/monitor.py 认证 finally 块里的
+        # `del auth_msg, auth_data, api_key`）。
+        func = next(
+            node
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "monitor_stream"
+        )
+        deleted = set()
+        for node in ast.walk(func):
             if isinstance(node, ast.Delete):
-                # 确认 Delete 节点存在
-                found_del = True
-                break
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        deleted.add(target.id)
+                    elif isinstance(target, ast.Tuple):
+                        deleted.update(
+                            elt.id for elt in target.elts if isinstance(elt, ast.Name)
+                        )
         
-        assert found_del, "Expected del statement for API key cleanup"
+        assert "api_key" in deleted, f"monitor_stream 未 del api_key，实际删除: {sorted(deleted)}"

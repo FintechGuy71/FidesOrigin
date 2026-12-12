@@ -158,7 +158,14 @@ library ComplianceViews {
                     return (IAssetCompliance.Decision.HOLD, policyReason, false);
                 }
             } catch {
-                // Preserve the existing fail-open behavior for an unavailable policy engine.
+                // [P1-3 FIX] fail-closed：原实现无条件吞掉所有失败（解码不匹配、OOM、
+                //      风险注册表 revert、policyEngine 地址配错、甚至把 BLOCK 编码成 revert），
+                //      随后 fall through 到 ALLOW —— 策略引擎一次瞬时故障即让全部后续交易
+                //      静默放行，且无事件/无计数器可观测。
+                //      现在失败即显式阻断并发出事件，交由调用方/治理决定后续处置。
+                //      可观测性: BLOCK 判定由 executeTransfer 统一发出 TransactionBlocked 事件
+                //      并累加 blockedTransactions 计数器（view 函数内不能 emit 事件）。
+                return (IAssetCompliance.Decision.BLOCK, "Policy engine unavailable (fail-closed)", false);
             }
         }
         if (policy.cooldownPeriod > 0 && lastTransfer != 0 && block.timestamp - lastTransfer < policy.cooldownPeriod) {
@@ -175,9 +182,12 @@ library ComplianceViews {
     ) external view returns (CheckRecord[] memory page) {
         uint256 total = IComplianceHistory(engine).getCheckHistoryLength();
         if (offset >= total) return new CheckRecord[](0);
-        uint256 end = offset + limit;
-        if (end > total) end = total;
-        page = new CheckRecord[](end - offset);
+        // [AUDIT 2026-12-07] 原实现先算 `end = offset + limit` 再 clamp 到 total；
+        // 当 offset > 0 且 limit 接近 2^256 时该加法在 Solidity 0.8 下 panic(0x11)，
+        // 使「limit = type(uint256).max 表示取剩余全部」这一常见调用习惯直接 revert。
+        // 上一行已保证 offset < total，故 total - offset 不会下溢。
+        uint256 available = total - offset;
+        page = new CheckRecord[](limit < available ? limit : available);
         if (total < 10000) {
             for (uint256 i = 0; i < page.length; i++) {
                 page[i] = IComplianceHistory(engine).checkHistory(offset + i);
@@ -197,9 +207,9 @@ library ComplianceViews {
     ) external view returns (bytes32[] memory page) {
         uint256 total = IComplianceHistory(engine).getQuarantineListLength();
         if (offset >= total) return new bytes32[](0);
-        uint256 end = offset + limit;
-        if (end > total) end = total;
-        page = new bytes32[](end - offset);
+        // [AUDIT 2026-12-07] 同 getCheckHistoryPaginated：避免 offset + limit 溢出。
+        uint256 available = total - offset;
+        page = new bytes32[](limit < available ? limit : available);
         for (uint256 i = 0; i < page.length; i++) {
             page[i] = IComplianceHistory(engine).quarantineList(offset + i);
         }

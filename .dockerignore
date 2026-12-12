@@ -40,3 +40,14 @@ scripts/*.json
 docker-compose.yml
 Dockerfile
 .dockerignore
+
+# [P2 修复] Docker 的 .dockerignore 按「相对上下文根」匹配，不支持 gitignore 的任意深度语义：
+# 上面的 `node_modules` / `.env` 只排除根级。data-publisher/.env（docker-compose.yml 加载，
+# 含真实 KMS/RPC 凭据）与各 workspace 的 node_modules 仍会进构建上下文与缓存。
+**/node_modules
+**/.env
+**/.env.*
+**/.pnpm-store
+
+# [P2 修复] 审计回滚快照不应进 Docker 构建上下文
+**/.audit-backup-*/

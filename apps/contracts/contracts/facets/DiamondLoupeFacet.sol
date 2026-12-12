@@ -21,8 +21,10 @@ contract DiamondLoupeFacet is IDiamondLoupe {
         bytes4[] memory selectors = LibDiamond.getSelectorList();
         uint256 numSelectors = selectors.length;
         if (offset >= numSelectors) return new Facet[](0);
-        uint256 end = offset + limit;
-        if (end > numSelectors) end = numSelectors;
+        // [AUDIT 2026-12-07] 原实现先算 `end = offset + limit`；offset > 0 且 limit 接近
+        // 2^256 时该加法 panic(0x11)。改为先 clamp limit 再相加，end 语义不变。
+        uint256 available = numSelectors - offset;
+        uint256 end = offset + (limit < available ? limit : available);
 
         // First pass: collect unique facet addresses in range
         address[] memory uniqueFacets = new address[](end - offset);

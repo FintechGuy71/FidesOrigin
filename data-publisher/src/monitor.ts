@@ -136,9 +136,58 @@ export class MonitorServer {
 
   // ── Routes ──────────────────────────────────────────────────────────
 
+  /**
+   * [Audit 2026-12-07 #12 P3] The monitoring endpoints disclosed env, pid,
+   * uptime and the oracle balance without any authentication. They now
+   * require a bearer token when MONITOR_AUTH_TOKEN is configured, and the
+   * server binds to loopback by default (see config.monitor.host).
+   * /health and /ready stay open: they are used by the Kubernetes probes and
+   * expose no secrets.
+   */
+  private requireAuth(req: express.Request, res: express.Response, next: express.NextFunction): void {
+    const expected = config.monitor.authToken;
+    if (!expected) {
+      next();
+      return;
+    }
+    const header = req.headers.authorization || '';
+    const provided = header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+    if (provided !== expected) {
+      res.status(401).json({
+        status: 'unauthorized',
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+    next();
+  }
+
+  /** Bound an RPC read so a hanging node cannot stall the background task. */
+  private async withTimeout<T>(
+    promise: Promise<T>,
+    label: string,
+    timeoutMs: number = 15000
+  ): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`timeout after ${timeoutMs}ms: ${label}`)),
+            timeoutMs
+          );
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   private setupRoutes(): void {
     // Prometheus metrics
-    this.app.get(config.monitor.metricsPath, async (_req, res) => {
+    this.app.get(config.monitor.metricsPath, this.requireAuth, async (_req, res) => {
       try {
         res.set('Content-Type', this.registry.contentType);
         res.end(await this.registry.metrics());
@@ -172,8 +221,26 @@ export class MonitorServer {
       }
     });
 
+    // Liveness probe (for K8s). [AUDIT FIX 2026-12-09]
+    // Must be BOTH dependency free AND unauthenticated:
+    //   /health and /ready call publisher.healthCheck() (RPC, the on-chain
+    //   ORACLE_ROLE, the Redis lock manager and the Redis subscriber), so a
+    //   dependency outage would restart every replica.
+    //   /status is dependency free but sits behind requireAuth, so the kubelet
+    //   - which sends no credentials - gets 401 as soon as MONITOR_AUTH_TOKEN
+    //   is configured, and the pod restart-loops.
+    this.app.get('/live', (_req, res) => {
+      res.json({
+        live: true,
+        service: 'fidesorigin-data-publisher',
+        pid: process.pid,
+        uptime: process.uptime(),
+        timestamp: new Date().toISOString(),
+      });
+    });
+
     // Status endpoint
-    this.app.get('/status', async (_req, res) => {
+    this.app.get('/status', this.requireAuth, async (_req, res) => {
       res.json({
         service: 'fidesorigin-data-publisher',
         version: process.env.npm_package_version || '1.0.0',
@@ -231,7 +298,10 @@ export class MonitorServer {
     try {
       const address = await this.publisher.getAddress?.();
       if (!address) return;
-      const balance = await this.provider.getBalance(address);
+      const balance = await this.withTimeout(
+        this.provider.getBalance(address),
+        'getBalance'
+      );
       this.oracleBalance.set(Number(ethers.formatEther(balance)));
     } catch (error) {
       // D1-AUDIT1-069 fix: elevate to warn level for production visibility
@@ -249,7 +319,10 @@ export class MonitorServer {
         condition: async () => {
           const address = await this.publisher.getAddress?.();
           if (!address) return false;
-          const bal = await this.provider.getBalance(address);
+          const bal = await this.withTimeout(
+            this.provider.getBalance(address),
+            'getBalance'
+          );
           const balEth = Number(ethers.formatEther(bal));
           // Configurable threshold: mainnet needs >= 1 ETH, testnet >= 0.1 ETH
           const threshold = config.publisher.chainId === 1 ? 1.0 : 0.1;
@@ -461,12 +534,22 @@ export class MonitorServer {
     }
     if (this.server) return;
     this.startBackgroundTasks();
-    this.server = this.app.listen(config.monitor.port, () => {
-      logger.info(`Monitor server listening on port ${config.monitor.port}`, {
+    // [Audit 2026-12-07 #12 P3] Bind to loopback unless the operator opts
+    // into a wider interface (MONITOR_HOST) — and then a bearer token is
+    // expected as well (MONITOR_AUTH_TOKEN).
+    this.server = this.app.listen(config.monitor.port, config.monitor.host, () => {
+      logger.info(`Monitor server listening on ${config.monitor.host}:${config.monitor.port}`, {
         metricsPath: config.monitor.metricsPath,
         healthPath: config.monitor.healthPath,
+        authenticated: Boolean(config.monitor.authToken),
       });
     });
+    if (!config.monitor.authToken) {
+      logger.warn(
+        'Monitoring endpoints are unauthenticated; they are only exposed on the configured bind address',
+        { host: config.monitor.host }
+      );
+    }
   }
 
   async stop(): Promise<void> {

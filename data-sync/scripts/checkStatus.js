@@ -50,9 +50,17 @@ async function main() {
     
   } catch (error) {
     console.error('检查失败:', error.message);
+    // [FIX 2026-12-09 P2] 原实现把错误吞掉后 main() 正常 resolve → 进程以 0 退出，
+    //   任何把 checkStatus.js 当闸门用的 cron / 监控 / CI 都会把「检查失败」当成通过。
+    process.exitCode = 1;
   } finally {
     await db.disconnect();
   }
 }
 
-main();
+// [FIX 2026-12-09 P2] 顶层 promise 此前没有任何 catch：finally 里的 db.disconnect()
+//   一旦抛错就是 unhandled rejection，退出码取决于 Node 版本而非本脚本的意图。
+main().catch((error) => {
+  console.error('检查失败:', error && error.message ? error.message : error);
+  process.exitCode = 1;
+});

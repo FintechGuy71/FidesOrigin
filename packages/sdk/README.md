@@ -64,12 +64,13 @@ const batch = await client.checkBatchAddresses({
 
 ## Usage Examples
 
-### Browser (UMD)
+### Browser (ESM)
 
 ```html
-<script src="https://unpkg.com/@fidesorigin/sdk/dist/umd/fidesorigin.min.js"></script>
-<script>
-  const client = new FidesOrigin.FidesOriginClient({
+<script type="module">
+  import { FidesOriginClient } from 'https://unpkg.com/@fintechguy71/fidesorigin-sdk';
+  
+  const client = new FidesOriginClient({
     baseUrl: 'https://fidesorigin.com',
     apiKey: 'YOUR_API_KEY'
   });

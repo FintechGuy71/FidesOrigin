@@ -172,11 +172,15 @@ class TestRiskEngineCaching:
 
         # First call should hit DB
         await risk_engine._get_active_rules()
-        assert mock_db.execute.call_count >= 1
+        assert mock_db.execute.call_count == 1
 
-        # Second call within TTL should use cache
+        # Second call within TTL must use the cache（app/services/risk_engine.py 的
+        # _get_active_rules 无条件赋值 self._rules_cache，TTL 5 分钟）。
+        # [AUDIT 2026-12-09 P2] 原实现只断言 >= 1，第二段完全没有断言：缓存被整个
+        # 删掉（每次都查库）也能通过。
         cached_rules = await risk_engine._get_active_rules()
-        # Should not make additional DB call if cache is valid
+        assert mock_db.execute.call_count == 1, "TTL 内第二次调用不应再查库"
+        assert cached_rules == []
 
 
 class TestFalsePositiveFeedback:

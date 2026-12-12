@@ -7,6 +7,9 @@ groups:
       - alert: OracleDeferredQueueBacklog
         # deferredCount 通过链下 exporter（data-publisher monitor 或 chain exporter）抓取
         # 指标名约定：fidesorigin_oracle_deferred_count
+        # 该名称与 data-publisher/src/monitor.ts 注册的 Gauge 一致，无需修改。
+        # 投递依赖 monitoring/prometheus.yml 中的 alerting.alertmanagers 目标，
+        # 未配置 Alertmanager 时规则只会 evaluate/firing，不会通知任何人。
         expr: fidesorigin_oracle_deferred_count > 0
         for: 10m
         labels:

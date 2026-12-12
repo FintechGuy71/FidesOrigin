@@ -1,6 +1,17 @@
-const { ethers } = require("hardhat");
+// [P2-7 Fix] Archived deploy scripts are inert by default: they can deploy
+// contracts and send live-chain transactions, so they refuse to run unless
+// the operator opts in explicitly with ALLOW_ARCHIVED_DEPLOY=1.
+require('./archived-deploy-guard.js').assertArchivedDeployAllowed();
+
+const { ethers, network: hardhatNetwork } = require("hardhat");
 const fs = require('fs');
 const path = require('path');
+
+// [P2-8 Fix] Resolve repository paths from the package root. These scripts
+// live in scripts/archive/, so path.join(__dirname, '..') resolved to
+// scripts/ and the deployment records were written to the wrong place.
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
 
 /**
  * @title Timelock Deployment Script
@@ -21,11 +32,13 @@ async function main() {
     const [deployer] = await ethers.getSigners();
     console.log("🚀 Deploying Timelock with account:", deployer.address);
     
-    const network = hre.network.name;
+    // [P3-6 Fix] `hre` was never defined in this file, so the script threw a
+    // ReferenceError before it could deploy anything.
+    const network = hardhatNetwork.name;
     console.log("📡 Network:", network);
     
     // ============ 1. 读取已部署合约地址 ============
-    const deploymentsPath = path.join(__dirname, '..', 'deployments', `hardhat-latest.json`);
+    const deploymentsPath = path.join(REPO_ROOT, 'deployments', `hardhat-latest.json`);
     if (!fs.existsSync(deploymentsPath)) {
         console.error("❌ Deployment info not found. Run deploy-full.js first.");
         process.exit(1);
@@ -42,15 +55,29 @@ async function main() {
     
     // ============ 2. 配置多签地址 ============
     // 生产环境应从环境变量读取，开发环境使用 mock
+    // [P2-7 Fix] Fall back to the deployer only on a local network. On any
+    // other network the script refuses to run unless the multisig addresses
+    // are supplied, so the deployer can never end up as proposer, executor
+    // and emergency operator of a live timelock.
+    const isLocalNetwork = ['hardhat', 'localhost'].includes(network);
+    if (!isLocalNetwork) {
+        const missing = ['MULTISIG_PROPOSER_1', 'MULTISIG_EXECUTOR_1'].filter((name) => !process.env[name]);
+        if (missing.length > 0) {
+            console.error(
+                `❌ Refusing to deploy the timelock on ${network} without multisig configuration.\n` +
+                `   Missing environment variables: ${missing.join(', ')}\n` +
+                `   Set them to the multisig addresses that will own the timelock.`
+            );
+            process.exit(1);
+        }
+    }
     const proposers = [
-        deployer.address, // 临时：部署者作为 proposer
-        process.env.MULTISIG_PROPOSER_1 || deployer.address,
+        process.env.MULTISIG_PROPOSER_1 || deployer.address, // 临时：部署者作为 proposer
         process.env.MULTISIG_PROPOSER_2 || deployer.address,
     ];
     
     const executors = [
-        deployer.address, // 临时：部署者作为 executor
-        process.env.MULTISIG_EXECUTOR_1 || deployer.address,
+        process.env.MULTISIG_EXECUTOR_1 || deployer.address, // 临时：部署者作为 executor
         process.env.MULTISIG_EXECUTOR_2 || deployer.address,
     ];
     
@@ -81,10 +108,16 @@ async function main() {
     
     // ============ 4. 配置紧急操作员 ============
     console.log("\n⚡ Configuring emergency operators...");
+    // [P2-7 Fix] Same rule as the multisig: no deployer fallback on a live
+    // network, the emergency operators must be configured explicitly.
     const emergencyOperators = [
-        process.env.EMERGENCY_OPERATOR_1 || deployer.address,
-        process.env.EMERGENCY_OPERATOR_2 || deployer.address,
-    ];
+        process.env.EMERGENCY_OPERATOR_1 || (isLocalNetwork ? deployer.address : ''),
+        process.env.EMERGENCY_OPERATOR_2 || (isLocalNetwork ? deployer.address : ''),
+    ].filter(Boolean);
+    if (emergencyOperators.length === 0) {
+        console.error('❌ Refusing to deploy the timelock without emergency operators.');
+        process.exit(1);
+    }
     
     for (const op of emergencyOperators) {
         await timelock.addEmergencyOperator(op);
@@ -159,7 +192,7 @@ async function main() {
         }
     };
     
-    const deploymentsDir = path.join(__dirname, '..', 'deployments');
+    const deploymentsDir = path.join(REPO_ROOT, 'deployments');
     if (!fs.existsSync(deploymentsDir)) {
         fs.mkdirSync(deploymentsDir, { recursive: true });
     }

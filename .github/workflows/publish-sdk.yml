@@ -58,6 +58,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --ignore-scripts --frozen-lockfile --config.blockExoticSubdeps=false
 
+      # [AUDIT FIX 2026-12-08 P1] 发布前必须对**实际发布的 src/** 做类型检查。
+      # 原先 packages/sdk 的 typecheck 指向 tsconfig.examples.json（include 只有 1 个示例
+      # 文件），等于对发布物零类型门禁；现已改为同时检查 tsconfig.json 与 examples。
+      - name: Typecheck SDK
+        run: pnpm --filter @fintechguy71/fidesorigin-sdk run typecheck
+
       - name: Test SDK
         run: pnpm --filter @fintechguy71/fidesorigin-sdk run test
 

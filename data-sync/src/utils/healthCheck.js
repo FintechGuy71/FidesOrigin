@@ -13,10 +13,22 @@ const logger = createLogger('healthcheck');
 class HealthCheckServer {
   constructor(options = {}) {
     this.port = options.port || 3001;
+    // [P3 修复] 默认只绑回环：/health、/ready、/metrics 均未鉴权，绑全部网卡会把
+    // 内部指标与探针暴露给同网段任何主机。需要对外暴露时显式传 host 或设 HEALTH_CHECK_HOST。
+    this.host = options.host || process.env.HEALTH_CHECK_HOST || '127.0.0.1';
     this.server = null;
     this.prisma = options.prisma || null;
     this.provider = options.provider || null;
     this.startTime = Date.now();
+    // [P2 修复] 数据库探针超时：RPC 探针已有 10s 超时，DB 探针没有 →
+    // /health 与 /ready 可永久挂起
+    this.dbProbeTimeoutMs = Number.isFinite(options.dbProbeTimeoutMs)
+      ? options.dbProbeTimeoutMs
+      : 10000;
+    // [P2 修复] 优雅停机等待 keep-alive 连接的上限
+    this.shutdownTimeoutMs = Number.isFinite(options.shutdownTimeoutMs)
+      ? options.shutdownTimeoutMs
+      : 5000;
 
     // 指标计数器
     this.metrics = {
@@ -73,7 +85,7 @@ class HealthCheckServer {
       }
     });
 
-    this.server.listen(this.port, () => {
+    this.server.listen(this.port, this.host, () => {
       logger.info(`健康检查端点已启动: http://localhost:${this.port}/health`);
     });
 
@@ -82,13 +94,49 @@ class HealthCheckServer {
 
   /**
    * 停止服务器
+   *
+   * [P2 修复] 旧实现直接 server.close(resolve)：它会等待 keep-alive 连接
+   * 结束 → 优雅停机可能永久挂起并以退出码 1 结束。现在加超时并强制断开
+   * 残留连接。
    */
-  stop() {
+  stop(timeoutMs = this.shutdownTimeoutMs) {
     return new Promise((resolve) => {
-      if (this.server) {
-        this.server.close(resolve);
-      } else {
+      if (!this.server) {
         resolve();
+        return;
+      }
+
+      let settled = false;
+      let timer = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve();
+      };
+
+      timer = setTimeout(() => {
+        logger.warn(`健康检查服务器关闭超时 (${timeoutMs}ms)，强制关闭残留连接`);
+        try {
+          if (typeof this.server.closeAllConnections === 'function') {
+            this.server.closeAllConnections();
+          }
+        } catch (e) {
+          // ignore
+        }
+        finish();
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+
+      try {
+        this.server.close(finish);
+        // 先断开空闲的 keep-alive 连接，避免 close() 一直等待
+        if (typeof this.server.closeIdleConnections === 'function') {
+          this.server.closeIdleConnections();
+        }
+      } catch (e) {
+        logger.warn('健康检查服务器关闭异常:', e.message);
+        finish();
       }
     });
   }
@@ -174,13 +222,25 @@ class HealthCheckServer {
       memory: false,
     };
 
-    // 数据库检查
+    // 数据库检查（[P2 修复] 带超时，防止 /health 与 /ready 永久挂起）
     if (this.prisma) {
+      let timer = null;
       try {
-        await this.prisma.$queryRaw`SELECT 1`;
+        await Promise.race([
+          this.prisma.$queryRaw`SELECT 1`,
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error('数据库健康检查超时')),
+              this.dbProbeTimeoutMs
+            );
+            if (typeof timer.unref === 'function') timer.unref();
+          }),
+        ]);
         checks.database = true;
       } catch (e) {
         logger.warn('数据库健康检查失败', { error: e.message });
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
 

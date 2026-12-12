@@ -132,29 +132,46 @@ function extractEthereumAddresses(data, type) {
       }
     }
   } else if (type === 'json') {
-    // [M01 修复] JSON 解析时引入递归深度限制，防止恶意/损坏数据导致 OOM/栈溢出
+    // [Audit-2026-12-07 P2 修复] 旧实现从未 JSON.parse：makeHttpRequest 返回的
+    // data 是字符串，for...in 遍历的是字符下标 → 永远匹配不到地址
+    // （Chainalysis 源恒为 0 个地址）。现在先解析 JSON 再递归查找；
+    // 解析失败时降级为原文正则扫描并明确告警（不再静默产出 0 个地址）。
     const MAX_DEPTH = 10;
+    const ADDRESS_RE = /0x[a-fA-F0-9]{40}/g;
     const searchObj = (obj, depth = 0) => {
       if (depth > MAX_DEPTH) return; // 防止深层嵌套导致 OOM
       
       for (const key in obj) {
         const value = obj[key];
         if (typeof value === 'string') {
-          const match = value.match(/0x[a-fA-F0-9]{40}/i);
-          if (match) addresses.add(match[0].toLowerCase());
+          const matches = value.match(ADDRESS_RE);
+          if (matches) matches.forEach(addr => addresses.add(addr.toLowerCase()));
         } else if (typeof value === 'object' && value !== null) {
           searchObj(value, depth + 1);
         }
       }
     };
-    searchObj(data);
+
+    let parsed = null;
+    try {
+      parsed = JSON.parse(data);
+    } catch (err) {
+      console.log(\`JSON parse failed, falling back to raw scan: \${err.message}\`);
+      const rawMatches = String(data).match(ADDRESS_RE);
+      if (rawMatches) rawMatches.forEach(addr => addresses.add(addr.toLowerCase()));
+      return Array.from(addresses);
+    }
+    searchObj(parsed);
   }
   
   return Array.from(addresses);
 }
 
 function calculateRiskScore(txData, address) {
-  let score = 5000; // 基础分 50.00（基点）
+  // [Audit-2026-12-07 P2 修复] 链上权威刻度是 0-100（RiskRegistry.validRiskScore
+  // 要求 score <= 100），tier 阈值 95/80/50/30，与 src/merkleBuilder.js scoreToTier 一致。
+  // 旧实现用 0-10000 基点 → 链上会写出低 100 倍的分数，而 tier 字段却是 CRITICAL。
+  let score = 50; // 基础分
   let tier = 0; // UNKNOWN
   let tags = [];
   let txCount = 0;
@@ -174,23 +191,23 @@ function calculateRiskScore(txData, address) {
       
       // 活跃度评分
       if (accountAge > 365) {
-        score -= 500; // 老账户加分
+        score -= 5; // 老账户加分
         tags.push('established');
       } else if (accountAge < 30) {
-        score += 1500; // 新账户风险
+        score += 15; // 新账户风险
         tags.push('new_account');
       }
       
       // 交易频率
       if (txCount > 1000) {
-        score -= 300;
+        score -= 3;
         tags.push('high_activity');
       }
       
       // 失败交易检查
       const failedTxs = txs.filter(tx => tx.isError === '1').length;
       if (failedTxs / txCount > 0.3) {
-        score += 2000;
+        score += 20;
         tags.push('high_failure_rate');
       }
       
@@ -215,7 +232,7 @@ function calculateRiskScore(txData, address) {
       });
       
       if (hasRiskInteraction) {
-        score = 10000; // 最高风险
+        score = 100; // 最高风险
         tags.push('mixer_interaction');
       }
     } else {
@@ -225,15 +242,16 @@ function calculateRiskScore(txData, address) {
     }
   }
   
-  // 确定风险等级
-  if (score >= 8000) tier = 4; // HIGH
-  else if (score >= 6000) tier = 3; // MEDIUM
-  else if (score >= 4000) tier = 2; // LOW
-  else if (score >= 2000) tier = 1; // WHITELIST
+  // 确定风险等级（[P2 修复] 阈值与链上权威映射一致：95/80/50/30；
+  // tier 枚举与 RiskRegistry.RiskTier 对齐：0=UNKNOWN 1=LOW 2=MEDIUM 3=HIGH 4=CRITICAL）
+  if (score >= 95) tier = 4; // CRITICAL
+  else if (score >= 80) tier = 3; // HIGH
+  else if (score >= 50) tier = 2; // MEDIUM
+  else if (score >= 30) tier = 1; // LOW
   else tier = 0; // UNKNOWN
   
   return {
-    score: Math.min(Math.max(score, 0), 10000),
+    score: Math.min(Math.max(score, 0), 100),
     tier,
     tags,
     txCount,
@@ -274,6 +292,27 @@ async function main() {
 return main();
 `;
 
+// ============ 链上权威风险刻度 ============
+// [Audit-2026-12-07 P2 修复] 权威源：
+//   - apps/contracts/contracts/RiskRegistry.sol → validRiskScore 要求 score <= 100
+//   - data-sync/src/merkleBuilder.js → scoreToTier 阈值 30/50/80/95
+//   - RiskRegistry.RiskTier 枚举：0=UNKNOWN 1=LOW 2=MEDIUM 3=HIGH 4=CRITICAL
+const RISK_TIER_THRESHOLDS = Object.freeze({ LOW: 30, MEDIUM: 50, HIGH: 80, CRITICAL: 95 });
+
+/**
+ * 风险分（0-100）→ tier（0-4），与链上权威映射一致
+ * @param {number} riskScore
+ * @returns {number}
+ */
+function scoreToTier(riskScore) {
+  const score = Number(riskScore) || 0;
+  if (score >= RISK_TIER_THRESHOLDS.CRITICAL) return 4; // CRITICAL
+  if (score >= RISK_TIER_THRESHOLDS.HIGH) return 3; // HIGH
+  if (score >= RISK_TIER_THRESHOLDS.MEDIUM) return 2; // MEDIUM
+  if (score >= RISK_TIER_THRESHOLDS.LOW) return 1; // LOW
+  return 0; // UNKNOWN
+}
+
 // ============ 自动化脚本 ============
 
 class ChainlinkFunctionsAutomation {
@@ -287,6 +326,16 @@ class ChainlinkFunctionsAutomation {
       subscriptionId: config.subscriptionId,
       ...config
     };
+
+    // [P2 修复] Chainlink DON 托管密钥槽位必须显式配置：slot/version 为 0 时
+    // requestRiskUpdate 发出的请求永远无法被 fulfilled，旧实现仍发交易并打印
+    // 「✅ requested」，把不可用伪装成成功。
+    this.config.secretsSlotId = Number(
+      config.secretsSlotId ?? process.env.CHAINLINK_SECRETS_SLOT_ID ?? 0
+    );
+    this.config.secretsVersion = Number(
+      config.secretsVersion ?? process.env.CHAINLINK_SECRETS_VERSION ?? 0
+    );
     
     this.provider = new ethers.JsonRpcProvider(this.config.rpcUrl);
     this.wallet = new ethers.Wallet(this.config.privateKey, this.provider);
@@ -315,6 +364,31 @@ class ChainlinkFunctionsAutomation {
     // 请求追踪
     this.requestHistory = [];
     this.maxHistorySize = 1000;
+
+    // [P1 修复] tick 防重叠标志提升为实例级：旧实现把它声明在 startCron 的
+    // 闭包里，并发调用 startCron 会各自持有一份独立标志 → 防重叠失效
+    this._ticking = false;
+
+    // [P2 修复] 交易确认截止时间（参考 chainSyncer.js 的 5 分钟截止）
+    this.txConfirmTimeoutMs = Number.isFinite(config.txConfirmTimeoutMs)
+      ? config.txConfirmTimeoutMs
+      : 300000;
+  }
+
+  /**
+   * [P2 修复] 未配置 DON 托管密钥时直接拒绝发送，而不是发出一笔永远无法
+   * 被 fulfilled 的请求并记录成功。
+   */
+  _assertSecretsConfigured() {
+    const slot = this.config.secretsSlotId;
+    const version = this.config.secretsVersion;
+    if (!Number.isInteger(slot) || slot <= 0 || !Number.isInteger(version) || version <= 0) {
+      throw new Error(
+        'Chainlink DON 托管密钥未配置：requestRiskUpdate 需要 donHostedSecretsSlotID 与 ' +
+        'donHostedSecretsVersion（CHAINLINK_SECRETS_SLOT_ID / CHAINLINK_SECRETS_VERSION）。' +
+        '未配置时请求永远无法被 fulfilled。'
+      );
+    }
   }
 
   /**
@@ -342,19 +416,44 @@ class ChainlinkFunctionsAutomation {
   }
 
   /**
+   * [P2 修复] 带截止时间的交易确认等待
+   * 旧实现直接 await tx.wait()：一笔挂起交易会让自动化永久静默停止。
+   * 参考 chainSyncer.js 的 Promise.race + 超时模式。
+   */
+  async _waitForTx(tx, timeoutMs = this.txConfirmTimeoutMs) {
+    let timer = null;
+    try {
+      return await Promise.race([
+        tx.wait(),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`交易确认超时 (${timeoutMs}ms): ${tx.hash}`)),
+            timeoutMs
+          );
+          if (typeof timer.unref === 'function') timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
    * 请求制裁名单更新
    */
   async requestSanctionsUpdate() {
+    this._assertSecretsConfigured();
+
     const args = [
-      '', // RISK_API_URL 占位
+      '', // RISK_API_URL 占位（真实值由 DON 托管密钥提供）
       'sanctions'
     ];
 
     const tx = await this.riskOracle.requestRiskUpdate(
       'sanctions',
       '0x',
-      0,
-      0,
+      this.config.secretsSlotId,
+      this.config.secretsVersion,
       args,
       {
         gasLimit: 500000
@@ -362,7 +461,7 @@ class ChainlinkFunctionsAutomation {
     );
 
     console.log(`⏳ Sanctions update tx sent: ${tx.hash}`);
-    const receipt = await tx.wait();
+    const receipt = await this._waitForTx(tx);
     const requestId = this._extractRequestIdFromReceipt(receipt);
     console.log(`✅ Sanctions update requested. Request ID: ${requestId}`);
 
@@ -387,8 +486,10 @@ class ChainlinkFunctionsAutomation {
       throw new Error('No valid ethereum addresses provided');
     }
 
+    this._assertSecretsConfigured();
+
     const args = [
-      '', // RISK_API_URL 占位
+      '', // RISK_API_URL 占位（真实值由 DON 托管密钥提供）
       'scoring',
       ...validAddresses
     ];
@@ -409,14 +510,14 @@ class ChainlinkFunctionsAutomation {
     const tx = await this.riskOracle.requestRiskUpdate(
       'scoring',
       '0x',
-      0,
-      0,
+      this.config.secretsSlotId,
+      this.config.secretsVersion,
       args,
       txOverrides
     );
 
     console.log(`⏳ Batch risk update tx sent: ${tx.hash}`);
-    const receipt = await tx.wait();
+    const receipt = await this._waitForTx(tx);
     // [H02 修复] 从事件日志解析真实 requestId
     const requestId = this._extractRequestIdFromReceipt(receipt);
     console.log(`✅ Batch risk update requested. Request ID: ${requestId}`);
@@ -433,11 +534,24 @@ class ChainlinkFunctionsAutomation {
     if (!ethers.isAddress(address)) {
       throw new Error('Invalid address');
     }
-    if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 10000) {
-      throw new Error('Invalid score: must be a finite number in [0, 10000]');
+    // [P2 修复] 链上刻度是 0-100（RiskRegistry.validRiskScore：score > 100 直接
+    // revert）。旧实现接受 0-10000，会把 0-100 的分数写出成低 100 倍的链上分数。
+    if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) {
+      throw new Error('Invalid score: must be a finite number in [0, 100] (链上刻度)');
     }
-    if (!Number.isInteger(tier) || tier < 0 || tier > 4) {
-      throw new Error('Invalid tier: must be an integer in [0, 4]');
+    const expectedTier = scoreToTier(score);
+    if (tier === undefined || tier === null) {
+      tier = expectedTier;
+    } else {
+      if (!Number.isInteger(tier) || tier < 0 || tier > 4) {
+        throw new Error('Invalid tier: must be an integer in [0, 4]');
+      }
+      // 分数与 tier 不一致 → 链上状态自相矛盾（分数 LOW、tier CRITICAL）→ 明确报错
+      if (tier !== expectedTier) {
+        throw new Error(
+          `tier 与分数不一致: score=${score} 对应 tier=${expectedTier}，传入 tier=${tier}`
+        );
+      }
     }
     if (!Array.isArray(tags)) {
       throw new Error('Tags must be an array');
@@ -456,7 +570,7 @@ class ChainlinkFunctionsAutomation {
     );
 
     console.log(`⏳ Direct risk update tx sent: ${tx.hash}`);
-    const receipt = await tx.wait();
+    const receipt = await this._waitForTx(tx);
     console.log(`✅ Direct risk update confirmed in block ${receipt.blockNumber}`);
     return receipt;
   }
@@ -466,10 +580,18 @@ class ChainlinkFunctionsAutomation {
    * [M02 修复] 限制文件权限为 0o600，防止密钥模板被其他用户读取
    */
   async saveFunctionsSource(filePath) {
+    // [P3 修复] 旧实现接受任意绝对路径 / `../` 逃逸（任意文件写原语），
+    // 且 writeFile 的 mode 只在【文件新建时】生效 —— 覆盖已有文件时权限不变，
+    // 日志却仍宣称 0600。现在限定在 ./chainlink 目录内并显式 chmod。
+    const baseDir = path.resolve('./chainlink');
     const resolvedPath = path.resolve(filePath || './chainlink/risk-functions-source.js');
+    if (resolvedPath !== baseDir && !resolvedPath.startsWith(baseDir + path.sep)) {
+      throw new Error(`saveFunctionsSource: 路径逃逸出 chainlink 目录: ${filePath}`);
+    }
     await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
-    // 仅所有者可读写
     await fs.writeFile(resolvedPath, FUNCTIONS_SOURCE_CODE, { mode: 0o600 });
+    // 显式 chmod：writeFile 的 mode 对已存在的文件无效
+    await fs.chmod(resolvedPath, 0o600);
     console.log(`✅ Functions source saved to ${resolvedPath} (mode 0600)`);
     return resolvedPath;
   }
@@ -523,26 +645,42 @@ class ChainlinkFunctionsAutomation {
   }
 
   /**
-   * 启动周期性自动化任务（间隔秒数）
+   * 启动周期性自动化任务（间隔毫秒）
+   *
+   * [P1 修复] 旧实现的守卫可被并发调用绕过：
+   *   - this.cronTimer 在 await tick() 之后才赋值 → 并发调用都通过守卫、各自
+   *     创建 setInterval → 每个周期发两笔链上 requestRiskUpdate（gas 翻倍），
+   *     且 stopCron 只清掉第一个 timer，第二个永久泄漏
+   *   - ticking 声明在闭包内 → 每个 timer 各持一份独立的防重叠标志
+   * 现在：守卫在任何 await 之前同步生效，ticking 提升为实例级。
    */
   async startCron(intervalMs = 3600 * 1000) {
     if (!Number.isFinite(intervalMs) || intervalMs <= 0) throw new Error('intervalMs must be positive');
+    // 同步守卫：cronTimer 在任何 await 之前赋值，并发调用只会拿到同一个 timer
     if (this.cronTimer) return this.cronTimer;
+    if (this._ticking === undefined) this._ticking = false;
+
     console.log(`🚀 Starting Chainlink automation with interval ${intervalMs}ms`);
-    let ticking = false;
+
     const tick = async () => {
-      if (ticking) return;
-      ticking = true;
+      if (this._ticking) return;
+      this._ticking = true;
       try {
         await this.requestSanctionsUpdate();
       } catch (err) {
         console.error(`Cron tick failed: ${err.message}`);
       } finally {
-        ticking = false;
+        this._ticking = false;
       }
     };
-    await tick();
+
+    // 先建 timer 再跑首 tick：首 tick 期间的并发调用也能看到 cronTimer
     this.cronTimer = setInterval(tick, intervalMs);
+    try {
+      await tick();
+    } catch (err) {
+      console.error(`Cron initial tick failed: ${err.message}`);
+    }
     return this.cronTimer;
   }
 
@@ -554,5 +692,7 @@ class ChainlinkFunctionsAutomation {
 
 module.exports = {
   ChainlinkFunctionsAutomation,
-  FUNCTIONS_SOURCE_CODE
+  FUNCTIONS_SOURCE_CODE,
+  scoreToTier,
+  RISK_TIER_THRESHOLDS
 };

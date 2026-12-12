@@ -1,0 +1,52 @@
+# k8s/kustomization.yaml
+#
+# APPLY WITH:   kubectl apply -k k8s/
+# NOT WITH:     kubectl apply -f k8s/
+#
+# This directory contains a kustomization.yaml. kubectl cannot apply a
+# kustomization.yaml as a cluster object ("no matches for kind Kustomization"),
+# so "kubectl apply -f k8s/" aborts. Use "-k" (or the helper script
+# k8s/resolve-image-digest.mjs --apply).
+#
+# Only the resources listed below are applied. Templates that must never be
+# applied are excluded twice over: they are not listed here AND they carry a
+# non-.yaml suffix (e.g. sealed-secret-template.yaml.template), which kubectl
+# ignores when it reads a directory.
+#
+# IMAGE DIGEST
+#   The digest below is a PLACEHOLDER. The API server rejects it, so an
+#   unresolved manifest fails closed instead of pulling an unpinned image.
+#   Resolve it before applying:
+#
+#     node k8s/resolve-image-digest.mjs --resolve --registry <registry> \
+#          --repo <org>/data-publisher --tag <tag>
+#     node k8s/resolve-image-digest.mjs --check
+#
+#   The script rewrites the digest in this file and in k8s/deployment.yaml
+#   and k8s/cronjob.yaml. It never invents a digest: if it cannot resolve
+#   one it exits non-zero.
+#
+# DRY RUN
+#   The base ConfigMap ships DRY_RUN="true" / FATF_DRY_RUN="true". A
+#   production overlay must patch both to "false" - see k8s/configmap.yaml.
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - redis.yaml
+  - service.yaml
+  - role.yaml
+  - rolebinding.yaml
+  - deployment.yaml
+  - cronjob.yaml
+  - networkpolicy.yaml
+  - redis-networkpolicy.yaml
+  - pod-disruption-budget.yaml
+
+images:
+  # PLACEHOLDER - operator must replace with a real sha256 digest.
+  - name: wesley1996/data-publisher
+    digest: sha256:c0403bd5cc0816c802f4af9dbab5e63dcc2517e80e98e06d38159279f0ef49f0

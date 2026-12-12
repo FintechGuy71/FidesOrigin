@@ -47,12 +47,53 @@ def get_async_engine():
 # [LOW Fix #23] 不再模块级初始化，改为 None；需要时调用 get_async_engine()
 async_engine = None
 
-# 测试环境使用 NullPool（避免连接池问题）
-test_engine = create_async_engine(
-    "sqlite+aiosqlite:///:memory:",
-    poolclass=NullPool,
-    connect_args={"check_same_thread": False},
-)
+# [AUDIT FIX 2026-12-08 P0] test_engine 改为惰性工厂。
+# create_async_engine 在构造时就会解析 dialect 并 import 对应 DBAPI，
+# sqlite+aiosqlite → 立刻 import aiosqlite；而 aiosqlite 只在
+# requirements-dev.txt 里，requirements.txt 只有 sqlalchemy[asyncio]
+#（asyncio extra 仅包含 greenlet，不含 aiosqlite）→ 生产镜像在
+# `import app.database` 时就抛 ModuleNotFoundError，容器启动即崩。
+# 现在只有真正取用 test_engine / TestingSessionLocal（测试路径）时才创建。
+_test_engine = None
+_testing_session_local = None
+
+
+def get_test_engine():
+    """获取（或惰性创建）测试引擎 —— 仅供测试路径使用。"""
+    global _test_engine
+    if _test_engine is None:
+        _test_engine = create_async_engine(
+            "sqlite+aiosqlite:///:memory:",
+            poolclass=NullPool,
+            connect_args={"check_same_thread": False},
+        )
+    return _test_engine
+
+
+def get_testing_session_local():
+    """获取（或惰性创建）测试会话工厂。"""
+    global _testing_session_local
+    if _testing_session_local is None:
+        _testing_session_local = async_sessionmaker(
+            get_test_engine(),
+            class_=AsyncSession,
+            expire_on_commit=False,
+        )
+    return _testing_session_local
+
+
+def __getattr__(name):
+    """模块级惰性属性。
+
+    保持 `from app.database import test_engine` / `TestingSessionLocal` 的
+    向后兼容，但引擎只在真正取用时创建 —— 导入 app.database 不再依赖
+    aiosqlite（生产镜像里根本没装）。
+    """
+    if name == "test_engine":
+        return get_test_engine()
+    if name == "TestingSessionLocal":
+        return get_testing_session_local()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # 创建会话工厂 - 使用函数以便在测试时可以被覆盖
 _AsyncSessionLocal = None
@@ -89,12 +130,7 @@ class _LazyAsyncSessionLocal:
 AsyncSessionLocal = _LazyAsyncSessionLocal()
 async_session_maker = AsyncSessionLocal
 
-# 测试会话工厂
-TestingSessionLocal = async_sessionmaker(
-    test_engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
-)
+# [AUDIT FIX 2026-12-08 P0] TestingSessionLocal 改为惰性（见 __getattr__）。
 
 
 async def init_db():

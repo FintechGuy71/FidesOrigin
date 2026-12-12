@@ -1,7 +1,7 @@
 // ⚠ 路径深度注意：本文件在 api/v1/ 下（比 api/v1/auth/ 浅一层），
 //    相对 lib/middleware 只需上跳一层（../），误写成 ../../ 会在 Vercel 打包时
 //    解析到不存在的 apps/api/lib → 部署失败。
-const { withMiddleware, SCOPE, sendError } = require('../_lib/utils');
+const { withMiddleware, SCOPE, sendError, sendUpstreamError } = require('../_lib/utils');
 const { proxyToBackend } = require('../_lib/proxy');
 const { checkRateLimit } = require('../_middleware/rateLimit');
 
@@ -27,9 +27,23 @@ async function handler(req, res) {
   if (typeof body.email !== 'string' || !EMAIL_RE.test(body.email)) {
     return sendError(res, 400, 'BAD_REQUEST', 'invalid email address');
   }
-  // [AUDIT FIX 2026-09-18 R3] 原只验存在性：1MB 内任意长度字符串/对象原样
-  // 转发后端入库（存储型垃圾填充）。补类型+长度上限。
-  for (const [field, max] of [['name', 200], ['email', 320], ['company', 200], ['message', 5000], ['website', 500]]) {
+  /* [AUDIT FIX 2026-09-18 R3] 原只验存在性：1MB 内任意长度字符串/对象原样
+     转发后端入库（存储型垃圾填充）。补类型+长度上限。
+     [P2-4 FIX] 上限对齐后端模型（backend/app/controllers/contact.py:29-32）：
+     name<=100、email<=255、company<=100、use_case<=50、message<=5000。
+     此前网关用更宽松的 200/320/200/5000 且完全不校验 use_case → 超限值
+     穿透网关、由后端抛裸 FastAPI 422（前端不解析）。website 是蜜罐字段，
+     后端未设上限，网关保留 500 的额外收紧。 */
+  /** @type {[string, number][]} */
+  const FIELD_LIMITS = [
+    ['name', 100],
+    ['email', 255],
+    ['company', 100],
+    ['use_case', 50],
+    ['message', 5000],
+    ['website', 500],
+  ];
+  for (const [field, max] of FIELD_LIMITS) {
     const v = body[field];
     if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > max)) {
       return sendError(res, 400, 'BAD_REQUEST', `invalid field: ${field}`);
@@ -52,6 +66,10 @@ async function handler(req, res) {
       //（security.py request_signature_middleware 的 public_write_paths）。
     });
     const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) {
+      return sendUpstreamError(res, response, data, 'CONTACT_FAILED', 'Contact submission failed');
+    }
     return res.status(response.status).json(data);
   } catch (error) {
     console.error('[contact] proxy error:', error.message);

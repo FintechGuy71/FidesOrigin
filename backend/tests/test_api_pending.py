@@ -191,3 +191,46 @@ async def test_get_transaction_blockscout_upstream_error_is_502_or_500(client):
     assert resp.status_code in (500, 502), (
         f"上游错误不应伪装成 404，实际 {resp.status_code}"
     )
+
+@pytest.mark.asyncio
+@pytest.mark.noauth
+async def test_get_transaction_from_blockscout_pending_null_fields(client):
+    """Blockscout pending 交易：block_number/status/timestamp 均为 null 时仍应 200。
+
+    2026-12-10 实测 https://eth.blockscout.com/api/v2（app/config.py 默认实例）
+    对 pending 交易返回 status=null / block_number=null / timestamp=null。
+    修复前 block_number 与 status 以 None 直接传给 TransactionResponse 的必填字段
+    （block_number:int / status:str）→ ValidationError → 500。
+    """
+    from app.core.di import get_container
+
+    tx_hash = "0x" + "d" * 64
+
+    class PendingBlockscout:
+        async def get_transaction(self, _h):
+            return {
+                "value": "5854653670830000",
+                "from": {"hash": "0x" + "1" * 40},
+                "to": {"hash": "0x" + "2" * 40},
+                "gas_price": "121253770",
+                "gas_used": None,
+                "block_number": None,
+                "timestamp": None,
+                "status": None,
+            }
+
+    container = get_container()
+    original = container._blockscout
+    container._blockscout = PendingBlockscout()
+    try:
+        resp = await client.get(f"/api/v1/transaction/{tx_hash}")
+    finally:
+        container._blockscout = original
+
+    assert resp.status_code == 200, f"期望 200，实际 {resp.status_code}: {resp.text[:300]}"
+    body = resp.json()
+    assert body["status"] == "pending", "status 为 null 时应回落 pending"
+    assert body["block_number"] == 0, "block_number 为 null 时应回落 0"
+    assert body["id"] is None
+    assert body["from_address"] == "0x" + "1" * 40
+    assert body["to_address"] == "0x" + "2" * 40

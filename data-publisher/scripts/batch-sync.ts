@@ -25,6 +25,14 @@ async function main(): Promise<void> {
     // Collect data from all enabled sources
     logger.info('Collecting data from sources...');
     const rawData = await collector.collectAll();
+    // [AUDIT FIX 2026-12-08 P1] 采集失败不能被静默吞掉：部分数据会被当成完整数据发布。
+    const collectionErrors = Object.entries(collector.getCollectionErrors());
+    if (collectionErrors.length > 0) {
+      const detail = collectionErrors.map(([id, message]) => `${id}: ${message}`).join('; ');
+      throw new Error(
+        `Collection failed for ${collectionErrors.length} source(s): ${detail}`
+      );
+    }
     logger.info(`Collected ${rawData.length} raw records`);
 
     // Process and deduplicate
@@ -62,16 +70,26 @@ async function main(): Promise<void> {
 
     const successCount = results.filter(r => r.status === 'success').length;
     const failedCount = results.filter(r => r.status === 'failed').length;
+    const otherCount = results.length - successCount - failedCount;
     const duration = (Date.now() - startTime) / 1000;
 
     logger.info('Batch sync complete', {
       total: results.length,
       success: successCount,
       failed: failedCount,
+      other: otherCount,
       durationSec: duration,
     });
 
-    if (failedCount > 0) {
+    // [Audit 2026-12-08 P3] The exit code was derived from failedCount only,
+    // so a run where every publish ended in another status (e.g. 'skipped' or
+    // 'pending') reported success to the K8s CronJob. Only a fully successful
+    // run exits 0.
+    if (otherCount > 0) {
+      logger.warn('Some publishes ended in a non-success status', { other: otherCount });
+    }
+
+    if (failedCount > 0 || otherCount > 0 || results.length === 0) {
       process.exit(1);
     }
 

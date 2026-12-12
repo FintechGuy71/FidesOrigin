@@ -8,11 +8,15 @@ services:
     build: .
     container_name: fidesorigin-api
     ports:
-      - "8000:8000"
+      # [AUDIT 2026-12-09 P3] 原实现绑定 0.0.0.0，与 prod compose 的
+      # '127.0.0.1:8000:8000' 不一致：dev compose 用在公网主机上时，API 会绕过
+      # nginx 的 TLS / 限流 / 安全响应头，以明文 HTTP 直接对外暴露。
+      - "127.0.0.1:8000:8000"
     environment:
       # [K3-Audit Fix] Force SSL for all database connections
       - DATABASE_URL=postgresql+asyncpg://fidesorigin:${POSTGRES_PASSWORD}@db:5432/fidesorigin?sslmode=require
-      - DATABASE_URL_SYNC=postgresql://fidesorigin:${POSTGRES_PASSWORD}@db:5432/fidesorigin?sslmode=require
+      # [AUDIT 2026-12-09 P2] DATABASE_URL_SYNC 已移除：alembic/env.py 明确声明不读
+      # 该变量（迁移走异步 DATABASE_URL），且 psycopg2 / psycopg 均未安装 → 死配置。
       # [K3-Audit Fix] Redis TLS — use rediss:// when TLS is enabled on Redis
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set}
@@ -40,7 +44,7 @@ services:
     restart: unless-stopped
 
   db:
-    image: postgres:15-alpine
+    image: postgres:15-alpine@sha256:4d19eae3dfa404d597863062ea78fcf2874839e43ea13b5e04716d57aa081c2c
     container_name: fidesorigin-db
     # [K3-Audit Fix] Enable SSL on PostgreSQL
     # For production, mount SSL certs and set: ssl=on, ssl_cert_file, ssl_key_file
@@ -72,7 +76,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: fidesorigin-redis
     # [K3-Audit Fix] Enable Redis TLS for production
     # Mount redis.conf with: tls-port 6379, port 0, tls-cert-file, tls-key-file, tls-ca-cert-file
@@ -106,7 +110,8 @@ services:
     environment:
       # [K3-Audit Fix] Force SSL for all database connections
       - DATABASE_URL=postgresql+asyncpg://fidesorigin:${POSTGRES_PASSWORD}@db:5432/fidesorigin?sslmode=require
-      - DATABASE_URL_SYNC=postgresql://fidesorigin:${POSTGRES_PASSWORD}@db:5432/fidesorigin?sslmode=require
+      # [AUDIT 2026-12-09 P2] DATABASE_URL_SYNC 已移除：alembic/env.py 明确声明不读
+      # 该变量（迁移走异步 DATABASE_URL），且 psycopg2 / psycopg 均未安装 → 死配置。
       # [K3-Audit Fix] Redis TLS — use rediss:// when TLS is enabled on Redis
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set}
@@ -137,8 +142,12 @@ services:
     container_name: fidesorigin-migration
     command: alembic upgrade head
     environment:
-      # [K3-Audit Fix] Force SSL for database connections
-      - DATABASE_URL_SYNC=postgresql://fidesorigin:${POSTGRES_PASSWORD}@db:5432/fidesorigin?sslmode=require
+      # [P0 FIX 2026-12-08] Alembic 通过**异步** URL 连接（alembic/env.py 使用
+      # asyncpg 异步引擎）：本仓库未安装 psycopg2/psycopg，同步的 postgresql://
+      # URL 无法连接 → 原实现（只给 DATABASE_URL_SYNC）让 alembic 永远起不来。
+      - DATABASE_URL=postgresql+asyncpg://fidesorigin:${POSTGRES_PASSWORD}@db:5432/fidesorigin
+      # 内置 postgres 镜像默认未开启 TLS（ssl=on 需要挂载证书），
+      # 因此这里不附加 sslmode=require（带上会直接握手失败）。
     depends_on:
       db:
         condition: service_healthy

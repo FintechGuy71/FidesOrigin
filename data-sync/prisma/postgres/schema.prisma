@@ -1,0 +1,203 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// ==================== 数据库配置说明 ====================
+// 这是【PostgreSQL】schema —— 生产路径。
+//   本文件由 scripts/switch-db.js 从 prisma/schema.prisma 生成，请勿手改；
+//   模型定义的任何改动都应先落在 prisma/schema.prisma，再重新生成。
+// 迁移集：prisma/postgres/migrations/（migration_lock.toml provider = postgresql）
+// 部署：npx prisma migrate deploy --schema prisma/postgres/schema.prisma
+// 校验：node scripts/verify-migrations.js
+
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 风险地址主表
+model RiskAddress {
+  id          String   @id @default(cuid())
+  address     String   @unique // 区块链地址 (小写存储)
+  chain       String   @default("ethereum") // 链类型
+  category    String   // 分类: BLACKLIST/GRAYLIST/WHITELIST/UNKNOWN
+  label       String   // 标签: high_risk/medium_risk/low_risk/unknown
+  riskScore   Int      @default(0) // 综合风险评分 0-100
+  tags        String   // 风险标签列表 (JSON数组)
+  sources     String   // 数据来源 (JSON数组)
+  metadata    String?  // 各数据源的原始元数据 (JSON)
+
+  // 同步状态
+  syncedToChain Boolean @default(false)
+  syncedAt      DateTime?
+
+  // 关联：该地址的同步历史
+  syncHistory SyncHistory[]
+
+  // 关联：该地址的变更记录
+  changeLogs  AddressChangeLog[]
+
+  // 时间戳
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // 唯一索引：确保地址+链组合唯一
+  @@unique([address, chain], name: "unique_address_chain")
+  @@index([category])
+  @@index([syncedToChain])
+  @@index([riskScore])
+  @@index([chain])
+  @@index([createdAt])
+  @@index([updatedAt])
+  @@map("risk_addresses")
+}
+
+// 同步日志（增强版）
+model SyncHistory {
+  id            String   @id @default(cuid())
+  timestamp     DateTime @default(now())
+  source        String   // 数据源名称
+  addressesCount Int
+  newCount      Int      // 新增数量
+  updatedCount  Int      // 更新数量
+  status        String   // SUCCESS/FAILED/ERROR/PARTIAL
+  details       String?
+  merkleRoot    String?  // 本次同步的 Merkle Root
+  txHash        String?  // 链上交易哈希
+
+  // 外键关联：关联的风险地址
+  riskAddresses RiskAddress[]
+
+  // 关联：数据源配置
+  dataSource    DataSourceConfig? @relation(fields: [dataSourceId], references: [id])
+  dataSourceId  String?
+
+  @@index([timestamp])
+  @@index([source])
+  @@index([status])
+  @@index([dataSourceId])
+  @@map("sync_histories")
+}
+
+// 同步日志（导入脚本审计日志）
+//
+// [FIX 2026-12-08 P1] 此前 schema 里【没有】任何模型映射到 sync_logs 表：
+//   - 模型 SyncHistory 被映射到另一张表 sync_histories；
+//   - Prisma 的 delegate 名来自【模型名】，所以客户端暴露的是 prisma.syncHistory，
+//     而不是 prisma.syncLog；
+//   - 于是四个导入脚本（fetchChainalysisData / fetchEtherscanData /
+//     importComprehensive / importEtherscanStatic）在写审计日志时抛
+//     "Cannot read properties of undefined (reading 'create')"，
+//     而入口是 .catch(console.error) → 进程仍以 0 退出 → 审计轨迹静默缺失。
+//
+// 现补齐 model SyncLog（@@map("sync_logs")），字段与 20260401074407_init 迁移
+// 已创建的 sync_logs 表逐列一致（见该迁移 migration.sql:19），因此既不需要
+// 重建表，也不需要改动 src/backup.js / src/services/scheduler.js /
+// src/utils/healthCheck.js 里对 prisma.syncHistory 的既有调用。
+model SyncLog {
+  id            String   @id @default(cuid())
+  timestamp     DateTime @default(now())
+  source        String   // 数据源名称
+  addressesCount Int
+  newCount      Int      // 新增数量
+  updatedCount  Int      // 更新数量
+  status        String   // SUCCESS/PARTIAL/FAILED/ERROR
+  details       String?  // JSON 明细（错误列表、请求数等）
+
+  @@index([timestamp])
+  @@index([source])
+  @@index([status])
+  @@map("sync_logs")
+}
+
+// 地址变更记录（审计追踪）
+model AddressChangeLog {
+  id        String   @id @default(cuid())
+  timestamp DateTime @default(now())
+  action    String   // CREATE/UPDATE/DELETE/SYNC
+  oldValue  String?  // 旧值 (JSON)
+  newValue  String?  // 新值 (JSON)
+  reason    String?  // 变更原因
+
+  // 外键关联：变更的地址
+  riskAddress   RiskAddress @relation(fields: [riskAddressId], references: [id], onDelete: Cascade)
+  riskAddressId String
+
+  @@index([riskAddressId])
+  @@index([timestamp])
+  @@index([action])
+  @@map("address_change_logs")
+}
+
+// 数据源配置
+model DataSourceConfig {
+  id        String   @id @default(cuid())
+  name      String   @unique // chainalysis/ofac/open_source
+  enabled   Boolean  @default(true)
+  apiKey    String?
+  apiUrl    String?
+  lastSync  DateTime?
+  requestCount Int @default(0) // 今日请求计数
+
+  // 增量同步游标
+  lastSyncCursor String?  // 增量同步游标（时间戳或cursor字符串）
+  lastSyncMode   String   @default("full") // incremental | full
+
+  // 关联：同步历史
+  syncHistories SyncHistory[]
+
+  updatedAt DateTime @updatedAt
+
+  @@map("data_source_configs")
+}
+
+// 同步失败记录（死信队列）
+model SyncFailure {
+  id          String   @id @default(cuid())
+  source      String   // ofac, chainalysis, etc.
+  recordId    String   // failed record identifier
+  error       String   // error message
+  retryCount  Int      @default(0)
+  status      String   @default("pending") // pending | retrying | permanent_failure | resolved
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  nextRetryAt DateTime?
+
+  @@index([source, status])
+  @@index([nextRetryAt])
+  @@map("sync_failures")
+}
+
+// 备份记录
+model BackupRecord {
+  id          String   @id @default(cuid())
+  timestamp   DateTime @default(now())
+  backupType  String   // FULL/INCREMENTAL
+  status      String   // SUCCESS/FAILED/RUNNING
+  filePath    String?  // 备份文件路径
+  fileSize    Int?     // 备份文件大小 (bytes)
+  checksum    String?  // 备份文件校验和
+  durationMs  Int?     // 备份耗时 (毫秒)
+  details     String?  // 详细信息
+
+  @@index([timestamp])
+  @@index([backupType])
+  @@index([status])
+  @@map("backup_records")
+}
+
+// 系统配置
+model SystemConfig {
+  id        String   @id @default(cuid())
+  key       String   @unique // 配置键
+  value     String   // 配置值
+  category  String   @default("general") // 配置分类
+  updatedAt DateTime @updatedAt
+
+  @@index([category])
+  @@map("system_configs")
+}

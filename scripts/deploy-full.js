@@ -1,198 +1,92 @@
-const { ethers } = require("hardhat");
-const fs = require('fs');
-const path = require('path');
+'use strict';
 
 /**
- * @title Full Deployment Script
- * @notice 部署完整的FidesOrigin协议栈
- * 
- * 部署顺序：
- * 1. RiskRegistry - 风险数据注册中心
- * 2. PolicyEngine - 策略引擎
- * 3. ComplianceEngine - 核心合规引擎
- * 4. RiskOracle - Chainlink Functions预言机
- * 5. Demo合约 - CompliantStableCoin + CompliantSmartWallet
+ * scripts/deploy-full.js
+ *
+ * 从仓库根启动完整协议栈部署的**入口脚本**。
+ *
+ * [P1-7 Fix] 原实现根本无法运行，而且部署出来的是一堆不可用的合约：
+ *   1. `const { ethers } = require("hardhat")` 把 hre 解构掉了，
+ *      后面 `hre.network.name` 必然 ReferenceError —— 任何部署都没开始就崩；
+ *   2. `RiskRegistry.deploy()` / `PolicyEngine.deploy(riskRegistryAddress)`
+ *      直接部署实现合约，但两者的构造函数都调用了 _disableInitializers()，
+ *      于是部署出来的代理永远处于 "contract is not initialized" 状态，
+ *      后续 ORACLE_ROLE() / grantRole / updateRiskProfile 全部 revert；
+ *   3. `CompliantSmartWallet.deploy(owner, engine)` 只传了 2 个参数，
+ *      真实构造函数需要 5 个：(_owner, _complianceEngine, _fidesCompliance, _operator, _quarantineVault)；
+ *   4. 整个文件是权威部署脚本 apps/contracts/scripts/deploy-full.js 的**过期副本**：
+ *      权威版本已经是 v3.1.0（UUPS 代理 + Diamond 合规引擎 + 5 参钱包 + 完整角色接线），
+ *      而这个副本还在部署已被 EIP-170 取代的 ComplianceEngine。
+ *
+ * 现在本脚本不再维护第二份部署实现，而是**委托**给权威脚本执行：
+ *   - 单一事实来源，权威脚本修一次，本入口自动受益；
+ *   - 部署产物写入 apps/contracts/deployments/<network>-latest.json，
+ *     与 scripts/lib/ops.js 的 loadDeploymentRecord() 以及
+ *     scripts/e2e-sepolia.js / scripts/verify-etherscan.js 读取的位置一致；
+ *   - 退出码原样透传：部署失败即本脚本失败（不再是"打印错误却退出 0"）。
+ *
+ * 用法:
+ *   node scripts/deploy-full.js                    # 默认网络（hardhat 本地）
+ *   node scripts/deploy-full.js --network sepolia # 部署到 Sepolia
+ *
+ * 注意: 权威脚本对非本地链要求 CONFIRM_DEPLOY=<chainId> 显式确认，
+ *       并只允许 chainId 31337（本地）/ 11155111（Sepolia）。
  */
 
-async function main() {
-    const [deployer] = await ethers.getSigners();
-    console.log("Deploying contracts with account:", deployer.address);
-    console.log("Account balance:", (await ethers.provider.getBalance(deployer.address)).toString());
-    
-    const network = hre.network.name;
-    console.log("Network:", network);
-    
-    const deployments = {};
-    
-    // ============ 1. Deploy RiskRegistry ============
-    console.log("\n📦 Deploying RiskRegistry...");
-    const RiskRegistry = await ethers.getContractFactory("RiskRegistry");
-    const riskRegistry = await RiskRegistry.deploy();
-    await riskRegistry.waitForDeployment();
-    const riskRegistryAddress = await riskRegistry.getAddress();
-    console.log("✅ RiskRegistry deployed to:", riskRegistryAddress);
-    deployments.RiskRegistry = riskRegistryAddress;
-    
-    // ============ 2. Deploy PolicyEngine ============
-    console.log("\n📦 Deploying PolicyEngine...");
-    const PolicyEngine = await ethers.getContractFactory("PolicyEngine");
-    const policyEngine = await PolicyEngine.deploy(riskRegistryAddress);
-    await policyEngine.waitForDeployment();
-    const policyEngineAddress = await policyEngine.getAddress();
-    console.log("✅ PolicyEngine deployed to:", policyEngineAddress);
-    deployments.PolicyEngine = policyEngineAddress;
-    
-    // ============ 3. Deploy ComplianceEngine ============
-    console.log("\n📦 Deploying ComplianceEngine...");
-    const ComplianceEngine = await ethers.getContractFactory("ComplianceEngine");
-    const complianceEngine = await ComplianceEngine.deploy(
-        riskRegistryAddress,
-        policyEngineAddress
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const { REPO_ROOT } = require('./lib/deps');
+const { argValue } = require('./lib/ops');
+
+const CONTRACTS_DIR = path.join(REPO_ROOT, 'apps', 'contracts');
+const AUTHORITATIVE_SCRIPT = path.join(CONTRACTS_DIR, 'scripts', 'deploy-full.js');
+
+function main() {
+  if (!require('fs').existsSync(AUTHORITATIVE_SCRIPT)) {
+    throw new Error(
+      '权威部署脚本不存在: ' + AUTHORITATIVE_SCRIPT +
+      '\n本脚本只是入口，请直接运行 apps/contracts/scripts/deploy-full.js'
     );
-    await complianceEngine.waitForDeployment();
-    const complianceEngineAddress = await complianceEngine.getAddress();
-    console.log("✅ ComplianceEngine deployed to:", complianceEngineAddress);
-    deployments.ComplianceEngine = complianceEngineAddress;
-    
-    // ============ 4. Setup Roles ============
-    console.log("\n🔐 Setting up roles...");
-    
-    // Grant ComplianceEngine ORACLE_ROLE on RiskRegistry
-    const ORACLE_ROLE = await riskRegistry.ORACLE_ROLE();
-    await riskRegistry.grantRole(ORACLE_ROLE, complianceEngineAddress);
-    console.log("✅ Granted ORACLE_ROLE to ComplianceEngine");
-    
-    // Grant deployer ORACLE_ROLE for testing
-    await riskRegistry.grantRole(ORACLE_ROLE, deployer.address);
-    console.log("✅ Granted ORACLE_ROLE to deployer");
-    
-    // ============ 5. Deploy RiskOracle (if Chainlink config available) ============
-    const chainlinkRouter = process.env.CHAINLINK_FUNCTIONS_ROUTER;
-    const chainlinkDonId = process.env.CHAINLINK_DON_ID;
-    const chainlinkSubscriptionId = process.env.CHAINLINK_SUBSCRIPTION_ID;
-    
-    if (chainlinkRouter && chainlinkDonId && chainlinkSubscriptionId) {
-        console.log("\n📦 Deploying RiskOracle...");
-        const RiskOracle = await ethers.getContractFactory("RiskOracle");
-        const riskOracle = await RiskOracle.deploy(
-            chainlinkRouter,
-            ethers.encodeBytes32String(chainlinkDonId),
-            parseInt(chainlinkSubscriptionId),
-            riskRegistryAddress
-        );
-        await riskOracle.waitForDeployment();
-        const riskOracleAddress = await riskOracle.getAddress();
-        console.log("✅ RiskOracle deployed to:", riskOracleAddress);
-        deployments.RiskOracle = riskOracleAddress;
-        
-        // Grant RiskOracle ORACLE_ROLE
-        await riskRegistry.grantRole(ORACLE_ROLE, riskOracleAddress);
-        console.log("✅ Granted ORACLE_ROLE to RiskOracle");
-    } else {
-        console.log("\n⚠️ Skipping RiskOracle deployment - Chainlink config not found");
-        console.log("   Set CHAINLINK_FUNCTIONS_ROUTER, CHAINLINK_DON_ID, CHAINLINK_SUBSCRIPTION_ID");
-    }
-    
-    // ============ 6. Deploy Demo StableCoin ============
-    console.log("\n📦 Deploying Demo CompliantStableCoin...");
-    const CompliantStableCoin = await ethers.getContractFactory("CompliantStableCoin");
-    const stableCoin = await CompliantStableCoin.deploy(
-        "FidesOrigin Demo USD",
-        "fUSD",
-        complianceEngineAddress
-    );
-    await stableCoin.waitForDeployment();
-    const stableCoinAddress = await stableCoin.getAddress();
-    console.log("✅ CompliantStableCoin deployed to:", stableCoinAddress);
-    deployments.CompliantStableCoin = stableCoinAddress;
-    
-    // ============ 7. Deploy Demo SmartWallet ============
-    console.log("\n📦 Deploying Demo CompliantSmartWallet...");
-    const CompliantSmartWallet = await ethers.getContractFactory("CompliantSmartWallet");
-    const smartWallet = await CompliantSmartWallet.deploy(
-        deployer.address,
-        complianceEngineAddress
-    );
-    await smartWallet.waitForDeployment();
-    const smartWalletAddress = await smartWallet.getAddress();
-    console.log("✅ CompliantSmartWallet deployed to:", smartWalletAddress);
-    deployments.CompliantSmartWallet = smartWalletAddress;
-    
-    // ============ 8. Seed Test Data ============
-    console.log("\n🌱 Seeding test data...");
-    
-    // Add some test risk profiles
-    const testAddresses = [
-        "0x1234567890123456789012345678901234567890",
-        "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",
-        "0xdAC17F958D2ee523a2206206994597C13D831ec7"
-    ];
-    
-    for (let i = 0; i < testAddresses.length; i++) {
-        await riskRegistry.updateRiskProfile(
-            testAddresses[i],
-            80 + i * 5,  // Risk score
-            3,  // HIGH tier
-            [ethers.encodeBytes32String("test")],
-            i === 0  // First one sanctioned
-        );
-    }
-    console.log("✅ Added test risk profiles");
-    
-    // Mint some test tokens
-    await stableCoin.mint(deployer.address, ethers.parseUnits("1000000", 6));
-    console.log("✅ Minted 1M fUSD to deployer");
-    
-    // ============ 9. Save Deployment Info ============
-    console.log("\n💾 Saving deployment info...");
-    
-    const deploymentInfo = {
-        network: network,
-        chainId: (await ethers.provider.getNetwork()).chainId.toString(),
-        deployer: deployer.address,
-        timestamp: new Date().toISOString(),
-        contracts: deployments
-    };
-    
-    const deploymentsDir = path.join(__dirname, '..', 'deployments');
-    if (!fs.existsSync(deploymentsDir)) {
-        fs.mkdirSync(deploymentsDir, { recursive: true });
-    }
-    
-    const filename = `${network}-${Date.now()}.json`;
-    fs.writeFileSync(
-        path.join(deploymentsDir, filename),
-        JSON.stringify(deploymentInfo, null, 2)
-    );
-    
-    // Also update latest.json
-    fs.writeFileSync(
-        path.join(deploymentsDir, 'latest.json'),
-        JSON.stringify(deploymentInfo, null, 2)
-    );
-    
-    console.log(`✅ Deployment info saved to deployments/${filename}`);
-    console.log("✅ Updated deployments/latest.json");
-    
-    // ============ Summary ============
-    console.log("\n" + "=".repeat(60));
-    console.log("🎉 DEPLOYMENT COMPLETE!");
-    console.log("=".repeat(60));
-    console.log("\nDeployed Contracts:");
-    for (const [name, address] of Object.entries(deployments)) {
-        console.log(`  ${name}: ${address}`);
-    }
-    console.log("\nNext Steps:");
-    console.log("  1. Verify contracts on Etherscan");
-    console.log("  2. Configure policies via admin functions");
-    console.log("  3. Set up Chainlink Functions subscription");
-    console.log("  4. Test with demo applications");
-    console.log("=".repeat(60));
+  }
+
+  const network = argValue('--network');
+  const env = {
+    ...process.env,
+    // 让 hardhat 从任意工作目录都能找到 apps/contracts/hardhat.config.ts
+    HARDHAT_CONFIG: process.env.HARDHAT_CONFIG || path.join(CONTRACTS_DIR, 'hardhat.config.ts'),
+  };
+  if (network) env.HARDHAT_NETWORK = network;
+
+  console.log('═══════════════════════════════════════════════════════════════');
+  console.log('  FidesOrigin 完整协议栈部署（入口 → 权威脚本）');
+  console.log('═══════════════════════════════════════════════════════════════');
+  console.log('  权威脚本:', AUTHORITATIVE_SCRIPT);
+  console.log('  工作目录:', CONTRACTS_DIR);
+  console.log('  目标网络:', network || env.HARDHAT_NETWORK || 'hardhat');
+  console.log('  产物目录:', path.join(CONTRACTS_DIR, 'deployments'));
+  console.log('═══════════════════════════════════════════════════════════════\n');
+
+  const result = spawnSync(process.execPath, [AUTHORITATIVE_SCRIPT], {
+    cwd: CONTRACTS_DIR,
+    env,
+    stdio: 'inherit',
+  });
+
+  if (result.error) {
+    console.error('\n❌ 无法启动权威部署脚本:', result.error.message);
+    process.exit(1);
+  }
+  if (result.signal) {
+    console.error('\n❌ 权威部署脚本被信号终止:', result.signal);
+    process.exit(1);
+  }
+  process.exit(result.status === null ? 1 : result.status);
 }
 
-main()
-    .then(() => process.exit(0))
-    .catch((error) => {
-        console.error(error);
-        process.exit(1);
-    });
+try {
+  main();
+} catch (error) {
+  console.error('💥 部署入口失败:', error.message);
+  process.exit(1);
+}

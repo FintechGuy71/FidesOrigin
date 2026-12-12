@@ -27,15 +27,37 @@
 
 ## 实体映射状态
 
+> [P3-2 FIX] 本表已按 `subgraph.yaml` + `schema.graphql` 逐行校正。原表四处错误：
+> `PolicyEvaluated` 事件在 6 个 ABI 与合约中都不存在（实际订阅的是 `TransferEvaluated`）；
+> 实体名 `FidesRiskProfile` 不存在（实际是 `RiskProfile`，由 RiskRegistry 数据源写）；
+> `DailyStats.uniqueAddresses` 的事件源写成 `ComplianceCheck`（实际是 `ComplianceCheckPerformed`）；
+> `FidesRule` 的事件源写成 FidesCompliance（实际由 PolicyEngine 的 `RuleCreated`/`RuleUpdated` 写）。
+
 | 实体 | 事件源 | 状态 |
 |------|--------|------|
-| `PolicyEvaluation` | PolicyEngine.PolicyEvaluated | ✅ 已持久化 |
+| `RiskProfile` / `RiskProfileUpdate` / `SanctionedAddress` | RiskRegistry.RiskProfileUpdated / RiskProfileRemoved / AddressTagged | ✅ 已映射 |
+| `ProtocolStats` | RiskRegistry（`totalSanctioned`）+ ComplianceEngine（检查/拦截/隔离资金） | ✅ 双写入方，见下注 |
+| `ComplianceCheck` / `HoldRecord` / `OperationLog` | ComplianceEngine.ComplianceCheckPerformed / TransactionBlocked / TransactionQuarantined / QuarantineReleased / RulePaused / RuleUnpaused | ✅ 已映射 |
+| `DailyStats` / `DailyStatsAddress` / `HourlyStats` | ComplianceEngine（同上事件） | ✅ 已映射（uniqueAddresses 由 DailyStatsAddress 去重计数） |
+| `Policy` / `PolicyVersion` | PolicyEngine.IssuerPolicySet | ✅ 已持久化 |
 | `WalletPolicy` | PolicyEngine.WalletPolicySet | ✅ 已持久化 |
-| `DailyStats.uniqueAddresses` | ComplianceEngine.ComplianceCheck | ✅ 已实现（通过 DailyStatsAddress 去重计数） |
-| `RiskProfile` / `RiskProfileUpdate` | RiskRegistry | ✅ 已映射 |
-| `ComplianceCheck` / `HoldRecord` / `OperationLog` | ComplianceEngine | ✅ 已映射 |
-| `FidesRiskProfile` / `FidesComplianceCheck` / `FidesTransactionBlocked` / `FidesAuditLog` / `FidesRule` | FidesCompliance | ✅ 已映射 |
-| `TokenTransfer` / `TokenTransferBlocked` / `KYCStatus` / `TokenPolicy` | CompliantStableCoin | ✅ 已映射 |
+| `PolicyEvaluation` | PolicyEngine.**TransferEvaluated** | ✅ 已持久化 |
+| `FidesRule` | PolicyEngine.**RuleCreated / RuleUpdated / RuleActivated / RuleDeactivated** | ✅ 已映射 |
+| `FidesComplianceCheck` / `FidesTransactionBlocked` / `FidesTransactionQuarantined` / `FidesAuditLog` | FidesCompliance.TransactionChecked / TransactionBlocked / TransactionQuarantined / EmergencyMode* / RoleGrantedDetailed / RoleRevokedDetailed / WhitelistUpdated | ✅ 已映射 |
+| `TokenTransfer` / `TokenTransferBlocked` / `KYCStatus` / `TokenPolicy` | CompliantStableCoin.Transfer / TransferBlocked / KYCStatusUpdated / PolicyUpdated | ✅ 已映射 |
+| `QuarantineRecord` / `QuarantineRelease` | QuarantineVault.FundsFrozen / FundsQuarantined / FundsReleased | ✅ 已映射 |
+| `GuardCheck` / `GuardBlocked` | — | ⚠️ **schema 中有实体但无任何写入方**：`handleGuardCheck` 只打日志，从不写实体；两者也不在任何数据源的 entities 清单里 |
+
+> **注（`ProtocolStats` 双写入方）**：ComplianceEngine 与 RiskRegistry 的 mapping 都会
+> `load('stats') → 改自己负责的字段 → save()`。graph-node 同一区块内 handler 顺序执行且
+> `store.set` 立即对后续 `store.get` 可见，故不会互相覆盖（此为静态推理，未实机验证）。
+> 两个数据源各自维护不同字段，因此 `ProtocolStats` 已同时声明进两个数据源的 entities 清单。
+
+> **schema 变更（2026-12-09）**：
+> - `RiskProfileUpdate.account` 由实体引用 `RiskProfile!` 改为普通字符串 `String!`，
+>   并移除 `RiskProfile.updates` 反查 —— 修复物理删除父实体后的悬空引用（P2-7）。
+> - `ComplianceCheck.to` / `amount` / `reason` 改为可空 —— `ComplianceCheckPerformed`
+>   事件没有这三个字段，原实现写空串/0/复用 checkType（P2-8）。
 
 ## 主网部署 Checklist
 

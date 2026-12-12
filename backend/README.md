@@ -114,6 +114,10 @@ alembic downgrade -1
 alembic history
 ```
 
+注意：Alembic 使用 asyncpg 异步连接串（DATABASE_URL，或由 DB_* 拼装的
+postgresql+asyncpg:// URL）。同步的 postgresql:// 需要 psycopg2/psycopg，
+本仓库未安装 —— alembic/env.py 会自动把同步 URL 规范化为 asyncpg。
+
 ## 测试
 
 ```bash
@@ -160,10 +164,13 @@ backend/
 |--------|------|--------|
 | `DEBUG` | 调试模式 | `false` |
 | `LOG_LEVEL` | 日志级别 | `INFO` |
-| `DATABASE_URL` | 数据库 URL | - |
+| `DATABASE_URL` | 数据库 URL（异步驱动 postgresql+asyncpg://） | 由 DB_* 拼装 |
+| `DATABASE_URL_SYNC` | 同步数据库 URL（仅工具链用，需 psycopg2） | 由 DB_* 拼装 |
 | `REDIS_URL` | Redis URL | - |
 | `BLOCKSCOUT_API_KEY` | Blockscout API Key | - |
-| `SECRET_KEY` | 应用密钥 | - |
+| `SECRET_KEY` | 应用密钥（JWT 签名） | - |
+| `ALLOWED_HOSTS` | 生产环境受信任主机（逗号分隔） | fidesorigin.com 等 |
+| `TRUSTED_PROXIES` | 可信代理网段（JSON 数组），nginx 部署必填 | [] |
 
 ## 许可证
 

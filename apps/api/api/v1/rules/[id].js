@@ -2,6 +2,7 @@ const { proxyToBackend } = require('../../_lib/proxy');
 const {
   withMiddleware,
   sendError,
+  sendUpstreamError,
   checkApiKey,
   SCOPE,
 } = require('../../_lib/utils');
@@ -32,6 +33,8 @@ async function handler(req, res) {
   if (req.method === 'GET') {
     const response = await proxyToBackend(path, { sign: true });
     const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) return sendUpstreamError(res, response, data, 'RULE_LOOKUP_FAILED', 'Rule lookup failed');
     return res.status(response.status).json(data);
   }
 
@@ -57,6 +60,8 @@ async function handler(req, res) {
       sign: true,
     });
     const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) return sendUpstreamError(res, response, data, 'RULE_UPDATE_FAILED', 'Rule update failed');
     return res.status(response.status).json(data);
   }
 
@@ -64,6 +69,8 @@ async function handler(req, res) {
     const response = await proxyToBackend(path, { method: 'DELETE', sign: true });
     if (response.status === 204) return res.status(204).end();
     const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) return sendUpstreamError(res, response, data, 'RULE_DELETE_FAILED', 'Rule deletion failed');
     return res.status(response.status).json(data);
   }
 

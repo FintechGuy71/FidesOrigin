@@ -32,7 +32,7 @@ class ContactRequest(BaseModel):
     use_case: str | None = Field(default=None, max_length=50, description="使用场景（可选）")
     message: str = Field(..., min_length=1, max_length=5000, description="留言内容")
     # [Contact Fix] 蜜罐字段：前端隐藏，机器人填充后直接静默丢弃
-    website: str = Field(default="", description="蜜罐字段（请勿填写）")
+    website: str = Field(default="", max_length=255, description="蜜罐字段（请勿填写）")
 
     @field_validator("email")
     @classmethod
@@ -199,7 +199,14 @@ async def submit_contact(
     db.add(inquiry)
     await db.commit()
 
-    logger.info("contact_inquiry_received", inquiry_id=str(inquiry.id), email=body.email)
+    # [AUDIT FIX 2026-12-08] 不把提交者邮箱明文写入结构化日志（会进日志聚合系统，
+    # 属 PII 泄露）。只保留域名，便于排查投递问题。
+    _local, _sep, _domain = body.email.partition("@")
+    logger.info(
+        "contact_inquiry_received",
+        inquiry_id=str(inquiry.id),
+        email_domain=_domain if _sep else "unknown",
+    )
 
     # 3. Webhook 告警通知（AlertService 内部已处理失败容错）
     try:

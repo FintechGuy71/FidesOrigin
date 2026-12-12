@@ -71,11 +71,32 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
             if (!hasRole(ADMIN_ROLE, currentOwner)) {
                 _grantRole(ADMIN_ROLE, currentOwner);
             }
-            if (previousOwner != address(0) && hasRole(DEFAULT_ADMIN_ROLE, previousOwner)) {
-                _revokeRole(DEFAULT_ADMIN_ROLE, previousOwner);
+            // [AUDIT 2026-12-07 02-P2-5] 构造器授予 4 个角色（DEFAULT_ADMIN / ADMIN /
+            // OPERATOR / ORACLE），原实现只同步其中 2 个，后果是双向的：
+            //   - 前任保留 OPERATOR_ROLE 与 ORACLE_ROLE，可继续 processPendingQueue
+            //     （向注册表写风险档案）、requestRiskUpdate（消耗 Chainlink 订阅）、
+            //     processDeferredRequests —— 权限在所有权转移后仍然存活；
+            //   - 新任只拿到 2 个角色，反而无法执行上述操作。
+            // 现按构造器的完整角色集合对称授予与撤销。
+            if (!hasRole(OPERATOR_ROLE, currentOwner)) {
+                _grantRole(OPERATOR_ROLE, currentOwner);
             }
-            if (previousOwner != address(0) && hasRole(ADMIN_ROLE, previousOwner)) {
-                _revokeRole(ADMIN_ROLE, previousOwner);
+            if (!hasRole(ORACLE_ROLE, currentOwner)) {
+                _grantRole(ORACLE_ROLE, currentOwner);
+            }
+            if (previousOwner != address(0)) {
+                if (hasRole(DEFAULT_ADMIN_ROLE, previousOwner)) {
+                    _revokeRole(DEFAULT_ADMIN_ROLE, previousOwner);
+                }
+                if (hasRole(ADMIN_ROLE, previousOwner)) {
+                    _revokeRole(ADMIN_ROLE, previousOwner);
+                }
+                if (hasRole(OPERATOR_ROLE, previousOwner)) {
+                    _revokeRole(OPERATOR_ROLE, previousOwner);
+                }
+                if (hasRole(ORACLE_ROLE, previousOwner)) {
+                    _revokeRole(ORACLE_ROLE, previousOwner);
+                }
             }
             emit OwnershipRolesSynced(previousOwner, currentOwner);
         }
@@ -202,17 +223,9 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
 
     // ============ Chainlink Functions ============
 
-    /**
-     * @notice 获取 Functions 源码（内部辅助）
-     * @dev HIGH-7 FIX: 源码不再硬编码，改为从可配置的存储变量读取。
-     *      管理员可通过 setFunctionsSource 动态更新，无需合约升级。
-     * @dev M-4: 若返回空字符串则 revert
-     */
-    function _getFunctionsSource(RequestType reqType) internal view returns (string memory) {
-        string memory source = functionsSources[reqType];
-        if (bytes(source).length > 0) return source;
-        return RiskOracleResponse.defaultSource(uint8(reqType));
-    }
+    // [AUDIT FIX 2026-12-08 P0] _getFunctionsSource 已并入
+    // RiskOracleResponse._resolveSource（优先级与返回值完全一致：
+    // 显式传入 > functionsSources 配置 > 内置默认源）。
 
     /**
      * @notice [HIGH-7 FIX] 设置/更新 Chainlink Functions JavaScript 源码
@@ -225,7 +238,7 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
     }
 
     /**
-     * @notice 请求风险更新
+     * @notice 请求风险更新（不携带 DON 参数，兼容旧调用）
      */
     function requestRiskUpdate(
         RequestType reqType,
@@ -234,25 +247,85 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
         uint32 gasLimitForRequest,
         bytes calldata encryptedSecretsRef
     ) external onlyRole(OPERATOR_ROLE) checkCallerRateLimit returns (bytes32 requestId) {
-        if (bytes(source).length == 0 && bytes(_getFunctionsSource(reqType)).length == 0) {
-            revert InvalidRequestType();
-        }
-
-        FunctionsRequest.Request memory req;
-        string memory jsSource = bytes(source).length > 0 ? source : _getFunctionsSource(reqType);
-        // M-4: 最终安全检查
-        if (bytes(jsSource).length == 0) revert InvalidRequestType();
-
-        req.initializeRequestForInlineJavaScript(jsSource);
-
-        if (encryptedSecretsRef.length > 0) {
-            req.addSecretsReference(encryptedSecretsRef);
-        }
-
-        bytes32 assignedReqId = _sendRequest(
-            req.encodeCBOR(),
+        return _requestRiskUpdate(
+            reqType,
+            address(0),
+            new string[](0),
+            source,
             subscription,
             gasLimitForRequest,
+            encryptedSecretsRef
+        );
+    }
+
+    /**
+     * @notice [P1-5/P1-6 FIX] 携带 DON 请求参数与目标地址的风险更新请求
+     * @dev 原实现从不给 req.args 赋值，DON 收到的 args 恒为空数组，
+     *      默认源里的 args[0] 是 undefined -> makeHttpRequest 必然失败 -> 源返回 'error'。
+     *      同时 Chainlink 回调只携带 requestId，必须在请求时登记目标地址，
+     *      否则解码出的风险分无处可写。
+     */
+    function requestRiskUpdateWithArgs(
+        RequestType reqType,
+        address target,
+        string[] calldata args,
+        string calldata source,
+        uint64 subscription,
+        uint32 gasLimitForRequest,
+        bytes calldata encryptedSecretsRef
+    ) external onlyRole(OPERATOR_ROLE) checkCallerRateLimit returns (bytes32 requestId) {
+        return _requestRiskUpdate(
+            reqType,
+            target,
+            args,
+            source,
+            subscription,
+            gasLimitForRequest,
+            encryptedSecretsRef
+        );
+    }
+
+    function _requestRiskUpdate(
+        RequestType reqType,
+        address target,
+        string[] memory args,
+        string memory source,
+        uint64 subscription,
+        uint32 gasLimitForRequest,
+        bytes memory encryptedSecretsRef
+    ) internal returns (bytes32 requestId) {
+        // [AUDIT FIX 2026-12-08 P0] 请求构造与 Chainlink CBOR 编码已移入已链接的
+        // 外部库 RiskOracleResponse.buildRequest：CBOR 编码器此前被内联进 RiskOracle
+        // 的运行时字节码，是 EIP-170 超限的主要来源之一。语义不变 —— 源码解析优先级
+        // （显式传入 > functionsSources > 默认源）、空源码 revert InvalidRequestType、
+        // args 缺省回退到首个活跃数据源端点、encryptedSecretsRef 按 Remote secrets 附加。
+        // [AUDIT 2026-12-07 02-P2-4] 原实现把调用方传入的 source 直接交给
+        // _resolveSource（优先级：显式传入 > functionsSources > 默认源），
+        // 因此任何 OPERATOR_ROLE 持有者都能注入任意 JavaScript 由 DON 执行
+        // —— 含任意外发 HTTP 与伪造结果，再由本合约写入风险注册表。
+        // 现限制显式源码覆写仅 ADMIN_ROLE 可用；操作员传空串即走管理员配置。
+        if (bytes(source).length > 0 && !hasRole(ADMIN_ROLE, msg.sender)) {
+            revert InlineSourceOverrideRequiresAdmin();
+        }
+
+        bytes memory encodedRequest = RiskOracleResponse.buildRequest(
+            functionsSources,
+            dataSources,
+            activeSourceIds,
+            reqType,
+            args,
+            source,
+            encryptedSecretsRef
+        );
+
+        // [AUDIT 2026-12-07 02-P2-4] 原实现转发调用方传入的 subscription /
+        // gasLimitForRequest，使 setSubscriptionId / setGasLimit 沦为死配置，
+        // 治理批准的订阅可被操作员改道到另一个订阅 / DON。
+        // 现一律取管理员配置；两个形参保留仅为 ABI 兼容，不再生效。
+        bytes32 assignedReqId = _sendRequest(
+            encodedRequest,
+            subscriptionId,
+            gasLimit,
             donId
         );
 
@@ -263,6 +336,12 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
             reqType,
             msg.sender
         );
+
+        // [P1-5 FIX] 登记请求对应的目标地址：回调时据此把评分写回正确的档案。
+        if (target != address(0)) {
+            requestTargets[assignedReqId] = target;
+        }
+
         requestId = assignedReqId;
 
         emit RiskUpdateRequested(assignedReqId, reqType, msg.sender, source);
@@ -287,7 +366,7 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
         );
         if (action == RiskOracleResponse.Fulfillment.PROCESS) {
             RequestInfo storage info = requestInfo[requestId];
-            _processRiskResponse(info.requestType, response, info.requester);
+            _processRiskResponse(requestId, info.requestType, response);
             emit RiskUpdateFulfilled(requestId, true, block.timestamp);
         } else if (action == RiskOracleResponse.Fulfillment.DEFER) {
             emit FulfillmentDeferred(requestId);
@@ -298,52 +377,31 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
 
     /**
      * @notice 处理 Chainlink 响应数据
-     * @dev P2-C: 为 SANCTIONS_SYNC 和 TRANSACTION_CHECK 添加显式处理
-     * @dev 修复: SANCTIONS_SYNC 使用 tryDecodeAddresses 防止 abi.decode 失败导致 revert
+     * @dev [AUDIT FIX 2026-12-08 P0] 逻辑体已移入已链接的外部库 RiskOracleResponse
+     *      （applyResponse），把 RiskOracle 运行时字节码压回 EIP-170 上限（24576）以内。
+     *      语义逐条保持不变：kind==2 走制裁批量入队；kind==1/3 按 requestId 找回
+     *      目标地址后入队并追加履约历史；队列满时发 QueueDropped 而不 revert。
      */
     function _processRiskResponse(
+        bytes32 reqId,
         RequestType reqType,
-        bytes memory response,
-        address /*requester*/
+        bytes memory response
     ) internal {
-        RiskOracleResponse.Result memory decoded = RiskOracleResponse.process(uint8(reqType), response);
-        if (decoded.kind == 2) {
-            for (uint256 i = 0; i < decoded.accounts.length; i++) {
-                if (queueCount < maxQueueSize) {
-                    _enqueueRiskUpdate(PendingRiskUpdate({
-                        account: decoded.accounts[i],
-                        score: 100,
-                        tier: uint8(RiskRegistry.RiskTier.CRITICAL),
-                        isSanctioned: true,
-                        tags: new bytes32[](0),
-                        queuedAt: block.timestamp
-                    }));
-                } else {
-                    emit QueueDropped(decoded.accounts[i], block.timestamp);
-                }
-            }
-            return;
-        }
-        if ((decoded.kind == 1 || decoded.kind == 3) && fulfillmentHistory.length < MAX_FULFILLMENT_HISTORY) {
-            fulfillmentHistory.push(FulfillmentRecord({
-                requestId: bytes32(0),
-                targetAddress: address(0),
-                riskScore: decoded.score,
-                tier: 0,
-                isSanctioned: decoded.sanctioned,
-                fulfilledAt: block.timestamp
-            }));
-        }
+        RiskOracleResponse.applyResponse(
+            pendingRiskQueue,
+            _queueState(),
+            requestTargets,
+            fulfillmentHistory,
+            reqId,
+            uint8(reqType),
+            response
+        );
     }
     
-    /**
-     * @dev 外部调用辅助函数，供 tryDecodeAddresses 的 try/catch 使用
-     * L-17 NOTE: This must remain external because Solidity try/catch only works on external calls.
-     * The function is pure and has no side effects; it is not intended for direct external use.
-     */
-    function _decodeAddressesExternal(bytes calldata data) external pure returns (address[] memory) {
-        return abi.decode(data, (address[]));
-    }
+    // [AUDIT FIX 2026-12-08 P0] 已删除 _decodeAddressesExternal：
+    // 它的存在理由是 tryDecodeAddresses 的 try/catch，而“扁平编码兜底”分支已在
+    // 2026-12-08 移除（见 RiskOracleResponse.decodeAddresses），此后它没有任何
+    // 调用方，只白占 RiskOracle 的运行时字节码并使合约超出 EIP-170 上限。
 
     /**
      * @notice H-5 FIX: 处理延迟的 Chainlink 回调请求
@@ -361,7 +419,7 @@ contract RiskOracle is FunctionsClient, ConfirmedOwner, AccessControl, Pausable,
             ) = RiskOracleResponse.consumeDeferred(requestInfo, _requestLedger(), requestId);
             if (!consumed) continue;
             if (error.length == 0 && result.length > 0) {
-                _processRiskResponse(reqType, result, requester);
+                _processRiskResponse(requestId, reqType, result);
                 emit RiskUpdateFulfilled(requestId, true, block.timestamp);
             } else {
                 emit RiskUpdateFulfilled(requestId, false, block.timestamp);

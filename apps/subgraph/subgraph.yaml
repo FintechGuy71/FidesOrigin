@@ -19,6 +19,9 @@ dataSources:
         - RiskProfile
         - RiskProfileUpdate
         - SanctionedAddress
+        # [P2-6 FIX] 本数据源的 mapping 确实写 ProtocolStats（totalSanctioned），
+        # 原清单漏声明 → 声明与实际写入方不一致。
+        - ProtocolStats
       abis:
         - name: RiskRegistry
           file: ./abis/RiskRegistry.json
@@ -88,6 +91,9 @@ dataSources:
         - PolicyVersion
         - PolicyEvaluation
         - WalletPolicy
+        # [P2-6 FIX] FidesRule 由本数据源的 handleRuleCreated / handleRuleUpdated 写入，
+        # 原先却只声明在 FidesCompliance 数据源下。
+        - FidesRule
       abis:
         - name: PolicyEngine
           file: ./abis/PolicyEngine.json
@@ -120,12 +126,13 @@ dataSources:
       apiVersion: 0.0.9
       language: wasm/assemblyscript
       entities:
-        - RiskProfile
+        # [P2-6 FIX] 移除 RiskProfile 与 FidesRule：本数据源的 mapping
+        # （src/mappings/fidesCompliance.ts）从不写这两个实体 ——
+        # RiskProfile 由 RiskRegistry 数据源写，FidesRule 由 PolicyEngine 数据源写。
         - FidesComplianceCheck
         - FidesTransactionBlocked
         - FidesTransactionQuarantined
         - FidesAuditLog
-        - FidesRule
       abis:
         - name: FidesCompliance
           file: ./abis/FidesCompliance.json

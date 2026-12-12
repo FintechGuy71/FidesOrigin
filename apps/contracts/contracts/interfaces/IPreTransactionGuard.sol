@@ -10,6 +10,11 @@ interface IPreTransactionGuard {
         uint256 confidence;
         string reason;
         uint256 assessmentTime;
+        /// @dev [P1-9 FIX] 显式的受制裁标志。
+        ///      原结构体没有该字段，下游只能用 `riskScore >= 100` 反推"是否受制裁"，
+        ///      但受制裁地址的真实风险分可以低于 100 → GuardedComplianceEngine.isSanctioned()
+        ///      把受制裁地址报告为"未受制裁"，与同一条链上的 BLOCK 判定自相矛盾。
+        bool sanctioned;
     }
     
     struct TransactionIntent {

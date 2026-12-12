@@ -1,6 +1,6 @@
 require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const {ethers, upgrades, network} = require('hardhat');
+const {ethers, upgrades} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 const { getRiskOracleFactory } = require('./shared/linkedFactories');
 
@@ -122,6 +122,27 @@ describe('RiskOracle', function () {
       );
     });
 
+    // [AUDIT 2026-12-07 05-P2] 管理面此前无任何负例：setRequiredConfirmations /
+    // addAuthorizedOracle / removeAuthorizedOracle 全部以默认签名者（部署者，同时
+    // 是 admin）调用，因此这三处 ADMIN_ROLE 门禁若被移除，不会有任何用例发现。
+    it('rejects setRequiredConfirmations from a non-admin', async function () {
+      await expect(
+        riskOracle.connect(user2).setRequiredConfirmations(2)
+      ).to.be.revertedWithCustomError(riskOracle, 'AccessControlUnauthorizedAccount');
+    });
+
+    it('rejects addAuthorizedOracle from a non-admin', async function () {
+      await expect(
+        riskOracle.connect(user2).addAuthorizedOracle(user1.address)
+      ).to.be.revertedWithCustomError(riskOracle, 'AccessControlUnauthorizedAccount');
+    });
+
+    it('rejects removeAuthorizedOracle from a non-admin', async function () {
+      await expect(
+        riskOracle.connect(user2).removeAuthorizedOracle(owner.address)
+      ).to.be.revertedWithCustomError(riskOracle, 'AccessControlUnauthorizedAccount');
+    });
+
     it('keeps the confirmation threshold non-zero after all oracles are replaced', async function () {
       await riskOracle.addAuthorizedOracle(user1.address);
       await riskOracle.removeAuthorizedOracle(owner.address);
@@ -140,8 +161,8 @@ describe('RiskOracle', function () {
       // H-5 FIX: Stake ETH for oracles to meet minimum stake requirement
       await riskOracle.connect(user1).stake({ value: ethers.parseEther('2') });
       // H-04 FIX: Advance time to satisfy MIN_STAKE_DURATION (1 day)
-      await network.provider.send('evm_increaseTime', [86401]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [86401]);
+      await ethers.provider.send('evm_mine');
     });
 
     it('should submit oracle response and update risk profile', async function () {
@@ -183,7 +204,9 @@ describe('RiskOracle', function () {
     });
 
     it('should reject expired deadline', async function () {
-      const expiredDeadline = Math.floor(Date.now() / 1000) - 1;
+      // [AUDIT 2026-12-07 05-P2] 原实现取宿主墙上时钟 Date.now()，而合约比较的是
+      // block.timestamp；本地链创世时间与宿主时钟漂移时该用例会时过时不过。
+      const expiredDeadline = (await ethers.provider.getBlock('latest')).timestamp - 1;
       await expect(
         riskOracle.connect(user1).submitOracleResponse(user2.address, 50, 1, false, expiredDeadline)
       ).to.be.revertedWithCustomError(riskOracle, 'DeadlineExpired');
@@ -195,8 +218,8 @@ describe('RiskOracle', function () {
       await riskOracle.setRequiredConfirmations(2);
       await riskOracle.connect(operator).stake({ value: ethers.parseEther('2') });
       // H-04 FIX: Advance time to satisfy MIN_STAKE_DURATION for operator
-      await network.provider.send('evm_increaseTime', [86401]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [86401]);
+      await ethers.provider.send('evm_mine');
       const futureDeadline = (await ethers.provider.getBlock('latest')).timestamp + 3600;
 
       const responseHash = ethers.solidityPackedKeccak256(
@@ -212,7 +235,7 @@ describe('RiskOracle', function () {
       expect(await riskOracle.confirmedUpdates(user2.address)).to.be.false;
 
       // Mine a block to satisfy UPDATE_DELAY_BLOCKS
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_mine');
 
       // Second confirmation
       await riskOracle
@@ -225,8 +248,8 @@ describe('RiskOracle', function () {
       await riskOracle.addAuthorizedOracle(operator.address);
       await riskOracle.setRequiredConfirmations(2);
       await riskOracle.connect(operator).stake({ value: ethers.parseEther('2') });
-      await network.provider.send('evm_increaseTime', [86401]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [86401]);
+      await ethers.provider.send('evm_mine');
       const deadline = (await ethers.provider.getBlock('latest')).timestamp + 3600;
 
       await riskOracle.connect(user1).submitOracleResponse(user2.address, 75, 2, false, deadline);

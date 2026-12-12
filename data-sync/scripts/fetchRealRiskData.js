@@ -2,6 +2,9 @@ const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 
+// [FIX 2026-12-09 P3] 原子写：避免崩溃把基线 JSON 截断
+const { writeJsonAtomic } = require('../src/utils/atomicWrite');
+
 const CONFIG = {
   cacheDir: path.join(__dirname, '../cache'),
 };
@@ -130,13 +133,17 @@ class RealRiskDataAggregator {
 
   async saveAll() {
     const output = Array.from(this.addresses.values());
-    fs.writeFileSync(path.join(CONFIG.cacheDir, 'aggregated-risk-data.json'), JSON.stringify(output, null, 2));
+    writeJsonAtomic(path.join(CONFIG.cacheDir, 'aggregated-risk-data.json'), output);
     
     const dailyFormat = output.map(a => ({ address: a.address, source: a.sources.join(','), riskScore: a.riskScore, tier: a.category === 'BLACKLIST' ? 3 : a.category === 'GRAYLIST' ? 2 : 0, reason: a.reason }));
-    fs.writeFileSync(path.join(CONFIG.cacheDir, 'risk-database.json'), JSON.stringify(dailyFormat, null, 2));
+    writeJsonAtomic(path.join(CONFIG.cacheDir, 'risk-database.json'), dailyFormat);
     
     console.log(`\n💾 Saved: ${output.length} total`);
   }
 }
 
-new RealRiskDataAggregator().aggregateAll().catch(console.error);
+// [FIX 2026-12-09 P2] 入口失败必须以非 0 退出码结束（此前 .catch(console.error) → exit 0）
+new RealRiskDataAggregator().aggregateAll().catch((error) => {
+  console.error('❌ 真实风险数据聚合失败:', error);
+  process.exit(1);
+});

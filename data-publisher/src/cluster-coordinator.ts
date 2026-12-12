@@ -19,6 +19,16 @@ export class ClusterCoordinator {
   private heartbeatRunning = false;
   private lockWatchdogs: Map<string, NodeJS.Timeout> = new Map();
   private lockTokens: Map<string, string> = new Map();
+  /**
+   * [Audit 2026-12-07 #12 P2] Fencing tokens per lock. The cluster lock was
+   * advisory only: when the owner lost its Redis connection for longer than
+   * the heartbeat lease, a second instance deleted the lock and ran the same
+   * sync again — two writers, two concurrent chain writes with the same
+   * oracle signer. The fence counter makes every takeover visible and
+   * isLockOwner() lets the writer verify its ownership before every write.
+   */
+  private lockFences: Map<string, number> = new Map();
+  private localFenceCounter = 0;
 
   constructor(config: ClusterConfig) {
     if (!config.instanceId || !config.lockPrefix) throw new Error('instanceId and lockPrefix are required');
@@ -96,6 +106,7 @@ export class ClusterCoordinator {
 
     let result = await this.client.set(key, token, { NX: true, PX: lockTtl });
     if (result === 'OK') {
+      this.lockFences.set(lockName, await this.nextFence(lockName));
       this.startLockFromResult(lockName, token, lockTtl);
       return true;
     }
@@ -125,6 +136,7 @@ export class ClusterCoordinator {
           logger.warn(`Recovered stale lock from ${instanceId}`, { lockName });
           result = await this.client.set(key, token, { NX: true, PX: lockTtl });
           if (result === 'OK') {
+            this.lockFences.set(lockName, await this.nextFence(lockName));
             this.startLockFromResult(lockName, token, lockTtl);
             return true;
           }
@@ -134,6 +146,56 @@ export class ClusterCoordinator {
 
     logger.debug(`Lock ${lockName} held by another instance`);
     return false;
+  }
+
+  /**
+   * Monotonic fencing token for a lock. Falls back to a local counter when
+   * the Redis client does not expose INCR.
+   */
+  private async nextFence(lockName: string): Promise<number> {
+    const key = `${this.config.lockPrefix}:fence:${lockName}`;
+    try {
+      const client = this.client as unknown as { incr?: (key: string) => Promise<number> };
+      if (typeof client.incr === 'function') {
+        const value = await client.incr(key);
+        const numeric = Number(value);
+        if (Number.isFinite(numeric) && numeric > 0) return numeric;
+      }
+    } catch (error) {
+      logger.warn('Fence counter unavailable; using a local counter', {
+        lockName,
+        error: (error as Error).message,
+      });
+    }
+    this.localFenceCounter += 1;
+    return this.localFenceCounter;
+  }
+
+  /**
+   * True when this instance still owns the lock (exact token match).
+   * Fails closed: a Redis error is reported as "not the owner" so a writer
+   * never continues on a lock it may have lost.
+   */
+  async isLockOwner(lockName: string): Promise<boolean> {
+    const token = this.lockTokens.get(lockName);
+    if (!token) return false;
+    const client = this.client as unknown as { get?: (key: string) => Promise<string | null> };
+    if (typeof client.get !== 'function') return true;
+    try {
+      const current = await client.get(`${this.config.lockPrefix}:${lockName}`);
+      return current === token;
+    } catch (error) {
+      logger.error('Lock ownership check failed', {
+        lockName,
+        error: (error as Error).message,
+      });
+      return false;
+    }
+  }
+
+  /** Fencing token of the currently held lock (undefined when not held). */
+  getLockFence(lockName: string): number | undefined {
+    return this.lockFences.get(lockName);
   }
 
   async releaseLock(lockName: string): Promise<void> {
@@ -183,6 +245,7 @@ export class ClusterCoordinator {
     if (watchdog) clearTimeout(watchdog);
     this.lockWatchdogs.delete(lockName);
     this.lockTokens.delete(lockName);
+    this.lockFences.delete(lockName);
   }
 
   async getActiveInstances(): Promise<string[]> {

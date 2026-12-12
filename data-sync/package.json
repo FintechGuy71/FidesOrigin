@@ -12,6 +12,10 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:migrate:prod": "prisma migrate deploy",
+    "db:migrate:prod:pg": "prisma migrate deploy --schema prisma/postgres/schema.prisma",
+    "db:generate:pg": "prisma generate --schema prisma/postgres/schema.prisma",
+    "db:switch": "node scripts/switch-db.js",
+    "db:verify-migrations": "node scripts/verify-migrations.js",
     "db:studio": "prisma studio",
     "pretest": "prisma generate",
     "test": "node --test"
@@ -25,6 +29,7 @@
     "node-cron": "^4.6.0",
     "pg": "^8.23.0",
     "redis": "^4.6.0",
+    "sax": "^1.6.1",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
     "xml2js": "^0.6.2"

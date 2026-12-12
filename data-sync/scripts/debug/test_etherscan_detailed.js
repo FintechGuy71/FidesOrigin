@@ -1,6 +1,6 @@
 const https = require('https');
 const http = require('http');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 
 // [AUDIT FIX 2026-09-24] 原文件硬编码两个真实 Etherscan API Key（已泄露，应立即轮换）。
 // 改为从环境变量 ETHERSCAN_API_KEYS 读取（逗号分隔），不再把密钥写进代码。
@@ -15,6 +15,16 @@ if (API_KEYS.length === 0) {
 }
 
 const ETHERSCAN_HOST = 'api.etherscan.io';
+
+/**
+ * 脱敏：把任何 apikey=xxx / Token xxx 片段替换掉，避免密钥进入日志。
+ */
+function redactSecrets(text) {
+  return String(text || '')
+    .replace(/apikey=[^&\s"']+/gi, 'apikey=[REDACTED]')
+    .replace(/([?&]apikey=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/(Token\s+)[A-Za-z0-9]{16,}/g, '$1[REDACTED]');
+}
 
 console.log('═══════════════════════════════════════════════');
 console.log('      Etherscan API 详细诊断测试 v2.0');
@@ -42,15 +52,27 @@ try {
   console.log('❌ DNS测试失败:', e.message);
 }
 
-// 3. curl直接测试（带详细输出）
-console.log('\n【测试3】curl 直连测试（无SSL验证）');
+// 3. curl 连通性 / TLS 校验测试（【不带 API Key】）
+//
+// [FIX 2026-12-08 P1] 原实现是：
+//   curl -v -k --max-time 30 "https://api.etherscan.io/api?...&apikey=${API_KEYS[0]}" 2>&1
+// 三个问题：
+//   1) -v 会把完整请求行（含 apikey=）打到 stderr，而 2>&1 又把它折进被打印的输出 →
+//      真实 API Key 落到 stdout / CI 日志；
+//   2) -k 关闭 TLS 证书校验（中间人可以截获密钥）；
+//   3) 密钥被拼进 shell 命令行 → 出现在 ps / 进程列表 / shell 历史里。
+// 现在：这一支只做【不带密钥】的连通性与 TLS 校验检查（-k 绝不出现）；
+// 带密钥的真实请求由下面的 Node https 分支完成（密钥只出现在请求路径里，不进命令行、不打印）。
+console.log('\n【测试3】curl 连通性 / TLS 校验测试（不带 API Key）');
 console.log('─────────────────────────────────');
 try {
-  const curlResult = execSync(
-    'curl -v -k --max-time 30 "https://api.etherscan.io/api?module=account&action=balance&address=0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb&tag=latest&apikey=${API_KEYS[0]}" 2>&1 || echo "curl失败"',
+  const curlResult = execFileSync(
+    'curl',
+    ['--silent', '--show-error', '--max-time', '30', '--head', 'https://api.etherscan.io/api'],
     { encoding: 'utf8', timeout: 35000 }
   );
-  console.log(curlResult.substring(0, 3000));
+  console.log('✅ curl TLS 连通正常（证书校验已开启）');
+  console.log(redactSecrets(curlResult).substring(0, 1000));
 } catch (e) {
   console.log('❌ curl测试失败:', e.message);
 }
@@ -61,7 +83,7 @@ function testWithNode(key, index) {
     console.log(`\n【测试4.${index + 1}】Node.js HTTPS 测试 - Key ${index + 1}`);
     console.log('─────────────────────────────────');
     
-    const url = `/api?module=account&action=balance&address=0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb&tag=latest&apikey=${key}`;
+    const url = `/api?module=account&action=balance&address=0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee&tag=latest&apikey=${key}`;
     
     const options = {
       hostname: ETHERSCAN_HOST,
@@ -92,7 +114,7 @@ function testWithNode(key, index) {
         try {
           const json = JSON.parse(data);
           console.log(`  ✅ JSON解析成功: ${json.message || json.result}`);
-          resolve({ success: true, duration, key: key.substring(0, 10) + '...' });
+          resolve({ success: true, duration });
         } catch (e) {
           console.log(`  ⚠️ 非JSON响应: ${e.message}`);
           resolve({ success: false, error: 'Invalid JSON', duration });
@@ -111,7 +133,8 @@ function testWithNode(key, index) {
       resolve({ success: false, error: e.code, message: e.message });
     });
 
-    console.log(`  发送请求到: https://${ETHERSCAN_HOST}${url.replace(key, key.substring(0, 10) + '...')}`);
+    // [FIX 2026-12-08 P1] 不再打印任何密钥片段（哪怕是前 10 位）
+    console.log(`  发送请求到: https://${ETHERSCAN_HOST}${url.split('?')[0]}?…(apikey 已脱敏)`);
     req.end();
   });
 }
@@ -126,7 +149,7 @@ function testHttp(key) {
     const options = {
       hostname: ETHERSCAN_HOST,
       port: 80,
-      path: `/api?module=account&action=balance&address=0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb&tag=latest&apikey=${key}`,
+      path: `/api?module=account&action=balance&address=0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee&tag=latest&apikey=${key}`,
       method: 'GET',
       timeout: 10000
     };
@@ -161,7 +184,7 @@ function testWithProxy(key, proxyUrl) {
     const options = {
       hostname: url.hostname,
       port: url.port || 80,
-      path: `https://api.etherscan.io/api?module=account&action=balance&address=0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb&tag=latest&apikey=${key}`,
+      path: `https://api.etherscan.io/api?module=account&action=balance&address=0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee&tag=latest&apikey=${key}`,
       method: 'GET',
       timeout: 15000,
       headers: {
@@ -234,4 +257,8 @@ async function runTests() {
   }
 }
 
-runTests().catch(console.error);
+// [FIX 2026-12-09 P2] 入口失败必须以非 0 退出码结束（此前 .catch(console.error) → exit 0）
+runTests().catch((error) => {
+  console.error('❌ Etherscan 详细测试失败:', error);
+  process.exit(1);
+});

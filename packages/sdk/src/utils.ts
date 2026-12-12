@@ -51,7 +51,8 @@ export function isAddress(address: string, chain: Chain): boolean {
   }
 
   // Additional validation for Ethereum-style addresses
-  if (chain === 'ethereum' || chain === 'polygon' || chain === 'bsc' || chain === 'arbitrum' || chain === 'optimism' || chain === 'base') {
+  // [FIX 2026-12-08] sepolia 是 EVM 链，必须做 hex 格式校验
+  if (chain === 'ethereum' || chain === 'sepolia' || chain === 'polygon' || chain === 'bsc' || chain === 'arbitrum' || chain === 'optimism' || chain === 'base') {
     // Check hex format
     if (!/^0x[0-9a-fA-F]{40}$/.test(trimmed)) {
       return false;
@@ -149,8 +150,10 @@ export function normalizeAddress(address: string, chain: Chain = 'ethereum'): st
   const trimmed = address.trim();
 
   // EVM chains: lowercase
+  // [FIX 2026-12-08] sepolia 同样需要小写归一化
   if (
     chain === 'ethereum' ||
+    chain === 'sepolia' ||
     chain === 'polygon' ||
     chain === 'bsc' ||
     chain === 'arbitrum' ||
@@ -183,6 +186,8 @@ export function normalizeAddress(address: string, chain: Chain = 'ethereum'): st
 export function getExplorerUrl(address: string, chain: Chain): string | null {
   const explorers: Record<string, string> = {
     ethereum: 'https://etherscan.io',
+    // [FIX 2026-12-08] 与 packages/shared 的 CHAIN_EXPLORERS 对齐
+    sepolia: 'https://sepolia.etherscan.io',
     bitcoin: 'https://blockchain.info',
     polygon: 'https://polygonscan.com',
     bsc: 'https://bscscan.com',

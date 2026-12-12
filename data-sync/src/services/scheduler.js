@@ -48,21 +48,19 @@ class IncrementalSyncScheduler {
   async getSourceConfig(sourceKey) {
     const name = this._mapSourceKeyToName(sourceKey);
 
-    let config = await this.prisma.dataSourceConfig.findUnique({
+    // [FIX 2026-12-09 P3-3] 旧实现是 findUnique + create 的 check-then-act：
+    // 两个进程首次同步同一数据源时，后者的 create 撞 name 的 @unique 抛 P2002，
+    // 异常冒泡出 resolveSyncMode → 被 syncSource 的 catch 吞掉并错误地回退到「缓存数据」。
+    // 改用 upsert（where: { name } 是 schema 里真实的 @unique 键），消除竞态。
+    const config = await this.prisma.dataSourceConfig.upsert({
       where: { name },
+      update: {},
+      create: {
+        name,
+        enabled: true,
+        lastSyncMode: 'full',
+      },
     });
-
-    // 如果不存在，自动创建
-    if (!config) {
-      config = await this.prisma.dataSourceConfig.create({
-        data: {
-          name,
-          enabled: true,
-          lastSyncMode: 'full',
-        },
-      });
-      secureLog.info(`[IncrementalScheduler] 自动创建数据源配置: ${name}`);
-    }
 
     return config;
   }
@@ -150,6 +148,19 @@ class IncrementalSyncScheduler {
       cursor = fetchResult.cursor;
       fetchError = fetchResult.error;
 
+      // [FIX 2026-12-09 P2-1] 适配器返回体并不总有 cursor 字段：
+      //   - OFAC 的两个 304 分支只带 lastModified（sanctions-sync.js:728 / :747）；
+      //   - 不支持 fetchIncremental 的源（UN/HMT/EU）走 _fetchFullData，用 fetchedAt 作游标。
+      // 旧实现 `cursor = fetchResult.cursor` 在 304 时为 undefined → Step 4 的 `if (cursor)` 恒假
+      // → lastSyncCursor / lastSync 永不推进，运维无法判断「最近一次同步」是什么时候。
+      // 现在按 显式 cursor → lastModified → fetchedAt → 原游标 依次回退。
+      if (!cursor) {
+        cursor = fetchResult.lastModified || fetchResult.fetchedAt || config.lastSyncCursor || null;
+      }
+      if (fetchResult.notModified) {
+        secureLog.info(`[IncrementalScheduler] ${sourceKey} 上游返回 304（数据无变更），沿用原游标`);
+      }
+
       // Step 2: 解析同步模式
       mode = await this.resolveSyncMode(sourceKey, entries.length);
 
@@ -158,7 +169,13 @@ class IncrementalSyncScheduler {
         secureLog.info(`[IncrementalScheduler] ${sourceKey} 切换到 full sync，重新拉取全量数据`);
         const fullResult = await this._fetchFullData(sourceKey);
         entries = fullResult.entries || [];
-        cursor = fullResult.cursor;
+        cursor = fullResult.cursor || cursor;
+      }
+
+      // [FIX 2026-12-09 P2-2] fetchError 此前取出后从未被读取：
+      // 适配器「部分拉取失败」会被当成 0 条记录的正常成功，SyncHistory 写成 SUCCESS。
+      if (fetchError) {
+        secureLog.warn(`[IncrementalScheduler] ${sourceKey} 适配器报告部分失败: ${fetchError}`);
       }
 
       secureLog.info(`[IncrementalScheduler] ${sourceKey} 拉取到 ${entries.length} 条记录, mode=${mode}`);
@@ -190,11 +207,25 @@ class IncrementalSyncScheduler {
           processed++;
         } catch (error) {
           failed++;
-          const recordId = entry.uid || entry.sourceId || `unknown-${failed}`;
+          // [FIX 2026-12-09 P3-2] 旧兜底 ID `unknown-${failed}` 每轮从 1 重新计数：
+          // 不同轮次的第 N 个失败条目拿到同一个 recordId，而 DLQ 的查找键是 (source, recordId)
+          // → 后一轮覆盖前一轮的死信记录（error / retryCount 被重置），历史丢失、计数失真。
+          // 加上本轮起始时间戳保证跨轮唯一。
+          const recordId = entry.uid || entry.sourceId || `unknown-${startTime}-${failed}`;
           failedRecordIds.push(recordId);
 
           // 记录到 DLQ
-          await this.dlq.recordFailure(sourceKey, recordId, error);
+          // [FIX 2026-12-09 P2-5] recordFailure 内部是 Prisma 写操作：DB 不可用时它抛出，
+          // 而这个 await 位于 catch 块内（外层 try 已结束）→ 异常冒泡出 syncSource，
+          // 该数据源剩余条目全部不再处理，且这批失败记录在 DLQ 里一条都没有。
+          // 现在降级为只记日志，保证循环继续处理剩余条目。
+          try {
+            await this.dlq.recordFailure(sourceKey, recordId, error);
+          } catch (dlqError) {
+            secureLog.error(
+              `[IncrementalScheduler] ${sourceKey} 死信写入失败（该条失败记录未进 DLQ）: ${recordId}, ${dlqError.message}`
+            );
+          }
           secureLog.warn(`[IncrementalScheduler] ${sourceKey} 记录处理失败: ${recordId}, ${error.message}`);
         }
       }
@@ -204,9 +235,18 @@ class IncrementalSyncScheduler {
       secureLog.info(`[IncrementalScheduler] ${sourceKey} 未提供 processRecord，仅返回数据`);
     }
 
-    // Step 4: 更新游标（即使部分失败也更新游标，避免重复拉取）
-    if (cursor) {
+    // Step 4: 更新游标
+    // [FIX 2026-12-09 P2-3] 旧实现无条件推进游标（注释明说「即使部分失败也更新游标」），
+    // 而 DLQ 行只存 source/recordId/error、不存业务载荷 → 失败条目既不会被下一轮重拉覆盖，
+    // 也无法由 retryHandler 重放（拿不到原始 payload），永久丢失。
+    // 现在：有失败就不推进游标，让下一轮拉取重新覆盖这些条目（processRecord 是幂等 upsert）。
+    // 304（数据无变更）不属于失败，仍会推进 lastSync。
+    if (cursor && failed === 0) {
       await this.updateSourceCursor(sourceKey, cursor, mode);
+    } else if (cursor) {
+      secureLog.warn(
+        `[IncrementalScheduler] ${sourceKey} 本轮有 ${failed} 条失败，游标不推进（下一轮重新拉取覆盖失败条目）`
+      );
     }
 
     const duration = Date.now() - startTime;
@@ -219,11 +259,13 @@ class IncrementalSyncScheduler {
           addressesCount: entries.length,
           newCount: processed,
           updatedCount: 0, // 由上层计算
-          status: failed === 0 ? 'SUCCESS' : (failed < entries.length ? 'PARTIAL' : 'ERROR'),
+          // [FIX 2026-12-09 P2-2] 适配器报告的部分失败必须降级状态，不能记成 SUCCESS。
+          status: (failed === 0 && !fetchError) ? 'SUCCESS' : (failed < entries.length ? 'PARTIAL' : 'ERROR'),
           details: JSON.stringify({
             mode,
             processed,
             failed,
+            fetchError: fetchError || null,
             failedRecordIds: failedRecordIds.slice(0, 50), // 限制长度
             duration,
           }),
@@ -260,8 +302,14 @@ class IncrementalSyncScheduler {
     const results = [];
 
     // 先处理 DLQ 重试
+    // [FIX 2026-12-09 P2-7] 旧实现无 try/catch：processRetries 抛出（DB 抖动）会让整个
+    // syncAllSources 抛错，本轮四个数据源一个都不会同步。现在重试失败只记日志。
     if (options.retryHandler) {
-      await this.dlq.processRetries(options.retryHandler);
+      try {
+        await this.dlq.processRetries(options.retryHandler);
+      } catch (retryError) {
+        secureLog.error(`[IncrementalScheduler] DLQ 重试阶段失败（不影响本轮主同步）: ${retryError.message}`);
+      }
     }
 
     // 串行同步各数据源（避免并发请求过多）
@@ -276,27 +324,40 @@ class IncrementalSyncScheduler {
           mode: 'error',
           total: 0,
           processed: 0,
-          failed: 0,
+          // [FIX 2026-12-09 P2-4] 旧实现把整体失败的数据源计为 failed: 0，
+          // 四个源全挂时汇总日志仍打印「failed=0」，只读 totalFailed 的监控会把本次同步判成功。
+          failed: 1,
           error: error.message,
         });
       }
     }
 
     // 同步结束后检查永久失败并告警
-    await this.dlq.alertPermanentFailures();
+    // [FIX 2026-12-09 P2-7] 告警查询失败不得让整轮同步结果丢失。
+    try {
+      await this.dlq.alertPermanentFailures();
+    } catch (alertError) {
+      secureLog.error(`[IncrementalScheduler] 永久失败告警检查失败: ${alertError.message}`);
+    }
 
     const totalProcessed = results.reduce((sum, r) => sum + (r.processed || 0), 0);
     const totalFailed = results.reduce((sum, r) => sum + (r.failed || 0), 0);
+    const errorSources = results.filter((r) => r.mode === 'error').map((r) => r.source);
 
     secureLog.info(
       `[IncrementalScheduler] ====== 全量同步完成: ` +
-      `processed=${totalProcessed}, failed=${totalFailed} ======`
+      `processed=${totalProcessed}, failed=${totalFailed}` +
+      (errorSources.length > 0 ? `, 异常源=${errorSources.join(',')}` : '') +
+      ` ======`
     );
 
     return {
       results,
       totalProcessed,
       totalFailed,
+      // [FIX 2026-12-09 P2-4] 调用方不应再靠 totalFailed === 0 判断成功。
+      ok: totalFailed === 0 && errorSources.length === 0,
+      errorSources,
     };
   }
 

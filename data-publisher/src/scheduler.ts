@@ -3,7 +3,7 @@ import { DataCollector } from './collector';
 import { DataProcessor } from './processor';
 import { BlockchainPublisher } from './publisher';
 import { ClusterCoordinator } from './cluster-coordinator';
-import { SyncJob, RiskProfile } from './types';
+import { SyncJob, RiskProfile, TxResult } from './types';
 import { config } from './config';
 import logger from './logger';
 
@@ -16,21 +16,59 @@ class AsyncMutex {
   async acquire(): Promise<() => void> {
     if (!this._locked) {
       this._locked = true;
-      return () => this._release();
+      return this._makeRelease();
     }
     return new Promise((resolve) => {
       this._waiters.push(resolve);
     });
   }
 
+  /**
+   * [Audit 2026-12-07 #12 P1] The release closure must be idempotent.
+   * The old implementation released twice on the short-circuit paths (the
+   * release inside the try block plus the release in the finally block). The
+   * first release handed the lock to a waiter (which was already running),
+   * the second release found no waiter and cleared the lock — so a full and
+   * an incremental sync could run concurrently on the same instance.
+   */
+  private _makeRelease(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this._release();
+    };
+  }
+
   private _release(): void {
     const next = this._waiters.shift();
     if (next) {
-      next(() => this._release());
+      next(this._makeRelease());
     } else {
       this._locked = false;
     }
   }
+}
+
+/**
+ * Monitoring surface used by the scheduler.
+ * [Audit 2026-12-07 #12 P2] The scheduler held no reference to the monitor,
+ * so recordSync/recordPublish/recordFailure and the data-source gauge were
+ * dead code and the "consecutive sync failures" alert could never fire.
+ * Structural typing keeps the scheduler independent of the monitor class.
+ */
+export interface SchedulerMonitor {
+  recordSync(type: string, status: 'success' | 'failed', durationSec: number): void;
+  recordPublish(count: number): void;
+  recordFailure(count: number): void;
+  /**
+   * [Audit 2026-12-07 #12 P2] Optional so an implementer that predates this
+   * member keeps compiling; the caller guards with a typeof check.
+   */
+  recordGas?(gas: bigint): void;
+  setAddressesTotal(count: number): void;
+  setPendingUpdates(count: number): void;
+  setDataSourceDown(source: string, isDown: boolean): void;
 }
 
 /**
@@ -46,17 +84,25 @@ export class JobScheduler {
   private tasks: ScheduledTask[] = [];
   private isRunning: boolean = false;
   private localMutex: AsyncMutex = new AsyncMutex();
+  private monitor?: SchedulerMonitor;
 
   constructor(
     collector: DataCollector, 
     processor: DataProcessor, 
     publisher: BlockchainPublisher,
-    cluster?: ClusterCoordinator
+    cluster?: ClusterCoordinator,
+    monitor?: SchedulerMonitor
   ) {
     this.collector = collector;
     this.processor = processor;
     this.publisher = publisher;
     this.cluster = cluster;
+    this.monitor = monitor;
+  }
+
+  /** Attach the monitor after construction (index.ts wires it explicitly). */
+  setMonitor(monitor: SchedulerMonitor | undefined): void {
+    this.monitor = monitor;
   }
 
   /**
@@ -137,7 +183,11 @@ export class JobScheduler {
       status: 'running',
     };
 
-    this.jobs.set(jobId, job);
+    // [Audit 2026-12-07 #12 P2] The map was keyed by the job *type* ('full' /
+    // 'incremental') instead of the unique job id, so getJob(uniqueJobId) could
+    // never resolve and the 100-job retention bound below was dead code: the
+    // map only ever held two entries.
+    this.jobs.set(uniqueJobId, job);
     // [Fix] Prevent unbounded memory growth: keep only last 100 jobs
     const jobKeys = Array.from(this.jobs.keys());
     if (jobKeys.length > 100) {
@@ -162,6 +212,7 @@ export class JobScheduler {
           error: (error as Error).stack,
         });
         release();
+        this.recordSyncOutcome(job);
         return job;
       }
       if (!lockAcquired) {
@@ -170,6 +221,7 @@ export class JobScheduler {
         job.completedAt = new Date();
         job.errors.push(truncateError('Skipped: another instance holds the lock'));
         release();
+        this.recordSyncOutcome(job);
         return job;
       }
     }
@@ -181,13 +233,32 @@ export class JobScheduler {
       logger.info('Step 1: Collecting data from sources...');
       const rawData = await this.collector.collectAll();
       job.addressesProcessed = rawData.length;
+      this.reportDataSourceHealth();
+      this.setAddressesTotal(job.addressesProcessed);
+
+      // [AUDIT FIX 2026-12-08 P1] 采集失败必须显式失败，不能把「被截断的部分数据」
+      // 当成完整数据发布：此前 collectAll 只 log warning，OpenSanctions 分页中止
+      // 之类的失败会被静默吞掉，制裁数据可能静默缺失。
+      const collectionErrors = this.getCollectionErrors();
+      if (collectionErrors.length > 0) {
+        for (const message of collectionErrors) {
+          if (job.errors.length >= MAX_ERRORS_PER_JOB) break;
+          job.errors.push(truncateError(message));
+        }
+        job.status = 'failed';
+        job.completedAt = new Date();
+        logger.error(`${type} sync aborted: ${collectionErrors.length} data source(s) failed`, {
+          jobId,
+          errors: collectionErrors,
+        });
+        return job;
+      }
 
       if (rawData.length === 0) {
         logger.warn('No data collected from any source');
         job.status = 'completed';
         job.completedAt = new Date();
-        await this.releaseLock(type);
-        release();
+        // The lock and the local mutex are released by the finally block.
         return job;
       }
 
@@ -224,8 +295,7 @@ export class JobScheduler {
         logger.info('No profiles need updating, skipping publish');
         job.status = 'completed';
         job.completedAt = new Date();
-        await this.releaseLock(type);
-        release();
+        // The lock and the local mutex are released by the finally block.
         return job;
       }
 
@@ -234,11 +304,24 @@ export class JobScheduler {
       const gasEstimate = await this.publisher.estimateGasCost(profilesToUpdate.length);
       logger.info(`Estimated gas cost: ${gasEstimate.eth} ETH`, gasEstimate);
 
-      const results = await this.publisher.publish(profilesToUpdate);
-      
+      this.setPendingUpdates(profilesToUpdate.length);
+
+      // [Audit 2026-12-07 #12 P2] Fencing: verify that this instance still
+      // owns the distributed lock before it writes. A second instance can take
+      // over a lock whose owner lost its Redis connection; without this check
+      // both instances would publish concurrently.
+      await this.assertClusterLockOwnership(type);
+
+      const results = await this.publisher.publish(profilesToUpdate, async () => {
+        // Re-checked before every single write.
+        await this.assertClusterLockOwnership(type);
+      });
+
       job.addressesUpdated = results.filter(r => r.status === 'success').length;
       const failures = results.filter(r => r.status === 'failed');
-      
+
+      this.recordPublishResults(results);
+
       for (const f of failures) {
         if (job.errors.length >= MAX_ERRORS_PER_JOB) break;
         job.errors.push(truncateError(f.error || 'Unknown error'));
@@ -270,10 +353,132 @@ export class JobScheduler {
         await this.releaseLock(type);
       } finally {
         release();
+        this.recordSyncOutcome(job);
       }
     }
 
     return job;
+  }
+
+  /**
+   * Verify that this instance still owns the distributed sync lock.
+   * Errors are marked so the publisher aborts the whole batch instead of
+   * continuing with a lost lock.
+   */
+  private async assertClusterLockOwnership(type: string): Promise<void> {
+    const cluster = this.cluster as unknown as
+      | { isLockOwner?: (name: string) => Promise<boolean> }
+      | undefined;
+    if (!cluster || typeof cluster.isLockOwner !== 'function') return;
+    const owned = await cluster.isLockOwner(`sync:${type}`);
+    if (!owned) {
+      const error = new Error(
+        `Lost the distributed lock for sync:${type}; aborting to avoid concurrent writers`
+      );
+      (error as unknown as { fencing?: boolean }).fencing = true;
+      throw error;
+    }
+  }
+
+  /** Publish/success/failure counters for the Prometheus endpoint. */
+  private recordPublishResults(results: TxResult[]): void {
+    const monitor = this.monitor;
+    if (!monitor) return;
+    const succeeded = results.filter((r) => r.status === 'success').length;
+    const failed = results.filter((r) => r.status === 'failed').length;
+    try {
+      if (succeeded > 0) monitor.recordPublish(succeeded);
+      if (failed > 0) monitor.recordFailure(failed);
+      // [Audit 2026-12-07 #12 P2] recordGas had no call site anywhere in src,
+      // so the fides_gas_used histogram ("Gas used per sync transaction")
+      // stayed empty and no dashboard could show real gas cost.
+      // One observation per confirmed transaction: publishSingle returns
+      // exactly one TxResult per transaction. Skipped and dry-run results
+      // carry gasUsed 0n and failed ones must not be counted, so only a
+      // successful result with a positive bigint is observed.
+      if (typeof monitor.recordGas === 'function') {
+        for (const r of results) {
+          if (r.status === 'success' && typeof r.gasUsed === 'bigint' && r.gasUsed > BigInt(0)) {
+            monitor.recordGas(r.gasUsed);
+          }
+        }
+      }
+    } catch (error) {
+      logger.debug('Failed to record publish metrics', { error: (error as Error).message });
+    }
+  }
+
+  /** Number of profiles waiting to be published. */
+  private setPendingUpdates(count: number): void {
+    if (!this.monitor) return;
+    try {
+      this.monitor.setPendingUpdates(count);
+    } catch (error) {
+      logger.debug('Failed to record pending updates', { error: (error as Error).message });
+    }
+  }
+
+  /** Total number of addresses seen in the last collection. */
+  private setAddressesTotal(count: number): void {
+    if (!this.monitor) return;
+    try {
+      this.monitor.setAddressesTotal(count);
+    } catch (error) {
+      logger.debug('Failed to record address total', { error: (error as Error).message });
+    }
+  }
+
+  /**
+   * Per-source collection failures of the last round.
+   * [AUDIT FIX 2026-12-08 P1] 采集失败必须能被调用方看到，而不是被静默降级为部分数据。
+   */
+  private getCollectionErrors(): string[] {
+    const collector = this.collector as unknown as
+      | { getCollectionErrors?: () => Record<string, string> }
+      | undefined;
+    if (!collector || typeof collector.getCollectionErrors !== 'function') return [];
+    try {
+      const errors = collector.getCollectionErrors();
+      return Object.values(errors || {});
+    } catch (error) {
+      logger.debug('Failed to read collection errors', { error: (error as Error).message });
+      return [];
+    }
+  }
+
+  /**
+   * Per-source reachability. The collector knows which source failed; the
+   * gauge drives the "data source unreachable" alert.
+   */
+  private reportDataSourceHealth(): void {
+    const monitor = this.monitor;
+    if (!monitor) return;
+    const collector = this.collector as unknown as
+      | { getSourceHealth?: () => Record<string, boolean> }
+      | undefined;
+    if (!collector || typeof collector.getSourceHealth !== 'function') return;
+    try {
+      const health = collector.getSourceHealth();
+      for (const [source, healthy] of Object.entries(health)) {
+        monitor.setDataSourceDown(source, !healthy);
+      }
+    } catch (error) {
+      logger.debug('Failed to record data source health', { error: (error as Error).message });
+    }
+  }
+
+  /** Sync outcome for the metrics endpoint and the failure alert. */
+  private recordSyncOutcome(job: SyncJob): void {
+    const monitor = this.monitor;
+    if (!monitor) return;
+    const durationSec = job.completedAt
+      ? Math.max(0, (job.completedAt.getTime() - job.startedAt.getTime()) / 1000)
+      : 0;
+    try {
+      monitor.recordSync(job.type, job.status === 'failed' ? 'failed' : 'success', durationSec);
+    } catch (error) {
+      logger.debug('Failed to record sync metrics', { error: (error as Error).message });
+    }
   }
 
   /**

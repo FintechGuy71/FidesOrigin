@@ -43,15 +43,25 @@ const CHAIN_ID_TO_NAME = {
   324: 'zksync',
   59144: 'linea',
 };
+const CHAIN_NAME_TO_ID = Object.fromEntries(
+  Object.entries(CHAIN_ID_TO_NAME).map(([id, name]) => [name, Number(id)])
+);
 const ALLOWED_ORIGINS = [
   'https://fidesorigin.com',
   'https://www.fidesorigin.com',
   'https://admin.fidesorigin.com',
   // Production backup website; preview and lookalike origins remain rejected.
   'https://repo-opal-mu.vercel.app',
-  'http://localhost:3000',
-  'http://localhost:5173',
 ];
+/* [P3-4 FIX] 本地开发来源此前无条件出现在生产 CORS 白名单里——生产部署因此
+   接受任意攻击者页面上发起的 http://localhost:3000/5173 请求。改为仅在非生产
+   环境（或显式 ALLOW_LOCAL_ORIGINS=true）时放行。 */
+const LOCAL_DEV_ORIGINS = ['http://localhost:3000', 'http://localhost:5173'];
+const ALLOW_LOCAL_ORIGINS =
+  process.env.ALLOW_LOCAL_ORIGINS === 'true' || process.env.NODE_ENV === 'development';
+if (ALLOW_LOCAL_ORIGINS) {
+  ALLOWED_ORIGINS.push(...LOCAL_DEV_ORIGINS);
+}
 
 if (!AUTH_REQUIRED) {
   console.warn(
@@ -109,6 +119,10 @@ const SCOPE = {
   // 公开只读通道：免 key，仅用于显式声明为 public 的端点；
   // 保护由 CORS 白名单 + 全局限流 + 端点内自带的更严限流 + GET-only 组成
   PUBLIC: 'public',
+  /* [P2-6 FIX] 独立只读 key 通道：只接受 RISK_SYNC_API_KEY（管理 key 不通行）。
+     供需要与通用只读 scope 区分的端点（如 risk-sync）显式声明，
+     key 由 env 显式配置，不依赖 NODE_ENV 嗅探。 */
+  READ_SYNC: 'read-sync',
 };
 
 function _extractToken(req) {
@@ -133,6 +147,22 @@ function checkApiKey(req, res, requiredScope = SCOPE.READ) {
   if (!token) {
     res.status(401).json({ code: 'UNAUTHORIZED', message: 'Missing API key' });
     return false;
+  }
+
+  /* [P2-6 FIX] 独立只读 key 通道：仅 RISK_SYNC_API_KEY 可通过；
+     服务端未配置该 key 时 fail-closed（503），不是放行。 */
+  if (requiredScope === SCOPE.READ_SYNC) {
+    if (!RISK_SYNC_API_KEY) {
+      res
+        .status(503)
+        .json({ code: 'SERVICE_MISCONFIGURED', message: 'RISK_SYNC_API_KEY not set' });
+      return false;
+    }
+    if (!token || !_timingSafeEqualStr(token, RISK_SYNC_API_KEY)) {
+      res.status(401).json({ code: 'UNAUTHORIZED', message: 'Invalid or missing API key' });
+      return false;
+    }
+    return true;
   }
 
   if (requiredScope === SCOPE.WRITE) {
@@ -179,11 +209,197 @@ function getChainName(chainId) {
   return CHAIN_ID_TO_NAME[Number(chainId)] || 'unknown';
 }
 
+/**
+ * [P3-2 / P3-3 FIX] 统一链解析：先归一化（空串 = 未提供），再校验。
+ *   - chain   链名（SDK packages/sdk/src/client.ts 发送 ?chain=ethereum）
+ *   - chainId 数字链 ID
+ * 两者同时出现且指向不同链 → 400（不再静默选一个）。
+ * 返回 { chainId, chain } 或 { error, message }（调用方据此回 400）。
+ */
+function resolveChain(query = {}, { defaultChainId = '11155111' } = {}) {
+  const rawChain = query.chain;
+  const rawChainId = query.chainId;
+
+  const chainName = typeof rawChain === 'string' ? rawChain.trim().toLowerCase() : '';
+  const chainIdRaw =
+    rawChainId === undefined || rawChainId === null ? '' : String(rawChainId).trim();
+
+  let chainIdByName = null;
+  if (chainName !== '') {
+    chainIdByName = CHAIN_NAME_TO_ID[chainName];
+    if (chainIdByName === undefined) {
+      return { error: 'UNSUPPORTED_CHAIN', message: `Unsupported chain: ${rawChain}` };
+    }
+  }
+
+  let chainIdById = null;
+  if (chainIdRaw !== '') {
+    if (!isValidChainId(chainIdRaw)) {
+      return { error: 'INVALID_CHAIN_ID', message: 'Invalid chain ID' };
+    }
+    chainIdById = Number(chainIdRaw);
+  }
+
+  if (chainIdByName !== null && chainIdById !== null && chainIdByName !== chainIdById) {
+    return { error: 'CHAIN_MISMATCH', message: 'chain and chainId refer to different chains' };
+  }
+
+  const effectiveChainId =
+    chainIdById !== null
+      ? chainIdById
+      : chainIdByName !== null
+        ? chainIdByName
+        : Number(defaultChainId);
+
+  const chain = getChainName(effectiveChainId);
+  if (chain === 'unknown') {
+    return { error: 'UNSUPPORTED_CHAIN', message: 'Unsupported chain ID' };
+  }
+  return { chainId: effectiveChainId, chain };
+}
+
 // ==================== Error Helpers ====================
+/**
+ * [P2-5 FIX] 唯一错误信封：{ code, message, details? }。
+ * sendError 是网关自身的唯一错误出口；后端透传的错误（FastAPI 的
+ * {detail: ...}、限流器的 {error, retryAfter, ...}）统一经
+ * normalizeErrorBody 归一化后再返回，客户端只需解析一种形状。
+ */
 function sendError(res, status, code, message, details) {
   const body = { code, message };
   if (details) body.details = details;
   return res.status(status).json(body);
+}
+
+/** 把上游错误体归一化为 { code, message, details? } */
+function normalizeErrorBody(data, fallbackCode, fallbackMessage) {
+  const code = fallbackCode || 'UPSTREAM_ERROR';
+  const message = fallbackMessage || 'Upstream request failed';
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    // 已经是统一信封 → 原样保留（保留 details）
+    if (typeof data.code === 'string' && typeof data.message === 'string') {
+      const body = { code: data.code, message: data.message };
+      if (data.details) body.details = data.details;
+      return body;
+    }
+    // FastAPI HTTPException：{"detail": "..."}
+    if (typeof data.detail === 'string') {
+      return { code, message: data.detail };
+    }
+    // FastAPI 422：{"detail": [{...}, ...]}
+    if (Array.isArray(data.detail)) {
+      return { code, message, details: { detail: data.detail } };
+    }
+    // FastAPI 结构化 detail：{"detail": {"code": ..., "message": ...}}
+    if (data.detail && typeof data.detail === 'object') {
+      const detail = data.detail;
+      const body = {
+        code: typeof detail.code === 'string' ? detail.code : code,
+        message: typeof detail.message === 'string' ? detail.message : message,
+      };
+      const rest = { ...detail };
+      delete rest.code;
+      delete rest.message;
+      if (Object.keys(rest).length > 0) body.details = rest;
+      return body;
+    }
+    // 旧的 {error: "..."} 或 {error: {code, message}}
+    if (typeof data.error === 'string') {
+      return { code, message: data.error };
+    }
+    if (data.error && typeof data.error === 'object') {
+      const err = data.error;
+      return {
+        code: typeof err.code === 'string' ? err.code : code,
+        message: typeof err.message === 'string' ? err.message : message,
+      };
+    }
+  }
+  return { code, message };
+}
+
+/** 透传上游错误：状态码保持不变，响应体归一化为统一信封 */
+function sendUpstreamError(res, response, data, fallbackCode, fallbackMessage) {
+  return res
+    .status(response.status)
+    .json(normalizeErrorBody(data, fallbackCode, fallbackMessage));
+}
+
+// ==================== CSRF (double submit) ====================
+/**
+ * [P2-1 FIX] 双提交 CSRF 令牌：
+ *   - 令牌存放在可读（httpOnly=false）的 csrf_token cookie 中；
+ *   - 状态变更请求必须带 X-CSRF-Token 头，且与 cookie 值一致（常数时间比较）。
+ * 适用面：cookie 鉴权通道（withAdminAuth）。目前该通道下全是 GET-only 路由，
+ * 因此检查对现状为空操作——它的作用是让将来新增的 cookie 鉴权写路由
+ * 默认 fail-closed，而不是默默放行。
+ */
+const CSRF_COOKIE = 'csrf_token';
+const CSRF_HEADER = 'x-csrf-token';
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/** 读取 csrf cookie（可读 cookie：JS 需要把它回显到请求头） */
+function _readCsrfCookie(req) {
+  const { readCookie } = require('./cookies');
+  return readCookie(req, CSRF_COOKIE);
+}
+
+/** 追加 Set-Cookie，不覆盖已设置的 cookie（如登录响应里的会话 cookie） */
+function _appendSetCookie(res, cookie) {
+  const existing = typeof res.getHeader === 'function' ? res.getHeader('Set-Cookie') : undefined;
+  if (!existing) {
+    res.setHeader('Set-Cookie', cookie);
+    return;
+  }
+  const list = Array.isArray(existing) ? existing.slice() : [String(existing)];
+  list.push(cookie);
+  res.setHeader('Set-Cookie', list);
+}
+
+/** 签发 CSRF cookie（已存在则复用，避免多标签页拿到不同值） */
+function issueCsrfToken(req, res) {
+  const existing = _readCsrfCookie(req);
+  if (existing) return existing;
+  const token = crypto.randomBytes(32).toString('base64url');
+  // Path=/ ：浏览器地址栏路径是 /api/v1/*，但前端 JS 需要在页面上下文里
+  // 读取该 cookie 并回显 —— 收窄到 /api/v1 会让 document.cookie 读不到。
+  _appendSetCookie(res, `${CSRF_COOKIE}=${token}; Path=/; Secure; SameSite=Lax`);
+  return token;
+}
+
+/** 校验双提交令牌：cookie 与请求头必须一致（常数时间比较） */
+function verifyCsrfToken(req, res) {
+  const cookieToken = _readCsrfCookie(req);
+  const headerToken = req.headers?.[CSRF_HEADER] || req.headers?.['X-CSRF-Token'];
+  if (!cookieToken || !headerToken) return false;
+  return _timingSafeEqualStr(cookieToken, headerToken);
+}
+
+// ==================== Request Body Size ====================
+const MAX_BODY_SIZE = 1024 * 1024; // 1 MB
+
+/**
+ * [P2-7 FIX] 请求体上限前置判定：
+ *   原实现只在 req.body === undefined（即运行时还没解析 body）时才走
+ *   parseBody 的流式上限——而 Vercel Node 运行时通常已经解析好 body，
+ *   于是 1MB 上限形同虚设。现在无论 body 是否已解析都先按
+ *   Content-Length 预检，已解析的再按序列化长度兜底。
+ */
+function isBodyTooLarge(req) {
+  const declared = req.headers?.['content-length'];
+  if (declared !== undefined && declared !== null && declared !== '') {
+    const size = Number(declared);
+    if (Number.isFinite(size) && size > MAX_BODY_SIZE) return true;
+  }
+  if (req.body !== undefined && req.body !== null) {
+    try {
+      const serialized = Buffer.byteLength(JSON.stringify(req.body) ?? '', 'utf8');
+      if (serialized > MAX_BODY_SIZE) return true;
+    } catch {
+      // 无法序列化时不据此判定，交由后续解析路径处理
+    }
+  }
+  return false;
 }
 
 // ==================== HTTP GET Helper ====================
@@ -441,6 +657,23 @@ try {
   // @vercel/kv 未安装 — 内存降级
 }
 
+// ============================================================================
+// DEPRECATED — 下面这一整块 KV 规则存储（memoryRulesStore / _loadRules /
+// _persistRules / _withRulesLock / getRules / addRule / updateRule / deleteRule /
+// initDefaultRules / generateRuleId）不在任何请求路径上。
+// ----------------------------------------------------------------------------
+// [Audit 2026-12-07 #15 P3] 审计项 H-08「rules 写锁 + 所有权令牌」被记为已修复，
+// 依据是本文件里的 _withRulesLock 实现（NX+EX、随机所有权令牌、带令牌校验的
+// Lua 释放）。但该实现本身是正确的，却保护着一份【没有任何路由使用的存储】：
+// api/v1/rules.js 与 api/v1/rules/[id].js 的读写全部代理到后端 PostgreSQL。
+// 也就是说 H-08 的锁根本不在线上请求路径上，审计记录里的「已修复」并不成立。
+// 这份存储的规则模型也与线上不同：generateRuleId() 生成 rule_<uuid>，
+// 而后端与 OpenAPI 用的是整数 id。
+// 正确做法是删除本块（连同 RULES_* 常量与导出），或者把 rules 路由改接过来。
+// 本机的删除命令被策略拒绝，因此按要求标注 DEPRECATED。
+// 注意：新增路由时【不要】调用这里的 getRules/addRule/updateRule/deleteRule ——
+// 那会引入第二套与线上不一致的规则存储。
+// ============================================================================
 const memoryRulesStore = {
   rules: [],
   nextId: 1,
@@ -493,7 +726,11 @@ async function _withRulesLock(fn) {
   const token = crypto.randomUUID();
   const acquired = await _kv.set(RULES_WRITE_LOCK_KEY, token, { nx: true, ex: 30 });
   if (!acquired) {
-    const error = new Error('Another rules update is in progress');
+    // [Audit 2026-12-07 #15 P3] checkJs 打开后，Error 上不存在 statusCode 属性；
+    // 用 JSDoc 交叉类型声明该属性（运行时行为不变）。
+    const error = /** @type {Error & { statusCode?: number }} */ (
+      new Error('Another rules update is in progress')
+    );
     error.statusCode = 409;
     throw error;
   }
@@ -622,6 +859,12 @@ function withMiddleware(handler, requiredScope = SCOPE.READ) {
     }
     // 3. Auth（作用域分级）
     if (!checkApiKey(req, res, requiredScope)) return;
+    /* [P2-7 FIX] 1MB 请求体上限：无论运行时是否已解析 body 都先判定。
+       原实现仅在 req.body === undefined 时才走 parseBody 的流式上限，
+       而 Vercel Node 运行时通常已解析 body → 上限形同虚设。 */
+    if (STATE_CHANGING_METHODS.has(req.method) && isBodyTooLarge(req)) {
+      return sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'Request body too large');
+    }
     // 4. JSON body parsing for POST/PUT/PATCH
     if (
       ['POST', 'PUT', 'PATCH'].includes(req.method) &&
@@ -679,13 +922,24 @@ function withAdminAuth(handler) {
     const match = auth.match(/^Bearer\s+(.+)$/i);
     const token = cookieToken || (match ? match[1] : null);
     if (!token) {
-      return res.status(401).json({ error: { code: 'UNAUTHORIZED' } });
+      // [P2-5 FIX] 统一错误信封 {code, message}
+      return sendError(res, 401, 'UNAUTHORIZED', 'Not authenticated');
     }
+    /* [P2-1 FIX] cookie 鉴权通道的状态变更请求必须带双提交 CSRF 令牌。
+       当前 withAdminAuth 下的路由全部是 GET-only，故此检查对现状为空操作；
+       它保证将来新增的 cookie 鉴权写路由默认 fail-closed。 */
+    if (cookieToken && STATE_CHANGING_METHODS.has(req.method)) {
+      if (!verifyCsrfToken(req, res)) {
+        return sendError(res, 403, 'CSRF_TOKEN_INVALID', 'Missing or invalid CSRF token');
+      }
+    }
+    // 签发（若尚无）可读的 csrf_token cookie，供客户端在写请求中回显
+    if (cookieToken) issueCsrfToken(req, res);
     if (isJwtVerifyConfigured()) {
       // 已配置密钥：网关本地验签（提前拦截无效 token，少打一次后端）
       const payload = verifyAdminToken(token);
       if (!payload) {
-        return res.status(401).json({ error: { code: 'UNAUTHORIZED' } });
+        return sendError(res, 401, 'UNAUTHORIZED', 'Not authenticated');
       }
       req.admin = payload;
     }
@@ -710,12 +964,27 @@ function parseBody(req) {
     let body = '';
     let size = 0;
     let settled = false;
-    const MAX_BODY_SIZE = 1024 * 1024;
+    // [P2-7 FIX] MAX_BODY_SIZE 提到模块级（与 isBodyTooLarge 共用同一上限），
+    // 并在读流之前先按 Content-Length 预检——超限直接拒绝，不必先收下 1MB+。
     const fail = (err) => {
       if (settled) return;
       settled = true;
       reject(err);
     };
+    // [P2-7 FIX] Content-Length 预检：超限直接拒绝（413），不先读进内存
+    const declared = req.headers?.['content-length'];
+    if (declared !== undefined && declared !== null && declared !== '') {
+      const declaredSize = Number(declared);
+      if (Number.isFinite(declaredSize) && declaredSize > MAX_BODY_SIZE) {
+        // [Audit 2026-12-07 #15 P3] 见 _withRulesLock：JSDoc 交叉类型，
+        // 运行时行为不变。
+        const error = /** @type {Error & { statusCode?: number }} */ (
+          new Error('Request body too large')
+        );
+        error.statusCode = 413;
+        return reject(error);
+      }
+    }
     req.on('data', (chunk) => {
       if (settled) return;
       size += chunk.length;
@@ -732,7 +1001,11 @@ function parseBody(req) {
         settled = true;
         resolve();
       } catch {
-        const error = new Error('Malformed JSON request body');
+        // [Audit 2026-12-07 #15 P3] 见 _withRulesLock：JSDoc 交叉类型，
+        // 运行时行为不变。
+        const error = /** @type {Error & { statusCode?: number }} */ (
+          new Error('Malformed JSON request body')
+        );
         error.statusCode = 400;
         fail(error);
       }
@@ -753,6 +1026,15 @@ module.exports = {
   isValidChainId,
   getChainName,
   sendError,
+  normalizeErrorBody,
+  sendUpstreamError,
+  issueCsrfToken,
+  verifyCsrfToken,
+  resolveChain,
+  isBodyTooLarge,
+  MAX_BODY_SIZE,
+  CSRF_COOKIE,
+  CSRF_HEADER,
   httpGet,
   getPresetAddresses,
   getRiskData,

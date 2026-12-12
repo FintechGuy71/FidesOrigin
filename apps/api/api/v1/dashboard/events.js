@@ -1,6 +1,7 @@
 const {
   withAdminAuth,
   sendError,
+  sendUpstreamError,
 } = require('../../_lib/utils');
 const { proxyToBackend } = require('../../_lib/proxy');
 
@@ -13,18 +14,18 @@ async function handler(req, res) {
   }
 
   try {
-    // [AUDIT FIX 2026-09-18 R3] 原实现丢弃全部查询参数 → 事件流只能取默认第一页
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(req.query || {})) {
-      if (typeof v === 'string') qs.set(k, v);
-    }
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    const response = await proxyToBackend('/api/v1/dashboard/events' + suffix, {
+    /* [P3-1 FIX] 删除查询参数转发：后端 /api/v1/dashboard/events 硬编码 limit(20)
+       且忽略任何查询参数（backend/app/controllers/dashboard.py:120-127），
+       之前的转发既无效（记录为「修复」实为空操作），又把任意客户端参数名
+       原样透传给后端。选择更简单且正确的方案：不转发任何查询参数。 */
+    const response = await proxyToBackend('/api/v1/dashboard/events', {
       method: 'GET',
       forwardAuth: true,
       headers: { Authorization: req.headers.authorization },
     });
     const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) return sendUpstreamError(res, response, data, 'DASHBOARD_EVENTS_FAILED', 'Dashboard events unavailable');
     return res.status(response.status).json(data);
   } catch (error) {
     console.error('[dashboard/events] proxy error:', error.message);

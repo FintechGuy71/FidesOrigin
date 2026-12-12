@@ -51,7 +51,10 @@ describe('FidesCompliance', function () {
   });
 
   describe('Upgrade', function () {
-    it('should allow admin to authorize upgrade', async function () {
+    // [AUDIT 2026-12-07 05-P3] 原名 "should allow admin to authorize upgrade" 承诺了一次升级授权，
+    // 但函数体只检查 owner 持有 ADMIN_ROLE。升级授权本身（时间锁、无提案拒绝、非管理员拒绝）
+    // 由 test/upgrade-authorization.test.js 与 test/upgrade-path.test.js 覆盖，此处改名为实际断言。
+    it('should grant ADMIN_ROLE to the deployer', async function () {
       expect(await fidesCompliance.hasRole(await fidesCompliance.ADMIN_ROLE(), owner.address)).to.be.true;
     });
   });

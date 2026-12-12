@@ -344,7 +344,11 @@ async def test_lifespan_cleans_up_on_body_and_startup_failures(monkeypatch):
     with pytest.raises(ValueError, match="invalid production settings"):
         async with main_module.lifespan(main_module.app):
             pass
-    assert events == ["initialized", "shutdown", "initialized", "shutdown"]
+    # [AUDIT FIX 2026-12-08 P3] 安全校验已前置到 init_db()/init_container() 之前
+    # （app/main.py:49），配置不合法的生产实例不再先建表、先连 Redis 再退出。
+    # 因此这一段不会再有 "initialized"，但失败路径仍必须走一次 shutdown_container()
+    # 做防御性回收（未初始化时它是幂等空操作，di.py:227-232）。
+    assert events == ["initialized", "shutdown", "shutdown"]
 
 
 @pytest.mark.asyncio

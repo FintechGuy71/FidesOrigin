@@ -28,6 +28,71 @@ function getWebSocketImpl(): typeof WebSocket {
   return _WebSocketImpl;
 }
 
+/**
+ * Map a WebSocket close code to a precise error.
+ *
+ * [Audit 2026-12-07 #18 P3] The backend closes with a specific code instead of
+ * dropping the connection:
+ *   4000 — no addresses provided (monitor.py:86)
+ *   4001 — authentication required / invalid API key / auth timeout (monitor.py:118-146)
+ *   4003 — origin not allowed / too many pending authentications (monitor.py:81,101)
+ *   4009 — authentication message too large (monitor.py:111)
+ *   1011 — authentication unavailable, server-side failure (monitor.py:138)
+ * The client previously discarded the close code and always reported
+ * 'WebSocket closed before opening', so an authentication failure looked like a
+ * generic transport error (or, worse, a 10 s timeout).
+ */
+function describeCloseError(code?: number, reason?: string): FidesOriginError {
+  const suffix = reason ? `: ${reason}` : '';
+  if (code === 4001) {
+    // [R5] 后端 4001 是复用码：除鉴权外还用于 "Too many addresses"
+    // （monitor.py:89）与 "Invalid address format"（monitor.py:95）。
+    // 只有鉴权类 reason 才给「请传 apiKey」的指引，否则会把配置错误误导成凭证问题。
+    const authReason = /authentication|api key|auth message/i;
+    if (!reason || authReason.test(reason)) {
+      return new FidesOriginError(
+        `WebSocket authentication failed${suffix}. ` +
+        'Pass an apiKey to createWebSocket() — the server rejects unauthenticated connections.',
+        'UNAUTHORIZED'
+      );
+    }
+    return new FidesOriginError(
+      `WebSocket connection rejected by the server${suffix}`,
+      'BAD_REQUEST'
+    );
+  }
+  if (code === 4003) {
+    return new FidesOriginError(
+      `WebSocket connection rejected by the server${suffix}`,
+      'UNAUTHORIZED'
+    );
+  }
+  if (code === 4000) {
+    return new FidesOriginError(
+      `WebSocket connection rejected: no addresses were provided${suffix}`,
+      'BAD_REQUEST'
+    );
+  }
+  // [R5] 4009 / 1011 此前落到通用 NETWORK_ERROR，把「消息过大」与
+  // 「服务端鉴权不可用」都伪装成传输故障。
+  if (code === 4009) {
+    return new FidesOriginError(
+      `WebSocket authentication message rejected as too large${suffix}`,
+      'BAD_REQUEST'
+    );
+  }
+  if (code === 1011) {
+    return new FidesOriginError(
+      `WebSocket authentication is temporarily unavailable${suffix}`,
+      'SERVER_ERROR'
+    );
+  }
+  return new FidesOriginError(
+    `WebSocket closed before opening${code ? ` (code ${code})` : ''}${suffix}`,
+    'NETWORK_ERROR'
+  );
+}
+
 export interface WebSocketClientOptions {
   /** WebSocket server URL */
   url: string;
@@ -41,6 +106,10 @@ export interface WebSocketClientOptions {
   heartbeatInterval?: number;
   /** Enable debug logging */
   debug?: boolean;
+  /** Reconnect automatically after an unexpected disconnect (default: true) */
+  autoReconnect?: boolean;
+  /** Event types subscribed right after the server confirms the connection */
+  subscriptions?: WebSocketEventType[];
 }
 
 export type WebSocketEventCallback = (event: TransactionEvent) => void;
@@ -98,6 +167,8 @@ export class FidesOriginWebSocket {
   private isManualClose = false;
   private connectingPromise: Promise<void> | null = null;
   private connectedHandler: (() => void) | null = null;
+  /** Timestamp of the last heartbeat acknowledgement (pong) — used for liveness. */
+  private lastPongAt = 0;
 
   private eventCallbacks: {
     transaction: WebSocketEventCallback[];
@@ -121,8 +192,13 @@ export class FidesOriginWebSocket {
       heartbeatInterval: WEBSOCKET_CONFIG.heartbeatInterval,
       debug: false,
       apiKey: '',
+      autoReconnect: true,
+      subscriptions: [],
       ...options,
     };
+    // 显式传入 undefined 时回退到默认值
+    if (!this.options.subscriptions) this.options.subscriptions = [];
+    if (this.options.autoReconnect === undefined) this.options.autoReconnect = true;
     if (!this.options.url || typeof this.options.url !== 'string') {
       throw new FidesOriginError('WebSocket URL is required', 'BAD_REQUEST');
     }
@@ -134,6 +210,10 @@ export class FidesOriginWebSocket {
     }
     if (!Number.isFinite(this.options.heartbeatInterval) || this.options.heartbeatInterval <= 0) {
       throw new FidesOriginError('heartbeatInterval must be finite and positive', 'BAD_REQUEST');
+    }
+    // [P2-8] 订阅类型在构造时校验，避免连上之后才发现配置非法
+    if (this.options.subscriptions.length > 0) {
+      validateSubscriptionEvents(this.options.subscriptions);
     }
   }
 
@@ -198,6 +278,16 @@ export class FidesOriginWebSocket {
         clearTimeout(connectionTimeout);
         this.connectedHandler = null;
         this.startHeartbeat();
+        // [P2-8] 握手完成后按配置订阅事件类型
+        if (this.options.subscriptions.length > 0) {
+          try {
+            this.subscribe(this.options.subscriptions);
+          } catch (error) {
+            if (this.options.debug) {
+              console.error('[FidesOriginWebSocket] Failed to apply subscriptions', error);
+            }
+          }
+        }
         this.connectCallbacks.forEach((cb) => cb());
         resolveOnce();
       };
@@ -241,14 +331,18 @@ export class FidesOriginWebSocket {
         socket.close();
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (this.ws !== socket) return;
         clearTimeout(connectionTimeout);
         this.connectedHandler = null;
         this.stopHeartbeat();
         this.ws = null;
         this.disconnectCallbacks.forEach((cb) => cb());
-        rejectOnce(new FidesOriginError('WebSocket closed before opening', 'NETWORK_ERROR'));
+        // [Audit 2026-12-07 #18 P3] 之前 onclose 丢弃了 close code：
+        // 未携带 API key 的连接会被后端以 4001 关闭
+        // （backend/app/controllers/monitor.py:118），客户端却要等满 10 秒
+        // 才报 'WebSocket connection timeout (10s)' —— 把鉴权失败伪装成网络超时。
+        rejectOnce(describeCloseError(event?.code, event?.reason));
         if (!this.isManualClose) this.scheduleReconnect();
       };
     });
@@ -257,7 +351,10 @@ export class FidesOriginWebSocket {
   }
 
   /**
-   * Disconnect from the WebSocket server
+   * Disconnect from the WebSocket server.
+   *
+   * [P1-5] 此处曾顺带清空所有用户注册的回调 → 文档化的 disconnect()/connect()
+   * 周期之后事件静默不再投递。批量移除请显式调用 removeAllListeners()。
    */
   disconnect(): void {
     this.isManualClose = true;
@@ -275,17 +372,23 @@ export class FidesOriginWebSocket {
       this.ws.close();
     }
 
-    // [Fix] Clear callback arrays on disconnect to prevent memory leaks in long-running apps
+    if (this.options.debug) {
+      console.log('[FidesOriginWebSocket] Disconnected');
+    }
+  }
+
+  /**
+   * Remove every registered handler.
+   *
+   * [P1-5] 批量移除回调的显式入口；disconnect() 不再隐式清空回调。
+   */
+  removeAllListeners(): void {
     this.eventCallbacks.transaction = [];
     this.eventCallbacks.risk_alert = [];
     this.eventCallbacks.compliance_alert = [];
     this.connectCallbacks = [];
     this.disconnectCallbacks = [];
     this.errorCallbacks = [];
-
-    if (this.options.debug) {
-      console.log('[FidesOriginWebSocket] Disconnected');
-    }
   }
 
   /**
@@ -319,32 +422,35 @@ export class FidesOriginWebSocket {
     callback: WebSocketEventCallback | WebSocketConnectCallback | WebSocketDisconnectCallback | WebSocketErrorCallback
   ): void {
     // [Fix] Prevent unbounded callback array growth (memory leak protection)
-    const enforceLimit = (arr: any[]) => {
-      if (arr.length >= this.MAX_CALLBACKS) {
-        if (this.options.debug) {
-          console.warn(`[FidesOriginWebSocket] Callback limit (${this.MAX_CALLBACKS}) reached for event "${event}"`);
-        }
-        arr.shift(); // remove oldest callback
-      }
+    // [Audit 2026-12-07 #18 P3] 达到上限时此前会静默 shift() 掉最早的回调：
+    // 调用方毫不知情，而被丢弃的回调也无法再用 off() 注销 → 事件悄悄不再投递。
+    // 现在：始终告警，并【拒绝】这次注册（不静默丢弃已有回调）。
+    const enforceLimit = (arr: any[]): boolean => {
+      if (arr.length < this.MAX_CALLBACKS) return true;
+      console.warn(
+        `[FidesOriginWebSocket] Callback limit (${this.MAX_CALLBACKS}) reached for event "${event}" ` +
+        '— the new callback was NOT registered. Call off() to remove a listener first.'
+      );
+      return false;
     };
 
     switch (event) {
       case 'transaction':
       case 'risk_alert':
       case 'compliance_alert':
-        enforceLimit(this.eventCallbacks[event]);
+        if (!enforceLimit(this.eventCallbacks[event])) return;
         this.eventCallbacks[event].push(callback as WebSocketEventCallback);
         break;
       case 'connect':
-        enforceLimit(this.connectCallbacks);
+        if (!enforceLimit(this.connectCallbacks)) return;
         this.connectCallbacks.push(callback as WebSocketConnectCallback);
         break;
       case 'disconnect':
-        enforceLimit(this.disconnectCallbacks);
+        if (!enforceLimit(this.disconnectCallbacks)) return;
         this.disconnectCallbacks.push(callback as WebSocketDisconnectCallback);
         break;
       case 'error':
-        enforceLimit(this.errorCallbacks);
+        if (!enforceLimit(this.errorCallbacks)) return;
         this.errorCallbacks.push(callback as WebSocketErrorCallback);
         break;
     }
@@ -430,9 +536,17 @@ export class FidesOriginWebSocket {
     }
     if (message.type === 'system') {
       const payload = message.data;
-      if (payload && typeof payload === 'object' && (payload as any).event === 'connected') {
-        this.reconnectAttempts = 0;
-        this.connectedHandler?.();
+      if (payload && typeof payload === 'object') {
+        const event = (payload as { event?: string }).event;
+        // [P3-4] 后端对 ping 的回应是 system/pong —— 记录它用于存活检测
+        if (event === 'pong') {
+          this.lastPongAt = Date.now();
+          return;
+        }
+        if (event === 'connected') {
+          this.reconnectAttempts = 0;
+          this.connectedHandler?.();
+        }
       }
       return;
     }
@@ -457,6 +571,8 @@ export class FidesOriginWebSocket {
 
   private scheduleReconnect(): void {
     if (this.isManualClose || this.reconnectTimer) return;
+    // [P2-8] autoReconnect: false → 不再自动重连
+    if (!this.options.autoReconnect) return;
     if (this.reconnectAttempts >= this.options.maxReconnectAttempts) {
       const error = new FidesOriginError(
         `Max reconnection attempts (${this.options.maxReconnectAttempts}) reached`,
@@ -472,24 +588,41 @@ export class FidesOriginWebSocket {
       baseDelay * Math.pow(2, this.reconnectAttempts - 1),
       30000
     );
+    // [P3-4] 退避加入抖动：实际延迟在名义指数退避的 [0.75x, 1.0x] 区间内随机，
+    // 避免大量客户端在同一时刻集中重连，且不会超过名义退避上限。
+    const delay = exponentialDelay - exponentialDelay * 0.25 * Math.random();
 
     if (this.options.debug) {
       console.log(
-        `[FidesOriginWebSocket] Reconnecting in ${exponentialDelay}ms (attempt ${this.reconnectAttempts})`
+        `[FidesOriginWebSocket] Reconnecting in ${Math.round(delay)}ms (attempt ${this.reconnectAttempts})`
       );
     }
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.isManualClose) void this.connect().catch(() => undefined);
-    }, exponentialDelay);
+    }, delay);
   }
 
   private startHeartbeat(): void {
     this.stopHeartbeat();
+    this.lastPongAt = Date.now();
     this.heartbeatTimer = setInterval(() => {
       const socket = this.ws;
       if (socket?.readyState !== getWebSocketImpl().OPEN) return;
+
+      // [P3-4] 存活检测：超过 2 倍心跳间隔没有收到 pong → 判定连接已死，关闭并触发重连
+      if (this.lastPongAt && Date.now() - this.lastPongAt > this.options.heartbeatInterval * 2) {
+        const err = new FidesOriginError(
+          'WebSocket heartbeat timed out (no pong received)',
+          'TIMEOUT'
+        );
+        this.errorCallbacks.forEach((cb) => cb(err));
+        this.lastPongAt = 0;
+        socket.close();
+        return;
+      }
+
       try {
         this.send('ping', {});
       } catch (error) {

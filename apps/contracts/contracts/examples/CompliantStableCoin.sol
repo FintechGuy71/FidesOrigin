@@ -48,6 +48,10 @@ contract CompliantStableCoin is ERC20, AccessControl, Pausable {
     
     /// @notice 用户每日已用额度 (account => day => amount)
     mapping(address => mapping(uint256 => uint256)) public dailySpent;
+    /// @notice [AUDIT 2026-12-07 03-P3-1] 接收方当日收到的铸造额（与流出额度分桶）
+    mapping(address => mapping(uint256 => uint256)) public dailyMinted;
+    /// @notice [AUDIT 2026-12-07 03-P3-1] 发行方（MINTER_ROLE）当日累计铸造额
+    mapping(address => mapping(uint256 => uint256)) public dailyIssued;
     
     /// @notice 最大单笔转账金额 (硬上限)
     uint256 public constant MAX_TX_AMOUNT = 10000000 * 10**6; // 1000万
@@ -95,7 +99,12 @@ contract CompliantStableCoin is ERC20, AccessControl, Pausable {
         address _complianceEngine
     ) ERC20(name, symbol) {
         if (_complianceEngine == address(0)) revert InvalidAddress();
-        
+        // [AUDIT 2026-12-07 03-P2-6] setComplianceEngine 一直带 code.length 校验
+        // （[L-02 FIX]），但主部署路径 —— 构造器 —— 没有。对无代码地址的调用会
+        // 「成功」，于是 try 分支恒被取用，制裁/AML 筛查在 mint / burn / transfer
+        // 上全部静默失效，而 complianceEnabled 仍报 true。
+        if (_complianceEngine.code.length == 0) revert InvalidAddress();
+
         complianceEngine = IAssetCompliance(_complianceEngine);
         
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
@@ -134,10 +143,19 @@ contract CompliantStableCoin is ERC20, AccessControl, Pausable {
                 revert ComplianceCheckFailed("Mint exceeds max transaction amount");
             }
             uint256 currentDay = block.timestamp / 1 days;
-            if (dailySpent[to][currentDay] + amount > policy.dailyLimit) {
+            // [AUDIT 2026-12-07 03-P3-1] 原实现把 mint 流入与 transfer 流出记进同一个
+            //   dailySpent 桶：收款方收到铸造后自己的转出额度被同步扣掉（被收的金额
+            //   算成已花掉），而发行方累计发行量没有任何上限 —— 限额可以对每个收款方
+            //   各打满一次。拆成三个桶：接收方侧 dailyMinted、发行方侧 dailyIssued、
+            //   流出侧 dailySpent（保持原语义，_checkCompliance / simulateTransfer 不变）。
+            if (dailyMinted[to][currentDay] + amount > policy.dailyLimit) {
                 revert ComplianceCheckFailed("Mint exceeds recipient daily limit");
             }
-            dailySpent[to][currentDay] += amount;
+            dailyMinted[to][currentDay] += amount;
+            if (dailyIssued[msg.sender][currentDay] + amount > policy.dailyLimit) {
+                revert ComplianceCheckFailed("Mint exceeds issuer daily limit");
+            }
+            dailyIssued[msg.sender][currentDay] += amount;
         }
 
         // 铸造时检查接收方风险
@@ -367,13 +385,18 @@ contract CompliantStableCoin is ERC20, AccessControl, Pausable {
         // [F-08 FIX R2] try/catch 容错：引擎 validateTransfer 要求
         // msg.sender==from 或 OPERATOR_ROLE，代币合约调用必然 Unauthorized。
         // 原实现直接调用必 revert，导致模拟功能整体不可用。
+        // [AUDIT 2026-12-07] deploy-full.js 已给本代币授予引擎 OPERATOR_ROLE，正常
+        // 路径不再进入 catch；一旦进入即表示引擎不可达或拒绝，必须 fail-closed。
+        // 同时把 `d != BLOCK` 收紧为「只有 ALLOW / FLAG 算可执行」：HOLD 表示资金
+        // 转入托管等待审核，转账并不会成功，原实现把它算作 wouldSucceed=true。
+        // 与 packages/sdk/on-chain/src/compliance.ts 的 deriveSimulationOutcome 对齐。
         try complianceEngine.validateTransfer(from, to, amount, address(this)) returns (
             IAssetCompliance.Decision d, string memory r
         ) {
-            return (d != IAssetCompliance.Decision.BLOCK, d, r);
-        } catch {
-            // 引擎不可达/未授权时回退：本地策略已通过则视为成功，并明确标注原因
-            return (true, IAssetCompliance.Decision.ALLOW, "engine check skipped (unauthorized or unavailable)");
+            bool executable = d == IAssetCompliance.Decision.ALLOW || d == IAssetCompliance.Decision.FLAG;
+            return (executable, d, r);
+        } catch (bytes memory reason) {
+            return (false, IAssetCompliance.Decision.BLOCK, _getRevertMsg(reason));
         }
     }
     

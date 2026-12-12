@@ -158,6 +158,8 @@ async def monitor_stream(
         return
 
     try:
+        # [AUDIT FIX 2026-12-10 P2] 握手帧与初始快照帧由服务端生成、条数受
+        # _MAX_SUBSCRIPTION_ADDRESSES 约束，不套用 30 条/分钟客户端限速。
         connected = await manager.send_message(
             client_id,
             MonitorStreamMessage(
@@ -169,29 +171,42 @@ async def monitor_stream(
                     "min_risk_score": min_risk_score,
                 },
             ),
+            bypass_rate_limit=True,
         )
         if not connected:
             return
 
         addr_repo = get_container().get_address_repository(db)
-        for address in address_list:
+        for index, address in enumerate(address_list):
             addr_risk = await addr_repo.get_by_address(address)
-            if addr_risk:
-                await manager.send_message(
-                    client_id,
-                    MonitorStreamMessage(
-                        type="risk_alert",
-                        data={
-                            "event": "initial_risk",
-                            "address": address,
-                            "risk_score": addr_risk.risk_score,
-                            "risk_level": getattr(
-                                addr_risk.risk_level, "value", addr_risk.risk_level
-                            ),
-                            "status": getattr(addr_risk.status, "value", addr_risk.status),
-                        },
-                    ),
+            if not addr_risk:
+                continue
+            delivered = await manager.send_message(
+                client_id,
+                MonitorStreamMessage(
+                    type="risk_alert",
+                    data={
+                        "event": "initial_risk",
+                        "address": address,
+                        "risk_score": addr_risk.risk_score,
+                        "risk_level": getattr(
+                            addr_risk.risk_level, "value", addr_risk.risk_level
+                        ),
+                        "status": getattr(addr_risk.status, "value", addr_risk.status),
+                    },
+                ),
+                bypass_rate_limit=True,
+            )
+            if not delivered:
+                # send_message 返回 False 时连接已被 disconnect()（发送超时或异常）。
+                # 原实现不检查返回值，继续对剩余地址做无用的数据库查询。
+                logger.warning(
+                    "websocket_initial_snapshot_aborted",
+                    client_id=client_id,
+                    failed_address=address,
+                    remaining=len(address_list) - index - 1,
                 )
+                break
 
         while True:
             try:
@@ -279,7 +294,10 @@ async def monitor_stream(
                             )
                             continue
 
-                        manager.disconnect(client_id)
+                        # [AUDIT FIX 2026-12-10 P2] 同一连接换订阅，不是真正断开：
+                        # 保留 30 条/分钟窗口，否则客户端可用 update_subscription
+                        # 无限重置限速。
+                        manager.disconnect(client_id, keep_rate_limit=True)
                         new_subscription = MonitorSubscription(
                             addresses=new_addresses,
                             min_risk_score=new_min_score,

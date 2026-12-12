@@ -6,9 +6,12 @@ const fs = require('fs');
 const path = require('path');
 
 const WRITE = process.env.WRITE === 'true';
-const SINGLETON = ethers.getAddress('0x41675C099F32341bf84BFc5382aF534df5C7461a');
-const FACTORY = ethers.getAddress('0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67');
-const FALLBACK = ethers.getAddress('0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99');
+// [AUDIT FIX 2026-12-07] 与 deploy-gnosis-safe.js 共用同一套 Safe 常量，从结构上消除漂移。
+const { SAFE_ADDRESSES } = require('./lib/safe-constants.cjs');
+const SEPOLIA_SAFE = SAFE_ADDRESSES[11155111];
+const SINGLETON = ethers.getAddress(SEPOLIA_SAFE.singleton);
+const FACTORY = ethers.getAddress(SEPOLIA_SAFE.proxyFactory);
+const FALLBACK = ethers.getAddress(SEPOLIA_SAFE.fallbackHandler);
 const results = [];
 const add = (name, status, detail = '', receipt = null) => {
   const item = { name, status, detail };
@@ -20,7 +23,10 @@ const add = (name, status, detail = '', receipt = null) => {
 async function main() {
   if (!process.env.ADMIN_PRIVATE_KEY) throw new Error('ADMIN_PRIVATE_KEY is required');
   const provider = new ethers.JsonRpcProvider(process.env.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com');
-  const deployer = new ethers.Wallet(process.env.ADMIN_PRIVATE_KEY, provider);
+  // [AUDIT FIX 2026-12-07] 本脚本自行构造 signer，绕过了 hardhat.config.ts 的
+  // deploymentAccount()，因此必须在这里同样拒绝公开已知的测试私钥。
+  const { assertDeployerKey } = require('./lib/deployer-key.cjs');
+  const deployer = new ethers.Wallet(assertDeployerKey(process.env.ADMIN_PRIVATE_KEY), provider);
   if ((await provider.getNetwork()).chainId !== 11155111n) throw new Error('Not Sepolia');
   const codes = {};
   for (const [name, address] of Object.entries({ SINGLETON, FACTORY, FALLBACK })) {

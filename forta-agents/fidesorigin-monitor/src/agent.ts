@@ -10,19 +10,21 @@ import { Interface, parseUnits, formatUnits, decodeBytes32String } from 'ethers'
 
 // [P2 Fix] 移除了硬编码默认值，所有地址必须通过环境变量配置
 // 如未配置，Agent 拒绝启动并给出明确错误提示
+/* [P3-5 FIX] 原实现强制要求 COMPLIANT_STABLECOIN 与 RISK_REGISTRY 两个环境变量，
+   但五个 filterLog 调用全部只以 COMPLIANCE_ENGINE 过滤，这两个变量在整个文件中
+   除了「声明 + 校验」之外没有任何使用处 —— 运维必须设置两个无意义的变量才能启动，
+   缺失任一个即 throw 让 agent 崩溃；反过来若运维按变量名填入代币/档案地址，
+   会误以为 agent 在监控这些合约，实际并未订阅。已删除这两个变量及其校验。
+
+   [P3-6 FIX] 必须指向 **Diamond 代理地址**（apps/subgraph/DEPLOY.md 记载的
+   0xdF36A8b1…，6 facets）：ContractPaused / QuarantineReleased 由 facet 发出，
+   但 Diamond 的事件由代理地址发出，故用代理地址过滤才能命中；若填成标准版
+   ComplianceEngine 地址或别的地址，这些事件将永远匹配不上且无任何报错。 */
 const COMPLIANCE_ENGINE = process.env.COMPLIANCE_ENGINE;
-const COMPLIANT_STABLECOIN = process.env.COMPLIANT_STABLECOIN;
-const RISK_REGISTRY = process.env.RISK_REGISTRY;
 
 // 启动时校验必需环境变量
 if (!COMPLIANCE_ENGINE) {
-  throw new Error('[FORTA CONFIG] COMPLIANCE_ENGINE env var is required. Set it to the deployed ComplianceEngine contract address.');
-}
-if (!COMPLIANT_STABLECOIN) {
-  throw new Error('[FORTA CONFIG] COMPLIANT_STABLECOIN env var is required. Set it to the deployed CompliantStableCoin contract address.');
-}
-if (!RISK_REGISTRY) {
-  throw new Error('[FORTA CONFIG] RISK_REGISTRY env var is required. Set it to the deployed RiskRegistry contract address.');
+  throw new Error('[FORTA CONFIG] COMPLIANCE_ENGINE env var is required. Set it to the deployed ComplianceEngine (Diamond proxy) contract address.');
 }
 
 // [Critical Fix] 使用合约实际定义的事件签名，替换之前错误的 ComplianceCheck 事件
@@ -140,18 +142,26 @@ const handleTransaction: HandleTransaction = async (
     const complianceChecks = txEvent.filterLog(EVENT_ABIS[2], COMPLIANCE_ENGINE);
     for (const log of complianceChecks) {
       const { addr, riskScore, isCompliant, checkType } = log.args;
-      const riskScoreNum = Number(riskScore);
+      /* [P3-6 FIX] riskScore 是 indexed uint256。原实现用 Number(riskScore) 转成
+         IEEE-754 双精度后再做阈值判断 —— 超过 2^53 的值会失真，阈值判断建立在失真值上。
+         改为全程用 BigInt 比较；Number(...) 仅用于展示字符串。 */
+      // 运行时类型不确定（bigint / number / string）→ 先 String 再 BigInt，三种都安全；
+      // 直接 BigInt(riskScore) 在非 bigint 输入下会抛，被外层 try/catch 吞成 FIDES-AGENT-ERROR。
+      const riskScoreBig = BigInt(String(riskScore));
+      const riskScoreNum = Number(riskScoreBig);
       const checkTypeStr = bytes32ToString(checkType);
 
       // 地址不合规或高风险评分 → 对应旧的 FLAG 决策（需人工关注）
-      if (!isCompliant || riskScoreNum >= 80) {
+      if (!isCompliant || riskScoreBig >= BigInt(80)) {
         findings.push(
           Finding.fromObject({
             name: 'FidesOrigin 高风险地址合规检查',
             description: `地址 ${addr} 合规检查不通过 (riskScore=${riskScoreNum}, isCompliant=${isCompliant}, checkType=${checkTypeStr})`,
             alertId: 'FIDES-FLAG-001',
-            severity: riskScoreNum >= 95 ? FindingSeverity.High : FindingSeverity.Medium,
-            type: FindingType.Info,
+            severity: riskScoreBig >= BigInt(95) ? FindingSeverity.High : FindingSeverity.Medium,
+            // [P3-6 FIX] 原为 FindingType.Info —— 高风险告警配 Info 类型会让 Forta 的
+            // 去重/分级策略失准；改为 Suspicious，与 High/Medium 严重度配对。
+            type: FindingType.Suspicious,
             metadata: {
               addr: String(addr),
               riskScore: String(riskScoreNum),
@@ -195,6 +205,8 @@ const handleTransaction: HandleTransaction = async (
           alertId: 'FIDES-HOLD-003',
           severity: FindingSeverity.Info,
           type: FindingType.Info,
+          // [P3-6 FIX] 原缺 addresses 字段 —— 该类告警本就应给出相关地址。
+          addresses: [String(operator)],
           metadata: {
             quarantineId: String(quarantineId),
             operator: String(operator),

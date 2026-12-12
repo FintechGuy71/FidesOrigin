@@ -17,10 +17,10 @@ describe('CompliantStableCoin', function () {
     user2 = fixture.user2;
     oracle = fixture.oracle;
 
-    // Disable compliance engine integration since ComplianceEngine.sol
-    // does not implement IAssetCompliance (preTransferHook, validateTransfer, etc.)
-    // This is a contract-level architecture issue.
-    // [K3 Fix C-17] Compliance enabled for testing - previously disabled
+    // [AUDIT 2026-12-07 05-P3] 原注释声称 ComplianceEngine.sol 未实现 IAssetCompliance
+    // （preTransferHook / validateTransfer 等）。该说法已过期：ComplianceEngine.preTransferHook
+    // 存在于 ComplianceEngine.sol:499。合规开关现由下方 beforeEach 显式控制（先关后开），
+    // 不再依赖"引擎未实现"这一旧前提。
 
     // Set up risk profiles for addresses used in compliance checks
     await riskRegistry.connect(owner).updateRiskProfile(user1.address, 10, 1, [], false);
@@ -64,11 +64,32 @@ describe('CompliantStableCoin', function () {
       expect(await stableCoin.balanceOf(user2.address)).to.equal(1000 * 10 ** 6);
     });
 
-    it('should BLOCK transfer exceeding maxTxAmount', async function () {
-      await stableCoin.connect(owner).toggleCompliance(true);
+    // [AUDIT 2026-12-07 05-P2] 原用例只断言 ComplianceCheckFailed 这个错误名，而本地策略层
+    // （CompliantStableCoin.sol:277-290）与引擎 hook 层（:292-300）抛出的是同一个自定义错误，
+    // 因此无法区分究竟哪一层拦截——任一层被绕过都会被另一层掩盖。改为两条各自隔离一层的用例。
+    it('should BLOCK transfer exceeding maxTxAmount via the local policy layer', async function () {
+      // 关闭引擎 hook，只留本地策略层。
+      await stableCoin.connect(owner).toggleCompliance(false);
+      await stableCoin.connect(owner).setLocalPolicyEnabled(true);
+
       const maxTx = (await stableCoin.policy()).maxTxAmount;
       await expect(
         stableCoin.connect(user1).transfer(user2.address, maxTx + 1n)
+      ).to.be.revertedWithCustomError(stableCoin, 'ComplianceCheckFailed')
+        .withArgs('Exceeds max transaction amount');
+    });
+
+    it('should BLOCK a transfer rejected by the compliance engine hook', async function () {
+      // 关闭本地策略层，只留引擎 hook。目标地址无风险档案且引擎开启严格模式，
+      // ComplianceViews.preTransferHook → _assertNotBlocked 必然 revert RiskBlocked
+      // （ComplianceViews.sol:309-316），再由 _checkCompliance 包装成 ComplianceCheckFailed。
+      await stableCoin.connect(owner).setLocalPolicyEnabled(false);
+      await stableCoin.connect(owner).toggleCompliance(true);
+      await complianceEngine.connect(owner).setBlockUnknownProfiles(true);
+
+      const stranger = ethers.Wallet.createRandom().address;
+      await expect(
+        stableCoin.connect(user1).transfer(stranger, 1n)
       ).to.be.revertedWithCustomError(stableCoin, 'ComplianceCheckFailed');
     });
   });
@@ -155,8 +176,11 @@ describe('CompliantStableCoin', function () {
     });
 
     it('should allow transfer after KYC verification', async function () {
-      // Compliance must stay disabled because ComplianceEngine.preTransferHook
-      // does not exist. KYC verification itself was tested above.
+      // [AUDIT 2026-12-07 05-P3] 原注释声称 "ComplianceEngine.preTransferHook does not exist"，
+      // 因此合规必须保持关闭。该说法已过期：ComplianceEngine.preTransferHook 确实存在
+      // （ComplianceEngine.sol:499，委派给 ComplianceViews.preTransferHook）。本文件 beforeEach
+      // （:38-40）已重新开启 toggleCompliance 与 setLocalPolicyEnabled，因此本用例同时经过本地
+      // 策略层与引擎 hook 两层；user1/user2 在 :26-27 已设为低风险档案，引擎应放行。
       await stableCoin.connect(owner).setPolicy({
         maxTxAmount: 1000000n * 10n ** 6n,
         dailyLimit: 5000000n * 10n ** 6n,

@@ -5,6 +5,7 @@
     "sepolia": {
       "chainId": 11155111,
       "current": {
+        "$comment": "current 段 = 当前生效的合约地址。PreTransactionGuard 自 v3.1.0 起已被权威部署脚本 apps/contracts/scripts/deploy-full.js 部署并接线到 FidesCompliance（guardEnabled == true）；Sepolia 全新部署完成后，请把该次部署记录 apps/contracts/deployments/sepolia-latest.json 中的 contracts.PreTransactionGuard.address 回填到此，null 表示尚未部署、引用前必须先部署。",
         "RiskRegistry": "0x953f985f38f94d6159c0600d1f15D543895cE896",
         "PolicyEngine": "0xCA12BB2daD2a6D429277823366D8C88a490EDDeA",
         "ComplianceEngine": "0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E",
@@ -13,7 +14,8 @@
         "MerkleRiskRegistry": "0x31A034efbe22eDc1a78ceb37F52BA869D869c33B",
         "FidesOriginTimelock": "0x02c7e72a10E9893Fd5bE12B62CA67954035a1DFA",
         "TestUSD": "0x34c76eE51f3A063365279f510dA9503dF809D374",
-        "CompliantStableCoin": "0x2245A8FCf6aca017327eA8950Ba510e9596595E9"
+        "CompliantStableCoin": "0x2245A8FCf6aca017327eA8950Ba510e9596595E9",
+        "PreTransactionGuard": "0xf91Aa2Cf580deCee5e17c456a447b62BD5fe7977"
       },
       "proxies": {
         "RiskRegistry": {
@@ -42,9 +44,10 @@
         }
       },
       "notDeployed": {
-        "$comment": "v3.1.0 未部署的组件，引用前请先部署",
+        "$comment": "v3.1.0 未部署的组件，引用前请先部署。PreTransactionGuard 已由 deploy-full.js 纳入部署流程，待 Sepolia 全新部署后从 current 段读取地址。",
         "CompliantSmartWallet": null,
-        "RiskOracle": null
+        "RiskOracle": null,
+        "PreTransactionGuard": null
       },
       "deprecated": {
         "$comment": "历史各代地址，仅供溯源，禁止新代码引用",

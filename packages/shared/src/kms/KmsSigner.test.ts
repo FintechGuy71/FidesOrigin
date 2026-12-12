@@ -67,6 +67,8 @@ describe('createSigner', () => {
   it('should create a LocalSigner when KMS_PROVIDER=local', async () => {
     process.env.KMS_PROVIDER = 'local';
     process.env.NODE_ENV = 'development';
+    // [FIX 2026-12-08 P1] 明文私钥需要显式 opt-in
+    process.env.ALLOW_LOCAL_SIGNER = 'true';
 
     const signer = await createSigner({
       localPrivateKey: '0x' + '2'.repeat(64),
@@ -87,6 +89,7 @@ describe('createSigner', () => {
   it('should throw if local mode has no private key', async () => {
     process.env.KMS_PROVIDER = 'local';
     process.env.NODE_ENV = 'development';
+    process.env.ALLOW_LOCAL_SIGNER = 'true';
     delete process.env.SYNC_PRIVATE_KEY;
     delete process.env.PRIVATE_KEY;
 
@@ -96,6 +99,7 @@ describe('createSigner', () => {
   it('should create a LocalSigner from SYNC_PRIVATE_KEY env var', async () => {
     process.env.KMS_PROVIDER = 'local';
     process.env.NODE_ENV = 'development';
+    process.env.ALLOW_LOCAL_SIGNER = 'true';
     process.env.SYNC_PRIVATE_KEY = '0x' + '4'.repeat(64);
 
     const signer = await createSigner();
@@ -105,18 +109,64 @@ describe('createSigner', () => {
   it('should create a LocalSigner from PRIVATE_KEY env var', async () => {
     process.env.KMS_PROVIDER = 'local';
     process.env.NODE_ENV = 'development';
+    process.env.ALLOW_LOCAL_SIGNER = 'true';
     process.env.PRIVATE_KEY = '0x' + '5'.repeat(64);
 
     const signer = await createSigner();
     expect(signer).toBeInstanceOf(LocalSigner);
   });
 
-  it('should default to local when KMS_PROVIDER is unset', async () => {
+  it('should default to aws (KMS) when KMS_PROVIDER is unset', async () => {
+    // [FIX 2026-12-08 P1] 默认必须是安全 signer —— 明文私钥不再是默认值。
     delete process.env.KMS_PROVIDER;
+    delete process.env.AWS_KMS_KEY_ID;
     process.env.NODE_ENV = 'development';
     process.env.PRIVATE_KEY = '0x' + '6'.repeat(64);
 
-    const signer = await createSigner();
+    await expect(createSigner()).rejects.toThrow('requires AWS_KMS_KEY_ID');
+  });
+
+  it('should reject local mode when NODE_ENV is unset (fail-closed)', async () => {
+    process.env.KMS_PROVIDER = 'local';
+    process.env.ALLOW_LOCAL_SIGNER = 'true';
+    delete process.env.NODE_ENV;
+
+    await expect(
+      createSigner({ localPrivateKey: '0x' + '6'.repeat(64) })
+    ).rejects.toThrow('forbidden in production');
+  });
+
+  it('should reject local mode when NODE_ENV is not exactly "production"', async () => {
+    // 旧守卫只比较 'production' 字符串：'prod' / 'Production' / 'production ' 全部绕过
+    process.env.KMS_PROVIDER = 'local';
+    process.env.ALLOW_LOCAL_SIGNER = 'true';
+    process.env.NODE_ENV = 'prod';
+
+    await expect(
+      createSigner({ localPrivateKey: '0x' + '6'.repeat(64) })
+    ).rejects.toThrow('forbidden in production');
+  });
+
+  it('should reject local mode without explicit opt-in even in development', async () => {
+    process.env.KMS_PROVIDER = 'local';
+    process.env.NODE_ENV = 'development';
+    delete process.env.ALLOW_LOCAL_SIGNER;
+
+    await expect(
+      createSigner({ localPrivateKey: '0x' + '6'.repeat(64) })
+    ).rejects.toThrow('requires explicit opt-in');
+  });
+
+  it('should accept local mode with an explicit config opt-in in development', async () => {
+    process.env.KMS_PROVIDER = 'local';
+    process.env.NODE_ENV = 'development';
+    delete process.env.ALLOW_LOCAL_SIGNER;
+
+    const signer = await createSigner({
+      localPrivateKey: '0x' + '6'.repeat(64),
+      allowLocalSigner: true,
+    });
+
     expect(signer).toBeInstanceOf(LocalSigner);
   });
 });
@@ -134,8 +184,26 @@ describe('createLocalSigner', () => {
 
   it('should return a LocalSigner in development', () => {
     process.env.NODE_ENV = 'development';
+    // [FIX 2026-12-08 P1] 明文私钥需要显式 opt-in
+    process.env.ALLOW_LOCAL_SIGNER = 'true';
     const signer = createLocalSigner('0x' + '7'.repeat(64));
     expect(signer).toBeInstanceOf(LocalSigner);
+  });
+
+  it('should throw when NODE_ENV is unset even with explicit opt-in', () => {
+    process.env.ALLOW_LOCAL_SIGNER = 'true';
+    delete process.env.NODE_ENV;
+    expect(() => createLocalSigner('0x' + '7'.repeat(64))).toThrow(
+      'forbidden in production'
+    );
+  });
+
+  it('should throw without explicit opt-in in development', () => {
+    process.env.NODE_ENV = 'development';
+    delete process.env.ALLOW_LOCAL_SIGNER;
+    expect(() => createLocalSigner('0x' + '7'.repeat(64))).toThrow(
+      'requires explicit opt-in'
+    );
   });
 
   it('should throw in production', () => {
@@ -310,27 +378,29 @@ describe('KmsSigner._derToRSV (DER → flat RSV)', () => {
     expect(recovered.toLowerCase()).toBe(wallet.address.toLowerCase());
   });
 
-  it('should emit EIP-155 v for a chain-specific signature', () => {
+  it('should always emit a 65-byte flat signature (parity-only v), for any chain id', () => {
     const sig = new ethers.SigningKey(PK).sign(msgHash);
     const der = encodeDer(sig.r, sig.s);
     const chainId = 11155111; // Sepolia
     const signer = makeSignerForDer(wallet.address, chainId);
 
-    const flat = (signer as any)._derToRSV(der, msgHash, wallet.address, chainId);
+    // [FIX 2026-12-08 P0] chainId 不再参与 v 的计算：EIP-155 的 v 是变长大整数，
+    // chainId ≥ 111 时塞不进扁平签名 1 字节的 v 槽（旧实现产出 68 字节，
+    // Signature.from 抛 "invalid raw signature length"，signMessage/signTransaction 全挂）。
+    const flat = (signer as any)._derToRSV(der, msgHash, wallet.address);
 
     // r 部分必须原样保留（DER 解析正确的直接证据）
     expect(flat.slice(0, 66)).toBe(sig.r);
-    // EIP-155 下 v = 35 + 2*chainId(+0/1)，对 Sepolia 是 22310257/22310258 →
-    // hex '1546c71'/'1546c72'（7 位，奇数长度需补零成 8 位）。
-    // 注意：此时 flat 不是 65 字节标准签名，无法喂给 recoverAddress（这是 EIP-155 的预期行为，
-    // 交易序列化时由 Transaction.from 处理），故此处校验 v 的取值与字节对齐而非恢复地址。
-    const vHex = flat.slice(130);
-    expect(vHex.length % 2).toBe(0); // 必须补到偶数长度（否则 Signature.from 抛异常，R3-H7）
-    const v = parseInt(vHex, 16);
-    const baseV = 35 + chainId * 2;
-    expect(v === baseV || v === baseV + 1).toBe(true);
-    // r/s 结构仍完整：去掉 v 后应是 64 字节
-    expect(flat.slice(0, 130).length).toBe(2 + 64 + 64);
+    // 恒为 65 字节（r 32 + s 32 + v 1）
+    expect(ethers.getBytes(flat).length).toBe(65);
+    expect(flat.length).toBe(2 + 64 + 64 + 2);
+    // v 只携带 recovery parity
+    const v = parseInt(flat.slice(130), 16);
+    expect(v === 27 || v === 28).toBe(true);
+    // 必须能被 ethers 解析并恢复出签名者
+    expect(ethers.recoverAddress(msgHash, flat).toLowerCase()).toBe(
+      wallet.address.toLowerCase()
+    );
   });
 
   it('should enforce low-s normalization (EIP-2 / BIP-62)', () => {
@@ -372,4 +442,139 @@ describe('KmsSigner._derToRSV (DER → flat RSV)', () => {
       /r exceeds buffer|Invalid DER/
     );
   });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// 7. 端到端回归：KMS 签名 → 可解析的原始交易 / 可验证的消息签名
+//
+// [FIX 2026-12-08 P0 回归测试]
+//   1. signTransaction 过去必然抛 "unsigned transaction cannot define '.from'"，
+//      现在必须产出能被 ethers.Transaction.from() 解析、且签名者地址正确的原始交易。
+//   2. chainId ≥ 111 时过去会产出 66/68 字节的扁平签名（Signature.from 抛
+//      "invalid raw signature length"），现在 signMessage 的结果必须恒为 65 字节，
+//      且能被 ethers.verifyMessage() 还原出签名者地址。
+//
+// mock KMS：按 AWS KMS 的语义对调用方发来的 32 字节摘要做 ECDSA-SHA256 签名，
+// 并按 KMS 的 DER 规则返回（与 _derToRSV 的解析路径完全对称）。
+// ───────────────────────────────────────────────────────────────────────────
+
+const E2E_PK = '0x' + '11'.repeat(32);
+const E2E_WALLET = new ethers.Wallet(E2E_PK);
+
+/** mock KMS client：对 MessageType=DIGEST 的请求，用真实私钥签摘要并返回 DER 签名 */
+function makeMockKmsClient(privateKey: string) {
+  const key = new ethers.SigningKey(privateKey);
+  return {
+    async send(command: any): Promise<any> {
+      const input = command?.input ?? {};
+      if (input.MessageType === 'DIGEST') {
+        const digest = new Uint8Array(input.Message);
+        const sig = key.sign(digest);
+        return { Signature: encodeDer(sig.r, sig.s) };
+      }
+      throw new Error(`Unexpected KMS command: ${command?.constructor?.name}`);
+    },
+  };
+}
+
+/**
+ * 离线 provider 替身：只实现 populateTransaction 用到的方法
+ * （getNetwork / getFeeData / getTransactionCount / estimateGas），不发任何 RPC。
+ */
+function makeStubProvider(chainId: number): ethers.Provider {
+  const network = new ethers.Network('stub', chainId);
+  return {
+    getNetwork: async () => network,
+    getFeeData: async () => ({
+      gasPrice: 10n,
+      maxFeePerGas: 20n,
+      maxPriorityFeePerGas: 1n,
+    }),
+    getTransactionCount: async () => 0,
+    estimateGas: async () => 21000n,
+  } as unknown as ethers.Provider;
+}
+
+describe('KmsSigner end-to-end (mocked KMS client)', () => {
+  const client = makeMockKmsClient(E2E_PK);
+
+  it('should sign a transaction into a parseable raw tx with the correct signer', async () => {
+    const provider = makeStubProvider(11155111);
+    const signer = new KmsSigner(
+      client as any,
+      'test-key',
+      E2E_WALLET.address,
+      provider,
+      11155111
+    );
+
+    const raw = await signer.signTransaction({
+      to: '0x0000000000000000000000000000000000000001',
+      value: 0n,
+      gasLimit: 21000n,
+      nonce: 0,
+      chainId: 11155111,
+      type: 2,
+      maxFeePerGas: 10n,
+      maxPriorityFeePerGas: 1n,
+    });
+
+    expect(raw.startsWith('0x')).toBe(true);
+
+    // 产出的 raw tx 必须能被 ethers 解析
+    const parsed = ethers.Transaction.from(raw);
+    expect(parsed.chainId).toBe(11155111n);
+    expect(parsed.type).toBe(2);
+    // 签名者地址必须与 KMS 公钥推导出的地址一致
+    expect(parsed.from?.toLowerCase()).toBe(E2E_WALLET.address.toLowerCase());
+    expect(
+      ethers.recoverAddress(parsed.unsignedHash, parsed.signature!).toLowerCase()
+    ).toBe(E2E_WALLET.address.toLowerCase());
+    // 扁平签名必须恒为 65 字节
+    expect(ethers.getBytes(parsed.signature!.serialized).length).toBe(65);
+  });
+
+  it('should keep the EIP-155 chain binding on a legacy (type 0) transaction', async () => {
+    const provider = makeStubProvider(1);
+    const signer = new KmsSigner(client as any, 'test-key', E2E_WALLET.address, provider, 1);
+
+    const raw = await signer.signTransaction({
+      to: '0x0000000000000000000000000000000000000001',
+      value: 0n,
+      gasLimit: 21000n,
+      nonce: 0,
+      gasPrice: 10n,
+      chainId: 1,
+      type: 0,
+    });
+
+    const parsed = ethers.Transaction.from(raw);
+    expect(parsed.from?.toLowerCase()).toBe(E2E_WALLET.address.toLowerCase());
+    // ethers 从 legacy 交易的 v 里反推 chainId：(v - 35) / 2 === 1
+    // → 说明 EIP-155 绑定已由 ethers 在序列化阶段正确写入（扁平签名本身只带 parity）
+    expect(parsed.chainId).toBe(1n);
+  });
+
+  it.each([1, 111, 11155111])(
+    'should produce a verifiable 65-byte message signature at chainId %i',
+    async (chainId) => {
+      const signer = new KmsSigner(
+        client as any,
+        'test-key',
+        E2E_WALLET.address,
+        makeStubProvider(chainId),
+        chainId
+      );
+
+      const message = 'Hello, FidesOrigin!';
+      const signature = await signer.signMessage(message);
+
+      // 扁平签名必须恒为 65 字节（chainId ≥ 111 时旧实现会变成 66/68 字节）
+      expect(ethers.getBytes(signature).length).toBe(65);
+      // 必须能被 ethers.verifyMessage 还原出签名者地址
+      expect(ethers.verifyMessage(message, signature).toLowerCase()).toBe(
+        E2E_WALLET.address.toLowerCase()
+      );
+    }
+  );
 });

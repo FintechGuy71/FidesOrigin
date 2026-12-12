@@ -1,70 +1,22 @@
-import { ethers } from 'ethers';
-const { Contract, JsonRpcProvider } = ethers;
+/**
+ * [P0-2 FIX] 已废弃的第二套实现（原手写 ABI 整体过时，现改为薄转发层）。
+ *
+ * 原问题：
+ * - assessTransaction 只声明了 3 个 tuple 分量 (from,to,value)，选择器与链上签名
+ *   assessTransaction((address,address,uint256,address,bytes,uint256)) 不符；
+ *   链上无此函数且 PreTransactionGuard 没有 fallback → 每次调用都 revert。
+ * - assessAddress 把 struct 声明成 4 个平铺值 → 按 struct 解码必然越界。
+ * - assessBatch 声明成 (uint8[],uint256[])，链上实际返回 RiskAssessment[]。
+ * - 缺少 currentMerkleRoot()。
+ *
+ * 现在本文件只是 src/index.ts 的转发层：ABI 与 RiskAssessment 结构与发布产物（dist/）完全一致，
+ * 不可能再与链上或与 src/index.ts 发生漂移。
+ *
+ * 注意：本文件不纳入构建（tsconfig 的 include 只覆盖 src 目录下的 .ts 文件），仓库内也已无引用，
+ * 待允许删除文件后应直接删除本文件。
+ */
+export * from './index.ts';
+export { default } from './index.ts';
 
-export const FIDES_GUARD_ABI = [
-  'function assessAddress(address addr) view returns (uint8 action, uint256 riskScore, uint256 confidence, string reason)',
-  'function assessTransaction(tuple(address from, address to, uint256 value) intent) view returns (uint8 action, uint256 riskScore, uint256 confidence, string reason)',
-  'function assessBatch(address[] addrs) view returns (uint8[] actions, uint256[] scores)',
-  'function sanctionedCache(address) view returns (bool)',
-  'function updateSanctionedCache(address addr, bool sanctioned)',
-  'function blockThreshold() view returns (uint256)',
-  'function warnThreshold() view returns (uint256)',
-];
-
-// Hardhat local / Sepolia testnet addresses (update after real deployment)
-export const GUARD_ADDRESSES = {
-  hardhat: '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512',
-  sepolia: null, // To be filled after Sepolia deployment
-};
-
-export class FidesGuard {
-  constructor(providerOrUrl, guardAddress) {
-    const provider =
-      typeof providerOrUrl === 'string' ? new JsonRpcProvider(providerOrUrl) : providerOrUrl;
-    this.contract = new Contract(guardAddress, FIDES_GUARD_ABI, provider);
-    this.cache = new Map();
-    this.cacheTTL = 3600000; // 1 hour
-  }
-
-  async checkAddress(addr) {
-    const cached = this.cache.get(addr.toLowerCase());
-    if (cached && Date.now() - cached.time < this.cacheTTL) return cached.result;
-
-    const result = await this.contract.assessAddress.staticCall(addr);
-    const parsed = {
-      action: Number(result.action),
-      riskScore: Number(result.riskScore),
-      confidence: Number(result.confidence),
-      reason: result.reason,
-    };
-    this.cache.set(addr.toLowerCase(), { result: parsed, time: Date.now() });
-    return parsed;
-  }
-
-  async checkTransaction(from, to, value = 0) {
-    const result = await this.contract.assessTransaction.staticCall({ from, to, value });
-    return {
-      action: Number(result.action),
-      riskScore: Number(result.riskScore),
-      confidence: Number(result.confidence),
-      reason: result.reason,
-    };
-  }
-
-  async intercept(from, to, value = 0) {
-    const result = await this.checkTransaction(from, to, value);
-    if (result.action === 2) {
-      throw new Error(`FidesOrigin BLOCKED: ${result.reason} (score: ${result.riskScore})`);
-    }
-    if (result.action === 1) {
-      console.warn(`FidesOrigin WARNING: ${result.reason} (score: ${result.riskScore})`);
-    }
-    return result;
-  }
-
-  clearCache() {
-    this.cache.clear();
-  }
-}
-
-export default FidesGuard;
+/** 标记：本模块即已废弃的旧 JS 入口（供回归测试确认加载的是本文件而非 src/index.ts）。 */
+export const DEPRECATED_JS_ENTRY = true;

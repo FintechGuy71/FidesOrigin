@@ -1,6 +1,13 @@
 # [HIGH Fix] Pin base image digest to prevent supply-chain attacks.
-# In CI, override with: --build-arg BASE_IMAGE=node:22-alpine@sha256:...
-ARG BASE_IMAGE=node:22-alpine
+#
+# [Audit 2026-12-07 #09 P2] The comment above claimed the digest pin was in
+# place, but the default was the floating tag `node:22-alpine` — any new
+# `node:22-alpine` push would silently change the build inputs. The default
+# is now the digest-pinned multi-arch manifest list.
+#
+# In CI, override with:
+#   --build-arg BASE_IMAGE=node:22-alpine@sha256:<digest>
+ARG BASE_IMAGE=node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
 
 FROM ${BASE_IMAGE} AS builder
 
@@ -19,6 +26,13 @@ RUN npm run build
 
 # Production image
 FROM ${BASE_IMAGE}
+
+# [Audit 2026-12-08 P1] The image never set NODE_ENV, so the "no plaintext
+# private key in production" guarantee was inert inside the container (the
+# guard only fired for NODE_ENV=production, and NODE_ENV defaulted to
+# development). The production image is explicitly a production environment:
+# a plaintext key now aborts the startup, KMS/Vault is required.
+ENV NODE_ENV=production
 
 WORKDIR /app
 

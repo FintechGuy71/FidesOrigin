@@ -8,12 +8,33 @@ import {
 } from 'ethers';
 import { randomUUID } from 'crypto';
 import { createClient, RedisClientType } from 'redis';
-import { RiskProfile, PublisherConfig, TxResult, RiskTier } from './types';
+import {
+  RiskProfile,
+  RiskProfilePatch,
+  PublishableProfile,
+  PublisherConfig,
+  TxResult,
+  RiskTier,
+} from './types';
 import { config } from './config';
 import logger from './logger';
 import { createKeyManager } from './kms-key-manager';
-import { getMessageQueue, MessageEnvelope, MessageQueue } from './message-queue';
+import {
+  getMessageQueue,
+  MessageEnvelope,
+  MessageQueue,
+  RiskUpdatePayload,
+} from './message-queue';
 import { MonitorServer } from './monitor';
+import { chainIdToName, chainNameToId, resolveChainName } from './chains';
+import {
+  DeferredUpdateError,
+  MIN_UPDATE_INTERVAL_MS,
+  UPDATE_DEFER_MARGIN_MS,
+  deferDelayForOnChainState,
+  isDeferredError,
+  isUpdateTooFrequentError,
+} from './deferred';
 
 // RiskRegistry ABI (minimal — only the functions we need)
 const RISK_REGISTRY_ABI = [
@@ -28,6 +49,41 @@ const RISK_REGISTRY_ABI = [
 
 // RiskOracle ABI (minimal — only deferredCount)
 const RISK_ORACLE_ABI = ['function deferredCount() view returns (uint256)'];
+
+/**
+ * Every chain read is bounded. [Audit 2026-12-07 #12 P2] A hanging RPC used
+ * to stall the whole pipeline while the chain:write lock was held.
+ */
+const RPC_READ_TIMEOUT_MS = 20_000;
+
+/** Confirmation budget; also stops the ethers receipt poller (fixes #10). */
+const CONFIRMATION_TIMEOUT_MS = 120_000;
+
+/** chain:write lock parameters (shared by the batch and the queue path). */
+const CHAIN_WRITE_LOCK_TTL_SECONDS = 60;
+const CHAIN_WRITE_LOCK_WAIT_SECONDS = 30;
+
+/** Delay applied when the write lock cannot be taken. */
+const LOCK_CONTENTION_DEFER_MS = 60_000;
+
+/** On-chain state used for the patch/idempotency decision. */
+interface OnChainProfile {
+  score: number;
+  tier: number;
+  /** Raw bytes32 tags; undefined when the deployment does not expose them. */
+  tagsBytes32?: string[];
+  lastUpdated: number;
+  sanctioned: boolean;
+}
+
+/** Effective write payload after the patch merge. */
+interface EffectiveWrite {
+  address: string;
+  riskScore: number;
+  tier: RiskTier;
+  tagsBytes32: string[];
+  isSanctioned: boolean;
+}
 
 /**
  * P0-3 Fix: Distributed Lock Manager (Redis Redlock simplified)
@@ -388,7 +444,8 @@ export class BlockchainPublisher {
       });
 
       try {
-        const { address, score, tier, chain } = envelope.payload as any;
+        const payload = (envelope.payload ?? {}) as Partial<RiskUpdatePayload>;
+        const { address, score, tier, chain } = payload;
         if (
           typeof address !== 'string' ||
           !ethers.isAddress(address) ||
@@ -401,34 +458,31 @@ export class BlockchainPublisher {
         ) {
           throw new Error('Invalid risk_update message payload');
         }
-        const chainNames: Record<number, string> = {
-          1: 'ethereum',
-          11155111: 'sepolia',
-          10: 'optimism',
-          56: 'bsc',
-          137: 'polygon',
-          42161: 'arbitrum',
-          8453: 'base',
-          324: 'zksync',
-          59144: 'linea',
-        };
-        const configuredChain = chainNames[config.publisher.chainId];
+        if (payload.isSanctioned !== undefined && typeof payload.isSanctioned !== 'boolean') {
+          throw new Error('Invalid isSanctioned in risk_update message payload');
+        }
         if (
-          chain !== undefined &&
-          (typeof chain !== 'string' || !configuredChain || chain.toLowerCase() !== configuredChain)
+          payload.tags !== undefined &&
+          (!Array.isArray(payload.tags) || payload.tags.some((tag) => typeof tag !== 'string'))
         ) {
-          throw new Error(
-            `Message chain ${chain} does not match configured chain ${configuredChain || config.publisher.chainId}`
-          );
+          throw new Error('Invalid tags in risk_update message payload');
         }
 
-        // 构建 RiskProfile 并发布到链上
-        const profile: RiskProfile = {
+        await this.assertChainMatches(chain);
+
+        // [Audit 2026-12-07 #12 P1] Patch semantics. The old code rebuilt a
+        // full profile with isSanctioned:false / tags:[] and the contract
+        // overwrites both fields, so EVERY queued write silently cleared the
+        // on-chain sanction flag and tags (an OFAC-SDN address could be
+        // de-sanctioned without a trace). Only an explicitly carried flag or
+        // tag list overwrites the chain state now.
+        const profile: RiskProfilePatch = {
           address,
           riskScore: Math.round(score),
           tier: this.tierStringToNumber(tier),
-          tags: [],
-          isSanctioned: false,
+          tags: Array.isArray(payload.tags) ? payload.tags.map((tag) => String(tag)) : undefined,
+          isSanctioned:
+            typeof payload.isSanctioned === 'boolean' ? payload.isSanctioned : undefined,
           source: envelope.source || 'backend',
           confidence: 1.0,
           timestamp: Date.now(),
@@ -455,6 +509,93 @@ export class BlockchainPublisher {
     });
 
     await this.messageQueue.startSubscriber();
+  }
+
+  /**
+   * Chain gate for queued messages.
+   *
+   * [Audit 2026-12-07 #12 P1] The previous gate rejected every queued write
+   * whenever CHAIN_ID was not part of a hard-coded nine-entry map, and the
+   * error message blamed "configured chain undefined". The configured chain is
+   * now resolved through the shared chain table (plus the real network name
+   * from the provider) and a message is only rejected when BOTH sides are
+   * known and genuinely differ.
+   */
+  private async assertChainMatches(messageChain: unknown): Promise<void> {
+    if (messageChain === undefined || messageChain === null) return;
+    if (typeof messageChain !== 'string' || !messageChain.trim()) {
+      throw new Error('Invalid chain value in risk_update message payload');
+    }
+
+    const configuredChainId = config.publisher.chainId;
+    let effectiveChainId: number = configuredChainId;
+    let effectiveChainName: string | undefined = chainIdToName(configuredChainId);
+
+    if (!effectiveChainName) {
+      // Unknown configuration: ask the node which network we are really on.
+      const network = await this.resolveProviderNetwork();
+      if (network) {
+        effectiveChainId = network.chainId;
+        effectiveChainName = network.name;
+      }
+    }
+
+    const messageChainId = chainNameToId(messageChain);
+    if (messageChainId === undefined) {
+      // A chain name this build does not know cannot be proven to differ.
+      logger.warn('Unable to verify message chain; accepting it', {
+        messageChain,
+        configuredChainId,
+        effectiveChainName,
+      });
+      return;
+    }
+
+    if (messageChainId !== effectiveChainId) {
+      throw new Error(
+        `Message chain ${messageChain} does not match configured chain ${
+          effectiveChainName ?? effectiveChainId
+        } (chainId ${effectiveChainId})`
+      );
+    }
+  }
+
+  /** Real network identity as reported by the RPC node (best effort). */
+  private async resolveProviderNetwork(): Promise<{ chainId: number; name: string } | undefined> {
+    if (!this.provider) return undefined;
+    try {
+      const network = await this.withTimeout(this.provider.getNetwork(), 'getNetwork');
+      return { chainId: Number(network.chainId), name: network.name };
+    } catch (error) {
+      logger.debug('Unable to resolve provider network', { error: (error as Error).message });
+      return undefined;
+    }
+  }
+
+  /**
+   * Bound every RPC read. A hung RPC must never stall the pipeline while the
+   * chain:write lock is held ([Audit 2026-12-07 #12 P2]).
+   */
+  private async withTimeout<T>(
+    promise: Promise<T>,
+    label: string,
+    timeoutMs: number = RPC_READ_TIMEOUT_MS
+  ): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`RPC timeout after ${timeoutMs}ms: ${label}`)),
+            timeoutMs
+          );
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /**
@@ -516,7 +657,10 @@ export class BlockchainPublisher {
         const concurrentBatch = batch.slice(j, j + MAX_CONCURRENT);
         const promises = concurrentBatch.map(async (addr) => {
           try {
-            const profile = await this.contract.riskProfiles(addr);
+            const profile = await this.withTimeout(
+              this.contract.riskProfiles(addr),
+              `riskProfiles(${addr})`
+            );
             return {
               address: addr,
               score: Number(profile[0]),
@@ -546,7 +690,7 @@ export class BlockchainPublisher {
    *
    * P0-3 Fix: 批量发布时先获取全局锁，防止与 backend 冲突
    */
-  async publish(profiles: RiskProfile[]): Promise<TxResult[]> {
+  async publish(profiles: RiskProfile[], guard?: () => Promise<void>): Promise<TxResult[]> {
     if (!this.isReady) {
       throw new Error('Publisher not initialized. Call initialize() first.');
     }
@@ -560,6 +704,8 @@ export class BlockchainPublisher {
         status: 'success' as const,
       }));
     }
+
+    const chain = resolveChainName(config.publisher.chainId);
 
     // P0-3 Fix: 检查 backend 是否正在写入
     if (this.lockEnabled) {
@@ -576,7 +722,12 @@ export class BlockchainPublisher {
               profile.address,
               profile.riskScore,
               this.tierNumberToString(profile.tier),
-              'publisher-retry'
+              chain,
+              'publisher-retry',
+              {
+                isSanctioned: profile.isSanctioned,
+                tags: profile.tags,
+              }
             );
           } catch (e) {
             logger.error('Failed to queue profile for later', {
@@ -594,62 +745,101 @@ export class BlockchainPublisher {
       }
     }
 
-    // P0-3 Fix: 获取链上写入独占锁
-    let lockToken: string | null = null;
-    if (this.lockEnabled) {
-      lockToken = await this.lockManager.acquireLock('chain:write', 60, true, 30);
-      if (!lockToken) {
-        logger.warning('Failed to acquire chain write lock, skipping batch', {
-          profilesCount: profiles.length,
-        });
-        return profiles.map(() => ({
-          hash: 'skipped-lock-failed',
-          status: 'skipped' as const,
-          error: 'Failed to acquire chain write lock',
-        }));
-      }
-      logger.info('Acquired chain write lock for batch publish', {
-        profilesCount: profiles.length,
-      });
-    }
-
     const results: TxResult[] = [];
     const batchSize = config.publisher.batchSize;
 
-    try {
-      for (let i = 0; i < profiles.length; i += batchSize) {
-        const batch = profiles.slice(i, i + batchSize);
+    for (let i = 0; i < profiles.length; i += batchSize) {
+      const batch = profiles.slice(i, i + batchSize);
 
-        logger.info(
-          `Publishing batch ${Math.floor(i / batchSize) + 1}/${Math.ceil(profiles.length / batchSize)}`,
-          {
-            batchSize: batch.length,
-            remaining: profiles.length - i - batch.length,
-          }
-        );
+      logger.info(
+        `Publishing batch ${Math.floor(i / batchSize) + 1}/${Math.ceil(profiles.length / batchSize)}`,
+        {
+          batchSize: batch.length,
+          remaining: profiles.length - i - batch.length,
+        }
+      );
 
-        for (const profile of batch) {
-          try {
-            const result = await this.publishSingle(profile);
-            results.push(result);
-
-            // P1-2 Fix: 发布成功后，通知 backend
-            if (result.status === 'success') {
-              try {
-                await this.messageQueue.publishRiskUpdate(
-                  profile.address,
-                  profile.riskScore,
-                  this.tierNumberToString(profile.tier),
-                  'publisher'
-                );
-              } catch (e) {
-                logger.debug('Failed to publish confirmation to queue', {
-                  address: profile.address,
-                  error: (e as Error).message,
-                });
-              }
+      for (const profile of batch) {
+        // [Audit 2026-12-07 #12 P2] The batch used to hold the global
+        // chain:write lock for the WHOLE batch. Queued updates therefore hit
+        // the 30s lock timeout while the batch was running, failed and were
+        // pushed to the DLQ. The lock is now taken per address, so a queued
+        // writer only waits for the address that is currently being written.
+        let lockToken: string | null = null;
+        try {
+          if (this.lockEnabled) {
+            lockToken = await this.lockManager.acquireLock(
+              'chain:write',
+              CHAIN_WRITE_LOCK_TTL_SECONDS,
+              true,
+              CHAIN_WRITE_LOCK_WAIT_SECONDS
+            );
+            if (!lockToken) {
+              logger.warning('Failed to acquire chain write lock for address, deferring', {
+                address: profile.address,
+              });
+              results.push({
+                hash: 'skipped-lock-failed',
+                status: 'skipped',
+                error: 'Failed to acquire chain write lock',
+              });
+              await this.requeueForLater(profile, chain, LOCK_CONTENTION_DEFER_MS);
+              continue;
             }
-          } catch (error) {
+          }
+
+          // Fencing: the caller (cluster scheduler) can abort the batch when
+          // it lost the distributed lock.
+          if (guard) await guard();
+
+          const result = await this.publishSingle(profile);
+          results.push(result);
+
+          // P1-2 Fix: 发布成功后，通知 backend
+          if (result.status === 'success') {
+            try {
+              await this.messageQueue.publishRiskUpdate(
+                profile.address,
+                profile.riskScore,
+                this.tierNumberToString(profile.tier),
+                chain,
+                'publisher',
+                {
+                  isSanctioned: profile.isSanctioned,
+                  tags: profile.tags,
+                }
+              );
+            } catch (e) {
+              logger.debug('Failed to publish confirmation to queue', {
+                address: profile.address,
+                error: (e as Error).message,
+              });
+            }
+          }
+        } catch (error) {
+          // [Audit 2026-12-07 #12 P2] A lost cluster lock aborts the whole
+          // batch instead of continuing to write with a lock we do not own.
+          if ((error as { fencing?: boolean })?.fencing === true) {
+            throw error;
+          }
+          if (isDeferredError(error)) {
+            // [Audit 2026-12-07 #12 P1] A contract frequency-limit rejection
+            // is a delay, not a failure: requeue instead of dropping it.
+            logger.warn('Publish deferred', {
+              address: profile.address,
+              error: (error as Error).message,
+            });
+            results.push({
+              hash: 'deferred',
+              status: 'skipped',
+              error: (error as Error).message,
+            });
+            await this.requeueForLater(
+              profile,
+              chain,
+              (error as DeferredUpdateError).retryAfterMs
+            );
+          } else {
             results.push({
               hash: '',
               status: 'failed',
@@ -659,18 +849,20 @@ export class BlockchainPublisher {
               error: (error as Error).message,
             });
           }
-
-          // Rate limiting between transactions
-          if (config.publisher.txInterval > 0) {
-            await new Promise((resolve) => setTimeout(resolve, config.publisher.txInterval));
+        } finally {
+          if (lockToken) {
+            const released = await this.lockManager.releaseLock('chain:write', lockToken);
+            logger.debug('Released chain write lock after address publish', {
+              address: profile.address,
+              released,
+            });
           }
         }
-      }
-    } finally {
-      // P0-3 Fix: 确保锁被释放（即使发布失败）
-      if (lockToken) {
-        const released = await this.lockManager.releaseLock('chain:write', lockToken);
-        logger.info('Released chain write lock after batch publish', { released });
+
+        // Rate limiting between transactions
+        if (config.publisher.txInterval > 0) {
+          await new Promise((resolve) => setTimeout(resolve, config.publisher.txInterval));
+        }
       }
     }
 
@@ -693,29 +885,105 @@ export class BlockchainPublisher {
   }
 
   /**
+   * Read the current on-chain profile (score, tier, tags, sanction flag).
+   * Every read is bounded by a timeout.
+   */
+  private async readOnChainProfile(address: string): Promise<OnChainProfile> {
+    try {
+      const profile = await this.withTimeout(
+        this.contract.getRiskProfile(address),
+        `getRiskProfile(${address})`
+      );
+      return {
+        score: Number(profile[0]),
+        tier: Number(profile[1]),
+        tagsBytes32: Array.from((profile[2] ?? []) as string[]).map((tag) => String(tag)),
+        lastUpdated: Number(profile[3]),
+        sanctioned: Boolean(profile[4]),
+      };
+    } catch (error) {
+      // Deployments without getRiskProfile fall back to the public mapping,
+      // which does not expose the tags.
+      logger.warn('getRiskProfile unavailable; falling back to riskProfiles mapping', {
+        address,
+        error: (error as Error).message,
+      });
+      const profile = await this.withTimeout(
+        this.contract.riskProfiles(address),
+        `riskProfiles(${address})`
+      );
+      return {
+        score: Number(profile[0]),
+        tier: Number(profile[3]),
+        tagsBytes32: undefined,
+        lastUpdated: Number(profile[2]),
+        sanctioned: Boolean(profile[5]),
+      };
+    }
+  }
+
+  /**
+   * Merge the incoming profile with the on-chain state (patch semantics).
+   *
+   * [Audit 2026-12-07 #12 P1] The contract overwrites profile.sanctioned and
+   * deletes profile.tags on every write. A payload that does not carry the
+   * sanction flag / tag list must therefore PRESERVE the on-chain values —
+   * otherwise a queued update silently de-sanctions an OFAC-SDN address.
+   *
+   * Fails closed: when the on-chain tags cannot be read, an update without
+   * explicit tags is refused instead of clearing them.
+   */
+  private async resolveEffectiveProfile(
+    profile: PublishableProfile,
+    onChain: OnChainProfile
+  ): Promise<EffectiveWrite> {
+    const incomingTags = profile.tags;
+    let tagsBytes32: string[];
+    if (incomingTags !== undefined) {
+      // D1-AUDIT1-060 fix: use ethers.encodeBytes32String for correct UTF-8 handling
+      tagsBytes32 = incomingTags.map((tag) => ethers.encodeBytes32String(tag));
+    } else if (onChain.tagsBytes32 !== undefined) {
+      tagsBytes32 = onChain.tagsBytes32;
+    } else {
+      throw new Error(
+        `Refusing to write ${profile.address}: on-chain tags could not be read (fail closed)`
+      );
+    }
+
+    const isSanctioned =
+      profile.isSanctioned !== undefined ? profile.isSanctioned : onChain.sanctioned;
+
+    return {
+      address: profile.address,
+      riskScore: profile.riskScore,
+      tier: profile.tier,
+      tagsBytes32,
+      isSanctioned,
+    };
+  }
+
+  /**
    * Publish a single risk profile
    * [Audit Fix #10] Added idempotency check: skips if on-chain data is already up to date.
    */
-  private async publishSingle(profile: RiskProfile): Promise<TxResult> {
+  private async publishSingle(profile: PublishableProfile): Promise<TxResult> {
     // Final write-boundary guard: every caller, including queue subscribers, is dry-run safe.
     if (config.publisher.dryRun) {
       logger.info(`[DRY RUN] Would publish ${profile.address}`);
       return { hash: `dryrun-${profile.address}`, status: 'success' };
     }
 
-    // riskProfiles is a public mapping and returns zero values for unknown
-    // addresses. Any actual read failure must stop the write: treating an RPC
-    // outage as "not registered" can overwrite valid state or waste gas.
-    const onChain = await this.contract.riskProfiles(profile.address);
-    const onChainScore = Number(onChain[0]);
-    const onChainTier = Number(onChain[3]);
-    const onChainSanctioned = onChain[5];
+    // Any actual read failure must stop the write: treating an RPC outage as
+    // "not registered" can overwrite valid state or waste gas.
+    const onChain = await this.readOnChainProfile(profile.address);
+    const effective = await this.resolveEffectiveProfile(profile, onChain);
 
-    if (this.isSameProfile(profile, onChainScore, onChainTier, onChainSanctioned)) {
+    if (this.isSameProfile(effective, onChain)) {
       logger.info(`[Idempotent] Skipping ${profile.address} — on-chain data already up to date`, {
-        score: onChainScore,
-        tier: onChainTier,
-        sanctioned: onChainSanctioned,
+        score: onChain.score,
+        tier: onChain.tier,
+        sanctioned: onChain.sanctioned,
+        tags: effective.tagsBytes32.length,
       });
       return {
         hash: 'skipped',
@@ -724,11 +992,23 @@ export class BlockchainPublisher {
         blockNumber: 0,
       };
     }
-    // D1-AUDIT1-060 fix: use ethers.encodeBytes32String for correct UTF-8 handling
-    const tagsBytes32 = profile.tags.map((t) => ethers.encodeBytes32String(t));
+
+    // [Audit 2026-12-07 #12 P1] Contract frequency limit
+    // (RiskRegistry.MIN_UPDATE_INTERVAL = 1 hour). Detect it before sending:
+    // a rejected update must be deferred, not retried blindly and pushed to
+    // the DLQ after three attempts.
+    const deferDelay = deferDelayForOnChainState(onChain.lastUpdated);
+    if (deferDelay !== undefined) {
+      throw new DeferredUpdateError(
+        `Update for ${profile.address} is inside the contract frequency window; retrying in ${Math.ceil(
+          deferDelay / 1000
+        )}s`,
+        deferDelay
+      );
+    }
 
     // Build gas params
-    const feeData = await this.provider.getFeeData();
+    const feeData = await this.withTimeout(this.provider.getFeeData(), 'getFeeData');
     const gasParams: any = {
       gasLimit: config.publisher.gasLimit,
     };
@@ -751,37 +1031,46 @@ export class BlockchainPublisher {
     }
 
     // Send transaction
-    const tx: TransactionResponse = await this.contract.updateRiskProfile(
-      profile.address,
-      profile.riskScore,
-      profile.tier,
-      tagsBytes32,
-      profile.isSanctioned,
-      gasParams
-    );
+    let tx: TransactionResponse;
+    try {
+      tx = await this.contract.updateRiskProfile(
+        effective.address,
+        effective.riskScore,
+        effective.tier,
+        effective.tagsBytes32,
+        effective.isSanctioned,
+        gasParams
+      );
+    } catch (error) {
+      // The contract rejected the update because of MIN_UPDATE_INTERVAL.
+      // That is a delay, not a failure: the queue re-enqueues the message.
+      if (isUpdateTooFrequentError(error)) {
+        throw new DeferredUpdateError(
+          `Contract rejected ${effective.address}: UpdateTooFrequent`,
+          MIN_UPDATE_INTERVAL_MS + UPDATE_DEFER_MARGIN_MS
+        );
+      }
+      throw error;
+    }
 
     logger.debug(`Transaction sent: ${tx.hash}`, {
-      address: profile.address,
-      score: profile.riskScore,
-      tier: profile.tier,
+      address: effective.address,
+      score: effective.riskScore,
+      tier: effective.tier,
+      isSanctioned: effective.isSanctioned,
     });
 
-    // Always clear the timeout: a fast confirmation must not leave a 120s
-    // rejected timer and event-loop handle behind.
-    let confirmationTimer: NodeJS.Timeout | undefined;
+    // [Audit 2026-12-07 #12 P2] The old Promise.race left the ethers receipt
+    // poller running after the 120s timeout (the loser was never cancelled),
+    // so the process could not exit and every retry leaked another poller.
+    // ethers cancels its poller when the timeout fires.
     let receipt;
     try {
-      receipt = await Promise.race([
-        tx.wait(1),
-        new Promise<never>((_, reject) => {
-          confirmationTimer = setTimeout(
-            () => reject(new Error('Transaction confirmation timeout after 120s')),
-            120_000
-          );
-        }),
-      ]);
-    } finally {
-      if (confirmationTimer) clearTimeout(confirmationTimer);
+      receipt = await tx.wait(1, CONFIRMATION_TIMEOUT_MS);
+    } catch (error) {
+      throw new Error(
+        `Transaction confirmation failed for ${effective.address}: ${(error as Error).message}`
+      );
     }
 
     if (!receipt) {
@@ -805,10 +1094,41 @@ export class BlockchainPublisher {
   }
 
   /**
+   * Re-queue a profile for a later attempt (contract frequency limit, lock
+   * contention). The sanction flag and tags are carried over so the deferred
+   * write cannot lose them.
+   */
+  private async requeueForLater(
+    profile: RiskProfile,
+    chain: string,
+    delayMs: number
+  ): Promise<void> {
+    try {
+      await this.messageQueue.publishRiskUpdate(
+        profile.address,
+        profile.riskScore,
+        this.tierNumberToString(profile.tier),
+        chain,
+        'publisher-retry',
+        {
+          isSanctioned: profile.isSanctioned,
+          tags: profile.tags,
+          delayMs,
+        }
+      );
+    } catch (error) {
+      logger.error('Failed to requeue profile for later', {
+        address: profile.address,
+        error: (error as Error).message,
+      });
+    }
+  }
+
+  /**
    * P0-3 Fix: 使用锁保护的单条发布
    * - 如果 backend 正在写入，等待或跳过
    */
-  private async publishSingleWithLock(profile: RiskProfile): Promise<TxResult> {
+  private async publishSingleWithLock(profile: PublishableProfile): Promise<TxResult> {
     if (!this.lockEnabled) {
       return this.publishSingle(profile);
     }
@@ -822,16 +1142,23 @@ export class BlockchainPublisher {
     }
 
     // 获取锁
-    const lockToken = await this.lockManager.acquireLock('chain:write', 60, true, 30);
+    const lockToken = await this.lockManager.acquireLock(
+      'chain:write',
+      CHAIN_WRITE_LOCK_TTL_SECONDS,
+      true,
+      CHAIN_WRITE_LOCK_WAIT_SECONDS
+    );
     if (!lockToken) {
-      logger.warning('Failed to acquire lock for single publish', {
+      // [Audit 2026-12-07 #12 P2] The queued update must not fail (and end up
+      // in the DLQ) just because a batch currently holds the write lock.
+      // Defer it instead.
+      logger.warning('Failed to acquire lock for single publish, deferring', {
         address: profile.address,
       });
-      return {
-        hash: 'skipped-lock-failed',
-        status: 'skipped',
-        error: 'Failed to acquire chain write lock',
-      };
+      throw new DeferredUpdateError(
+        `chain:write lock unavailable for ${profile.address}; deferring the update`,
+        LOCK_CONTENTION_DEFER_MS
+      );
     }
 
     try {
@@ -863,18 +1190,22 @@ export class BlockchainPublisher {
 
   /**
    * [Audit Fix #10] Compare local profile with on-chain data for idempotency.
+   * [Audit 2026-12-07 #12 P1] The tags are compared as well: a differing tag
+   * list must still trigger a write, and an identical one must not.
    */
-  private isSameProfile(
-    profile: RiskProfile,
-    onChainScore: number,
-    onChainTier: number,
-    onChainSanctioned: boolean
-  ): boolean {
-    return (
-      profile.riskScore === onChainScore &&
-      profile.tier === onChainTier &&
-      profile.isSanctioned === onChainSanctioned
-    );
+  private isSameProfile(effective: EffectiveWrite, onChain: OnChainProfile): boolean {
+    if (effective.riskScore !== onChain.score) return false;
+    if (effective.tier !== onChain.tier) return false;
+    if (effective.isSanctioned !== onChain.sanctioned) return false;
+    // Tag state could not be read (old deployment): compare the rest only.
+    if (onChain.tagsBytes32 === undefined) return true;
+    return this.sameTags(effective.tagsBytes32, onChain.tagsBytes32);
+  }
+
+  /** Compare two bytes32 tag lists (case-insensitive hex). */
+  private sameTags(a: string[], b: string[]): boolean {
+    if (a.length !== b.length) return false;
+    return a.every((tag, index) => tag.toLowerCase() === b[index].toLowerCase());
   }
 
   /**
@@ -887,10 +1218,13 @@ export class BlockchainPublisher {
       }
 
       // Check RPC connection
-      await this.provider.getBlockNumber();
+      await this.withTimeout(this.provider.getBlockNumber(), 'getBlockNumber');
 
       // Check role
-      const hasRole = await this.contract.hasRole(this.oracleRole, this.address);
+      const hasRole = await this.withTimeout(
+        this.contract.hasRole(this.oracleRole, this.address),
+        'hasRole'
+      );
       if (!hasRole) {
         return { healthy: false, error: 'ORACLE_ROLE revoked' };
       }
@@ -921,7 +1255,7 @@ export class BlockchainPublisher {
    */
   async estimateGasCost(count: number): Promise<{ eth: string; usd?: string }> {
     try {
-      const feeData = await this.provider.getFeeData();
+      const feeData = await this.withTimeout(this.provider.getFeeData(), 'getFeeData');
       const gasPrice = feeData.maxFeePerGas || feeData.gasPrice || BigInt(0);
       const totalGas = BigInt(config.publisher.gasLimit) * BigInt(count);
       const costWei = gasPrice * totalGas;

@@ -15,8 +15,13 @@
  *
  * Security:
  *   - Production: private key NEVER leaves AWS KMS
- *   - Local: require() guarded by env check to avoid accidental prod use
+ *   - Local: 默认关闭。启用需要【双重显式 opt-in】：
+ *       1) ALLOW_LOCAL_SIGNER=true（或 config/options 里的 allowLocalSigner: true）
+ *       2) NODE_ENV 属于 {development, test}（未设置 / prod / staging 等一律按生产拒绝）
+ *     守卫不依赖单次字符串比较，构建期内联 NODE_ENV 也无法绕过第 1 层。
  *   - s normalization (low-s) enforced to prevent malleability attacks
+ *   - 扁平签名恒为 65 字节（v 只带 parity）；EIP-155 的 chain 绑定由 ethers 在
+ *     交易序列化时依据 tx.chainId 计算
  *
  * @see https://docs.ethers.io/v6/api/providers/abstract-signer/
  */
@@ -47,11 +52,15 @@ import {
 export type KmsProvider = 'aws' | 'local';
 
 export interface KmsSignerConfig {
-  provider?: KmsProvider;           // 'aws' | 'local'
+  provider?: KmsProvider;           // 'aws' | 'local'（默认 'aws'：安全默认）
   awsKeyId?: string;                // AWS KMS Key ID (arn, alias, or raw key id)
   awsRegion?: string;              // AWS Region
   localPrivateKey?: string;        // Fallback: raw hex private key (dev only)
   providerInstance?: Provider;      // Ethers provider
+  /** [P2] 没有 providerInstance 时，用该 RPC URL 现场创建 JsonRpcProvider */
+  rpcUrl?: string;
+  /** [P1] 允许使用明文私钥（仍要求 NODE_ENV ∈ {development, test}） */
+  allowLocalSigner?: boolean;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -82,13 +91,49 @@ export class KmsSigner extends AbstractSigner {
   }
 
   async signTransaction(tx: TransactionLike): Promise<string> {
-    const populated = await this.populateTransaction(tx);
-    const txObj = Transaction.from(populated);
+    const populated = (await this.populateTransaction(tx)) as TransactionLike & {
+      hash?: string;
+    };
+
+    // [FIX 2026-12-08 P0] ethers v6 的 AbstractSigner.populateTransaction() 必然会
+    // 注入 `from`（签名者地址），而 Transaction.from() 对未签名交易断言
+    // "unsigned transaction cannot define '.from'" → 原实现在【任何链】上签名前就抛错，
+    // KMS 签名路径完全不可用。
+    // ethers 自己的 Wallet.signTransaction() 同样是先删掉 from 再构造 Transaction，
+    // 这里保持一致：剥离签名者专属字段（from / hash）。
+    const unsignedTx = { ...populated };
+    delete unsignedTx.from;
+    delete unsignedTx.hash;
+
+    const txObj = Transaction.from(unsignedTx);
+
+    // [FIX 2026-12-08 P2] 非正的 chain id（0 或负数哨兵）无法做 EIP-155 绑定，
+    // ethers 的 getNormalizedV 对 v < 35 直接抛 "invalid v" → 提前给出明确错误。
+    const chainId: bigint = txObj.chainId;
+    // [AUDIT 2026-12-12] 原实现用 BigInt 字面量 `0n`。apps/web 的 tsconfig target 是
+    //   ES2017（lib 含 esnext），TS2737 拒绝字面量并连带让 apps/web 的 typecheck 与
+    //   Next.js build 失败。改用 BigInt() 构造函数——lib esnext 下可用，且不依赖 target。
+    if (chainId <= BigInt(0)) {
+      throw new Error(
+        `Invalid chainId "${chainId}": EIP-155 chain ids must be a positive integer`
+      );
+    }
+
     const unsignedHash = txObj.unsignedHash;
-    const chainId = txObj.chainId ?? this._chainId;
-    const flatSig = await this._kmsSign(unsignedHash, chainId ? Number(chainId) : undefined);
+    // 只对交易哈希签名；EIP-155 的 chain 绑定由 ethers 在序列化阶段依据
+    // tx.chainId 重新计算（详见 _derToRSV 的注释）。
+    const flatSig = await this._kmsSign(unsignedHash);
     const sig = Signature.from(flatSig);
     txObj.signature = sig;
+
+    // 防御性校验：恢复出的签名者必须与 KMS 公钥推导出的地址一致
+    const recovered = txObj.from;
+    if (recovered && recovered.toLowerCase() !== this._address.toLowerCase()) {
+      throw new Error(
+        `Signature recovery mismatch: recovered ${recovered}, expected ${this._address}`
+      );
+    }
+
     return txObj.serialized;
   }
 
@@ -107,7 +152,7 @@ export class KmsSigner extends AbstractSigner {
 
   // ─── Internal: AWS KMS Sign + DER→RSV conversion ─────────────────────────
 
-  private async _kmsSign(msgHash: string, chainId?: number): Promise<string> {
+  private async _kmsSign(msgHash: string): Promise<string> {
     const response: SignCommandOutput = await (this._kmsClient as any).send(
       new SignCommand({
         KeyId: this._keyId,
@@ -121,19 +166,28 @@ export class KmsSigner extends AbstractSigner {
       throw new Error('KMS signing failed: no signature returned');
     }
 
-    return this._derToRSV(
-      Buffer.from(response.Signature),
-      msgHash,
-      this._address,
-      chainId ?? this._chainId
-    );
+    return this._derToRSV(Buffer.from(response.Signature), msgHash, this._address);
   }
 
   /**
-   * Convert DER-encoded ECDSA signature to flat RSV hex string.
-   * Handles s-normalization (low-s), EIP-155 chain-specific v, and recovery.
+   * Convert DER-encoded ECDSA signature to a flat 65-byte RSV hex string.
+   * Handles s-normalization (low-s) and recovery-id detection.
+   *
+   * [FIX 2026-12-08 P0] 原实现把 EIP-155 的 `v = 35 + 2*chainId (+0/1)` 直接拼进
+   * 扁平签名。EIP-155 的 v 是变长大整数：chainId ≥ 111 时 baseV ≥ 257，需要 2~4 字节，
+   * 而扁平签名（r||s||v）里 v 只能占 1 字节 → 产出 66/68 字节的 hex，
+   * ethers 的 Signature.from() 直接抛 "invalid raw signature length"，
+   * 于是 signMessage / signTransaction 在 Sepolia(11155111)、Hardhat(31337)、
+   * Polygon(137)、Arbitrum(42161)、Base(8453) 等链上全部失败（chainId=1 恰好
+   * 落在 1 字节内，才掩盖了问题）。
+   *
+   * 正确做法（与 ethers 自身的 Wallet 一致）：扁平签名只携带 recovery parity
+   * （v = 27/28，恒为 65 字节）；EIP-155 的 chain 绑定由 ethers 在交易序列化时
+   * 依据 tx.chainId 重新计算（ethers transaction.ts → _serializeLegacy →
+   * Signature.getChainIdV(chainId, sig.v)）；typed tx 则把 chainId 放进 payload，
+   * 同样自带链绑定。
    */
-  private _derToRSV(derSig: Buffer, msgHash: string, address: string, chainId?: number): string {
+  private _derToRSV(derSig: Buffer, msgHash: string, address: string): string {
     let offset = 0;
 
     // SEQUENCE
@@ -193,16 +247,9 @@ export class KmsSigner extends AbstractSigner {
         ? '0x' + (secp256k1N - sVal).toString(16).padStart(64, '0')
         : sHex;
 
-    // Recovery ID brute-force: EIP-155 first, then legacy fallback
-    const vCandidates: number[] = [];
-
-    if (chainId !== undefined && chainId !== 0) {
-      // EIP-155 chain-specific v values
-      const baseV = 35 + chainId * 2;
-      vCandidates.push(baseV, baseV + 1);
-    }
-    // Legacy v values (fallback for pre-EIP-155 or mainnet)
-    vCandidates.push(27, 28);
+    // Recovery ID 穷举：只取 parity（27/28），保证输出恒为 65 字节扁平签名。
+    // （EIP-155 的 v 由 ethers 在交易序列化阶段依据 tx.chainId 计算，见上方注释）
+    const vCandidates: number[] = [27, 28];
 
     for (const v of vCandidates) {
       try {
@@ -214,12 +261,12 @@ export class KmsSigner extends AbstractSigner {
         const recovered =
           '0x' + ethers.keccak256('0x' + pubKey.slice(4)).slice(26);
         if (recovered.toLowerCase() === address.toLowerCase()) {
-          // [AUDIT FIX 2026-09-18 R3-H7] EIP-155 下 v=35+2*chainId，
-          // Sepolia(11155111) 的 v=22310257 → hex '1546c71'（7 位奇数长度），
-          // padStart(2) 无法补齐 → 拼接出奇数长度签名，Signature.from 必抛异常。
-          // 先补到偶数长度（hex 字节对齐），不再硬编码 2 位。
-          const vHex = v.toString(16);
-          return rHex + sNormalized.slice(2) + (vHex.length % 2 ? '0' + vHex : vHex);
+          // [FIX 2026-12-08 P0] v 恒为 1 字节的 parity（27/28）→
+          // 扁平签名长度恒为 32 + 32 + 1 = 65 字节，ethers 的 Signature.from 可解析。
+          // （旧实现此处拼的是 EIP-155 的 v=35+2*chainId，chainId ≥ 111 时是 3~4 字节，
+          //   拼出的签名长达 66/68 字节 → Signature.from 抛 "invalid raw signature length"。）
+          const vHex = v.toString(16).padStart(2, '0');
+          return rHex + sNormalized.slice(2) + vHex;
         }
       } catch {
         // try next v
@@ -356,19 +403,64 @@ export class LocalSigner extends ethers.Wallet {
 // 4. Factory: createSigner()
 // ───────────────────────────────────────────────────────────────────────────
 
+/**
+ * 明文私钥 signer 的显式 opt-in 环境变量。
+ * 这一层与 NODE_ENV 判定相互独立：构建期内联 NODE_ENV 无法绕过它。
+ */
+export const ALLOW_LOCAL_SIGNER_ENV = 'ALLOW_LOCAL_SIGNER';
+
+/** 归一化 NODE_ENV（trim + 小写），避免 'Production ' / 'PROD' 之类的绕过 */
+function _normalizeNodeEnv(): string {
+  return (process.env.NODE_ENV ?? '').trim().toLowerCase();
+}
+
+/**
+ * 是否属于「生产类」环境。
+ * 只有 development / test 视为非生产；未设置、prod、staging 等一律按生产对待（fail-closed）。
+ */
+function _isProductionLikeEnv(): boolean {
+  const env = _normalizeNodeEnv();
+  return env !== 'development' && env !== 'test';
+}
+
+/**
+ * 明文私钥守卫：必须同时满足
+ *   1) NODE_ENV ∈ {development, test}（其余一律按生产对待）
+ *   2) 显式 opt-in：ALLOW_LOCAL_SIGNER=true，或调用方传入 allowLocalSigner: true
+ */
+function _assertPlaintextSignerAllowed(context: string, optIn: boolean): void {
+  if (_isProductionLikeEnv()) {
+    throw new Error(
+      `${context} is forbidden in production (or any non-development environment): ` +
+        `plaintext private keys require NODE_ENV="development" or "test" ` +
+        `(current NODE_ENV="${process.env.NODE_ENV ?? ''}"). ` +
+        `Use KMS_PROVIDER=aws with AWS_KMS_KEY_ID instead.`
+    );
+  }
+  if (!optIn && process.env[ALLOW_LOCAL_SIGNER_ENV] !== 'true') {
+    throw new Error(
+      `${context} requires explicit opt-in: set ${ALLOW_LOCAL_SIGNER_ENV}=true ` +
+        `(or pass allowLocalSigner: true) to sign with a plaintext private key.`
+    );
+  }
+}
+
 export async function createSigner(
   config?: KmsSignerConfig
 ): Promise<Signer> {
+  // [FIX 2026-12-08 P2] 原实现两个分支都是 undefined，等价于直接丢弃 provider：
+  //   → signTransaction 抛 ethers 的 "missing provider (operation=populateTransaction)"
+  //   → chainId 永远取不到，EIP-155 绑定无从谈起。
+  // 现在支持两种来源：显式 providerInstance，或用 rpcUrl 现场建一个 JsonRpcProvider。
   const provider =
     config?.providerInstance ??
-    (config?.awsRegion
-      ? undefined
-      : undefined);
+    (config?.rpcUrl ? new ethers.JsonRpcProvider(config.rpcUrl) : undefined);
 
+  // [FIX 2026-12-08 P1] 默认值由 'local' 改为 'aws'：明文私钥不再是【默认】签名方式。
+  // 空字符串的 KMS_PROVIDER（docker-compose 里常见）按未设置处理。
+  const envProvider = (process.env.KMS_PROVIDER ?? '').trim();
   const kmsProvider: KmsProvider =
-    config?.provider ??
-    (process.env.KMS_PROVIDER as KmsProvider) ??
-    'local'; // fallback to local if no env set
+    config?.provider ?? (envProvider ? (envProvider as KmsProvider) : 'aws');
 
   // ─── AWS KMS Mode ──────────────────────────────────────────────────────
   if (kmsProvider === 'aws') {
@@ -378,6 +470,15 @@ export async function createSigner(
     if (!keyId) {
       throw new Error(
         'KMS_PROVIDER=aws requires AWS_KMS_KEY_ID (or config.awsKeyId)'
+      );
+    }
+
+    // [FIX 2026-12-08 P2] 没有 provider 就无法 populateTransaction（ethers 会抛
+    // "missing provider"），也拿不到 chain id —— 立即失败，而不是等到签名时才报错。
+    if (!provider) {
+      throw new Error(
+        'KMS_PROVIDER=aws requires a provider: pass config.providerInstance ' +
+          '(e.g. new ethers.JsonRpcProvider(rpcUrl, chainId)) or config.rpcUrl'
       );
     }
 
@@ -396,13 +497,11 @@ export async function createSigner(
 
   // ─── Local Mode ────────────────────────────────────────────────────────
   if (kmsProvider === 'local') {
-    // Guard: local mode is NOT allowed in production
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error(
-        'KMS_PROVIDER=local is forbidden in production. ' +
-        'Set KMS_PROVIDER=aws and configure AWS_KMS_KEY_ID.'
-      );
-    }
+    // [FIX 2026-12-08 P1] 生产守卫不再是单次 `NODE_ENV === 'production'` 字符串比较：
+    //   - NODE_ENV 未设置 / 'prod' / 'Production' / 'production ' 一律按生产对待（fail-closed）；
+    //   - 还需要显式 opt-in（ALLOW_LOCAL_SIGNER=true 或 allowLocalSigner: true），
+    //     这一层不依赖 NODE_ENV，因此构建期内联 NODE_ENV 也绕不过去。
+    _assertPlaintextSignerAllowed('KMS_PROVIDER=local', config?.allowLocalSigner === true);
 
     const privateKey =
       config?.localPrivateKey ??
@@ -454,10 +553,10 @@ export async function createSigner(
 // (for backwards compatibility with code that expects a synchronous signer)
 export function createLocalSigner(
   privateKey: string,
-  provider?: Provider
+  provider?: Provider,
+  options?: { allowLocalSigner?: boolean }
 ): LocalSigner {
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('createLocalSigner is forbidden in production');
-  }
+  // [FIX 2026-12-08 P1] 与 createSigner 的 local 分支共用同一套守卫。
+  _assertPlaintextSignerAllowed('createLocalSigner', options?.allowLocalSigner === true);
   return new LocalSigner(privateKey, provider);
 }

@@ -112,10 +112,11 @@ describe('PolicyEngine', function () {
 
   // [High Fix #37] TODO: ComplianceEngine needs IWalletCompliance implementation. Re-enable after contract implements wallet-level operation blocking.
   describe('Operation Evaluation', function () {
-    // SKIP REASON: evaluateOperation returns FLAG_FOR_REVIEW instead of BLOCK for sanctioned addresses.
-    // Root cause: evaluateTransfer checks risk score/tier but doesn't explicitly check sanctioned flag.
-    // Fix required: Add sanctioned address check in evaluateTransfer or evaluateOperation before risk evaluation.
-    // TODO: Implement in next contract upgrade — sanctioned check should short-circuit to BLOCK.
+    // [AUDIT 2026-12-07 05-P3] 原此处有一段 "SKIP REASON" 注释，声称 evaluateOperation 对
+    // 制裁地址返回 FLAG_FOR_REVIEW 而非 BLOCK。该缺陷已不存在：PolicyEngine._evaluateTransfer
+    // （PolicyEngine.sol:602-605，C-01 双向制裁检查）在风险评分之前先判断
+    // riskRegistry.isSanctioned(from) || riskRegistry.isSanctioned(to) 并直接返回 BLOCK。
+    // 本用例现在真实通过；注释已删除，以免后续维护者据此"补回" FLAG_FOR_REVIEW 路径。
     it('should BLOCK wallet operation for sanctioned owner', async function () {
       await riskRegistry.connect(owner).updateRiskProfile(user1.address, 90, 3, [], true); // HIGH + sanctioned
       const op = {
@@ -131,10 +132,10 @@ describe('PolicyEngine', function () {
       expect(decision).to.equal(1); // BLOCK
     });
 
-    // SKIP REASON: blockContractCalls policy exists but evaluateOperation doesn't check it.
-    // Root cause: evaluateOperation delegates to evaluateTransfer which has no wallet policy awareness.
-    // Fix required: Add wallet policy lookup (blockContractCalls, blockedContracts) in evaluateOperation.
-    // TODO: Implement in next contract upgrade.
+    // [AUDIT 2026-12-07 05-P3] 原此处有一段 "SKIP REASON" 注释，声称 evaluateOperation 不检查
+    // blockContractCalls。该缺陷已不存在：PolicyEngine.evaluateOperation（PolicyEngine.sol:709-715）
+    // 在 opType == 1（CONTRACT_CALL）且 walletPolicyEnabled[op.target] 时读取 walletPolicies[op.target]，
+    // 并在 blockContractCalls 为真时返回 BLOCK。本用例现在真实通过。
     it('should BLOCK contract calls when blockContractCalls is true', async function () {
       const wallet = ethers.Wallet.createRandom().address;
       const policy = {
@@ -208,7 +209,22 @@ describe('PolicyEngine', function () {
   });
 
   describe('Recording Functions', function () {
-    it('should record transfer (only callable by ComplianceEngine)', async function () {
+    it('records a transfer for a COMPLIANCE_ENGINE_ROLE holder (recordTransfer is DEPRECATED)', async function () {
+      // [AUDIT 2026-12-07 05-P2] 原用例名声称"只有 ComplianceEngine 可调用"，但夹具把
+      // COMPLIANCE_ENGINE_ROLE 同时授予了 owner（shared/fixtures.js:70），因此正例实际由人类
+      // 签名者执行，而非引擎合约。核实后结论如下：
+      //  1) 合约侧没有任何调用方使用 recordTransfer —— PolicyEngine.sol:668-672 明确标注
+      //     "DEPRECATED: 单独调用 recordTransfer 存在竞态条件"，生产路径改用
+      //     evaluateAndRecordTransfer；所以"引擎 → recordTransfer"这条链路本就不存在，
+      //     原 finding 建议的"让正例经引擎真实调用"在这里无法实现。
+      //  2) 引擎 → PolicyEngine 的真实接线（evaluateTransaction 钩子，_evaluateTransfer 传
+      //     includePolicyHooks=true）已由 R2AuditFixes.test.js 的 F-04 describe 覆盖。
+      // 因此本用例改为如实命名，并补一条断言证明生产接线（引擎地址持有该角色）成立。
+      const COMPLIANCE_ENGINE_ROLE = await policyEngine.COMPLIANCE_ENGINE_ROLE();
+      expect(
+        await policyEngine.hasRole(COMPLIANCE_ENGINE_ROLE, await complianceEngine.getAddress())
+      ).to.be.true;
+
       await policyEngine.connect(owner).recordTransfer(user1.address, user2.address, 500, issuer.address);
       const spent = await policyEngine.dailySpent(issuer.address, user1.address);
       expect(spent).to.equal(500);

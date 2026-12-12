@@ -8,6 +8,12 @@ require('dotenv').config();
 
 const API_KEY = process.env.CHAINALYSIS_API_KEY;
 
+// [FIX 2026-12-08 P1] 密钥缺失时明确报错并退出；不打印任何密钥片段。
+if (!API_KEY) {
+  console.error('未配置 CHAINALYSIS_API_KEY 环境变量，无法测试。');
+  process.exit(1);
+}
+
 // 根据文档可能的API端点
 const ENDPOINTS = [
   // 制裁筛查API（根据文档名称）
@@ -121,7 +127,7 @@ async function main() {
   console.log('║   基于Sanctions API文档                 ║');
   console.log('╚════════════════════════════════════════╝\n');
   
-  console.log(`API Key: ${API_KEY.slice(0, 4)}...${API_KEY.slice(-4)}\n`);
+  console.log('API Key: [REDACTED]\n');
   
   const allResults = [];
   
@@ -208,4 +214,8 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+// [FIX 2026-12-09 P2] 入口失败必须以非 0 退出码结束（此前 .catch(console.error) → exit 0）
+main().catch((error) => {
+  console.error('❌ Chainalysis 端点测试失败:', error);
+  process.exit(1);
+});

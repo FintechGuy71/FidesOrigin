@@ -5,9 +5,13 @@ import {
   AbstractSigner,
   TypedDataDomain,
   TypedDataField,
+  Transaction,
+  Signature,
+  TransactionLike,
 } from 'ethers';
 import { config } from './config';
 import logger from './logger';
+import { assertPlaintextSignerAllowed } from './plaintext-signer-guard';
 
 // ── Key Manager Interface ─────────────────────────────────────────────
 
@@ -22,7 +26,7 @@ export interface IKeyManager {
  * Custom AbstractSigner that routes all signing through AWS KMS.
  * Avoids creating a Wallet with a dummy all-zero private key.
  */
-class KMSAbstractSigner extends AbstractSigner {
+export class KMSAbstractSigner extends AbstractSigner {
   constructor(
     private kmsClient: KMSClientType,
     private address: string,
@@ -41,15 +45,47 @@ class KMSAbstractSigner extends AbstractSigner {
     return this.address;
   }
 
-  async signTransaction(tx: any): Promise<string> {
-    const populated = await this.populateTransaction(tx);
-    const txObj = ethers.Transaction.from(populated);
+  async signTransaction(tx: TransactionLike): Promise<string> {
+    const populated = (await this.populateTransaction(tx)) as TransactionLike & {
+      hash?: string;
+    };
+
+    // [FIX 2026-12-08 P0] ethers v6 的 AbstractSigner.populateTransaction() 必定注入
+    // `from`（签名者地址），而 Transaction.from() 对未签名交易断言
+    // "unsigned transaction cannot define '.from'" → 原实现在【任何链】上签名前就抛错，
+    // AWS KMS 签名路径完全不可用。
+    // ethers 自身的 Wallet.signTransaction() 同样是先删掉 from 再构造 Transaction，
+    // 这里保持一致：剥离签名者专属字段（from / hash）。
+    const unsignedTx = { ...populated } as Record<string, unknown>;
+    delete unsignedTx.from;
+    delete unsignedTx.hash;
+
+    const txObj = Transaction.from(unsignedTx as TransactionLike);
+
+    // [FIX 2026-12-08 P2] 非正的 chain id（0 或负数哨兵）无法做 EIP-155 绑定，
+    // ethers 的 getNormalizedV 对 v < 35 直接抛 "invalid v" → 提前给出明确错误。
+    const chainId: bigint = txObj.chainId;
+    if (chainId <= 0n) {
+      throw new Error(
+        `Invalid chainId "${chainId}": EIP-155 chain ids must be a positive integer`
+      );
+    }
+
     const unsignedHash = txObj.unsignedHash;
+    // 只对交易哈希签名；EIP-155 的 chain 绑定由 ethers 在序列化阶段依据
+    // tx.chainId 重新计算。
     const flatSig = await this.signFn(unsignedHash);
-    // ethers parses both 27/28 and EIP-155 recovery values; slicing only two
-    // hex digits corrupted v on chains such as Sepolia.
-    const sig = ethers.Signature.from(flatSig);
+    const sig = Signature.from(flatSig);
     txObj.signature = sig;
+
+    // 防御性校验：恢复出的签名者必须与 KMS 公钥推导出的地址一致
+    const recovered = txObj.from;
+    if (recovered && recovered.toLowerCase() !== this.address.toLowerCase()) {
+      throw new Error(
+        `Signature recovery mismatch: recovered ${recovered}, expected ${this.address}`
+      );
+    }
+
     return txObj.serialized;
   }
 
@@ -332,7 +368,12 @@ export class AWSKMSKeyManager implements IKeyManager {
     // Normalize s to low-s (BIP-0062) to prevent signature malleability
     const sNormalized = this.normalizeS(sHex);
 
-    // Determine recovery ID — try both canonical values first
+    // Determine recovery ID — parity only (v = 27/28).
+    // [FIX 2026-12-08 P0] 与 packages/shared KmsSigner 对齐：扁平签名只携带 parity，
+    // 长度恒为 32 + 32 + 1 = 65 字节。EIP-155 的 v 是变长大整数（chainId ≥ 111 时
+    // baseV ≥ 257），拼进扁平签名会得到 66/68 字节 → ethers 的 Signature.from 抛
+    // "invalid raw signature length"，签名在 Sepolia/Hardhat/Polygon 等链上全部失败。
+    // EIP-155 的 chain 绑定由 ethers 在交易序列化阶段依据 tx.chainId 重新计算。
     for (let v = 27; v <= 28; v++) {
       try {
         const pubKey = ethers.SigningKey.recoverPublicKey(msgHash, { r: rHex, s: sNormalized, v });
@@ -342,28 +383,6 @@ export class AWSKMSKeyManager implements IKeyManager {
         }
       } catch {
         // try next v
-      }
-    }
-
-    // Try EIP-155 chain-specific v values
-    const chainId = this.chainId;
-    if (chainId > 0) {
-      for (let recId = 0; recId <= 1; recId++) {
-        try {
-          const v = chainId * 2 + 35 + recId;
-          const pubKey = ethers.SigningKey.recoverPublicKey(msgHash, {
-            r: rHex,
-            s: sNormalized,
-            v,
-          });
-          const recoveredAddr = '0x' + ethers.keccak256('0x' + pubKey.slice(4)).slice(26);
-          if (recoveredAddr.toLowerCase() === address.toLowerCase()) {
-            const vHex = v.toString(16);
-            return rHex + sNormalized.slice(2) + (vHex.length % 2 ? '0' + vHex : vHex);
-          }
-        } catch {
-          // try next recovery id
-        }
       }
     }
 
@@ -507,35 +526,59 @@ export interface VaultConfig {
 export async function createKeyManager(provider: JsonRpcProvider): Promise<IKeyManager> {
   const { publisher } = config;
 
-  // Priority 1: AWS KMS
-  if (publisher.kmsProvider === 'aws' && publisher.kmsKeyId) {
-    return new AWSKMSKeyManager(
-      publisher.kmsKeyId,
-      provider,
-      publisher.chainId,
-      publisher.awsRegion
-    );
-  }
-
-  // Priority 2: HashiCorp Vault
-  if (publisher.kmsProvider === 'vault' && publisher.vault) {
-    return new VaultKeyManager(publisher.vault, provider);
-  }
-
-  // Priority 3: Azure (legacy, keep backward compat) — cast to IKeyManager
-  if (publisher.kmsProvider === 'azure' && publisher.kmsKeyId) {
-    const { createKeyManager: legacyCreate } = await import('./key-manager');
-    return (await legacyCreate(provider)) as IKeyManager;
-  }
-
-  // Priority 4: Local plaintext (dev only) — REJECT in production
-  if (publisher.privateKey) {
-    if (config.env === 'production') {
-      throw new Error(
-        'SECURITY VIOLATION: Plaintext private keys are NOT allowed in production. ' +
-          'Use AWS KMS (KMS_PROVIDER=aws + KMS_KEY_ID) or HashiCorp Vault (KMS_PROVIDER=vault).'
-      );
+  // [Audit 2026-12-08 P1] Fail closed on a misconfigured KMS.
+  //
+  // The old implementation required kmsProvider AND kmsKeyId to match for
+  // every branch, so KMS_PROVIDER=aws with a missing/renamed KMS_KEY_ID (or a
+  // typo'd provider name) silently fell through to the plaintext key: a
+  // managed key was downgraded to a raw private key that only produced a
+  // WARN log line. A named KMS provider is now an error unless its
+  // companion settings are present — the publisher never degrades to
+  // plaintext behind the operator's back.
+  const kmsProvider = publisher.kmsProvider as string | undefined;
+  if (kmsProvider) {
+    switch (kmsProvider) {
+      case 'aws':
+        if (!publisher.kmsKeyId) {
+          throw new Error(
+            'KMS_PROVIDER=aws requires KMS_KEY_ID (or AWS_KMS_KEY_ID). ' +
+              'Refusing to fall back to a plaintext private key.'
+          );
+        }
+        return new AWSKMSKeyManager(
+          publisher.kmsKeyId,
+          provider,
+          publisher.chainId,
+          publisher.awsRegion
+        );
+      case 'vault':
+        if (!publisher.vault) {
+          throw new Error(
+            'KMS_PROVIDER=vault requires VAULT_ADDR / VAULT_SECRET_PATH / VAULT_KEY_NAME. ' +
+              'Refusing to fall back to a plaintext private key.'
+          );
+        }
+        return new VaultKeyManager(publisher.vault, provider);
+      case 'azure':
+        throw new Error(
+          'KMS_PROVIDER=azure is not implemented in data-publisher. ' +
+            'Use KMS_PROVIDER=aws or KMS_PROVIDER=vault.'
+        );
+      default:
+        throw new Error(
+          `Unsupported KMS_PROVIDER "${kmsProvider}". Supported providers: aws, vault. ` +
+            'Refusing to fall back to a plaintext private key.'
+        );
     }
+  }
+
+  // Plaintext (dev/test only) — double explicit opt-in, never degrades.
+  if (publisher.privateKey) {
+    // [FIX 2026-12-08] 双重显式 opt-in（与 packages/shared/src/kms/KmsSigner.ts 对齐）：
+    //   1) NODE_ENV ∈ {development, test}（未设置 / prod / staging 一律按生产处理）
+    //   2) ALLOW_LOCAL_SIGNER=true（或调用方传 allowLocalSigner: true）
+    // 守卫 fail-closed：不降级、不静默回退到其它 signer。
+    assertPlaintextSignerAllowed('PUBLISHER_PRIVATE_KEY');
     logger.warn('[DEV ONLY] Using plaintext private key');
     return new LocalKeyManager(publisher.privateKey, provider);
   }

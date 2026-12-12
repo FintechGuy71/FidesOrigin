@@ -6,7 +6,7 @@
 // 只读代理到后端 /api/v1/public/stats（聚合计数，无任何地址级明细）。
 const { proxyToBackend } = require('../../api/_lib/proxy');
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
-const { withMiddleware, sendError, SCOPE } = require('../../api/_lib/utils');
+const { withMiddleware, sendError, sendUpstreamError, SCOPE } = require('../../api/_lib/utils');
 
 // 端点级配额：20 req/min/IP（独立计数桶）
 const PUBLIC_LIMIT = { max: 20, window: 60, prefix: 'ratelimit:public-stats' };
@@ -25,9 +25,17 @@ async function handler(req, res) {
       retries: 1,
       retryDelayMs: 1000,
     });
-    const data = await response.json();
-    // 聚合指标允许短暂 CDN 缓存（60s），降低源站压力
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const data = await response.json().catch(() => null);
+    /* [P2-3 FIX] 只在上游成功时才允许边缘缓存：原实现无条件设置
+       public, max-age=60, stale-while-revalidate=300 → 上游 500/502/503 的
+       JSON 错误体会被 CDN 缓存最多 5 分钟并分发给所有访客。 */
+    if (response.ok) {
+      // 聚合指标允许短暂 CDN 缓存（60s），降低源站压力
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    } else {
+      res.setHeader('Cache-Control', 'no-store');
+      return sendUpstreamError(res, response, data, 'PUBLIC_STATS_FAILED', 'Statistics unavailable');
+    }
     return res.status(response.status).json(data);
   } catch (error) {
     console.error('[public/stats] Proxy error:', error.message);

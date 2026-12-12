@@ -1,6 +1,7 @@
 // Test-only bridge for the existing CommonJS Mocha suite on Hardhat 3.
 // No deployment script relies on this module loader bridge.
 const Module = require('node:module');
+const path = require('node:path');
 const { ethers: ethersLibrary } = require('ethers');
 
 let connection;
@@ -52,13 +53,22 @@ const time = new Proxy(function () {}, {
   apply(_target, _thisArg, args) { return connection.networkHelpers.time(...args); },
 });
 
+// [AUDIT 2026-12-07 05-P2] 原谓词 `/[\\/]test[\\/]/` 会匹配任何名为 test 的目录——包括
+// apps/contracts/contracts/test/mocks/。将来在那里新增的辅助合约若 require('hardhat')，会拿到
+// 本文件手工构造的代理对象（connection 在 before() 里异步建立，network/artifacts 都是其代理），
+// 而不是真实 HRE，且该替换是进程级、从不卸载。
+// 收窄为「只匹配本目录树」，并在全部用例结束后把 Module._load 还原。
+const TEST_DIR = __dirname;
 const originalLoad = Module._load;
-Module._load = function (request, parent, isMain) {
-  if (request === 'hardhat' && parent?.filename && /[\\/]test[\\/]/.test(parent.filename)) {
-    return { ethers, upgrades, network, artifacts };
-  }
-  if (request === '@nomicfoundation/hardhat-network-helpers' && parent?.filename && /[\\/]test[\\/]/.test(parent.filename)) {
-    return { time };
+const patchedLoad = function (request, parent, isMain) {
+  if (parent?.filename && parent.filename.startsWith(TEST_DIR + path.sep)) {
+    if (request === 'hardhat') return { ethers, upgrades, network, artifacts };
+    if (request === '@nomicfoundation/hardhat-network-helpers') return { time };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
+Module._load = patchedLoad;
+
+after(function () {
+  if (Module._load === patchedLoad) Module._load = originalLoad;
+});

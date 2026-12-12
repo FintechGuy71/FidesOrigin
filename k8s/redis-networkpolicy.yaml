@@ -1,0 +1,49 @@
+# [AUDIT 2026-12-10 62-P2] Redis 入向 NetworkPolicy。
+#
+# 背景：k8s/networkpolicy.yaml 与 k8s/networkpolicy-cilium.yaml 的 podSelector /
+# endpointSelector 只选中 app=fidesorigin-data-publisher，它们只约束 publisher
+# 自己的 Ingress 与 Egress。仓库里没有任何策略选中 app=redis，因此 Redis 的
+# 6379 端口对本命名空间内的任意 Pod 开放（CNI 默认允许时对整个集群开放），
+# 口令是唯一防线。
+#
+# 本策略把 Redis 的入向收紧为「只有本仓库已知的两个消费者可连」：
+#   - app=fidesorigin-data-publisher —— k8s/deployment.yaml 的 3 个副本
+#   - app=fidesorigin-batch-sync     —— k8s/cronjob.yaml 的每日批处理 Pod
+#     （P2-1 修复刻意把它的 app 标签与 serving 副本分开，因此必须单独列出，
+#      否则本策略会把每日同步挡在 Redis 之外）
+#
+# 只声明 policyTypes: [Ingress]，不改变 Redis 自身的出向行为。
+#
+# 改用托管 Redis（见 k8s/README.md 第 5 节）时本策略不生效：它只选中
+# app=redis 的 Pod，托管实例不带该标签，因此无需删除本文件。
+#
+# readinessProbe / livenessProbe 用的是 exec 探针（redis-cli ping），在容器
+# 自己的网络命名空间内执行，不经过 Pod 间网络，因此不需要为 kubelet 开入向例外。
+#
+# 若将来新增第三个消费者（例如 Redis Exporter），必须在这里追加 from 规则，
+# 否则连接会被本策略丢弃。
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-ingress
+  namespace: fidesorigin
+  labels:
+    app: redis
+spec:
+  podSelector:
+    matchLabels:
+      app: redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: fidesorigin-data-publisher
+        - podSelector:
+            matchLabels:
+              app: fidesorigin-batch-sync
+      ports:
+        - protocol: TCP
+          port: 6379

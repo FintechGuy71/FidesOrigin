@@ -230,8 +230,14 @@ const batch = await client.checkBatchAddresses({
 </code></pre>
   </div>
 
-  <!-- Load FidesOrigin SDK -->
-  <script src="../dist/umd/fidesorigin.min.js"></script>
+  <!-- Load FidesOrigin SDK.
+       [Audit 2026-12-07 #18 P3] tsup 只产出 CJS + ESM（dist/index.js / dist/index.mjs），
+       不再产出 UMD 包 —— 原来的 ../dist/umd/fidesorigin.min.js 永远 404。
+       改用 ESM 产物，并把它挂到 window.FidesOrigin 以保持下面的示例代码不变。 -->
+  <script type="module">
+    import * as FidesOrigin from '../dist/index.mjs';
+    window.FidesOrigin = FidesOrigin;
+  </script>
   
   <script>
     async function checkRisk() {

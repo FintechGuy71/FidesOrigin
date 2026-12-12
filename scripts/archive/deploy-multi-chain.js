@@ -1,6 +1,17 @@
+// [P2-7 Fix] Archived deploy scripts are inert by default: they can deploy
+// contracts and send live-chain transactions, so they refuse to run unless
+// the operator opts in explicitly with ALLOW_ARCHIVED_DEPLOY=1.
+require('./archived-deploy-guard.js').assertArchivedDeployAllowed();
+
 const hre = require('hardhat');
 const fs = require('fs');
 const path = require('path');
+
+// [P2-8 Fix] Resolve repository paths from the package root. These scripts
+// live in scripts/archive/, so path.join(__dirname, '..') resolved to
+// scripts/ and the deployment records were written to the wrong place.
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
 
 /**
  * FidesOrigin 多链部署脚本
@@ -317,7 +328,7 @@ async function saveDeploymentInfo(network, config) {
   console.log('-'.repeat(60));
 
   // 确保 deployments 目录存在
-  const deploymentsDir = path.join(__dirname, '..', 'deployments');
+  const deploymentsDir = path.join(REPO_ROOT, 'deployments');
   if (!fs.existsSync(deploymentsDir)) {
     fs.mkdirSync(deploymentsDir, { recursive: true });
   }
@@ -401,7 +412,7 @@ async function verifyContracts(network, config) {
   }
 
   // 更新保存的部署信息
-  const deploymentsDir = path.join(__dirname, '..', 'deployments');
+  const deploymentsDir = path.join(REPO_ROOT, 'deployments');
   const latestFile = path.join(deploymentsDir, 'latest.json');
   const deploymentRecord = JSON.parse(fs.readFileSync(latestFile, 'utf8'));
   deploymentRecord.contracts = deployments;

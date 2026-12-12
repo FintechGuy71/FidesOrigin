@@ -6,9 +6,8 @@ FidesOrigin 使用 PostgreSQL 作为核心数据库，Redis 作为缓存层。�
 
 ## 技术栈
 
-- **PostgreSQL 15**: 主数据库
+- **PostgreSQL**: 主数据库（`docker-compose.yml` 用 15-alpine，`docker-compose.prod.yml` 用 16-alpine）
 - **Redis 7**: 缓存和会话存储
-- **pgAdmin 4**: 数据库管理界面
 - **SQLAlchemy 2.0**: Python ORM
 - **Alembic**: 数据库迁移工具
 - **asyncpg**: 异步 PostgreSQL 驱动
@@ -18,35 +17,27 @@ FidesOrigin 使用 PostgreSQL 作为核心数据库，Redis 作为缓存层。�
 ### 1. 启动数据库服务
 
 ```bash
-# 复制环境变量配置
-cp .env.db.example .env
+# 复制环境变量配置（仓库只有 backend/.env.example，没有 .env.db.example）
+cp .env.example .env
 
 # 启动所有服务
 docker-compose up -d
 
-# 或使用可选服务
-docker-compose --profile adminer up -d    # 包含 Adminer
-docker-compose --profile tools up -d       # 包含 Redis Commander
-docker-compose --profile monitoring up -d  # 包含 Prometheus + Grafana
-docker-compose --profile backup up -d      # 包含自动备份
+# 运行数据库迁移（这是 compose 里唯一存在的 profile）
+docker-compose --profile migration run --rm migration
 ```
 
-### 2. 访问管理界面
+### 2. 管理界面
 
-- **pgAdmin**: http://localhost:5050
-  - 邮箱: admin@fidesorigin.com
-  - 密码: admin_secret_2026
-  
-- **Adminer** (可选): http://localhost:8080
-  - 系统: PostgreSQL
-  - 服务器: postgres
-  - 用户名: fidesorigin
-  - 密码: fidesorigin_secret_2026
-  - 数据库: fidesorigin
+**仓库不提供任何数据库管理界面服务。** `docker-compose.yml` 只定义
+`api` / `worker` / `db` / `redis` / `migration` 五个服务，没有 pgAdmin、
+Adminer、Redis Commander、Prometheus 或 Grafana 容器。
 
-- **Redis Commander** (可选): http://localhost:8081
-
-- **Grafana** (可选): http://localhost:3000
+> [AUDIT 2026-12-09 P3] 本节此前列出了 pgAdmin（:5050）、Adminer（:8080）、
+> Redis Commander（:8081）、Grafana（:3000）四个界面，并**公开发布了它们的
+> 默认口令**。这四个服务在仓库中都不存在，`adminer` / `tools` / `monitoring` /
+> `backup` 四个 profile 同样不存在（只有 `migration`）—— 照此操作只会得到
+> 「no such service」。需要图形界面时请自行部署，并使用自生成的强口令。
 
 ### 3. 运行迁移
 
@@ -66,6 +57,11 @@ alembic upgrade head
 alembic downgrade -1
 ```
 
+> Alembic 使用 asyncpg 异步连接串：DATABASE_URL，或由 DB_HOST / DB_USER /
+> DB_PASSWORD / DB_NAME 拼装出的 postgresql+asyncpg:// URL。同步的
+> postgresql:// 需要 psycopg2/psycopg（本仓库未安装），alembic/env.py 会把
+> 同步 URL 自动规范化为 asyncpg。
+
 ## 数据库架构
 
 ### 核心表
@@ -82,7 +78,7 @@ alembic downgrade -1
 
 | 表名 | 说明 |
 |------|------|
-| `sanctions_list` | 制裁名单数据 |
+| `sanctions_lists` | 制裁名单数据（`app/models.py` 与 004 迁移均为复数；本表此前的单数写法是错的） |
 | `address_relationships` | 地址关联关系 |
 
 ## 表结构详情
@@ -264,31 +260,33 @@ LIMIT 100;
 
 ## 备份与恢复
 
-### 自动备份
+### 备份
 
-备份服务已配置为每天凌晨2点自动执行：
+**仓库没有自动备份服务。** 两个 compose 文件都没有 `backup` 服务，也没有 crontab
+或 systemd 定时任务；`BACKUP_RETENTION_DAYS` 这个环境变量在代码里没有任何读取方。
+
+> [AUDIT 2026-12-09 P3] 本节此前写「备份服务已配置为每天凌晨2点自动执行」并给出
+> 「默认保留 7 天 / 可通过 `BACKUP_RETENTION_DAYS` 修改」—— 均无实现依据。
+
+手动备份与恢复（服务名按实际 compose 文件：dev 是 `db`，prod 是 `postgres`）：
 
 ```bash
-# 查看备份
-ls -la backups/
-
 # 手动备份
 docker-compose exec postgres pg_dump -U fidesorigin fidesorigin | gzip > backup_manual.sql.gz
 
 # 恢复备份
-gunzip < backup_20260403_020000.sql.gz | docker-compose exec -T postgres psql -U fidesorigin fidesorigin
+gunzip < backup_manual.sql.gz | docker-compose exec -T postgres psql -U fidesorigin fidesorigin
 ```
 
-### 备份保留策略
-
-- 默认保留7天
-- 可通过环境变量 `BACKUP_RETENTION_DAYS` 修改
+`backend/deploy.sh` 现在会在每次 `alembic upgrade head` 之前自动 `pg_dump` 到
+`backend/backups/pre-migrate-<时间戳>.sql.gz`（[AUDIT 2026-12-09 P2]）。
 
 ## 监控
 
 ### 数据库指标
 
-启用 Prometheus 监控后，可查看以下指标：
+**仓库没有 Prometheus / Grafana 服务**（`monitoring` profile 不存在）。要采集下列
+指标需自行部署监控栈；`postgres-exporter` 之类的组件不在本仓库内。
 
 - 连接数
 - 查询吞吐量

@@ -15,7 +15,12 @@ describe('R2 Audit Fixes Regression', function () {
   let owner, oracle, operator, admin, user1, user2, user3, attacker;
   const TOKEN = () => ethers.Wallet.createRandom().address;
 
-  before(async function () {
+  // [AUDIT 2026-12-07 05-P2] 原为 before()：全文件 18 个用例共用一次部署，多个用例修改全局
+  // 状态（minRiskScoreForQuarantine、白名单、setBlockUnknownProfiles、Guard 开关、风险档案）
+  // 后再手工还原，还有一个用例把链时钟推进 48h + 3700s。于是用例顺序成为隐含前置条件：
+  // 单独 --grep 某个用例可能得到不同结果，"靠上一个用例还原了状态"也会造成假绿。
+  // 改为 beforeEach()，每个用例拿到全新夹具；各用例内的手工还原保留但已不再必要。
+  beforeEach(async function () {
     const f = await deployFidesOriginFixture();
     C = f;
     ({ owner, oracle, operator, admin, user1, user2, user3, attacker } = f);
@@ -53,16 +58,42 @@ describe('R2 Audit Fixes Regression', function () {
       expect(await testUSD.balanceOf(user2.address)).to.equal(AMOUNT);
     });
 
-    it('should revert whole batch atomically on failing ERC20 transfer (no partial state)', async function () {
-      // 将 vault 紧急暂停，模拟转账路径异常：批量调用应整体 revert（暂停检查在转账前）
+    it('skips paused records without reverting and leaves accounting untouched', async function () {
+      // [AUDIT 2026-12-07 05-P2] 原用例名为 "should revert whole batch atomically on failing ERC20
+      // transfer (no partial state)"，但函数体断言的是相反的事：暂停 vault 后要求批量调用
+      // **不** revert（`.to.not.revert(ethers)`），且从未模拟任何 ERC20 转账失败。
+      // 合约真实语义是逐条 emit BatchReleaseFailed + continue（QuarantineVault.sol:487-526；
+      // R3-M1 FIX：单条转账失败不得拖垮整批）。改名为实际断言，并补上事件与原因断言。
       await vault.emergencyPause();
-      // 暂停后 totalQuarantinedAmount 不变
+
       const before = await vault.totalQuarantinedAmount();
-      await expect(vault.batchReleaseFunds([recordId1])).to.not.revert(ethers); // 暂停时逐条 emit failed 并 continue
-      const after = await vault.totalQuarantinedAmount();
-      expect(after).to.equal(before);
-      const r1 = await vault.getRecord(recordId1);
-      expect(r1.released).to.be.false; // 未被错误标记
+      await expect(vault.batchReleaseFunds([recordId1]))
+        .to.emit(vault, 'BatchReleaseFailed')
+        .withArgs(recordId1, 'Paused');
+      expect(await vault.totalQuarantinedAmount()).to.equal(before);
+      expect((await vault.getRecord(recordId1)).released).to.be.false;
+    });
+
+    it('releases the healthy records of a batch and reports the skipped ones', async function () {
+      // [AUDIT 2026-12-07 05-P2] 批量内的「部分成功」记账此前完全没有覆盖：已释放记录必须以
+      // AlreadyReleased 跳过、其余记录照常释放，且 totalReleased / totalQuarantinedAmount /
+      // tokenQuarantinedAmount 三者必须自洽（QuarantineVault.sol:528-545）。
+      await vault.releaseFunds(recordId1);
+
+      const quarantinedBefore = await vault.totalQuarantinedAmount();
+      const releasedBefore = await vault.totalReleased();
+
+      await expect(vault.batchReleaseFunds([recordId1, recordId2]))
+        .to.emit(vault, 'BatchReleaseFailed')
+        .withArgs(recordId1, 'AlreadyReleased');
+
+      expect((await vault.getRecord(recordId1)).released).to.be.true;
+      expect((await vault.getRecord(recordId2)).released).to.be.true;
+      expect(await testUSD.balanceOf(user2.address)).to.equal(AMOUNT);
+      expect(await vault.totalReleased()).to.equal(releasedBefore + 1n);
+      expect(await vault.totalQuarantinedAmount()).to.equal(quarantinedBefore - AMOUNT);
+      expect(await vault.totalQuarantinedAmountForToken(await testUSD.getAddress()))
+        .to.equal(quarantinedBefore - AMOUNT);
     });
 
     it('L-05: getRecordCount returns recordIdList length', async function () {

@@ -101,8 +101,10 @@ describe('TestUSD', function () {
       expect(after).to.be.gt(before);
     });
 
-    it('should prevent high-balance users from using faucet', async function () {
-      // 2. Faucet already used test (contract checks usage, not balance)
+    // [AUDIT 2026-12-07 05-P3] 原名 "should prevent high-balance users from using faucet" 承诺的是
+    // 余额门槛，但合约只做一次性使用检查（原注释亦承认 "contract checks usage, not balance"）。
+    // 改名为实际断言的属性。
+    it('should prevent the same address from claiming the faucet twice', async function () {
       await testUSD.connect(user1).faucet(); // first use succeeds
       await expect(testUSD.connect(user1).faucet()).to.be.revertedWithCustomError(testUSD, 'FaucetAlreadyUsed');
     });

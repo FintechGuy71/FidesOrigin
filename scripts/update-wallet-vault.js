@@ -1,11 +1,22 @@
 const hre = require('hardhat');
+const { assertExpectedChain, assertContractCode, assertEvmAddress, resolveRegistryAddress } = require('./lib/ops');
 
 async function main() {
     console.log('Updating wallet configuration...');
     const [deployer] = await hre.ethers.getSigners();
+
+    // [P2 Fix] 拒绝在非预期链上执行任何写操作（默认 Sepolia，可用 EXPECTED_CHAIN_ID 覆盖）
+    await assertExpectedChain(hre.ethers.provider);
     
-    const walletAddress = process.env.WALLET_ADDRESS || '0x0000000000000000000000000000000000000000';
-    const newVaultAddress = '0xF5593e26b2560b9fc71de729EA2D86F979dfd76b';
+    // [P2 Fix] 零地址默认值会让 getContractAt / 授权动作指向空地址；现在必须显式提供且拒绝零地址。
+    const walletAddress = assertEvmAddress(process.env.WALLET_ADDRESS, 'WALLET_ADDRESS');
+    // [P1 Fix 2026-12-10] 地址改由权威注册表 packages/config/deployments.json 解析；
+    // deprecated 段的地址一律拒绝（ALLOW_DEPRECATED_ADDRESS=1 可显式放行）。
+    const vaultRef = resolveRegistryAddress('QuarantineVault', { env: 'VAULT_ADDRESS' });
+    const newVaultAddress = vaultRef.address;
+    console.log('   Vault: ', newVaultAddress, '(' + vaultRef.source + ')');
+    await assertContractCode(hre.ethers.provider, walletAddress, 'CompliantSmartWallet');
+    await assertContractCode(hre.ethers.provider, newVaultAddress, 'QuarantineVault');
     
     const wallet = await hre.ethers.getContractAt('CompliantSmartWallet', walletAddress);
     const vault = await hre.ethers.getContractAt('QuarantineVault', newVaultAddress);
@@ -66,4 +77,7 @@ async function main() {
     console.log('\n✅ Configuration updated!');
 }
 
-main().catch(console.error);
+main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});

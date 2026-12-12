@@ -1,0 +1,37 @@
+[
+  {
+    "address": "0x1111111111111111111111111111111111111111",
+    "source": "OFAC_SDN_ADVANCED",
+    "riskScore": 100,
+    "tier": 4,
+    "reason": "SYNTHETIC FIXTURE — not a real sanctions entry"
+  },
+  {
+    "address": "0x2222222222222222222222222222222222222222",
+    "source": "OFAC_SDN_ADVANCED",
+    "riskScore": 100,
+    "tier": 4,
+    "reason": "SYNTHETIC FIXTURE — not a real sanctions entry"
+  },
+  {
+    "address": "0x3333333333333333333333333333333333333333",
+    "source": "OFAC_SDN_ADVANCED",
+    "riskScore": 95,
+    "tier": 4,
+    "reason": "SYNTHETIC FIXTURE — not a real sanctions entry"
+  },
+  {
+    "address": "0x4444444444444444444444444444444444444444",
+    "source": "HMT_OFSI",
+    "riskScore": 100,
+    "tier": 4,
+    "reason": "SYNTHETIC FIXTURE — not a real sanctions entry"
+  },
+  {
+    "address": "0x5555555555555555555555555555555555555555",
+    "source": "OPEN_SANCTIONS",
+    "riskScore": 80,
+    "tier": 3,
+    "reason": "SYNTHETIC FIXTURE — not a real sanctions entry"
+  }
+]

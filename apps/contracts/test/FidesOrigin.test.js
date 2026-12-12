@@ -1,6 +1,6 @@
 require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const {ethers, network} = require('hardhat');
+const {ethers} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 
 describe('FidesOrigin Contract Suite', function () {
@@ -39,13 +39,13 @@ describe('FidesOrigin Contract Suite', function () {
 
     describe('RiskRegistry', function () {
         it('should deploy successfully', async function () {
-            expect(await riskRegistry.getAddress()).to.properAddress;
+            expect(await riskRegistry.getAddress()).to.be.properAddress;
         });
 
         it('should allow ORACLE_ROLE to update risk profile', async function () {
             // Advance time to bypass MIN_UPDATE_INTERVAL (1 hour)
-            await network.provider.send('evm_increaseTime', [3601]);
-            await network.provider.send('evm_mine');
+            await ethers.provider.send('evm_increaseTime', [3601]);
+            await ethers.provider.send('evm_mine');
 
             await riskRegistry.connect(owner).updateRiskProfile(
                 user1.address,
@@ -62,8 +62,8 @@ describe('FidesOrigin Contract Suite', function () {
 
         it('should correctly identify sanctioned addresses', async function () {
             // Advance time to bypass MIN_UPDATE_INTERVAL (1 hour)
-            await network.provider.send('evm_increaseTime', [3601]);
-            await network.provider.send('evm_mine');
+            await ethers.provider.send('evm_increaseTime', [3601]);
+            await ethers.provider.send('evm_mine');
 
             await riskRegistry.connect(owner).updateRiskProfile(
                 user2.address,
@@ -79,8 +79,8 @@ describe('FidesOrigin Contract Suite', function () {
 
         it('should allow emergency sanction via updateRiskProfile', async function () {
             // Advance time to bypass MIN_UPDATE_INTERVAL (1 hour)
-            await network.provider.send('evm_increaseTime', [3601]);
-            await network.provider.send('evm_mine');
+            await ethers.provider.send('evm_increaseTime', [3601]);
+            await ethers.provider.send('evm_mine');
 
             await riskRegistry.connect(owner).updateRiskProfile(user3.address, 100, 3, [], true);
             const profile = await riskRegistry.getProfile(user3.address);
@@ -89,8 +89,8 @@ describe('FidesOrigin Contract Suite', function () {
 
         it('should batch update risk profiles', async function () {
             // Advance time to bypass MIN_UPDATE_INTERVAL (1 hour)
-            await network.provider.send('evm_increaseTime', [3601]);
-            await network.provider.send('evm_mine');
+            await ethers.provider.send('evm_increaseTime', [3601]);
+            await ethers.provider.send('evm_mine');
 
             const accounts = [user1.address, user2.address];
             const scores = [30, 70];
@@ -133,8 +133,8 @@ describe('FidesOrigin Contract Suite', function () {
 
         it('should block transfers with sanctioned addresses', async function () {
             // Advance time to bypass MIN_UPDATE_INTERVAL (1 hour)
-            await network.provider.send('evm_increaseTime', [3601]);
-            await network.provider.send('evm_mine');
+            await ethers.provider.send('evm_increaseTime', [3601]);
+            await ethers.provider.send('evm_mine');
 
             await riskRegistry.connect(owner).updateRiskProfile(user2.address, 100, 3, [], true);
             expect((await riskRegistry.getProfile(user2.address))[5]).to.be.true;
@@ -195,10 +195,28 @@ describe('FidesOrigin Contract Suite', function () {
         });
 
         it('should enforce daily limits', async function () {
-            const largeAmount = ethers.parseEther('1000001');
+            // [AUDIT 2026-12-07 P1] 原用例转 1,000,001e18，而 user1 只有 10,000e18 余额：
+            // TestUSD._update 先执行 super._update 的余额检查，再执行 _checkLimits，
+            // 因此回滚原因是 ERC20InsufficientBalance 而不是限额超限 —— 删掉整个限额
+            // 逻辑该用例依然会绿。现改为"余额内但超限"，并断言具体的 custom error。
+            const level = await testUSD.getRiskLevel(user1.address);
+            expect(Number(level)).to.equal(0); // TestUSD 侧默认 UNKNOWN
+
+            const dailyLimit = ethers.parseEther('50');
+            const singleLimit = ethers.parseEther('1000');
+            const amount = ethers.parseEther('60'); // 在 user1 的 10,000e18 余额之内
+
+            // 日限额 50e18 / 单笔上限 1000e18 → 只会命中日限额
+            await testUSD.connect(owner).setRiskLimits(level, dailyLimit, singleLimit);
             await expect(
-                testUSD.connect(user1).transfer(user2.address, largeAmount)
-            ).to.revert(ethers);
+                testUSD.connect(user1).transfer(user2.address, amount)
+            ).to.be.revertedWithCustomError(testUSD, 'DailyLimitExceeded');
+
+            // 单笔上限 50e18 / 日限额 1000e18 → 命中单笔限额（两者必须可区分）
+            await testUSD.connect(owner).setRiskLimits(level, singleLimit, dailyLimit);
+            await expect(
+                testUSD.connect(user1).transfer(user2.address, amount)
+            ).to.be.revertedWithCustomError(testUSD, 'SingleLimitExceeded');
         });
 
         it('should allow minting by admin', async function () {
@@ -242,8 +260,8 @@ describe('FidesOrigin Contract Suite', function () {
     describe('Integration Tests', function () {
         it('should complete full compliance flow', async function () {
             // Advance time to bypass MIN_UPDATE_INTERVAL (1 hour)
-            await network.provider.send('evm_increaseTime', [3601]);
-            await network.provider.send('evm_mine');
+            await ethers.provider.send('evm_increaseTime', [3601]);
+            await ethers.provider.send('evm_mine');
 
             await riskRegistry.connect(owner).updateRiskProfile(user1.address, 20, 1, [], false);
 

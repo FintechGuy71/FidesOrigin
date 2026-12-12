@@ -11,7 +11,7 @@
     "create-local": "graph create --node http://localhost:8020/ fidesorigin",
     "remove-local": "graph remove --node http://localhost:8020/ fidesorigin",
     "deploy-local": "graph deploy --node http://localhost:8020/ --ipfs http://localhost:5001 fidesorigin",
-    "clean": "rm -rf build generated",
+    "clean": "node scripts/clean.cjs",
     "lint": "eslint src --ext .ts",
     "typecheck": "graph codegen && graph build",
     "test:matchstick": "graph test -v 0.6.0"

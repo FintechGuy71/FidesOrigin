@@ -19,6 +19,13 @@ const { URL } = require('url');
 
 // [Audit Fix #13] HMAC key for cache integrity verification
 const CACHE_HMAC_KEY = process.env.CACHE_HMAC_KEY || '';
+// [FIX 2026-12-09 P2] 默认关闭 = 默认完全不校验。开发/测试环境保持「无 key 也放行」，
+//   其余环境（未显式设置 CACHE_HMAC_REQUIRED 时）fail-closed：没有 key 就拒绝使用缓存。
+//   刻意不在模块加载时抛错 —— daily-sync.js 在模块级 require 本文件，缺 key 就抛错
+//   会连带打挂整条日更管道。
+const CACHE_HMAC_REQUIRED = process.env.CACHE_HMAC_REQUIRED !== undefined
+  ? process.env.CACHE_HMAC_REQUIRED === 'true'
+  : (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test');
 
 // ============ 安全常量 ============
 const MAX_REDIRECTS = 3;
@@ -281,11 +288,16 @@ function computeHmac(data) {
  * [Audit Fix #13] Verify HMAC signature of cached data.
  */
 function verifyHmac(data, signature) {
-  if (!CACHE_HMAC_KEY || !signature) return true; // no verification if key not set
-  return crypto.timingSafeEqual(
-    Buffer.from(computeHmac(data)),
-    Buffer.from(signature)
-  );
+  // [FIX 2026-12-09 P2] 原实现三处 fail-open：
+  //   1. 无 key 时无条件 return true —— 默认配置下整个完整性校验是死代码；
+  //   2. 配了 key 但 .sig 文件为空（'' 或纯空白）时 `!signature` 仍为真 → 静默放行；
+  //   3. 两侧都按 ASCII 编码 hex 串比较，长度不等时 timingSafeEqual 直接抛错。
+  if (!CACHE_HMAC_KEY) return !CACHE_HMAC_REQUIRED;
+  if (typeof signature !== 'string' || signature.trim() === '') return false;
+  const expected = Buffer.from(computeHmac(data), 'hex');
+  const actual = Buffer.from(signature.trim(), 'hex');
+  if (expected.length === 0 || expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(expected, actual);
 }
 
 // ============ 安全 XML 解析（无正则，基于字符串查找） ============
@@ -1177,12 +1189,23 @@ class SanctionsDataManager {
 
   /**
    * 确保缓存目录存在
+   * [AUDIT 2026-12-12 findings/29 §3.1 #7] 原实现 `catch {}` 吞掉一切错误。
+   *   fs.mkdir 的 recursive:true 对已存在目录不会抛 EEXIST（直接 resolve），因此这个
+   *   catch 实际吞掉的只有真实故障：EROFS（只读文件系统）、EACCES、ENOTDIR、ENOSPC。
+   *   目录建不出来时后续写入必然失败，而调用方此前拿不到任何信号 —— 运行时缓存
+   *   （上游制裁源故障时的静态快照后备）静默失效，运营方无从察觉。
+   *   改为只容忍 EEXIST，其余错误记 warning（含 e.code）后上抛。
    */
   async ensureCacheDir() {
     try {
       await fs.mkdir(this.cacheDir, { recursive: true });
     } catch (e) {
-      // 目录可能已存在，忽略
+      if (e && e.code === 'EEXIST') return;
+      console.error(
+        `[Sanctions] 缓存目录不可用 (${this.cacheDir}) code=${e && e.code ? e.code : 'UNKNOWN'} — ` +
+        '运行时缓存与上游故障时的静态快照后备将不可用'
+      );
+      throw e;
     }
   }
 
@@ -1203,22 +1226,59 @@ class SanctionsDataManager {
 
       const data = await fs.readFile(cachePath, 'utf8');
 
+      // [FIX 2026-12-09 P2] 要求签名但没配 key → 直接拒绝使用缓存（fail-closed）。
+      if (!CACHE_HMAC_KEY && CACHE_HMAC_REQUIRED) {
+        console.error(`[${sourceName}] CACHE_HMAC_KEY 未配置且 CACHE_HMAC_REQUIRED 生效 — 拒绝使用未签名缓存`);
+        return null;
+      }
+
       // [Audit Fix #13] Verify HMAC signature
+      // [FIX 2026-12-09 P2] 签名文件缺失不再靠 catch 兜底（那会让「无 key」与「有 key 但
+      //   文件缺失」走同一条放行路径），统一交给 verifyHmac 判定。
       const hmacPath = cachePath + '.sig';
+      let sig = null;
       try {
-        const sig = await fs.readFile(hmacPath, 'utf8');
-        if (!verifyHmac(data, sig)) {
-          console.error(`[${sourceName}] Cache HMAC verification FAILED — possible tampering detected`);
-          return null;
-        }
+        sig = await fs.readFile(hmacPath, 'utf8');
       } catch (e) {
-        if (CACHE_HMAC_KEY) {
-          console.warn(`[${sourceName}] Cache signature missing — treating as stale`);
-          return null;
-        }
+        sig = null;
+      }
+      if (!verifyHmac(data, sig)) {
+        console.error(
+          `[${sourceName}] Cache HMAC verification FAILED — possible tampering detected`
+          + (sig === null ? ' (signature file missing)' : '')
+        );
+        return null;
       }
 
       return JSON.parse(data);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * [FIX 2026-12-09 P2] 读取缓存但忽略 TTL —— 只用作 syncSource 的「数据源骤降」基线。
+   *
+   * 原实现 syncSource 先 readCache()（命中即 return），于是后面
+   * `if (cached && cached.total > 100 && data.total < cached.total * 0.1)` 里的 cached
+   * 恒为 null —— 「记录数骤降 90% 视为数据源可能被篡改」这条保护是死代码，
+   * 被劫持或被截断的上游响应会直接覆盖缓存并进入合并后的制裁名单。
+   * 签名校验规则与 readCache 完全一致（不可信基线一律不用）。
+   */
+  async readCacheIgnoringTtl(sourceName) {
+    try {
+      const cachePath = path.join(this.cacheDir, `${sourceName.toLowerCase()}-cache.json`);
+      const data = await fs.readFile(cachePath, 'utf8');
+      if (!CACHE_HMAC_KEY && CACHE_HMAC_REQUIRED) return null;
+      let sig = null;
+      try {
+        sig = await fs.readFile(cachePath + '.sig', 'utf8');
+      } catch (e) {
+        sig = null;
+      }
+      if (!verifyHmac(data, sig)) return null;
+      const parsed = JSON.parse(data);
+      return parsed && typeof parsed === 'object' ? parsed : null;
     } catch (e) {
       return null;
     }
@@ -1229,11 +1289,13 @@ class SanctionsDataManager {
    * [Audit Fix #13] HMAC signature + restricted file permissions (0o600).
    */
   async writeCache(sourceName, data) {
-    await this.ensureCacheDir();
     const cachePath = path.join(this.cacheDir, `${sourceName.toLowerCase()}-cache.json`);
     const tempPath = cachePath + '.tmp';
 
     try {
+      // [AUDIT 2026-12-12 findings/29 §3.1 #7] 移入 try：目录不可用时走本函数既有的
+      //   清理 + 上抛路径，而不是在 try 之外形成一条新的未处理异常路径。
+      await this.ensureCacheDir();
       const payload = JSON.stringify(data, null, 2);
       await fs.writeFile(tempPath, payload, 'utf8');
       // [Audit Fix #13] Restrict file permissions to owner-only read/write
@@ -1273,16 +1335,21 @@ class SanctionsDataManager {
       return cached;
     }
 
+    // [FIX 2026-12-09 P2] 缓存已过期 / 缺失时上面的 readCache() 返回 null —— 原实现据此
+    //   判定「没有基线」，骤降检测恒不可达。现单独取一份【忽略 TTL】的旧缓存作基线
+    //   （签名校验规则与 readCache 一致），这条保护才真正生效。
+    const stale = await this.readCacheIgnoringTtl(sourceKey);
+
     // 拉取最新数据
     const data = await adapter.fetch();
 
     // 数据完整性检查：如果记录数比上次缓存少了 90% 以上，可能数据源被篡改
-    if (cached && cached.total > 100 && data.total < cached.total * 0.1) {
+    if (stale && stale.total > 100 && data.total < stale.total * 0.1) {
       console.error(
-        `[${sourceKey}] ANOMALY: Record count dropped from ${cached.total} to ${data.total}. ` +
+        `[${sourceKey}] ANOMALY: Record count dropped from ${stale.total} to ${data.total}. ` +
         `Possible data source compromise. Skipping cache update.`
       );
-      return cached; // 使用旧缓存
+      return stale; // 使用旧缓存
     }
 
     await this.writeCache(sourceKey, data);
@@ -1370,10 +1437,11 @@ class SanctionsDataManager {
       }
     };
 
-    await this.ensureCacheDir();
     const mergedPath = path.join(this.cacheDir, 'sanctions-cache.json');
     const tempPath = mergedPath + '.tmp';
     try {
+      // [AUDIT 2026-12-12 findings/29 §3.1 #7] 同 writeCache：移入既有 try。
+      await this.ensureCacheDir();
       const payload = JSON.stringify(merged, null, 2);
       await fs.writeFile(tempPath, payload, 'utf8');
       await fs.chmod(tempPath, 0o600);
@@ -1441,3 +1509,26 @@ module.exports = {
   validateEthereumAddress,
   isPrivateIP
 };
+
+// ============ CLI ============
+// [FIX 2026-12-09 P2] package.json 的 "sanctions": "node sanctions-sync.js" 此前是空转：
+//   本文件只声明类与适配器并导出，没有任何 require.main 入口，`node sanctions-sync.js`
+//   什么都不做却以 0 退出 —— 文档里的制裁名单刷新命令「报成功但什么都没刷新」。
+//   现补上入口：真正跑 syncAll()；抛错、或有源失败且无缓存可回退，都以非零码退出。
+//   用 require.main 守卫，模块级 import（daily-sync.js / src/services/scheduler.js）不受影响。
+if (require.main === module) {
+  const manager = new SanctionsDataManager();
+  manager.syncAll()
+    .then((merged) => {
+      const failed = (merged && merged.summary && merged.summary.failedSources) || [];
+      if (failed.length > 0) {
+        console.error(`\n❌ 制裁名单同步部分失败（无缓存可回退）：${failed.join(', ')}`);
+        process.exit(1);
+      }
+      console.log('\n✅ 制裁名单同步完成');
+    })
+    .catch((error) => {
+      console.error('\n❌ 制裁名单同步失败:', error && error.message ? error.message : error);
+      process.exit(1);
+    });
+}

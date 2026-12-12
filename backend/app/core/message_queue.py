@@ -487,6 +487,29 @@ class MessageQueue:
                         break
             except asyncio.CancelledError:
                 raise
+            except redis.ResponseError as exc:
+                # [AUDIT FIX 2026-12-08 P2] Redis 重启 / FLUSHALL 之后消费组会
+                # 消失，xautoclaim/xreadgroup 抛 NOGROUP。原实现只记日志并
+                # sleep，循环往复 → 消费组永不重建，消息队列永久停摆。
+                if "NOGROUP" in str(exc):
+                    logger.warning(
+                        "consumer_group_missing_recreating",
+                        stream=self.STREAM_RISK_UPDATES,
+                        group=self.CONSUMER_GROUP,
+                    )
+                    try:
+                        await self._ensure_consumer_group()
+                    except Exception as recreate_exc:
+                        logger.error(
+                            "consumer_group_recreate_failed",
+                            error=str(recreate_exc),
+                        )
+                    if self._running:
+                        await asyncio.sleep(0.5)
+                    continue
+                logger.error("message_loop_error", error=str(exc))
+                if self._running:
+                    await asyncio.sleep(1)
             except Exception as exc:
                 logger.error("message_loop_error", error=str(exc))
                 if self._running:

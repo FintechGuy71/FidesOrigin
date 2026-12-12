@@ -195,7 +195,27 @@ class AddressRisk(Base):
     
     __table_args__ = (
         UniqueConstraint("address", "chain", name="uix_address_risk_address_chain"),
+        # [AUDIT FIX 2026-12-08] dashboard.py / public.py 的
+        # `WHERE risk_level IN ('HIGH','CRITICAL')` 与 address_repository.search 的
+        # `ORDER BY risk_score DESC` 原本都无索引可用 -> 全表扫描 / 全表排序。
+        # public.py 的 /api/v1/public/stats 免鉴权，等于把全表扫描暴露给任意客户端。
+        Index("ix_address_risks_risk_level", "risk_level"),
+        Index("ix_address_risks_risk_score", "risk_score"),
     )
+
+
+# [AUDIT FIX 2026-12-08 P1] 举报状态机取值。仓储层的 review_report 只允许
+# 从 REPORT_STATUS_PENDING 转移到 REVIEW_DECISIONS 之一（条件 UPDATE 原子生效），
+# 避免「已审核记录被二次改判」与并发审核互相覆盖。
+REPORT_STATUS_PENDING = "pending"
+REPORT_STATUS_CONFIRMED = "confirmed"
+REPORT_STATUS_REJECTED = "rejected"
+REPORT_STATUSES = (
+    REPORT_STATUS_PENDING,
+    REPORT_STATUS_CONFIRMED,
+    REPORT_STATUS_REJECTED,
+)
+REVIEW_DECISIONS = (REPORT_STATUS_CONFIRMED, REPORT_STATUS_REJECTED)
 
 
 class AddressReport(Base):
@@ -212,7 +232,15 @@ class AddressReport(Base):
     
     reporter_email = Column(String(255))
     reporter_wallet = Column(String(255))
-    status = Column(String(50), default="pending")
+    status = Column(String(50), default=REPORT_STATUS_PENDING)
+
+    # [AUDIT FIX 2026-12-08 P1] 审核留痕。审核端点见 app/controllers/addresses.py 的
+    # POST /api/v1/address/reports/{id}/review，迁移见
+    # alembic/versions/008_address_report_review.py。三列均可空：
+    # 未审核（pending）与历史遗留记录没有审核人。
+    reviewed_by = Column(String(255), nullable=True)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    review_note = Column(Text, nullable=True)
     
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -252,8 +280,13 @@ class Transaction(Base):
     # risk_engine.py 通过 Transaction.address 查询，表示关联地址（from 或 to）
     address = Column(String(255), nullable=True, index=True, comment="关联地址（兼容字段）")
     
-    # 交易金额
-    value = Column(Numeric(36, 18), nullable=False)
+    # 交易金额（以 wei 整数存储）
+    # [AUDIT FIX 2026-12-08 P0] 原为 Numeric(36,18)：最多容纳 18 位整数（上限 ≈1e18），
+    # 而 1 ETH = 1e18 wei 已需 19 位整数 → 任何 ≥1 ETH 的交易写入时 PostgreSQL 抛
+    # "numeric field overflow"，且被上游 except Exception 吞掉 → 接口仍返回 200 但
+    # 数据静默丢失、large_amount_transfer 规则永远不成立。
+    # 改为 numeric(78,18)（PostgreSQL numeric 支持的最大精度），可容纳 uint256 级 wei。
+    value = Column(Numeric(78, 18), nullable=False)
     value_usd = Column(Numeric(24, 8))
     token_symbol = Column(String(50))
     token_address = Column(String(255))

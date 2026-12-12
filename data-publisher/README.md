@@ -28,7 +28,7 @@
 | **数据拉取** | 多源并行：OFAC、Chainalysis、OpenSanctions、Etherscan |
 | **数据处理** | 去重、加权评分、多源合并、标签标准化 |
 | **链上推送** | Ethers.js 直连，调用 `RiskRegistry.updateRiskProfile()` |
-| **密钥管理** | 支持明文私钥、AWS KMS、Azure Key Vault |
+| **密钥管理** | AWS KMS、HashiCorp Vault、明文私钥（仅 development/test） |
 | **定时调度** | Cron 表达式，支持全量同步 + 增量同步 |
 | **监控告警** | Prometheus 指标、健康检查、Webhook 告警 |
 | **故障恢复** | 指数退避重试、gas 限制、熔断保护 |
@@ -72,14 +72,33 @@ npm run dev
 # 构建镜像
 docker build -t fidesorigin/data-publisher .
 
-# 运行
-docker run -d --env-file .env -p 9090:9090 fidesorigin/data-publisher
+# 运行（生产镜像的 NODE_ENV=production，必须使用 KMS/Vault）
+docker run -d --env-file .env -p 127.0.0.1:9090:9090 fidesorigin/data-publisher
 
-# 或 Docker Compose
+# 或 Docker Compose（先创建 docker secrets，见 docker-compose.yml 顶部注释）
 docker compose up -d
 
 # 带监控
 docker compose --profile monitoring up -d
+```
+
+## 密钥与配置安全默认值
+
+| 规则 | 说明 |
+|------|------|
+| 明文私钥 | 仅允许 `NODE_ENV=development|test` **且** `ALLOW_LOCAL_SIGNER=true`。未设置 NODE_ENV 一律按生产处理，生产环境下发现明文私钥会直接拒绝启动。 |
+| KMS 失败关闭 | 指定了 `KMS_PROVIDER` 却缺少 `KMS_KEY_ID` / `VAULT_ADDR` 时直接报错，不会静默降级到明文私钥。 |
+| Docker secrets | 支持 `PUBLISHER_PRIVATE_KEY_FILE` / `ORACLE_PRIVATE_KEY_FILE` / `FATF_ORACLE_PRIVATE_KEY_FILE`；文件引用优先于环境变量，文件不可读或为空即拒绝启动。 |
+| DRY_RUN | `start.sh` 默认 `export DRY_RUN=true`，横幅与服务实际行为一致；真实写链必须显式 `DRY_RUN=false`。 |
+| 干运行基准 | `scripts/benchmark.ts` 默认只查询不写链，写链需要显式 `--live`。 |
+| 监控端口 | 默认只监听 127.0.0.1；容器内通过 `MONITOR_HOST=0.0.0.0` 放开，并建议同时设置 `MONITOR_AUTH_TOKEN`。 |
+
+本地开发使用明文私钥时：
+
+```bash
+export NODE_ENV=development
+export ALLOW_LOCAL_SIGNER=true
+export PUBLISHER_PRIVATE_KEY=0x...
 ```
 
 ## 权限配置
@@ -109,6 +128,118 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 | `GET /health` | 健康检查 |
 | `GET /metrics` | Prometheus 指标 |
 | `GET /status` | 服务状态 |
+
+## 环境变量参考
+
+代码实际读取的全部环境变量（`src/config.ts`、`src/index.ts`、`src/logger.ts`、`src/plaintext-signer-guard.ts`、`src/collectors-extended.ts`、`src/batch-collector.ts`、`scripts/benchmark.ts`）。完整默认值与逐条注释见 `.env.example`。
+
+> 空字符串等同未设置：`rawEnv()` 会 trim 后判空，此时使用内置默认值；无默认值的必填项会在启动 preflight 中一次性列出全部缺失项，而不是逐个 CrashLoopBackOff。
+
+### 运行环境与日志
+
+| 变量 | 说明 |
+|------|------|
+| `NODE_ENV` | `development` / `test` / `production`。**未设置按 production 处理** |
+| `ALLOW_LOCAL_SIGNER` | 明文私钥的第二个显式开关，必须 `=true` |
+| `LOG_LEVEL` | winston 级别，默认 `info` |
+| `LOG_INCLUDE_STACKS` | `=true` 保留真实堆栈；默认所有堆栈替换为 `[STACK REDACTED]` |
+
+### 链与合约
+
+| 变量 | 说明 |
+|------|------|
+| `RPC_URL` | 主 RPC 端点 |
+| `RPC_URLS` | 逗号分隔的备用 RPC 列表 |
+| `CHAIN_ID` | 必须为正整数，默认 `11155111` |
+| `RISK_REGISTRY_ADDRESS` | **必填**，必须是合法 EVM 地址 |
+| `FATF_RISK_REGISTRY_ADDRESS` | **必填**，FATF oracle 使用的 RiskRegistry |
+| `RISK_ORACLE_ADDRESS` | 可选，延迟计数监控用的 RiskOracle |
+
+### 密钥管理
+
+| 变量 | 说明 |
+|------|------|
+| `PUBLISHER_PRIVATE_KEY` / `PUBLISHER_PRIVATE_KEY_FILE` | 推送账户私钥。`_FILE` 优先，文件不可读或为空即硬错，不回落内联明文 |
+| `ORACLE_PRIVATE_KEY` / `ORACLE_PRIVATE_KEY_FILE` | oracle 账户私钥，规则同上 |
+| `FATF_ORACLE_PRIVATE_KEY` / `FATF_ORACLE_PRIVATE_KEY_FILE` | FATF oracle 私钥，规则同上 |
+| `KMS_PROVIDER` | `aws` / `vault`。`azure` 在启动 preflight 阶段即被拒绝（未实现） |
+| `KMS_KEY_ID` | `KMS_PROVIDER=aws` 时必填，缺失即硬错 |
+| `AWS_KMS_KEY_ID` | `KMS_KEY_ID` 的 data-sync 命名别名 |
+| `AWS_REGION` | AWS 区域 |
+| `AZURE_KEY_VAULT_NAME` | 仅用于识别 azure 意图；该 provider 未实现 |
+| `VAULT_ADDR` | `KMS_PROVIDER=vault` 时必填 |
+| `VAULT_SECRET_PATH` / `VAULT_KEY_PATH` | Vault 密钥路径，`VAULT_KEY_PATH` 为别名 |
+| `VAULT_KEY_NAME` | Vault 内的密钥名，默认 `privateKey` |
+| `VAULT_TOKEN` | Vault 令牌 |
+| `ALLOW_LEGACY_PRIVATE_KEY_ALIASES` | `=true` 才读取 `PRIVATE_KEY` / `SYNC_PRIVATE_KEY`，默认关闭 |
+| `PRIVATE_KEY` / `SYNC_PRIVATE_KEY` | 通用别名，默认不读取；即使开启也只接受 `0x` + 64 位十六进制 |
+
+### Gas 与批处理
+
+| 变量 | 说明 |
+|------|------|
+| `GAS_LIMIT` | 必须 ≥ 21000，默认 `300000` |
+| `FATF_GAS_LIMIT` | 必须 ≥ 21000，默认 `300000` |
+| `MAX_FEE_PER_GAS` / `MAX_PRIORITY_FEE_PER_GAS` | 设置时必须为正数 |
+| `BATCH_SIZE` | 1–1000，默认 `50` |
+| `TX_INTERVAL_MS` | 必须 ≥ 0，默认 `2000` |
+| `DRY_RUN` | `=true` 时不广播任何交易；`start.sh` 默认导出 `true` |
+
+### 数据源
+
+`OFAC`、`CHAINALYSIS`、`OPENSANCTIONS`、`ETHERSCAN`、`ELLIPTIC`、`TRM_LABS` 六个数据源支持 `<SRC>_ENABLED` / `_ENDPOINT` / `_API_KEY` / `_WEIGHT` / `_TIMEOUT` / `_RETRY` / `_CRON`。`CSV` 是例外：只有 `CSV_ENABLED` / `CSV_PATH` / `CSV_WEIGHT` / `CSV_CRON`，`timeout` 与 `retryCount` 在 `config.ts:236-237` 硬编码为 60000 与 1，**不存在** `CSV_ENDPOINT` / `CSV_API_KEY` / `CSV_TIMEOUT` / `CSV_RETRY`。
+
+| 变量 | 说明 |
+|------|------|
+| `<SRC>_WEIGHT` | **当前无消费方**：读入 `DataSourceConfig.weight` 后无人读取，`DataProcessor` 按 `RiskRecord.confidence` 加权（各 collector 硬编码）。按整数解析，`0.5` 会截断为 `0` |
+| `CSV_PATH` | 导入文件名 |
+| `CSV_IMPORT_DIR` / `DATA_DIR` | 导入目录 / 状态目录；导入文件路径必须落在目录内 |
+| `OFAC_FETCH_TIMEOUT` | FATF 流程拉取 OFAC 的超时，默认 `120000` |
+
+### 调度
+
+| 变量 | 说明 |
+|------|------|
+| `PUBLISHER_SCHEDULER_ENABLED` | 默认 `true` |
+| `FULL_SYNC_CRON` / `INCREMENTAL_SYNC_CRON` | 全量 / 增量 cron |
+| `BATCH_SYNC_ENABLED` | 默认 `true` |
+| `BATCH_SYNC_CRON` | 默认 `30 3 * * *` |
+| `BATCH_SYNC_INCREMENTAL` | `=true` 走增量 |
+| `BATCH_SYNC_DAYS` | 增量窗口天数，默认 `7` |
+| `BATCH_SYNC_DRY_RUN` | `=true` 走干运行 |
+
+### FATF
+
+| 变量 | 说明 |
+|------|------|
+| `FATF_ENABLED` / `FATF_CRON` | 默认 `true` / `17 3 * * 1` |
+| `FATF_BLACKLIST_URL` / `FATF_GREYLIST_URL` | 名单页面 URL |
+| `FATF_USE_FALLBACK` | 抓取失败时回落到内置名单 |
+| `FATF_DRY_RUN` | FATF 流程干运行 |
+
+### 监控
+
+| 变量 | 说明 |
+|------|------|
+| `MONITOR_ENABLED` / `MONITOR_PORT` | 默认 `true` / `9090` |
+| `MONITOR_HOST` | 默认 `127.0.0.1`；容器外抓取需设 `0.0.0.0` 并同时配 `MONITOR_AUTH_TOKEN` |
+| `MONITOR_METRICS_PATH` / `MONITOR_HEALTH_PATH` | 默认 `/metrics` / `/health` |
+| `MONITOR_AUTH_TOKEN` | 设置后 `/metrics` 与 `/status` 要求 `Authorization: Bearer <token>`；`/health` 与 `/ready` 保持开放供 kubelet 探针使用 |
+| `ALERT_WEBHOOK_URL` | 支持 Slack、Discord、钉钉与通用 webhook |
+
+### 集群
+
+| 变量 | 说明 |
+|------|------|
+| `CLUSTER_ENABLED` / `REDIS_URL` | 默认 `false` / `redis://localhost:6379` |
+| `CLUSTER_LOCK_PREFIX` / `CLUSTER_LOCK_TTL` / `CLUSTER_HEARTBEAT_INTERVAL` | 分布式锁与心跳 |
+| `INSTANCE_ID` | 默认 `instance-<hostname>-<pid>` |
+
+### 脚本
+
+| 变量 | 说明 |
+|------|------|
+| `BENCHMARK_MNEMONIC` | 仅 `scripts/benchmark.ts --live` 使用 |
 
 ## 与 Chainlink Functions 对比
 

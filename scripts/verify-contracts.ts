@@ -118,8 +118,18 @@ const NETWORK_CONFIGS: Record<string, NetworkConfig> = {
 };
 
 async function main() {
-  const network = process.argv.find(arg => arg.startsWith('--network'))?.split('=')[1] || 'sepolia';
-  const targetContract = process.argv.find(arg => arg.startsWith('--contract'))?.split('=')[1];
+  // [AUDIT FIX 2026-12-09] 文件头文档写的是空格形式（--network sepolia），而旧解析器
+  // 只认 --network=sepolia：空格形式下 split('=')[1] 为 undefined，静默回退到 'sepolia'
+  // —— 于是「验证 Polygon」实际去验证 Sepolia 的部署记录与 Sepolia 浏览器，
+  // 并把结果当作成功/未找到报出来。现在两种形式都支持。
+  const argValue = (name: string): string | undefined => {
+    const eq = process.argv.find((a) => a.startsWith(name + '='))?.slice(name.length + 1);
+    if (eq) return eq;
+    const i = process.argv.indexOf(name);
+    return i >= 0 ? process.argv[i + 1] : undefined;
+  };
+  const network = argValue('--network') || 'sepolia';
+  const targetContract = argValue('--contract');
   const verifyAll = process.argv.includes('--all');
   const skipVerified = process.argv.includes('--skip-verified');
 
@@ -351,7 +361,11 @@ async function updateDeploymentFile(network: string, results: VerificationResult
       }
     }
 
-    fs.writeFileSync(deploymentFile, JSON.stringify(deployment, null, 2));
+    // [AUDIT FIX 2026-12-09] 原子写：先写临时文件再 rename。进程在写入中途被杀时，
+    // 直接覆盖会留下被截断的 deployments/*.json，后续脚本读它会 JSON.parse 失败。
+    const atomicTmp = deploymentFile + '.tmp';
+    fs.writeFileSync(atomicTmp, JSON.stringify(deployment, null, 2));
+    fs.renameSync(atomicTmp, deploymentFile);
     console.log(`📝 Updated deployment file: ${deploymentFile}`);
   } catch (error: any) {
     console.warn(`⚠️  Could not update deployment file: ${error.message}`);
@@ -375,7 +389,10 @@ function generateReport(network: string, results: VerificationResult[], networkC
     results,
   };
 
-  fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
+  // [AUDIT FIX 2026-12-09] 原子写：先写临时文件再 rename，避免留下被截断的报告 JSON。
+  const atomicReportTmp = reportFile + '.tmp';
+  fs.writeFileSync(atomicReportTmp, JSON.stringify(report, null, 2));
+  fs.renameSync(atomicReportTmp, reportFile);
   console.log(`📄 Verification report saved: ${reportFile}`);
 }
 

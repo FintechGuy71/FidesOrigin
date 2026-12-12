@@ -1,7 +1,15 @@
-# [K3-Audit Fix] CiliumNetworkPolicy example for FQDN-based egress filtering.
+# [K3-Audit Fix] CiliumNetworkPolicy for FQDN-based egress filtering.
 # Standard Kubernetes NetworkPolicy does NOT support FQDN filtering.
 # Install Cilium (https://cilium.io) and apply this manifest to enable
 # DNS-aware egress rules that restrict outbound traffic to only known domains.
+#
+# This variant is kept consistent with k8s/networkpolicy.yaml: same ingress
+# rule, same DNS rule, the same Redis destination and the same API server
+# rule (expressed as the kube-apiserver entity instead of a CIDR).
+#
+# Apply ONE of the two policies, not both:
+#   kubectl apply -k k8s/                    # standard NetworkPolicy
+#   kubectl apply -f k8s/networkpolicy-cilium.yaml   # Cilium (recommended)
 #
 # Required external domains for fidesorigin-data-publisher:
 #   - treasury.gov          (OFAC SDN list)
@@ -10,7 +18,9 @@
 #   - api.etherscan.io      (Etherscan API)
 #   - thegraph.com          (Subgraph gateway)
 #   - alchemy.com           (Alchemy RPC)
+#   - *.publicnode.com      (default RPC endpoint of data-publisher/src/config.ts)
 #   - raw.githubusercontent.com (Metamask phishing list)
+#   - *.amazonaws.com       (AWS KMS)
 #   - any trust anchor oracles required by FATF pipeline
 #
 # NOTE: Replace the toFQDNs rules below with the exact domains your workload uses.
@@ -46,9 +56,20 @@ spec:
         - ports:
             - port: "53"
               protocol: UDP
+            - port: "53"
+              protocol: TCP
           rules:
             dns:
               - matchPattern: "*"
+    # [P1-2 Fix] Allow the Kubernetes API server on 443. The API server is
+    # not addressable through DNS rules, so it is selected by entity.
+    # This is what makes the RBAC in role.yaml usable.
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
     # Allow HTTPS to known external APIs only
     - toFQDNs:
         - matchPattern: "*.treasury.gov"
@@ -57,7 +78,11 @@ spec:
         - matchPattern: "*.etherscan.io"
         - matchPattern: "*.thegraph.com"
         - matchPattern: "*.alchemy.com"
+        # Default RPC endpoint of data-publisher/src/config.ts (RPC_URL).
+        - matchPattern: "*.publicnode.com"
         - matchPattern: "*.githubusercontent.com"
+        # AWS KMS (and the AWS APIs the SDK may need for credentials).
+        - matchPattern: "*.amazonaws.com"
       toPorts:
         - ports:
             - port: "443"
@@ -69,7 +94,7 @@ spec:
         - ports:
             - port: "80"
               protocol: TCP
-    # Allow internal Redis communication
+    # Allow internal Redis communication (k8s/redis.yaml)
     - toEndpoints:
         - matchLabels:
             app: redis

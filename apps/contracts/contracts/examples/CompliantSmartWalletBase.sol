@@ -63,6 +63,9 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
     address public pendingComplianceEngine;
     uint256 public pendingEngineChangeTime;
 
+    /// @notice [AUDIT 2026-12-07 03-P2-5] 待生效的「关闭合规」提案时间戳（0 表示无提案）
+    uint256 public pendingComplianceDisableTime;
+
     // ============ Quarantine State ============
 
     /// @notice 自动隔离是否启用
@@ -73,6 +76,11 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
 
     /// @notice 用户各代币的冻结余额(已被隔离的金额)
     mapping(address => uint256) public frozenBalances;
+
+    /// @notice [P1-10 FIX] 已被转入隔离仓的 ETH 累计金额 (仅用于对账/可观测性)。
+    /// @dev 不参与可用余额计算: 这些 ETH 已不在钱包余额内, 再计入 frozenBalances
+    ///      会被 _syncAvailableBalance 重复扣减, 导致 transferETH 永久不可用。
+    uint256 public quarantinedEthAmount;
 
     /// @notice 各代币的隔离记录ID列表 (token => recordIds)
     mapping(address => bytes32[]) public quarantineRecordIds;
@@ -143,6 +151,9 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
     event BalanceReleased(address indexed token, uint256 amount);
     event QuarantineVaultSet(address indexed vault);
     event EthQuarantinedToVault(address indexed vault, uint256 amount);
+    event ComplianceToggled(bool enabled, address indexed by);
+    event ComplianceDisableProposed(uint256 effectiveTime);
+    event ComplianceDisableCancelled(address indexed by);
 
     // ============ Modifiers ============
 
@@ -184,6 +195,10 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
     error DailyTokenLimitExceeded();
     error TimelockNotExpired();
     error NoPendingChange();
+    error ComplianceDisableRequiresTimelock();
+    error ComplianceAlreadyDisabled();
+    error ComplianceDisableAlreadyProposed();
+    error EthQuarantineNotReleasable();
 
     // ============ Constructor ============
 
@@ -234,23 +249,38 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
             address qv = address(quarantineVault);
             if (qv != address(0)) {
                 uint256 amount = msg.value;
-                // 先记账 (CEI)
-                frozenBalances[address(0)] += amount;
+                // [P1-10 FIX] 先记账 (CEI)
+                //   原实现 frozenBalances[address(0)] += amount 后立即把 ETH 转出钱包,
+                //   但 frozenBalances 记录的是「钱包持有但不可用」的金额 -> _syncAvailableBalance
+                //   再用 balance - frozen 计算可用余额时, 被隔离的 ETH 被扣了第二次,
+                //   balance < frozen => availableBalances = 0 => transferETH 对任何金额都 revert,
+                //   用户的 ETH 实际已被锁死在平台隔离仓。
+                //   ETH 一旦转出钱包就不再是钱包的冻结余额, 改用独立的 quarantinedEthAmount 记账。
+                quarantinedEthAmount += amount;
                 // 实际转入隔离仓
                 (bool ok, ) = qv.call{value: amount}("");
                 if (!ok) {
                     // 回滚记账
-                    frozenBalances[address(0)] -= amount;
+                    quarantinedEthAmount -= amount;
                     revert EthTransferFailed();
                 }
+                // [AUDIT 2026-12-07 03-P2-1] 为被隔离的 ETH 建立钱包侧记录。隔离仓没有 ETH
+                //   隔离接口，因此这条记录不参与释放，只用于对账与审计：此前 ETH 分支
+                //   不写 quarantineRecords / quarantineRecordIds，运营方只能从事件里反推，
+                //   链上没有任何按 recordId 可查的 ETH 隔离明细。
+                bytes32 recordId = keccak256(
+                    abi.encodePacked(msg.sender, amount, block.timestamp, block.number)
+                );
+                quarantineRecordIds[address(0)].push(recordId);
+                quarantineRecords[recordId] = QuarantineRecord({
+                    recordId: recordId,
+                    token: address(0),
+                    amount: amount,
+                    timestamp: block.timestamp
+                });
                 emit IncomingTransferIntercepted(msg.sender, amount, "eth-deposit-quarantined");
                 emit EthQuarantinedToVault(qv, amount);
-                emit AutoQuarantineTriggered(
-                    address(0),
-                    amount,
-                    keccak256(abi.encodePacked(msg.sender, amount, block.timestamp, block.number)),
-                    "eth-deposit"
-                );
+                emit AutoQuarantineTriggered(address(0), amount, recordId, "eth-deposit");
             } else {
                 emit IncomingTransferIntercepted(msg.sender, msg.value, "eth-deposit-no-vault");
             }
@@ -726,8 +756,45 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
         emit OwnerChanged(owner);
     }
 
+    /**
+     * @notice 合规开关：开启即时生效，关闭必须经 ENGINE_CHANGE_TIMELOCK
+     * @dev [AUDIT 2026-12-07 03-P2-5] 原实现是无延迟的布尔 setter，owner 可以单笔交易
+     *      关掉整个合规层，而同一合约对「替换合规引擎」却强制 2 天时间锁 —— 时间锁形同
+     *      虚设，且关闭动作没有任何事件留痕。
+     *      改为非对称：开启走 fail-closed 方向，延迟只会让钱包在不合规状态下多跑 2 天，
+     *      因此保持即时；关闭走 fail-open 方向，必须与引擎替换同等的时间锁。
+     */
     function setComplianceEnabled(bool _enabled) external onlyOwner {
-        complianceEnabled = _enabled;
+        if (!_enabled) revert ComplianceDisableRequiresTimelock();
+        if (complianceEnabled) return;
+        complianceEnabled = true;
+        emit ComplianceToggled(true, msg.sender);
+    }
+
+    /// @notice [AUDIT 2026-12-07 03-P2-5] 提议关闭合规（需等待 ENGINE_CHANGE_TIMELOCK）
+    function proposeComplianceDisable() external onlyOwner {
+        if (!complianceEnabled) revert ComplianceAlreadyDisabled();
+        if (pendingComplianceDisableTime != 0) {
+            revert ComplianceDisableAlreadyProposed();
+        }
+        pendingComplianceDisableTime = block.timestamp + ENGINE_CHANGE_TIMELOCK;
+        emit ComplianceDisableProposed(pendingComplianceDisableTime);
+    }
+
+    /// @notice [AUDIT 2026-12-07 03-P2-5] 时间锁到期后执行关闭
+    function executeComplianceDisable() external onlyOwner {
+        if (pendingComplianceDisableTime == 0) revert NoPendingChange();
+        if (block.timestamp < pendingComplianceDisableTime) revert TimelockNotExpired();
+        complianceEnabled = false;
+        delete pendingComplianceDisableTime;
+        emit ComplianceToggled(false, msg.sender);
+    }
+
+    /// @notice [AUDIT 2026-12-07 03-P2-5] 取消尚未执行的关闭提案
+    function cancelComplianceDisable() external onlyOwner {
+        if (pendingComplianceDisableTime == 0) revert NoPendingChange();
+        delete pendingComplianceDisableTime;
+        emit ComplianceDisableCancelled(msg.sender);
     }
 
     function setAutoQuarantineEnabled(bool _enabled) external onlyOwner {
@@ -768,6 +835,11 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
 
     function proposeEngineChange(address newEngine) external onlyOwner {
         if (newEngine == address(0)) revert InvalidAddress();
+        // [AUDIT 2026-12-07 03-P2-4] 构造器对三个依赖都校验 code.length（见构造器），
+        // setQuarantineVault 也一样，唯独引擎替换路径没有。对无代码地址的调用
+        // 会「成功」并返回空数据，于是 _preComplianceCheck 恒通过 —— 钱包所有者
+        // 单独即可把合规闸门 fail-open。在提案时先拦下，让失败尽早暴露。
+        if (newEngine.code.length == 0) revert InvalidAddress();
         pendingComplianceEngine = newEngine;
         pendingEngineChangeTime = block.timestamp + ENGINE_CHANGE_TIMELOCK;
         emit EngineChangeProposed(newEngine, pendingEngineChangeTime);
@@ -776,6 +848,9 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
     function executeEngineChange() external onlyOwner {
         if (pendingComplianceEngine == address(0)) revert NoPendingChange();
         if (block.timestamp < pendingEngineChangeTime) revert TimelockNotExpired();
+        // [AUDIT 2026-12-07 03-P2-4] 执行时再校验一次：提案与执行之间隔着
+        // ENGINE_CHANGE_TIMELOCK，期间地址代码可能已被销毁（selfdestruct / CREATE2 变更）。
+        if (pendingComplianceEngine.code.length == 0) revert InvalidAddress();
         complianceEngine = IWalletCompliance(pendingComplianceEngine);
         emit ComplianceEngineSet(pendingComplianceEngine);
         delete pendingComplianceEngine;
@@ -816,16 +891,35 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
                 amount,
                 operationNonce++
             ));
-            uint256 avail = address(this).balance - frozenBalances[address(0)];
+            // [P1-10 FIX] 同 receive(): ETH 转出钱包后不再计入 frozenBalances。
+            //   同时避免 frozen > balance 时 balance - frozen 下溢成 Panic(0x11)。
+            uint256 frozen = frozenBalances[address(0)];
+            uint256 bal = address(this).balance;
+            uint256 avail = bal > frozen ? bal - frozen : 0;
             if (avail < amount) revert InsufficientAvailableBalance();
-            frozenBalances[address(0)] += amount;
+            quarantinedEthAmount += amount;
             (bool ok, ) = qv.call{value: amount}("");
             if (!ok) {
-                frozenBalances[address(0)] -= amount;
+                quarantinedEthAmount -= amount;
                 revert EthTransferFailed();
             }
+            // [AUDIT 2026-12-07 03-P2-1] 同 receive()：建立钱包侧 ETH 隔离记录用于对账。
+            quarantineRecordIds[address(0)].push(recordId);
+            quarantineRecords[recordId] = QuarantineRecord({
+                recordId: recordId,
+                token: address(0),
+                amount: amount,
+                timestamp: block.timestamp
+            });
         } else {
             // ERC20: 通过隔离仓 API 创建正式隔离记录
+            // [AUDIT 2026-12-07 03-P2-3] availableBalances[token] 只由 _syncAvailableBalance
+            // 写入，而它仅在 transferETH / transferToken / _executeOperation /
+            // _executeOperationRaw 中被调用。收款后从未转出的钱包该值为 0，
+            // 于是合法金额也会被判 InsufficientAvailableBalance —— 运营方的手动
+            // ERC20 隔离路径在常见场景下完全不可用。ETH 分支用的是实时余额，
+            // 两个分支语义不一致。读取前先同步，与 transferToken 保持一致。
+            _syncAvailableBalance(token);
             uint256 avail = availableBalances[token];
             if (avail < amount) revert InsufficientAvailableBalance();
             
@@ -835,14 +929,22 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
             // 调用隔离仓 API 创建记录并实际转账
             recordId = quarantineVault.quarantineFunds(address(this), token, amount, reason);
             
-            frozenBalances[token] += amount;
-            availableBalances[token] -= amount;
+            // [AUDIT 2026-12-07 03-P2-2] 隔离仓对 fee-on-transfer 代币按「实收额」记账
+            //   （[H-48]），钱包侧却按「请求额」记 frozenBalances / availableBalances /
+            //   quarantineRecords。两者不一致时，releaseQuarantinedAssets 要求
+            //   record.amount == amount 才能释放，而隔离仓只退回实收额，差额永久漂移；
+            //   若记录被隔离仓自身的 RELEASE_ROLE 路径释放，钱包侧 frozenBalances 永不
+            //   递减，_syncAvailableBalance 会永久少报余额。改为读回实收额全链路使用。
+            uint256 actual = quarantineVault.getRecord(recordId).amount;
+
+            frozenBalances[token] += actual;
+            availableBalances[token] -= actual;
             quarantineRecordIds[token].push(recordId);
             // 记录隔离详情用于后续验证
             quarantineRecords[recordId] = QuarantineRecord({
                 recordId: recordId,
                 token: token,
-                amount: amount,
+                amount: actual,
                 timestamp: block.timestamp
             });
         }
@@ -861,6 +963,11 @@ contract CompliantSmartWalletBase is ReentrancyGuard {
         bytes32 recordId
     ) external onlyOperator nonReentrant {
         if (amount == 0) revert InvalidAddress();
+        // [AUDIT 2026-12-07 03-P2-1] ETH 隔离记录没有释放通道：隔离仓没有 ETH 隔离接口，
+        //   钱包无法从隔离仓取回 ETH（proposeWithdrawETH / executeWithdrawETH 需要
+        //   EMERGENCY_ROLE，钱包合约拿不到该角色）。此前调用会落到 frozenBalances 校验
+        //   并以 InsufficientAvailableBalance 失败，对运营方是误导性的错误。
+        if (token == address(0)) revert EthQuarantineNotReleasable();
 
         // 验证 recordId 与 token/amount 匹配
         QuarantineRecord storage record = quarantineRecords[recordId];

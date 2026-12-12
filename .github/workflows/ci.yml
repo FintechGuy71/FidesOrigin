@@ -30,8 +30,11 @@ jobs:
       - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
       - run: pnpm turbo run build --filter=@fidesorigin/shared --filter=@fidesorigin/config
       - run: cd apps/contracts && pnpm install --frozen-lockfile --config.block-exotic-subdeps=false  # [B2-014] frozen
-      # [CI-FIX] 只有 web 和 config 有 eslint 配置，其他包 lint 会失败
-      - run: pnpm turbo run lint --filter=@fidesorigin/web --filter=@fidesorigin/config
+      # [AUDIT FIX 2026-12-08 P1] 旧实现只 lint @fidesorigin/web；--filter=@fidesorigin/config
+      # 匹配零任务（packages/config 没有 lint 脚本），于是 apps/api、apps/contracts、
+      # apps/subgraph、apps/guard-sdk、apps/mempool-watcher 从未被任何 workflow lint。
+      # 已本地实测 `pnpm turbo run lint` 全量通过（8 tasks successful, 0 errors）。
+      - run: pnpm turbo run lint
       # subgraph 的 typecheck 使用 graph build 编译 AssemblyScript/WASM。
       - run: pnpm turbo run typecheck
 
@@ -50,6 +53,17 @@ jobs:
       - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
       - run: pnpm turbo run build --filter=@fidesorigin/shared --filter=@fidesorigin/config
       - run: pnpm test
+      - run: node --test scripts/lib/ops.test.cjs  # [AUDIT FIX 2026-12-10] 上链前链/合约代码闸门的离线回归（23 用例，无外部依赖：ethers 不可解析时该用例自动 skip）
+      # [AUDIT FIX 2026-12-10] 根 scripts/ 下另外 4 个测试文件此前从未被任何 workflow 执行：
+      #   根 package.json 的 test 是 node scripts/turbo-run.cjs test（即 turbo run test），
+      #   只跑 pnpm-workspace.yaml 声明的 apps/* 与 packages/*，根级 *.test.cjs 不在其中。
+      #   三个文件只依赖 Node 内置模块（node:test / node:assert / fs / path），本地实测 15 用例全通过。
+      #   scripts/ops-libs.test.cjs 的 13 个用例经 requireDep('ethers') 解析（可回退到 apps/contracts），
+      #   同样可跑；唯一例外是它第 183 行 require ../data-sync/src/merkleBuilder，而 data-sync 不在
+      #   pnpm workspace，CI 不安装其 node_modules，merkleBuilder.js 第 27 行的裸 require('ethers')
+      #   会以 MODULE_NOT_FOUND 失败。该用例已加环境守卫，只对这一种缺口 skip，其它错误照旧抛出
+      #   （临时用例实测 skip 分支可触发且退出码为 0）。
+      - run: node --test scripts/turbo-run.test.cjs scripts/seed-data.test.cjs scripts/archive/archived-paths.test.cjs scripts/ops-libs.test.cjs
 
   build:
     runs-on: ubuntu-latest
@@ -122,3 +136,22 @@ jobs:
       - run: cd apps/web && python _crosscheck.py
       - run: cd apps/web && node scripts/verify-brand-assets.mjs
       - run: cd apps/web && node --test scripts/workflow-alert.test.mjs
+
+  # [AUDIT 2026-12-10 P2-3] data-sync 的 npm 依赖树此前从未被任何 CI 审计覆盖：
+  #   本文件的两处 `pnpm audit`（build job 的 --prod / security-scan job 的全量）只覆盖
+  #   pnpm workspace（packages: apps/* + packages/*），而 data-sync 不在其中，
+  #   且由 daily-sanctions-sync.yml 用 `cd data-sync && npm ci` 独立安装。
+  #   实测（2026-12-10）`npm audit` 对该树报 0 漏洞（105 个依赖）；本 job 把该事实变成持续闸门。
+  #   刻意不放在 daily-sanctions-sync.yml：新增公告不应直接阻断生产制裁同步。
+  data-sync-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 [INFO-4 FIX: pin]
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 [INFO-4 FIX: pin]
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: data-sync/package-lock.json
+      - name: Audit data-sync npm dependency tree
+        working-directory: data-sync
+        run: npm audit --audit-level=high

@@ -3,21 +3,35 @@
  * Chain IDs, contract addresses, risk level enums, and other shared constants
  */
 
+import { getAddress } from 'ethers';
+import type { RiskLevel } from '../types';
+
 // ============================================================================
 // Chain IDs (EIP-155 compatible)
 // ============================================================================
 
-/** Chain ID mapping for supported networks */
-export const CHAIN_IDS: Record<string, number> = {
+/**
+ * Chain ID mapping for supported networks
+ *
+ * [FIX 2026-12-08 P2]
+ *  - 补上 hardhat(31337)：链配置的唯一事实来源是 packages/config/src/chains.ts 的
+ *    SUPPORTED_CHAINS（ethereum / sepolia / hardhat），shared 侧此前完全没有 hardhat。
+ *  - 非 EVM 链（bitcoin / solana）不再用 -1 / -2 这种【负数哨兵】：
+ *    负数会被 EIP-155 的 v 计算当成合法 chain id（35 + 2*(-1) = 33 < 35，
+ *    ethers 的 getNormalizedV 直接抛 "invalid v"）。改为 null，明确表示
+ *    「该链没有 EIP-155 chain id」。
+ */
+export const CHAIN_IDS: Record<string, number | null> = {
   ethereum: 1,
   sepolia: 11155111,
-  bitcoin: -1, // 非 EIP-155 链使用独立哨兵
+  hardhat: 31337,
+  bitcoin: null, // 非 EIP-155 链：无 chain id
   polygon: 137,
   bsc: 56,
   arbitrum: 42161,
   optimism: 10,
   base: 8453,
-  solana: -2,
+  solana: null, // 非 EIP-155 链：无 chain id
 } as const;
 
 /** Chain names for display */
@@ -134,8 +148,15 @@ export const RISK_LEVELS = {
   },
 } as const;
 
-/** Risk level keys in order of severity */
-export const RISK_LEVEL_ORDER: Array<'low' | 'medium' | 'high' | 'critical'> = [
+/**
+ * Risk level keys in order of severity.
+ *
+ * [FIX 2026-12-08 P3] 原数组漏掉 'unknown'：RiskLevel / RISK_LEVELS / RISK_THRESHOLDS
+ * 都含 unknown，而这里缺它 → 任何遍历本数组渲染档位/图例的消费者都会静默漏掉
+ * 「无可辩护评估」这一档。现在与 RiskLevel 保持一致。
+ */
+export const RISK_LEVEL_ORDER: RiskLevel[] = [
+  'unknown',
   'low',
   'medium',
   'high',
@@ -267,6 +288,9 @@ export const RISK_FLAGS = {
 /** Address length requirements by chain */
 export const ADDRESS_LENGTHS: Record<string, { min: number; max: number }> = {
   ethereum: { min: 42, max: 42 },
+  // [FIX 2026-12-08 P2] sepolia 是 Chain 类型的一等公民（CHAIN_IDS / CHAIN_NAMES 均已收录），
+  // 但此前两个地址表都漏了它 → isAddress(addr, 'sepolia') 对所有地址恒返回 false。
+  sepolia: { min: 42, max: 42 },
   bitcoin: { min: 26, max: 62 },
   polygon: { min: 42, max: 42 },
   bsc: { min: 42, max: 42 },
@@ -279,6 +303,8 @@ export const ADDRESS_LENGTHS: Record<string, { min: number; max: number }> = {
 /** Address prefix requirements by chain */
 export const ADDRESS_PREFIXES: Record<string, string[]> = {
   ethereum: ['0x'],
+  // [FIX 2026-12-08 P2] 同上：sepolia 必须是 EVM 前缀。
+  sepolia: ['0x'],
   bitcoin: ['1', '3', 'bc1'],
   polygon: ['0x'],
   bsc: ['0x'],
@@ -288,11 +314,24 @@ export const ADDRESS_PREFIXES: Record<string, string[]> = {
   solana: [],
 } as const;
 
-/** Validates an Ethereum address format (0x + 40 hex chars) */
+/**
+ * Validates an Ethereum address format (0x + 40 hex chars).
+ *
+ * [FIX 2026-12-08 P3] 原实现只看形状，混合大小写但 EIP-55 checksum 错误
+ * （即 checksummed 地址被打错一个字符）也会被放行 —— 而 checksum 正是用来抓这种笔误的。
+ * 现在：形状合法后交给 ethers.getAddress() 复核 —— 全小写 / 全大写地址照旧接受，
+ * 混合大小写地址必须通过 EIP-55 checksum 校验。
+ */
 export function isValidEthereumAddress(address: string): boolean {
   if (!address) return false;
   const cleanAddress = address.trim();
-  return /^0x[a-fA-F0-9]{40}$/.test(cleanAddress);
+  if (!/^0x[a-fA-F0-9]{40}$/.test(cleanAddress)) return false;
+  try {
+    getAddress(cleanAddress);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Validates a Solana address format (32-44 base58 chars) */

@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# [P2 修复] 两次 push 到 main 会并发用同一 Graph Studio deploy key 发布 → 版本标签冲突。
+concurrency:
+  group: deploy-subgraph-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -31,7 +36,7 @@ jobs:
       # 必须 --ignore-scripts 跳过。subgraph 仅依赖 graph-cli/graph-ts，
       # 不依赖 turbo 预构建的 @fidesorigin/shared 与 @fidesorigin/config。
       # pnpm-lock.yaml 已于 v3.1.0 后重新生成并同步，--frozen-lockfile 可通过。
-      - run: pnpm install --ignore-scripts --frozen-lockfile
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
       - name: Generate Subgraph Code
         run: pnpm --filter=subgraph codegen
       - name: Build Subgraph

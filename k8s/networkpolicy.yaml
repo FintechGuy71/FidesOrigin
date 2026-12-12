@@ -1,18 +1,27 @@
 # [K3-Audit Fix] NetworkPolicy: restrict outbound connections to only required endpoints
 # Apply this to the fidesorigin-data-publisher namespace.
 #
-# ⚠️  SECURITY WARNING: Standard Kubernetes NetworkPolicy does NOT support FQDN-based
-#    filtering. The standard policy below CANNOT restrict egress to specific external
-#    domains. For production, you MUST use one of:
-#      1. CiliumNetworkPolicy  → see k8s/networkpolicy-cilium.yaml (RECOMMENDED)
-#      2. Calico NetworkPolicy → supports domain-based rules
-#      3. Istio Egress Gateway → route all external traffic through a controlled gateway
+# WARNING: Standard Kubernetes NetworkPolicy does NOT support FQDN-based
+#    filtering. The standard policy below is a MINIMAL fallback that allows
+#    only the destinations this workload actually needs:
+#      - DNS (kube-dns, 53)
+#      - the Kubernetes API server (443) - required by the RBAC in role.yaml
+#        and by the Kubernetes auth backend of External Secrets
+#      - HTTPS (443) to the public data sources / RPC / KMS endpoints
+#      - Redis (6379) inside the cluster
+#    Everything else is denied by the default-deny posture of the policy.
 #
-#    The standard policy below is a MINIMAL fallback that:
-#      - Allows internal cluster communication (DNS, Redis, monitoring)
-#      - DENIES all external HTTPS egress by default
-#    If you deploy WITHOUT Cilium/Calico/Istio, you MUST add explicit ipBlock rules
-#    for each known endpoint IP, or external API calls will fail.
+#    For FQDN-precise egress (only treasury.gov, api.opensanctions.org, ...)
+#    use k8s/networkpolicy-cilium.yaml instead - it is the recommended
+#    production variant and is kept consistent with this file.
+#
+# OPERATOR MUST CHECK:
+#   - apiServerCidr below. It must cover the cluster IP of
+#     kubernetes.default.svc (kubeadm default: 10.96.0.0/12).
+#   - The publicHTTPS rule allows 443 to any public address. Standard
+#     NetworkPolicy cannot narrow that to a domain, so this is as tight as
+#     the standard API allows. Use the Cilium policy for domain-level
+#     filtering.
 #
 # Required external domains (FQDN) for this workload:
 #   - treasury.gov          (OFAC SDN list)
@@ -22,17 +31,7 @@
 #   - thegraph.com          (Subgraph gateway)
 #   - *.alchemy.com         (Alchemy RPC)
 #   - raw.githubusercontent.com (Metamask phishing list)
-#
-# ── Fallback: explicit ipBlock example (uncomment and fill in known IPs) ──
-#   - to:
-#       - ipBlock:
-#           cidr: 104.18.XXX.0/24   # treasury.gov CDN
-#       - ipBlock:
-#           cidr: 52.84.XXX.0/24    # api.chainalysis.com
-#     ports:
-#       - protocol: TCP
-#         port: 443
-# ───────────────────────────────────────────────────────────────────────────
+#   - *.amazonaws.com       (AWS KMS)
 
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -70,14 +69,38 @@ spec:
       ports:
         - protocol: UDP
           port: 53
-    # [K3-Audit Fix] External HTTPS is DENIED by default in standard K8s.
-    # Use CiliumNetworkPolicy (networkpolicy-cilium.yaml) for FQDN-based egress.
-    # If you must use standard NetworkPolicy, uncomment the ipBlock section above
-    # and list every known endpoint CIDR.
-    #
-    # REMOVED: blanket "to: []" allow on port 443 — this permitted egress to ANY host.
-    #
-    # Allow internal Redis communication (if cluster mode enabled)
+        - protocol: TCP
+          port: 53
+    # [P1-2 Fix] Allow the Kubernetes API server on 443.
+    # Without this the RBAC granted in role.yaml is unusable and the
+    # Kubernetes auth backend of External Secrets cannot mint a token.
+    # apiServerCidr must cover the ClusterIP of kubernetes.default.svc.
+    - to:
+        - ipBlock:
+            cidr: 10.96.0.0/12
+      ports:
+        - protocol: TCP
+          port: 443
+    # [P1-2 Fix] Allow HTTPS to the public endpoints the publisher needs
+    # (treasury.gov, api.opensanctions.org, api.chainalysis.com, the RPC
+    # node and the KMS API). Standard NetworkPolicy has no FQDN support, so
+    # this is limited to public addresses: private, link-local (169.254.0.0/16
+    # - cloud metadata) and loopback ranges stay blocked.
+    # Use k8s/networkpolicy-cilium.yaml for domain-level filtering.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+              - 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 443
+    # Allow internal Redis communication (k8s/redis.yaml)
     - to:
         - podSelector:
             matchLabels:

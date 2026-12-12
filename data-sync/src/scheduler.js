@@ -37,6 +37,123 @@ const syncAxios = axios.create({
   httpsAgent: new https.Agent({ keepAlive: true, rejectUnauthorized: true }),
 });
 
+// ==================== Prisma schema 对齐 ====================
+// [P0 修复 2026-12-09] 本文件原先按不存在的列名读写 RiskAddress（status / tag /
+// source / description），真实列见 prisma/schema.prisma：address / chain / category /
+// label / riskScore / tags / sources / metadata / syncedToChain。Prisma 在客户端校验阶段
+// 就抛 PrismaClientValidationError —— 写入 100% 失败并全部进 DLQ，实际落库 0 行；
+// 内部库读取同样必然抛错，被 catch 成 sourceStats.INTERNAL = 0。
+//
+// 入库标签不再直接使用管道内的粗粒度 tag（SANCTIONS/PHISHING/... 与
+// riskGrading.TAG_VOCABULARY 的受控词表不是同一套，直接写会把词表外的值写进 tags，
+// 而 blockchainService.resolveDbTags 会把它们推上链变成 bytes32 标签）。
+// 改为由 riskGrading.tagsForEntry() 从来源推导：词表安全、确定性、与全仓一致。
+const { grade, tagsForEntry } = require('./riskGrading');
+
+// scheduler 的 source 字面量 → riskGrading 受控词表。
+// 'COMMUNITY' 不在词表内（词表只有 'Community'），而 categoryOfSource 对未知来源
+// 一律按 sanction 处理 —— 社区风险情报会被误标成制裁并写链（后端满分硬封）。
+const SOURCE_TO_VOCABULARY = Object.freeze({
+  OFAC_SDN: 'OFAC_SDN',
+  COMMUNITY: 'Community',
+  INTERNAL: 'INTERNAL',
+});
+
+function toVocabularySource(source) {
+  const s = String(source === undefined || source === null ? '' : source).trim();
+  if (s === '') return 'INTERNAL';
+  return SOURCE_TO_VOCABULARY[s.toUpperCase()] || s;
+}
+
+function parseJsonArray(value) {
+  if (Array.isArray(value)) {
+    return value.filter((v) => typeof v === 'string' && v.length > 0);
+  }
+  if (typeof value !== 'string' || value.trim() === '') return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string' && v.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonObject(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value !== 'string' || value.trim() === '') return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function unionStrings(a, b) {
+  const set = new Set();
+  for (const v of [...(a || []), ...(b || [])]) {
+    if (typeof v === 'string' && v.length > 0) set.add(v);
+  }
+  return [...set];
+}
+
+/**
+ * 写入一条风险地址。update 时合并 tags / sources / metadata，避免覆盖掉其它数据源
+ * 积累的来源与标签（databaseService 也是 merge 语义）。
+ */
+async function writeRiskAddress(prisma, addr) {
+  const source = toVocabularySource(addr.source);
+  const derivedTags = tagsForEntry({ sources: [source] });
+  const { riskLevel } = grade(addr.riskScore);
+  const description = typeof addr.description === 'string' ? addr.description : '';
+
+  const mergeInto = (existing) => ({
+    category: addr.category,
+    label: riskLevel,
+    riskScore: addr.riskScore,
+    tags: JSON.stringify(unionStrings(parseJsonArray(existing.tags), derivedTags)),
+    sources: JSON.stringify(unionStrings(parseJsonArray(existing.sources), [source])),
+    metadata: JSON.stringify({ ...parseJsonObject(existing.metadata), description }),
+    updatedAt: new Date(),
+  });
+
+  const existing = await prisma.riskAddress.findUnique({ where: { address: addr.address } });
+  if (existing) {
+    return prisma.riskAddress.update({
+      where: { address: addr.address },
+      data: mergeInto(existing),
+    });
+  }
+
+  try {
+    return await prisma.riskAddress.create({
+      data: {
+        address: addr.address,
+        chain: 'ethereum',
+        category: addr.category,
+        label: riskLevel,
+        riskScore: addr.riskScore,
+        tags: JSON.stringify(derivedTags),
+        sources: JSON.stringify([source]),
+        metadata: JSON.stringify({ description }),
+        syncedToChain: false,
+      },
+    });
+  } catch (error) {
+    // 并发写入导致唯一约束冲突 → 回退为「重新读取 + 合并更新」
+    if (error && error.code === 'P2002') {
+      const raced = await prisma.riskAddress.findUnique({ where: { address: addr.address } });
+      if (raced) {
+        return prisma.riskAddress.update({
+          where: { address: addr.address },
+          data: mergeInto(raced),
+        });
+      }
+    }
+    throw error;
+  }
+}
+
 // ==================== 验证工具 ====================
 // validateEthereumAddress, validateRiskScore → moved to validators.js
 
@@ -189,11 +306,30 @@ async function parseCommunityJson(data) {
 }
 
 async function fetchFromInternalDB(prisma) {
+  // [P0 修复 2026-12-09] 原 where/select 用了 schema 上不存在的 status / tag / source /
+  // description，Prisma 校验阶段即抛错 → 被 catch 成 sourceStats.INTERNAL = 0。
+  // schema 上没有 status 列，原「只取 ACTIVE」的过滤无法实现，此处不过滤。
   const records = await prisma.riskAddress.findMany({
-    where: { status: 'ACTIVE' },
-    select: { address: true, riskScore: true, tag: true, category: true, source: true, description: true },
+    select: {
+      address: true, riskScore: true, category: true,
+      label: true, tags: true, sources: true, metadata: true,
+    },
   });
-  return records.map((r) => ({ ...r, address: r.address.toLowerCase() }));
+
+  return records.map((r) => {
+    const sources = parseJsonArray(r.sources);
+    const meta = parseJsonObject(r.metadata);
+    return {
+      address: String(r.address).toLowerCase(),
+      riskScore: r.riskScore,
+      // 粗粒度 tag 只是管道内部字段（用于去重与优先级），不再入库；
+      // 权威标签由 riskGrading.tagsForEntry() 从来源推导。
+      tag: 'UNKNOWN',
+      category: r.category,
+      source: sources[0] || 'INTERNAL',
+      description: typeof meta.description === 'string' ? meta.description : '',
+    };
+  });
 }
 
 async function collectFromAllSources(prisma, auditLogger) {
@@ -285,19 +421,7 @@ async function syncToDatabase(addresses, prisma, dlq) {
   for (let i = 0; i < addresses.length; i += batchSize) {
     const batch = addresses.slice(i, i + batchSize);
     const operations = batch.map((addr) =>
-      prisma.riskAddress.upsert({
-        where: { address: addr.address },
-        update: {
-          riskScore: addr.riskScore, tag: addr.tag, category: addr.category,
-          source: addr.source, description: addr.description,
-          status: 'ACTIVE', updatedAt: new Date(),
-        },
-        create: {
-          address: addr.address, riskScore: addr.riskScore, tag: addr.tag,
-          category: addr.category, source: addr.source, description: addr.description,
-          status: 'ACTIVE',
-        },
-      }).catch((error) => {
+      writeRiskAddress(prisma, addr).catch((error) => {
         // 单条记录失败 → 记录到 DLQ
         failed++;
         const recordId = addr.address || `batch-${i}-unknown`;
@@ -321,6 +445,14 @@ async function syncToDatabase(addresses, prisma, dlq) {
 
   if (failed > 0) {
     secureLog.warn(`[Sync] 数据库同步完成: ${upserted} 成功, ${failed} 失败`);
+  }
+
+  // [P0 修复 2026-12-09] 全部写入失败必须让本轮同步失败，而不是静默返回 0 ——
+  // 原实现把 100% 失败当成「本轮没有数据」，缺陷因此长期不可见。
+  if (addresses.length > 0 && upserted === 0) {
+    throw new Error(
+      `数据库写入全部失败（${failed}/${addresses.length} 条进 DLQ），本轮同步判定为失败`
+    );
   }
 
   return upserted;
@@ -445,7 +577,9 @@ function scheduleSyncJobs(prisma, auditLogger, healthCheckServer) {
   if (nm) {
     const nonceInterval = setInterval(() => {
       if (!isShuttingDown && nm) {
-        nm.syncNonce().catch((e) => secureLog.warn('[NonceManager] 同步失败:', e.message));
+        // [P0 修复] NonceManager 的真实 API 是 syncFromChain()；旧代码调用不存在的
+        // syncNonce() → 每分钟抛 TypeError，只记 warning，nonce 永不与链上对齐
+        nm.syncFromChain().catch((e) => secureLog.warn('[NonceManager] 同步失败:', e.message));
       }
     }, 60000);
     nonceInterval.unref();
@@ -497,4 +631,6 @@ module.exports = {
   setShuttingDown,
   getIsSyncing,
   DATA_SOURCES,
+  fetchFromInternalDB,
+  syncToDatabase,
 };

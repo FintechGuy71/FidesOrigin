@@ -2,6 +2,8 @@
   "name": "fidesorigin-forta-agent",
   "version": "0.0.1",
   "description": "FidesOrigin chain monitoring agent for Forta Network",
+  "displayName": "FidesOrigin Compliance Monitor",
+  "longDescription": "Monitors the FidesOrigin ComplianceEngine (Diamond proxy) on Sepolia and raises Forta findings for blocked transfers, quarantined funds, non-compliant or high-risk compliance checks, contract pauses and quarantine releases. COMPLIANCE_ENGINE must be set to the Diamond proxy address.",
   "chainIds": [11155111],
   "scripts": {
     "build": "tsc",

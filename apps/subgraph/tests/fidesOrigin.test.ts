@@ -21,19 +21,19 @@ function mockGetRiskProfile(tags: Array<Bytes>, isSanctioned: boolean): void {
   createMockedFunction(
     REGISTRY,
     "getRiskProfile",
-    "getRiskProfile(address):((uint8,uint8,bytes32[],uint256,bool))"
+    // [P1-FIX] 真实 ABI 中 getRiskProfile 返回 5 个独立返回值
+    // (uint8 riskScore, uint8 tier, bytes32[] tags, uint256 lastUpdated, bool sanctioned)，
+    // 旧 ABI 误写为单个 tuple，mock 签名与返回值结构一并对齐真实 ABI。
+    "getRiskProfile(address):(uint8,uint8,bytes32[],uint256,bool)"
   )
     .withArgs([ethereum.Value.fromAddress(ACCOUNT)])
+    // returns() 接受 ethereum.Value[]（数组）—— 每个返回值一个元素，顺序与 ABI 一致
     .returns([
-      ethereum.Value.fromTuple(
-        changetype<ethereum.Tuple>([
-          ethereum.Value.fromUnsignedBigInt(BigInt.fromI32(0)),
-          ethereum.Value.fromI32(0),
-          ethereum.Value.fromBytesArray(tags),
-          ethereum.Value.fromUnsignedBigInt(BigInt.fromI32(1000)),
-          ethereum.Value.fromBoolean(isSanctioned),
-        ])
-      ),
+      ethereum.Value.fromUnsignedBigInt(BigInt.fromI32(0)),
+      ethereum.Value.fromI32(0),
+      ethereum.Value.fromBytesArray(tags),
+      ethereum.Value.fromUnsignedBigInt(BigInt.fromI32(1000)),
+      ethereum.Value.fromBoolean(isSanctioned),
     ]);
 }
 

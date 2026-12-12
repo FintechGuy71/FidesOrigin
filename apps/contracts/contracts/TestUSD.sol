@@ -323,17 +323,20 @@ contract TestUSD is ERC20, AccessControl, Pausable {
             }
         }
         
-        // 4. 一次性检查限额（使用总金额）
+        // 4. 一次性检查限额（使用总金额）—— 预检仍按总额，fail-fast 语义不变
         _checkLimits(sender, totalAmount);
         
-        // 5. 一次性更新日使用额度
-        _updateDailyUsed(sender, totalAmount);
-        
-        // 6. 循环执行转账，每次调用合规引擎钩子
+        // 5. 循环执行转账，每次调用合规引擎钩子
+        // [AUDIT 2026-12-07] 原实现在循环前 `_updateDailyUsed(sender, totalAmount)`，
+        //   而循环内 preTransferHook 失败会 `continue` 跳过该笔且不退额度 → 被跳过的
+        //   金额仍计入当日已用额度，sender 的可用额度被单向扣减。改为按实际成交额累计，
+        //   循环结束后一次性入账（与预检的总额口径解耦）。
+        uint256 transferredAmount = 0;
         for (uint256 i = 0; i < recipients.length; i++) {
             try complianceEngine.preTransferHook(sender, recipients[i], amounts[i]) {
                 // 合规检查通过，执行转账
                 super._update(sender, recipients[i], amounts[i]);
+                transferredAmount += amounts[i];
                 // C-2 FIX: 调用 postTransferHook（try/catch 避免权限问题阻断 batch）
                 try complianceEngine.postTransferHook(sender, recipients[i], amounts[i], true) {
                     // success
@@ -343,6 +346,11 @@ contract TestUSD is ERC20, AccessControl, Pausable {
                 emit TransferBlocked(sender, recipients[i], amounts[i], "Compliance hook failed");
                 continue;
             }
+        }
+        
+        // 6. 按实际成交额更新日使用额度
+        if (transferredAmount > 0) {
+            _updateDailyUsed(sender, transferredAmount);
         }
         
         return true;

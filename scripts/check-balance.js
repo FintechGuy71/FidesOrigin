@@ -18,4 +18,7 @@ async function main() {
     console.log('✅ Balance sufficient for deployment');
 }
 
-main().catch(console.error);
+main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});

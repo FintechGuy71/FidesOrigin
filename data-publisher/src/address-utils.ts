@@ -63,20 +63,36 @@ export function normalizeAddresses(addrs: string[]): string[] {
 /**
  * Convert a string to a bytes32 hex string compatible with Solidity.
  * Uses ethers.encodeBytes32String for short strings (< 32 bytes),
- * safely truncates longer strings at byte boundaries.
+ * safely truncates longer strings at UTF-8 character boundaries.
  *
- * [Audit-Fix #26] Truncation note: Strings longer than 31 bytes are truncated.
- * This means multi-byte UTF-8 characters at the boundary may be split,
- * producing invalid UTF-8 in the bytes32 value. For tags that require
- * full Unicode support, consider storing the hash instead of the string.
+ * [Audit-Fix #26] 修正：原实现先调用 ethers.encodeBytes32String 再判断长度，
+ * 而 ethers 在超过 31 字节时直接抛错 —— 截断分支永远走不到，
+ * 所有超长字符串（实体名 / 国家名等）都会抛异常而不是被安全截断。
  */
 export function stringToBytes32(str: string): string {
-  const encoded = ethers.encodeBytes32String(str);
-  // If the string is 31 bytes or less, encodeBytes32String returns a valid bytes32
-  if (encoded.length === 66) return encoded;
+  const truncated = truncateUtf8(str, BYTES32_MAX_BYTES);
+  return ethers.encodeBytes32String(truncated);
+}
 
-  // String is too long — truncate at byte boundary
+/**
+ * bytes32 字符串的最大字节数（ethers.encodeBytes32String 要求 <= 31 字节）。
+ */
+export const BYTES32_MAX_BYTES = 31;
+
+/**
+ * 按 UTF-8 字符边界把字符串截断到最多 maxBytes 字节。
+ *
+ * [Audit-Fix #26] 修正：之前的截断会切断多字节字符，产生非法 UTF-8。
+ * 现在从截断点向前回退到字符起点，保证结果始终是合法 UTF-8。
+ */
+export function truncateUtf8(str: string, maxBytes: number): string {
+  if (maxBytes <= 0) return '';
   const bytes = Buffer.from(str, 'utf8');
-  const truncated = bytes.slice(0, 31);
-  return ethers.encodeBytes32String(truncated.toString('utf8'));
+  if (bytes.length <= maxBytes) return str;
+
+  let end = maxBytes;
+  // bytes[end] 是第一个被丢弃的字节：若它是 UTF-8 续接字节（10xxxxxx），
+  // 说明截断点落在多字节字符中间，需要继续回退到该字符的起点。
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end).toString('utf8');
 }

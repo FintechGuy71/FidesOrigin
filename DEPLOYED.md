@@ -51,17 +51,27 @@ OFAC/OpenSanctions/MetaMask 名单
 **全部 14 个合约已通过 Etherscan 源码验证**（2026-08-24，含 Diamond 及全部 facets）。
 部署脚本：`apps/contracts/scripts/deploy-full.js`；部署记录：`apps/contracts/deployments/sepolia-latest.json`。
 
+> **[AUDIT 2026-12-07] R3 升级后本表已校正。** 2026-09-20 的 R3 审计升级做了两件事：
+> 1. 三个 UUPS 代理（RiskRegistry / PolicyEngine / FidesCompliance）的 implementation 与
+>    Diamond 的 Wallet/Asset/Loupe facets **原地替换**为修复版 —— 代理地址不变；
+> 2. 不可升级的 **QuarantineVault 与 FidesOriginTimelock 被重部署**，地址随之变更。
+>
+> 此前本表仍写着 R3 之前的 QuarantineVault / Timelock 地址（现已在
+> `packages/config/deployments.json` 的 `deprecated` 段标为 `*_preR3`），
+> 按表做集成会直接指向已弃用合约。机器可读权威源是
+> `packages/config/deployments.json` 的 `networks.sepolia.current`。
+
 | 合约 | 地址 | 类型 |
 |---|---|---|
 | FidesCompliance | `0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5` | UUPS 代理 |
 | DiamondComplianceEngine | `0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E` | Diamond（6 facets） |
 | RiskRegistry | `0x953f985f38f94d6159c0600d1f15D543895cE896` | UUPS 代理 |
 | PolicyEngine | `0xCA12BB2daD2a6D429277823366D8C88a490EDDeA` | UUPS 代理 |
-| QuarantineVault | `0x6803E163259B07F58111f56423aB0732858196Be` | 直部署 |
+| QuarantineVault | `0xa5Db586Fd93F49582405803eaB99C147267EfCbE` | 直部署（R3 重部署，取代已弃用的 `0x6803E163259B07F58111f56423aB0732858196Be`） |
 | MerkleRiskRegistry | `0x31A034efbe22eDc1a78ceb37F52BA869D869c33B` | 直部署（已推送 OFAC 真实 root，见下） |
 | TestUSD | `0x34c76eE51f3A063365279f510dA9503dF809D374` | 直部署（演示） |
 | CompliantStableCoin (fUSD) | `0x2245A8FCf6aca017327eA8950Ba510e9596595E9` | 直部署（演示） |
-| FidesOriginTimelock | `0x04B2Fc88b57AE8d8E6cE26d93294E3511cFbb247` | 直部署（2026-08-25 补部署；proposers/executors/admin=部署者，主网移交多签） |
+| FidesOriginTimelock | `0x02c7e72a10E9893Fd5bE12B62CA67954035a1DFA` | 直部署（R3 重部署，取代已弃用的 `0x04B2Fc88b57AE8d8E6cE26d93294E3511cFbb247`；proposers/executors/admin=部署者，主网移交多签） |
 
 > 引擎采用 Diamond 架构：审计修复后标准 ComplianceEngine 实现超 EIP-170
 > 代码上限（26.8KB > 24576B，旧版仅剩 235B 余量），Diamond 分片为权威替代。

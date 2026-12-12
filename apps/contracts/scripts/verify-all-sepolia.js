@@ -23,9 +23,37 @@
  *   RETRY_DELAY=30        # 初始重试延迟秒数（默认 30）
  */
 
-const { execSync } = require("child_process");
+const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+
+// [AUDIT FIX 2026-12-07] 地址一律来自唯一注册表，不再硬编码已弃用代际。
+const REGISTRY = require("../../../packages/config/deployments.json");
+
+// [AUDIT FIX 2026-12-07] 不经 shell 调用 hardhat。Windows 上 npx 是 npx.cmd，execFile
+// 无法直接执行；而 shell: true 又会把参数交给 cmd.exe 解释。这里直接用 node 运行 hardhat
+// 的 CLI 入口，参数以数组传递，全程不经过任何 shell。
+function resolveHardhatCli() {
+    const candidates = [];
+    try {
+        candidates.push(require.resolve("hardhat/package.json", { paths: [path.join(__dirname, "..")] }));
+    } catch (e) {
+        // package.json 子路径可能被 exports 映射拦截，改用下面的直接路径。
+    }
+    candidates.push(path.join(__dirname, "..", "node_modules", "hardhat", "package.json"));
+    for (const pkgPath of candidates) {
+        if (!fs.existsSync(pkgPath)) continue;
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+        const binRel = typeof pkg.bin === "string"
+            ? pkg.bin
+            : (pkg.bin && pkg.bin.hardhat) || Object.values(pkg.bin || {})[0];
+        if (!binRel) continue;
+        const cli = path.join(path.dirname(pkgPath), binRel);
+        if (fs.existsSync(cli)) return cli;
+    }
+    throw new Error("Could not locate the hardhat CLI entry point (node_modules/hardhat/dist/src/cli.js)");
+}
+const HARDHAT_CLI = resolveHardhatCli();
 
 // ═══════════════════════════════════════════════════════════════════
 // 配置
@@ -52,44 +80,47 @@ function loadDeploymentRecord() {
 // ═══════════════════════════════════════════════════════════════════
 // 构建验证命令
 // ═══════════════════════════════════════════════════════════════════
-function buildVerifyCommand(contractName, address, args, isProxy = false) {
-    const network = "sepolia";
+// [AUDIT FIX 2026-12-07] 旧实现拼出 shell 命令串再交给 execSync：Windows 下经 cmd.exe 解释，
+// 部署记录里的元字符会被执行（记录被篡改即成注入面）。改为返回参数数组。
+// 参数不再需要手工加引号 —— 数组元素会原样传给子进程。
+function buildVerifyArgs(contractName, address, args, isProxy = false) {
+    // [AUDIT FIX 2026-12-07] argv 里不能带 "hardhat"：hardhat CLI 取 process.argv.slice(2)，
+    // 前导 "hardhat" 会被当成任务名。实测 `node cli.js hardhat verify` 返回
+    // HHE404 Task "hardhat" not found。npx hardhat <args> 传给 cli.js 的就是 <args> 本身。
+    const argv = ["verify", "--network", "sepolia", address];
 
     if (isProxy) {
-        // UUPS Proxy 验证
-        return `npx hardhat verify --network ${network} ${address}`;
+        // UUPS Proxy 验证：proxy 自身无构造参数
+        return argv;
     }
 
     // Implementation 验证（需要构造函数参数）
     if (args && args.length > 0) {
-        // 将参数格式化为硬hat verify 格式
-        const formattedArgs = args.map(arg => {
-            if (typeof arg === "string" && arg.startsWith("0x") && arg.length === 42) {
-                return `"${arg}"`;
-            }
+        for (const arg of args) {
             if (typeof arg === "string") {
-                return `"${arg}"`;
+                argv.push(arg);
+            } else if (typeof arg === "boolean" || typeof arg === "number") {
+                argv.push(arg.toString());
+            } else {
+                argv.push(JSON.stringify(arg));
             }
-            if (typeof arg === "boolean") {
-                return arg.toString();
-            }
-            if (typeof arg === "number") {
-                return arg.toString();
-            }
-            return JSON.stringify(arg);
-        }).join(" ");
-
-        return `npx hardhat verify --network ${network} ${address} ${formattedArgs}`;
+        }
     }
 
-    return `npx hardhat verify --network ${network} ${address}`;
+    return argv;
+}
+
+// 仅用于日志展示；真正执行的始终是参数数组。
+function formatCommandForDisplay(argv) {
+    return "node " + [HARDHAT_CLI, ...argv].map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(" ");
 }
 
 // ═══════════════════════════════════════════════════════════════════
 // 执行验证命令（带重试）
 // ═══════════════════════════════════════════════════════════════════
 async function verifyWithRetry(contractName, address, args, isProxy) {
-    const command = buildVerifyCommand(contractName, address, args, isProxy);
+    const argv = buildVerifyArgs(contractName, address, args, isProxy);
+    const command = formatCommandForDisplay(argv);
     let lastError = null;
 
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -102,11 +133,12 @@ async function verifyWithRetry(contractName, address, args, isProxy) {
         }
 
         try {
-            const output = execSync(command, {
+            const output = execFileSync(process.execPath, [HARDHAT_CLI, ...argv], {
                 cwd: path.join(__dirname, ".."),
                 encoding: "utf-8",
                 timeout: 120000, // 2 分钟超时
                 stdio: ["pipe", "pipe", "pipe"],
+                shell: false,
             });
 
             // 检查输出中的成功/失败标志
@@ -115,11 +147,31 @@ async function verifyWithRetry(contractName, address, args, isProxy) {
                 return { success: true, command, attempt, output };
             }
 
-            console.log(`  Output: ${output.substring(0, 500)}`);
-            return { success: true, command, attempt, output };
+            // [AUDIT FIX 2026-12-07] 旧代码在「退出码 0 但输出里没有成功标记」时仍然返回
+            // success: true，会把一次并未成功的验证写进报告，并驱动整体退出码。
+            console.log(`  ❌ No success marker in output: ${output.substring(0, 500)}`);
+            return {
+                success: false,
+                command,
+                attempts: attempt,
+                error: "Command exited 0 but reported neither 'Successfully submitted' nor 'already verified'",
+            };
         } catch (error) {
             lastError = error;
             const stderr = error.stderr ? error.stderr.toString() : error.message;
+
+            // [AUDIT FIX 2026-12-07] hardhat v3 的 `verify` 任务由插件提供，而本项目的
+            // hardhat.config.ts 未注册任何验证插件（node_modules/@nomicfoundation 下也没有
+            // hardhat-verify）。实测 `node cli.js verify` 返回 HHE404 "Task verify not found"。
+            // 若不立刻中止，脚本会对每个合约重试 3 次并做指数退避 —— 十几分钟起步且必然全败。
+            if (/HHE404/.test(stderr) || /Task ".*" not found/.test(stderr)) {
+                throw new Error(
+                    "The hardhat `verify` task is not available in this project (HHE404). " +
+                    "hardhat.config.ts registers no verification plugin. " +
+                    "Aborting immediately instead of retrying every contract. " +
+                    "Use scripts/verify_etherscan_direct.py (Etherscan V2 API) or install a verification plugin."
+                );
+            }
 
             // 已验证过
             if (stderr.includes("already verified") || stderr.includes("Already Verified")) {
@@ -355,19 +407,21 @@ function inferConstructorArgs(contractName, deployment) {
     // 基于合约类型的默认参数推断
     switch (contractName) {
         case "FidesCompliance":
-            return [
-                deployment.upgrades?.ComplianceEngine?.proxy || deployment.ComplianceEngine?.proxy || "0x50aAaf70b50fB26e588e0d296A4c042943FfB0AC",
-                deployment.upgrades?.RiskRegistry?.proxy || deployment.RiskRegistry?.proxy || "0x7a41abE5B170085fDe9d4e0a3BaD47A70bAC52bc",
-                deployment.upgrades?.PolicyEngine?.proxy || deployment.PolicyEngine?.proxy || "0x87089F67A61F9643796AE154663A6a9F21196b38",
-                contracts.QuarantineVault?.address || "0x497176b21CC2EDd90a8725a3023742358311a382",
-            ];
+            // [AUDIT FIX 2026-12-07] 当前 FidesCompliance 是 UUPS，构造器无参
+            // （contracts/FidesCompliance.sol:218 `constructor() {`）。旧代码回退到 4 个
+            // 已弃用的 v2.1 代地址：代际用错，参数个数也完全不匹配，hardhat verify 必然失败，
+            // 而这个失败此前被「无成功标记仍记 success」掩盖。
+            return [];
         case "QuarantineVault":
             return [];
         case "CompliantStableCoin":
+            // 构造器签名 (string name, string symbol, address engine)
             return [
                 "FidesOrigin USD",
                 "fUSD",
-                deployment.upgrades?.ComplianceEngine?.proxy || deployment.ComplianceEngine?.proxy || "0x50aAaf70b50fB26e588e0d296A4c042943FfB0AC",
+                deployment.upgrades?.ComplianceEngine?.proxy
+                    || deployment.ComplianceEngine?.proxy
+                    || REGISTRY.networks.sepolia.current.ComplianceEngine,
             ];
         default:
             return null;

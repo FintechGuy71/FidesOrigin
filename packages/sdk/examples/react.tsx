@@ -18,7 +18,8 @@ import {
   useRiskCheck, 
   useBatchRiskCheck, 
   useRiskDisplay 
-} from '../dist/esm/index.js';
+} from '../dist/index.mjs';
+// [Audit 2026-12-07 #18 P3] tsup 的 ESM 产物是 dist/index.mjs（不是 dist/esm/index.js）。
 
 // ============================================================================
 // Provider Setup
@@ -449,11 +450,11 @@ export function ExampleApp() {
 }
 
 // Export everything
-export { useRiskCheck, useBatchRiskCheck, useRiskDisplay } from '../dist/esm/index.js';
+export { useRiskCheck, useBatchRiskCheck, useRiskDisplay } from '../dist/index.mjs';
 export type { 
   FidesOriginConfig,
   AddressRisk,
   RiskLevel,
   Rule,
   WebSocketMessage 
-} from '../dist/esm/index.js';
+} from '../dist/index.mjs';

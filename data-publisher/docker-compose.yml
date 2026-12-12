@@ -1,14 +1,19 @@
 version: '3.8'
 
-# [Audit Fix #11] Docker secrets for sensitive environment variables
-# Do NOT mount .env files as volumes. Use Docker secrets or env_file injection.
-secrets:
-  publisher_private_key:
-    external: true
-  oracle_private_key:
-    external: true
-  fatf_oracle_private_key:
-    external: true
+# [Audit Fix #11] Do NOT mount .env files as volumes. Use env_file injection.
+#
+# [Audit 2026-12-10] 本文件是**生产姿态**：不提供任何明文私钥路径。
+# src/config.ts 在非 development/test 环境下只要发现任一明文私钥源就抛
+# SECURITY VIOLATION（错误串明确写着即使同时配置了 KMS 也禁止），
+# src/kms-key-manager.ts 的 assertPlaintextSignerAllowed 是第二道。
+#
+# 因此生产必须用 KMS_PROVIDER=aws + KMS_KEY_ID（或 vault），
+# 并在 .env 里提供 AWS 凭据。
+#
+# 明文私钥路径已整体移入 docker-compose.bringup.yml，仅用于 DRY_RUN 验证。
+#
+# FATF 注意：src/kms-key-manager.ts 没有 FATF 分支，FATF oracle 的唯一密钥
+# 来源是明文私钥。生产姿态下必须设 FATF_ENABLED=false，否则启动即违规。
 
 services:
   data-publisher:
@@ -18,31 +23,53 @@ services:
     env_file:
       - .env
     environment:
-      # [Audit Fix #11] Inject sensitive keys via Docker secrets at runtime
-      - PUBLISHER_PRIVATE_KEY_FILE=/run/secrets/publisher_private_key
-      - ORACLE_PRIVATE_KEY_FILE=/run/secrets/oracle_private_key
-      - FATF_ORACLE_PRIVATE_KEY_FILE=/run/secrets/fatf_oracle_private_key
-    secrets:
-      - publisher_private_key
-      - oracle_private_key
-      - fatf_oracle_private_key
+      # [Audit 2026-12-08 P1] The container is a production environment: the
+      # plaintext-private-key guard is active regardless of what the .env file
+      # contains, so a plaintext key aborts the startup instead of silently
+      # signing transactions with an unencrypted key.
+      - NODE_ENV=production
+      # [Audit 2026-12-08 P0] The effective dry-run switch is declared here so
+      # that "docker compose config" shows it. DRY_RUN=true means the publisher
+      # never broadcasts a transaction.
+      - DRY_RUN=${DRY_RUN:-false}
+      # [Audit 2026-12-08 P2] The monitoring server must listen on all
+      # interfaces inside the container so Prometheus can scrape it over the
+      # internal network, but the published port is bound to the host loopback
+      # only (see the "ports" entry below).
+      - MONITOR_HOST=0.0.0.0
+      - MONITOR_AUTH_TOKEN=${MONITOR_AUTH_TOKEN:-}
+      # [2026-12-12] 单机自包含栈需要 Redis：消息队列与分布式锁是硬依赖
+      # （publisher.ts:399 无条件 await setupMessageQueueSubscriber()）。
+      # 默认指向本文件里的 redis 服务；改用托管实例时覆盖 REDIS_URL 即可。
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
     ports:
-      - "9090:9090"
+      # [Audit 2026-12-08 P2] Bound to the host loopback only: the metrics and
+      # health endpoints disclose publisher internals and are not
+      # authenticated by default.
+      - "127.0.0.1:${MONITOR_PORT:-9090}:9090"
     volumes:
-      - ./logs:/app/logs
+      # [Audit 2026-12-07 #09 P3] A host bind mount (./logs) is created by Docker
+      # as root, while the container runs as uid 1001 (see the Dockerfile) —
+      # the file transports could therefore not write into /app/logs.
+      # A named volume is initialised from the image content and inherits the
+      # ownership of /app/logs (uid 1001).
+      - publisher-logs:/app/logs
       # [Audit Fix #11] REMOVED: .env file mount — use env_file + secrets instead
     networks:
       - fidesorigin
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/health"]
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:9090/health"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 30s
+    depends_on:
+      redis:
+        condition: service_healthy
 
   # Prometheus (metrics) — exposed ONLY internally via Docker network
   prometheus:
-    image: prom/prometheus:v2.53.0
+    image: prom/prometheus:v2.53.0@sha256:075b1ba2c4ebb04bc3a6ab86c06ec8d8099f8fda1c96ef6d104d9bb1def1d8bc
     container_name: fidesorigin-prometheus
     restart: unless-stopped
     # [K3-Audit Fix] Basic-auth + no public port exposure
@@ -65,7 +92,7 @@ services:
 
   # Grafana (dashboards) — exposed ONLY internally via Docker network
   grafana:
-    image: grafana/grafana:11.0.0
+    image: grafana/grafana:11.0.0@sha256:0dc5a246ab16bb2c38a349fb588174e832b4c6c2db0981d0c3e6cd774ba66a54
     container_name: fidesorigin-grafana
     restart: unless-stopped
     # [K3-Audit Fix] Admin password injected via env; never use defaults
@@ -83,10 +110,45 @@ services:
     profiles:
       - monitoring
 
+  # [2026-12-12] 单机自包含栈的 Redis。publisher 硬依赖它：
+  # 消息队列（message-queue.ts）与分布式锁（publisher.ts:369）都指向同一个 REDIS_URL。
+  # 镜像与 k8s/redis.yaml 用同一索引摘要；不发布任何主机端口，只在 fidesorigin 网络内可达。
+  #
+  # 与 k8s 的差异：这里不加 --requirepass。k8s 把口令经 $(REDIS_PASSWORD) 展开进
+  # redis-server 的命令行参数（findings/62 P3-3 记录了该做法的问题），而本服务不暴露到
+  # 主机、仅同网络容器可达；若改指向外部或托管实例，请在 REDIS_URL 里带口令。
+  redis:
+    image: redis:7.2-alpine@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+    container_name: fidesorigin-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - 'yes'
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 256mb
+      # publisher 把 Redis 当锁/队列用，不是缓存：淘汰会丢 chain:write 的锁归属。
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redis-data:/data
+    networks:
+      - fidesorigin
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
 networks:
   fidesorigin:
     driver: bridge
 
 volumes:
+  publisher-logs:
   prometheus-data:
   grafana-data:
+  redis-data:

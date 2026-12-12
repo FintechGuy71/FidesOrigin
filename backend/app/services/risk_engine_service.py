@@ -2,6 +2,7 @@
 FidesOrigin 风险引擎服务（重构版）
 策略模式：累加制风险评分 + 缓存优化 + 告警集成
 """
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -20,9 +21,31 @@ from app.services.alert_service import AlertService
 from app.services.blockscout_service import BlockscoutService
 from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
+from app.services import risk_metrics
 
 logger = get_logger(__name__)
 settings = get_settings()
+
+
+def _clamp_factor_weight(value: Any) -> Tuple[float, bool]:
+    """把规则权重夹取到 [0,1]（RiskFactor.weight 的唯一契约）。
+
+    [AUDIT FIX 2026-12-08 P1] 规则 API 曾允许 risk_weight 到 10，而
+    RiskFactor.weight 限定 0..1：一条 weight>1 的规则命中即抛
+    ValidationError → 外层捕获 → RiskCalculationException → 全站每个地址的
+    风险接口 500（规则是全局的）。这里在唯一构造点夹取并回报是否发生夹取。
+
+    Returns:
+        (clamped_weight, was_clamped)
+    """
+    try:
+        weight = 1.0 if value is None else float(value)
+    except (TypeError, ValueError):
+        return 0.0, True
+    if not math.isfinite(weight):
+        return 0.0, True
+    clamped = min(max(weight, 0.0), 1.0)
+    return clamped, clamped != weight
 
 
 class RiskRuleStrategy:
@@ -125,14 +148,27 @@ class SanctionedListStrategy(RiskRuleStrategy):
 
         # Chain is authoritative in both directions when enabled. A stale DB hit must
         # never override an on-chain delisting; RPC failure remains an explicit error.
-        onchain = await chain_registry_service.is_sanctioned(address, chain)
+        # [AUDIT FIX 2026-12-08 P1] 链读失败不得让整站风险接口 500：
+        # 公共 RPC 全部失败/超时/熔断开路时，降级为 unknown（链上事实不可得），
+        # 回退数据库标签判定，并记录告警。原实现让 RuntimeError 直接冒泡。
+        onchain = None
+        try:
+            onchain = await chain_registry_service.is_sanctioned(address, chain)
+        except Exception as exc:
+            logger.warning(
+                "sanction_chain_read_unavailable_degraded",
+                address=address,
+                chain=chain,
+                error_type=type(exc).__name__,
+                error=str(exc)[:200],
+            )
         if onchain is True:
             return score, "Sepolia RiskRegistry 官方制裁名单在册（链上回读）"
         if onchain is False:
             return 0, ""
 
         if hit:
-            return score, "OFAC/SDN 官方制裁名单在册"
+            return score, "OFAC/SDN 官方制裁名单在册（链上回读不可用，回退数据库标签）"
         return 0, ""
 
 
@@ -402,8 +438,10 @@ class RiskEngineService:
                 raise RiskCalculationException(
                     message=f"Rule produced a non-finite score: {rule.name}"
                 )
-            # Weights may exceed one; every strategy must still obey RiskFactor's
-            # 0..100 contract and can never overflow the final risk score.
+            # [AUDIT FIX 2026-12-08 P1] 权重契约已统一为 0..1
+            # （RiskFactor.weight 与规则 API 的 le=1）；此处只约束分数，
+            # 风险因子权重在唯一构造点（calculate_address_risk）夹取。
+            # 每个策略仍必须遵守 RiskFactor 的 0..100 分数契约。
             return min(max(score, 0.0), 100.0), description
         
         # 自定义规则（无注册策略）：使用 risk_score_impact 累加
@@ -479,9 +517,17 @@ class RiskEngineService:
                 
                 if score > 0:
                     total_score += score
+                    weight, was_clamped = _clamp_factor_weight(rule.risk_weight)
+                    if was_clamped:
+                        logger.warning(
+                            "rule_risk_weight_clamped",
+                            rule_name=rule.name,
+                            rule_id=str(rule.id),
+                            clamped_weight=weight,
+                        )
                     risk_factors.append(RiskFactor(
                         name=rule.name,
-                        weight=float(rule.risk_weight if rule.risk_weight is not None else 1.0),
+                        weight=weight,
                         score=float(score),
                         description=description or rule.description
                     ))
@@ -509,6 +555,17 @@ class RiskEngineService:
                     rules_count=len(risk_factors)
                 )
             
+            # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
+            # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
+            # 对应记录），反而让后续请求 404。现在先落库，成功后才写缓存。
+            await self.address_repo.create_or_update(
+                address=address,
+                chain=chain,
+                risk_score=total_score,
+                risk_level=risk_level,
+                risk_factors=risk_factors
+            )
+
             # 缓存结果
             cache_data = {
                 "score": total_score,
@@ -519,15 +576,6 @@ class RiskEngineService:
                 cache_key,
                 cache_data,
                 expire=settings.RISK_CACHE_TTL
-            )
-            
-            # 更新数据库记录
-            await self.address_repo.create_or_update(
-                address=address,
-                chain=chain,
-                risk_score=total_score,
-                risk_level=risk_level,
-                risk_factors=risk_factors
             )
             
             # 高风险告警
@@ -677,12 +725,21 @@ class RiskEngineService:
                     risk_score=total_score,
                     risk_level=risk_level,
                     risk_indicators=indicators,
-                    status=tx_data.get("status", "pending")
+                    status=tx_data.get("status") or "pending"  # [AUDIT FIX 2026-12-10] pending 交易该键为 null，显式 None 会绕过列默认值写入 NULL
                 )
             except Exception as e:
                 # [AUDIT FIX 2026-09-24 B19] 日志事件名原为 transaction_cache_failed，
                 # 实为数据库持久化失败（与缓存无关），按实名记录便于排查。
-                logger.warning("transaction_persist_failed", tx_hash=tx_hash, error=str(e))
+                # [AUDIT FIX 2026-12-08 P0] 持久化失败不得静默：升级为 error 级
+                # 日志并累加可观测指标（此前仅 warning，接口仍返回 200，
+                # 数据静默丢失且无任何可监控信号）。
+                risk_metrics.increment("transaction_persist_failed_total")
+                logger.error(
+                    "transaction_persist_failed",
+                    tx_hash=tx_hash,
+                    error_type=type(e).__name__,
+                    error=str(e)[:500],
+                )
             
             return result
             

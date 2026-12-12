@@ -1,0 +1,231 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FidesOriginClient } from './client';
+import * as reactEntry from './react/index';
+
+const ADDRESS = '0x742d35cc6634c0532925a3b844bc9e7595f8deee';
+const BASE_URL = 'https://api.fidesorigin.com';
+
+const mockFetch = vi.fn();
+global.fetch = mockFetch;
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function jsonResponse(data: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: () => Promise.resolve(JSON.stringify(data)),
+  };
+}
+
+function riskPayload(riskLevel = 'low') {
+  return {
+    address: ADDRESS,
+    chain: 'ethereum',
+    risk_score: 42,
+    risk_level: riskLevel,
+    risk_factors: [],
+  };
+}
+
+/** Minimal hook harness: renders a component that calls the hook and keeps the latest value. */
+function renderHook<T>(useHook: () => T) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root: Root = createRoot(container);
+  let latest: T | undefined;
+
+  const Probe = () => {
+    latest = useHook();
+    return null;
+  };
+
+  const render = () => {
+    act(() => {
+      root.render(React.createElement(Probe));
+    });
+  };
+
+  render();
+
+  return {
+    current: () => latest,
+    rerender: render,
+    unmount: () => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    },
+  };
+}
+
+async function flush() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+describe('published React entry', () => {
+  // [P0-1] The published "./react" entry must expose the documented hook.
+  it('exposes the documented useRiskCheck(address, options) hook', () => {
+    expect(typeof reactEntry.useRiskCheck).toBe('function');
+    expect(typeof reactEntry.useBatchRiskCheck).toBe('function');
+    expect(typeof reactEntry.useRiskDisplay).toBe('function');
+  });
+
+  it('exposes the options-style hooks under distinct names', () => {
+    expect(typeof reactEntry.useRiskCheckByOptions).toBe('function');
+    expect(typeof reactEntry.useBatchRiskCheckByOptions).toBe('function');
+    expect(typeof reactEntry.useComplianceCheckByOptions).toBe('function');
+  });
+
+  it('returns the documented hook surface', async () => {
+    mockFetch.mockResolvedValue(jsonResponse(riskPayload('high')));
+    const client = new FidesOriginClient({ baseUrl: BASE_URL });
+
+    const hook = renderHook(() => reactEntry.useRiskCheck(ADDRESS, { client }));
+    await flush();
+
+    const state = hook.current();
+    expect(state?.loading).toBe(false);
+    expect(state?.error).toBeNull();
+    expect(state?.data?.risk.level).toBe('high');
+    expect(typeof state?.refetch).toBe('function');
+    expect(typeof state?.clear).toBe('function');
+    hook.unmount();
+  });
+
+  it('clears the cached state on demand', async () => {
+    mockFetch.mockResolvedValue(jsonResponse(riskPayload('high')));
+    const client = new FidesOriginClient({ baseUrl: BASE_URL });
+
+    const hook = renderHook(() => reactEntry.useRiskCheck(ADDRESS, { client }));
+    await flush();
+    expect(hook.current()?.data).not.toBeNull();
+
+    act(() => {
+      hook.current()?.clear();
+    });
+
+    expect(hook.current()?.data).toBeNull();
+    expect(hook.current()?.loading).toBe(false);
+    hook.unmount();
+  });
+});
+
+describe('useRiskCheck request lifecycle', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // [P0-1] The unmount guard must cancel the in-flight request.
+  it('aborts the in-flight request when the component unmounts', () => {
+    mockFetch.mockImplementation(() => new Promise(() => undefined));
+    const client = new FidesOriginClient({ baseUrl: BASE_URL });
+
+    const hook = renderHook(() => reactEntry.useRiskCheck(ADDRESS, { client }));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    hook.unmount();
+
+    expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
+  });
+
+  // [P2-9] The hook must forward the caller's AbortSignal.
+  it('forwards an external abort signal so the caller can cancel the request', () => {
+    mockFetch.mockImplementation(() => new Promise(() => undefined));
+    const controller = new AbortController();
+    const client = new FidesOriginClient({ baseUrl: BASE_URL });
+
+    renderHook(() => reactEntry.useRiskCheck(ADDRESS, { client, signal: controller.signal }));
+
+    const passed = mockFetch.mock.calls[0][1].signal;
+    expect(passed.aborted).toBe(false);
+
+    controller.abort();
+
+    expect(passed.aborted).toBe(true);
+  });
+
+  // [P2-10] The client is optional: it must be built from the documented options.
+  it('builds a client from the documented options when no client is given', async () => {
+    mockFetch.mockResolvedValue(jsonResponse(riskPayload('low')));
+
+    const hook = renderHook(() => reactEntry.useRiskCheck(ADDRESS, { options: { baseUrl: BASE_URL } }));
+    await flush();
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(hook.current()?.data?.risk.level).toBe('low');
+    hook.unmount();
+  });
+
+  it('surfaces a client configuration error instead of crashing on mount', async () => {
+    const hook = renderHook(() => reactEntry.useRiskCheck(ADDRESS, { options: {} }));
+    await flush();
+
+    expect(hook.current()?.error?.code).toBe('CONFIG_ERROR');
+    expect(mockFetch).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
+  // [P2-11] The dependency array must not spread object-valued options.
+  it('does not refetch when the caller re-renders with a fresh options object', async () => {
+    mockFetch.mockResolvedValue(jsonResponse(riskPayload('low')));
+    const client = new FidesOriginClient({ baseUrl: BASE_URL });
+
+    const hook = renderHook(() => reactEntry.useRiskCheck(ADDRESS, { client, includeStats: true }));
+    await flush();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    hook.rerender();
+    await flush();
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    hook.unmount();
+  });
+
+  // [P0-1] The next poll must be scheduled only after the previous one completes.
+  it('schedules the next poll only after the previous request completes', async () => {
+    vi.useFakeTimers();
+    const pending: Array<(value: unknown) => void> = [];
+    mockFetch.mockImplementation(() => new Promise((resolve) => {
+      pending.push(resolve);
+    }));
+    const client = new FidesOriginClient({ baseUrl: BASE_URL });
+
+    const hook = renderHook(() => reactEntry.useRiskCheck(ADDRESS, { client, pollInterval: 1000 }));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    // The poll request is still pending, so no further poll may be scheduled.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    // Resolving the poll request schedules the next poll.
+    await act(async () => {
+      pending[1](jsonResponse(riskPayload('low')));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+
+    hook.unmount();
+  });
+});

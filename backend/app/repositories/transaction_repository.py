@@ -27,6 +27,10 @@ class TransactionRepository:
     - 风险评分更新
     """
     
+    # [AUDIT FIX 2026-12-08 P2] get_new_since 的默认/硬上限
+    DEFAULT_NEW_SINCE_LIMIT = 1000
+    MAX_NEW_SINCE_LIMIT = 10000
+
     def __init__(self, db: AsyncSession):
         self.db = db
     
@@ -221,9 +225,22 @@ class TransactionRepository:
     async def get_new_since(
         self,
         since: datetime,
-        chain: str = "ethereum"
+        chain: str = "ethereum",
+        limit: int = DEFAULT_NEW_SINCE_LIMIT,
     ) -> List[Transaction]:
-        """获取指定时间后的新交易"""
+        """获取指定时间后的新交易（受 limit 上限保护）
+
+        [AUDIT FIX 2026-12-08 P2] 原实现没有上限：时间窗口稍大就会把整段
+        交易全部载入内存（OOM 风险）。现默认最多 1000 条，并硬上限 10000。
+        """
+        try:
+            effective_limit = int(limit)
+        except (TypeError, ValueError):
+            effective_limit = self.DEFAULT_NEW_SINCE_LIMIT
+        if effective_limit <= 0:
+            effective_limit = self.DEFAULT_NEW_SINCE_LIMIT
+        effective_limit = min(effective_limit, self.MAX_NEW_SINCE_LIMIT)
+
         result = await self.db.execute(
             select(Transaction)
             .where(
@@ -231,5 +248,6 @@ class TransactionRepository:
                 Transaction.created_at > since
             )
             .order_by(Transaction.created_at.asc())
+            .limit(effective_limit)
         )
         return list(result.scalars().all())

@@ -324,13 +324,35 @@ test('validateBatch: 非数组输入不抛异常', () => {
   }
 });
 
-test('validateBatch: 现役 139 条制裁数据零拒绝（校验器不误伤合法数据）', () => {
+test('validateBatch: 现役 139 条制裁数据零拒绝（校验器不误伤合法数据）', (t) => {
   const dbFile = path.join(__dirname, '../cache/risk-database.json');
-  if (!fs.existsSync(dbFile)) return; // CI 无缓存时跳过
+  if (!fs.existsSync(dbFile)) {
+    // [FIX 2026-12-09 P2] 此前是 `return` —— 缓存未命中时一条断言都没执行，
+    //   用例却报「通过」。测试名承诺的「校验器不误伤合法数据」在新检出 / 缓存 miss 时
+    //   实际零覆盖。现改为显式 skip（报告里可见，不再伪装成通过），
+    //   并由下方的合成 fixture 用例提供仓库内常驻的真实覆盖。
+    t.skip('data-sync/cache/risk-database.json 不存在（CI 缓存未命中）；常驻覆盖见 synthetic-sanctions fixture 用例');
+    return;
+  }
   const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
   const r = validateBatch(db, { sourceId: 'ofac', fetchedAt: new Date().toISOString() });
   assert.strictEqual(r.stats.rejected, 0, `误拒 ${JSON.stringify(r.rejected.slice(0, 2))}`);
   assert.strictEqual(r.stats.accepted, db.length);
+});
+
+// [FIX 2026-12-09 P2] 常驻覆盖：校验器不误伤合法数据。
+//   fixture 是【合成数据】（地址为 0x+重复字符，reason 已显式标注），
+//   只用于验证校验器对「结构合法的制裁行」不产生误拒，
+//   绝不可被当作真实制裁名单使用。
+test('validateBatch: 合成制裁 fixture 零拒绝（校验器不误伤合法数据，常驻覆盖）', () => {
+  const fixtureFile = path.join(__dirname, 'fixtures', 'synthetic-sanctions.json');
+  const db = JSON.parse(fs.readFileSync(fixtureFile, 'utf8'));
+  assert.ok(Array.isArray(db) && db.length > 0, 'fixture 必须是非空数组');
+
+  const r = validateBatch(db, { sourceId: 'ofac', fetchedAt: new Date().toISOString() });
+  assert.strictEqual(r.stats.rejected, 0, `误拒 ${JSON.stringify(r.rejected.slice(0, 2))}`);
+  assert.strictEqual(r.stats.accepted, db.length);
+  assert.strictEqual(r.stats.duplicates, 0);
 });
 
 // ============ 5. 来源注册表 ============

@@ -4,6 +4,8 @@ FidesOrigin Blockscout 服务(重构版)
 """
 
 import asyncio
+import ipaddress
+import json
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -25,13 +27,32 @@ class CircuitBreakerOpenException(BlockscoutAPIException):
 
 # 向后兼容别名:旧代码使用 BlockscoutAPIError
 BlockscoutAPIError = BlockscoutAPIException
+
+
+# [AUDIT FIX 2026-12-10 P2] 响应体超限专用异常。
+# status_code 选 413 而非 5xx：`_should_retry_blockscout` 只对 5xx / 429 / 无状态码
+# 重试，而「响应体过大」是确定性结果 —— 重试只会把同一份超大 body 再拉一遍，
+# 白白放大带宽占用与内存峰值。
+class _ResponseTooLarge(BlockscoutAPIException):
+    """上游响应体超过 BlockscoutService.MAX_RESPONSE_BYTES，读取已中止"""
+
+    def __init__(self, limit: int):
+        super().__init__(
+            message=f"Response body exceeded the {limit}-byte limit; read aborted",
+            status_code=413,
+        )
+
+
 # [LOW Fix #25] 不再使用 pickle 进行序列化/反序列化,改用 JSON
 # pickle 反序列化存在任意代码执行风险
 
 logger = get_logger(__name__)
 settings = get_settings()
 
-# [P2-7 Fix] SSRF 防护 — 允许的 Blockscout URL 白名单
+# [P2-7 Fix] SSRF 防护 — 允许的 Blockscout URL 白名单（精确主机匹配）
+# [AUDIT FIX 2026-12-08 P2] 移除 localhost / 127.0.0.1：回环地址属于内网，
+# 一旦 BLOCKSCOUT_BASE_URL 被误设/被篡改，后端就会变成针对 Pod/节点内网的
+# SSRF 代理，且 `Authorization: Bearer <API_KEY>` 会随请求一起发出。
 _ALLOWED_BLOCKSCOUT_HOSTS = frozenset(
     {
         "blockscout.com",
@@ -44,10 +65,24 @@ _ALLOWED_BLOCKSCOUT_HOSTS = frozenset(
         "gnosis.blockscout.com",
         "celo.blockscout.com",
         "sokol.blockscout.com",
-        "localhost",
-        "127.0.0.1",
     }
 )
+
+
+def _is_blocked_ip_host(hostname: str) -> bool:
+    """回环 / 私网 / 链路本地 / 保留地址一律拒绝（SSRF 到内网或云元数据）。"""
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return (
+        ip.is_loopback
+        or ip.is_private
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_unspecified
+        or ip.is_multicast
+    )
 
 
 def _validate_blockscout_url(url: str) -> bool:
@@ -55,6 +90,12 @@ def _validate_blockscout_url(url: str) -> bool:
     [P2-7 Fix] 验证 Blockscout URL 是否在白名单中
 
     防止 SSRF 攻击，确保只访问合法的 Blockscout 实例。
+
+    [AUDIT FIX 2026-12-08 P2] 原实现按后缀匹配（"*.blockscout.com" 下任意
+    子域都放行），白名单里还含 localhost/127.0.0.1。现改为：
+      * 精确主机匹配（白名单逐个列出具体主机）；
+      * 显式拒绝回环 / 私网 / 链路本地等非公网地址；
+      * 裸 IP 主机名不再可能命中白名单。
     """
     try:
         parsed = urlparse(url)
@@ -64,16 +105,16 @@ def _validate_blockscout_url(url: str) -> bool:
         hostname = parsed.hostname
         if not hostname:
             return False
-        # 检查 hostname 是否在白名单中（支持子域名匹配）
         hostname_lower = hostname.lower()
-        if hostname_lower in _ALLOWED_BLOCKSCOUT_HOSTS:
-            return True
-        # 检查是否以白名单中的域名结尾（如 eth.blockscout.com）
-        for allowed in _ALLOWED_BLOCKSCOUT_HOSTS:
-            if hostname_lower == allowed or hostname_lower.endswith(f".{allowed}"):
-                return True
-        logger.warning("blockscout_url_not_in_allowlist", hostname=hostname, url=url)
-        return False
+        if _is_blocked_ip_host(hostname_lower):
+            logger.warning(
+                "blockscout_url_blocked_private_host", hostname=hostname, url=url
+            )
+            return False
+        if hostname_lower not in _ALLOWED_BLOCKSCOUT_HOSTS:
+            logger.warning("blockscout_url_not_in_allowlist", hostname=hostname, url=url)
+            return False
+        return True
     except Exception as e:
         logger.warning("blockscout_url_validation_error", error=str(e), url=url)
         return False
@@ -94,6 +135,11 @@ class BlockscoutService:
 
     CIRCUIT_KEY = "circuit:blockscout"
     CIRCUIT_TTL = 300  # 断路器状态在 Redis 中保留 5 分钟
+
+    #: [AUDIT FIX 2026-12-10 P2] 单次响应体上限（字节）。Blockscout v2 的
+    #: 地址 / 交易 / 转账端点响应通常在几十 KB 到几百 KB 量级，8 MiB 留足余量；
+    #: 同时保证被篡改或出故障的上游无法用一个超大 body 打爆后端进程内存。
+    MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
     def __init__(self, cache=None):
         raw_url = settings.BLOCKSCOUT_BASE_URL.rstrip("/")
@@ -184,6 +230,34 @@ class BlockscoutService:
             self._semaphore = asyncio.Semaphore(settings.BLOCKSCOUT_RATE_LIMIT)
         return self._semaphore
 
+    @staticmethod
+    async def _read_bounded(response: httpx.Response, limit: int) -> bytearray:
+        """流式读取响应体，累计超过 limit 字节立即中止读取。
+
+        [AUDIT FIX 2026-12-10 P2] 先用 Content-Length 预检（超大 body 连传输都
+        省掉），再逐块累计兜底 —— Content-Length 可能缺失、被伪造，或在 gzip
+        解压后实际字节数远大于声明值，只做预检挡不住这些情况。
+
+        返回 bytearray 而非 bytes：原实现用 list + b"".join()，拼接瞬间同时持有
+        两份完整 body（峰值约 2 x limit）。bytearray 增量扩容只持有一份，
+        且 json.loads / bytes.decode 都接受 bytearray，无需再拷贝。
+        """
+        declared = response.headers.get("content-length")
+        if declared is not None:
+            try:
+                declared_len = int(declared)
+            except ValueError:
+                declared_len = None
+            if declared_len is not None and declared_len > limit:
+                raise _ResponseTooLarge(limit)
+
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(body) + len(chunk) > limit:
+                raise _ResponseTooLarge(limit)
+            body += chunk
+        return body
+
     def _check_circuit(self):
         """检查断路器状态（[AUDIT FIX 2026-09-18 R3-H4] 半开探测：
         原实现断路器打开后永久拒绝直到进程重启。现超过冷却期（CIRCUIT_TTL）
@@ -243,49 +317,96 @@ class BlockscoutService:
             await self._load_circuit_state()
         self._check_circuit()
 
-        if self._client is None:
-            await self.connect()
+        # [AUDIT FIX 2026-12-08 P2] 半开探针标记必须在【任何】退出路径上复位。
+        # 原实现把 finally 放在 semaphore 块内：connect() 失败或 SSRF 校验
+        # 抛错（都发生在 try 之外）时标记不会复位 → _half_open_probe_active
+        # 永久为 True，之后所有调用都被 CircuitBreakerOpenException 拒绝，
+        # 且开路状态会持久化到 Redis 影响其他实例（熔断器永久锁死）。
+        try:
+            if self._client is None:
+                await self.connect()
 
-        url = urljoin(f"{self.base_url}/", endpoint.lstrip("/"))
+            url = urljoin(f"{self.base_url}/", endpoint.lstrip("/"))
 
-        # [P2-7 Fix] SSRF 二次校验：确保拼接后的 URL 仍在白名单中
-        if not _validate_blockscout_url(url):
-            logger.error("blockscout_url_blocked_by_ssrf_filter", url=url)
-            raise BlockscoutAPIException(
-                f"URL '{url}' is not in the allowed Blockscout whitelist", status_code=403
-            )
-
-        async with self._get_semaphore():
-            try:
-                response = await self._client.request(
-                    method=method, url=url, params=params, json=json_data
-                )
-                response.raise_for_status()
-                await self._record_success()
-                return response.json()
-            except httpx.HTTPStatusError as e:
-                await self._record_failure()
-                logger.error(
-                    "blockscout_http_error",
-                    status_code=e.response.status_code,
-                    response=e.response.text[:200],
-                    url=url,
-                )
+            # [P2-7 Fix] SSRF 二次校验：确保拼接后的 URL 仍在白名单中
+            if not _validate_blockscout_url(url):
+                logger.error("blockscout_url_blocked_by_ssrf_filter", url=url)
                 raise BlockscoutAPIException(
-                    f"HTTP {e.response.status_code}: {e.response.text[:200]}",
-                    status_code=e.response.status_code,
-                ) from e
-            except httpx.RequestError as e:
-                await self._record_failure()
-                logger.error("blockscout_request_error", error=str(e), url=url)
-                raise BlockscoutAPIException(f"Request failed: {str(e)}") from e
-            except Exception as e:
-                await self._record_failure()
-                logger.error("blockscout_unexpected_error", error=str(e), url=url)
-                raise BlockscoutAPIException(f"Unexpected error: {str(e)}") from e
-            finally:
-                # Success or failure both finish the single half-open probe.
-                self._half_open_probe_active = False
+                    f"URL '{url}' is not in the allowed Blockscout whitelist",
+                    status_code=403,
+                )
+
+            async with self._get_semaphore():
+                try:
+                    # [AUDIT FIX 2026-12-10 P2] 流式 + 有界读取。原实现
+                    # `await self._client.request(...)` 会把上游响应体整体读进内存，
+                    # 没有任何大小上限 —— 被篡改或出故障的上游只要返回一个超大 body
+                    # 就能打爆后端进程内存。改为 client.stream() + 逐块累计，超过
+                    # MAX_RESPONSE_BYTES 立即中止读取。
+                    async with self._client.stream(
+                        method=method, url=url, params=params, json=json_data
+                    ) as response:
+                        status_code = response.status_code
+                        body = await self._read_bounded(response, self.MAX_RESPONSE_BYTES)
+
+                    if status_code >= 400:
+                        # [AUDIT FIX 2026-12-08 P2] 确定性 4xx 不计入熔断失败：
+                        # 原实现把 404/400/422 一并计入，连续 5 个 404 就会让
+                        # Blockscout 停用 5 分钟（熔断器把客户端错误当成上游故障）。
+                        snippet = body[:200].decode("utf-8", errors="replace")
+                        if status_code >= 500:
+                            await self._record_failure()
+                        logger.error(
+                            "blockscout_http_error",
+                            status_code=status_code,
+                            response=snippet,
+                            url=url,
+                        )
+                        raise BlockscoutAPIException(
+                            f"HTTP {status_code}: {snippet}",
+                            status_code=status_code,
+                        )
+
+                    # [AUDIT FIX 2026-12-10 P2] 成功只在 body 解析成功之后记录。
+                    # 原实现先 `_record_success()` 再 `response.json()`：上游返回
+                    # 200 + 非法 JSON 时，熔断计数先被清零再 +1，永远在 0/1 之间
+                    # 摆动 —— 连续 5 次「200 + 坏 body」也开不了断路器。
+                    try:
+                        data = json.loads(body)
+                    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                        await self._record_failure()
+                        logger.error("blockscout_invalid_json", error=str(e), url=url)
+                        raise BlockscoutAPIException(
+                            f"Invalid JSON response: {str(e)}", status_code=502
+                        ) from e
+
+                    await self._record_success()
+                    return data
+                except _ResponseTooLarge:
+                    # 上游主动返回超大响应体属上游故障，计入熔断失败；不重试
+                    # （status_code=413 不在 _should_retry_blockscout 的重试集合内）。
+                    await self._record_failure()
+                    logger.error(
+                        "blockscout_response_too_large",
+                        limit=self.MAX_RESPONSE_BYTES,
+                        url=url,
+                    )
+                    raise
+                except httpx.RequestError as e:
+                    await self._record_failure()
+                    logger.error("blockscout_request_error", error=str(e), url=url)
+                    raise BlockscoutAPIException(f"Request failed: {str(e)}") from e
+                except BlockscoutAPIException:
+                    # 上面已构造好的 BlockscoutAPIException（4xx/5xx 包装、JSON 解析
+                    # 失败）：直接重抛，不再被下面的兜底分支二次包装或重复计入熔断。
+                    raise
+                except Exception as e:
+                    await self._record_failure()
+                    logger.error("blockscout_unexpected_error", error=str(e), url=url)
+                    raise BlockscoutAPIException(f"Unexpected error: {str(e)}") from e
+        finally:
+            # Success or failure both finish the single half-open probe.
+            self._half_open_probe_active = False
 
     # ==================== 重试策略 ====================
 

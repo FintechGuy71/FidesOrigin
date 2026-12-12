@@ -68,10 +68,17 @@ function buildMerkleTree(entries) {
     return { root: ethers.ZeroHash, leaves: [], layers: [], count: 0, entries: [] };
   }
 
-  // 排序（按地址小写）保证确定性
-  const sorted = [...entries].sort((a, b) =>
-    a.address.toLowerCase().localeCompare(b.address.toLowerCase())
-  );
+  // 排序（按地址小写）保证确定性。
+  // [FIX 2026-12-09 P2] 原实现用 localeCompare —— 排序结果依赖运行时的 ICU locale，
+  //   Windows 开发机与 Linux CI 可能给出不同顺序，而叶子顺序直接决定 root：
+  //   同一份名单在两端会算出不同的根，触发多余的 updateMerkleRootFromOracle 交易
+  //   （每笔都消耗 MerkleRiskRegistry 的 1 小时 oracle 窗口），且本地 getProof 产出的
+  //   证明只对本地那棵树有效。改为字节序比较（< / >），与 locale 无关，跨运行时确定。
+  const sorted = [...entries].sort((a, b) => {
+    const ax = a.address.toLowerCase();
+    const bx = b.address.toLowerCase();
+    return ax < bx ? -1 : ax > bx ? 1 : 0;
+  });
 
   const leaves = sorted.map((e) =>
     computeLeaf(e.address, Number(e.riskScore) || 0, e.tier)

@@ -2,6 +2,7 @@ const winston = require('winston');
 const DailyRotateFile = require('winston-daily-rotate-file');
 const path = require('path');
 const crypto = require('crypto');
+const fs = require('fs');
 const os = require('os');
 
 /**
@@ -54,44 +55,124 @@ function isSensitiveKey(key) {
   return SENSITIVE_KEY_REGEX.test(toSnakeCase(key));
 }
 
-// ==================== 精确密钥模式（服务前缀/特定格式） ====================
-// 不再使用 "32+ 位随机字符串" 启发式规则，避免误杀 UUID/Base58/Merkle Root 等
-const SECRET_PATTERNS = [
-  { name: 'ETH_PRIVATE_KEY', re: /^0x[a-fA-F0-9]{64}$/ },
-  { name: 'JWT', re: /^eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/ },
-  { name: 'AWS_ACCESS_KEY', re: /^AKIA[0-9A-Z]{16}$/ },
-  { name: 'AWS_SECRET', re: /^[A-Za-z0-9/+=]{40}$/ },
-  { name: 'STRIPE_KEY', re: /^(sk|pk|rk)_(live|test)_[A-Za-z0-9]{20,}$/ },
-  { name: 'SLACK_TOKEN', re: /^xox[abprs]-[A-Za-z0-9-]{10,}$/ },
-  { name: 'GITHUB_PAT', re: /^(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}$/ },
-  { name: 'GOOGLE_API', re: /^AIza[0-9A-Za-z_-]{35}$/ },
+// ==================== 密钥模式 ====================
+// [Audit-2026-12-07 P1 修复]
+// 旧实现把「整串精确匹配」用的 AWS_SECRET 正则（/^[A-Za-z0-9/+=]{40}$/）直接转成
+// 全局替换使用，并把任意 0x+64hex 一律当成 ETH 私钥，结果：
+//   * Merkle Root / Chainlink requestId / txHash（0x+64hex）被脱敏成
+//     [ETH_PRIVATE_KEY_REDACTED] → 审计链不再记录「哪个地址 / 哪个根」
+//   * 恰好 40 字符的值（典型：git commit SHA-1）被脱敏成 [AWS_SECRET_REDACTED]
+//   * 反过来，真正的密钥嵌在长文本里（"secret=xxxx"）反而不会被脱敏
+// 现在拆成三类规则：
+//   1) 形状型（格式唯一）：JWT / AKIA / Stripe / Slack / GitHub PAT / Google API
+//      → 出现在文本中即可判定，可安全做子串替换
+//   2) 上下文赋值型：secret_key = ... / PRIVATE_KEY: ...
+//      → 只有带 key 前缀时才替换「值」部分
+//   3) 0x 前缀的十六进制串（地址 / Merkle Root / requestId）：不按形状脱敏；
+//      私钥只通过「敏感字段名」或「私钥上下文」脱敏
+
+// 形状型：格式唯一 → 文本内子串替换也安全
+const SHAPE_PATTERNS = [
+  { name: 'JWT', re: /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/ },
+  { name: 'AWS_ACCESS_KEY', re: /AKIA[0-9A-Z]{16}/ },
+  { name: 'STRIPE_KEY', re: /(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{20,}/ },
+  { name: 'SLACK_TOKEN', re: /xox[abprs]-[A-Za-z0-9-]{10,}/ },
+  { name: 'GITHUB_PAT', re: /(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}/ },
+  { name: 'GOOGLE_API', re: /AIza[0-9A-Za-z_-]{35}/ },
+];
+
+// 整串精确匹配型：子串匹配误报率高（助记词）
+const EXACT_PATTERNS = [
   { name: 'MNEMONIC_12', re: /^([a-z]{3,8}\s){11}[a-z]{3,8}$/i },
   { name: 'MNEMONIC_24', re: /^([a-z]{3,8}\s){23}[a-z]{3,8}$/i },
 ];
 
+// 上下文赋值型：必须带 key 前缀才算密钥（只替换「值」部分，保留 key 名）
+const CONTEXT_PATTERNS = [
+  {
+    name: 'SECRET_VALUE',
+    re: /((?:private[_\s-]?key|priv[_\s-]?key|secret[_\s-]?key|secret[_\s-]?access[_\s-]?key|aws[_\s-]?secret[_\s-]?access[_\s-]?key|client[_\s-]?secret|api[_\s-]?key|apikey|access[_\s-]?key|mnemonic|seed[_\s-]?phrase|passphrase|password|passwd|token|secret)\s*["']?\s*[=:]\s*["']?)([^\s"',;]{6,})/gi,
+  },
+  // 私钥的空格写法：'private key 0x...' / '私钥 0x...'
+  {
+    name: 'ETH_PRIVATE_KEY',
+    re: /((?:private[_\s-]?key|priv[_\s-]?key|私钥)\s+)((?:0x)?[a-fA-F0-9]{64})\b/gi,
+  },
+];
+
+// 哈希 / 标识符字段：其值是 Merkle Root、requestId、txHash 等，
+// 不能按形状当成私钥脱敏
+const HASH_CONTEXT_KEYS = new Set([
+  'merkleroot', 'merkle_root', 'merkleroothex', 'oldroot', 'newroot',
+  'root', 'roots', 'requestid', 'request_id', 'txhash', 'tx_hash',
+  'hash', 'hashes', 'blockhash', 'block_hash', 'commitment',
+  'proof', 'leaf', 'leaves',
+]);
+
+// AWS Secret（40 字符 base64 风格）
+const AWS_SECRET_RE = /^[A-Za-z0-9/+=]{40}$/;
+// 纯十六进制串：与 git commit SHA-1 无法区分 → 不按形状脱敏
+const HEX_ONLY_RE = /^[0-9a-fA-F]+$/;
+// 0x 前缀的十六进制串：地址 / Merkle Root / requestId
+const HEX_PREFIXED_RE = /^0x[0-9a-fA-F]+$/i;
+// ETH 私钥形状
+const ETH_PRIVATE_KEY_RE = /^0x[a-fA-F0-9]{64}$/;
+
 /**
- * 扫描字符串是否匹配已知密钥模式（精确匹配）
+ * 扫描字符串是否匹配已知密钥模式（整串精确匹配）
+ * @param {string} str
+ * @param {{allowHexPrivateKey?: boolean}} options - allowHexPrivateKey=true 时
+ *        才把 0x+64hex 当作 ETH 私钥（调用方已知该值不是哈希/标识符时）
  */
-function scanSecretExact(str) {
-  for (const { name, re } of SECRET_PATTERNS) {
+function scanSecretExact(str, options = {}) {
+  const { allowHexPrivateKey = false } = options;
+  if (typeof str !== 'string' || str.length === 0) return null;
+
+  for (const { name, re } of EXACT_PATTERNS) {
     if (re.test(str)) return `[${name}_REDACTED]`;
   }
+
+  // AWS Secret：纯十六进制串（git SHA-1）与 0x 前缀串一律排除
+  if (
+    AWS_SECRET_RE.test(str) &&
+    !HEX_ONLY_RE.test(str) &&
+    !HEX_PREFIXED_RE.test(str)
+  ) {
+    return '[AWS_SECRET_REDACTED]';
+  }
+
+  if (allowHexPrivateKey && ETH_PRIVATE_KEY_RE.test(str)) {
+    return '[ETH_PRIVATE_KEY_REDACTED]';
+  }
+
   return null;
 }
 
 /**
- * 扫描字符串中的嵌入式密钥（子串匹配，用于 message 字符串）
+ * 扫描字符串中的嵌入式密钥（子串匹配 + 上下文匹配）
  */
-function scanSecretInText(str) {
+function scanSecretInText(str, options = {}) {
+  if (typeof str !== 'string' || str.length === 0) return str;
+  const { allowHexPrivateKey = false } = options;
+
+  // 1) 整串精确匹配
+  const exact = scanSecretExact(str, { allowHexPrivateKey });
+  if (exact) return exact;
+
   let result = str;
-  for (const { name, re } of SECRET_PATTERNS) {
-    // 先检查精确匹配
-    const exact = scanSecretExact(result);
-    if (exact) return exact;
-    // 再做全局子串替换
-    const globalRe = new RegExp(re.source, 'g');
-    result = result.replace(globalRe, `[${name}_REDACTED]`);
+
+  // 2) 上下文赋值型：只替换「值」，保留 key 名
+  for (const { name, re } of CONTEXT_PATTERNS) {
+    const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;
+    const globalRe = new RegExp(re.source, flags);
+    result = result.replace(globalRe, (match, prefix) => `${prefix}[${name}_REDACTED]`);
   }
+
+  // 3) 形状型：文本内子串替换
+  for (const { name, re } of SHAPE_PATTERNS) {
+    result = result.replace(new RegExp(re.source, 'g'), `[${name}_REDACTED]`);
+  }
+
   return result;
 }
 
@@ -154,6 +235,12 @@ function redactObject(obj, depth = 0) {
         // Merkle Root 截断显示（保留可辨识的前缀）
         result[key] =
           value.length > 20 ? value.slice(0, 20) + '...' : value;
+      } else if (typeof value === 'string') {
+        // [Audit-2026-12-07 P1 修复] 按字段语义决定是否允许「形状型私钥」判定：
+        // merkleRoot / requestId / txHash 这类哈希标识符字段里的 0x+64hex 不是私钥，
+        // 按形状脱敏会把审计链里的「哪个根 / 哪个 requestId」抹掉。
+        const allowHexPrivateKey = !HASH_CONTEXT_KEYS.has(lowerKey);
+        result[key] = scanSecretInText(value, { allowHexPrivateKey });
       } else {
         result[key] = redactObject(value, depth + 1);
       }
@@ -165,14 +252,84 @@ function redactObject(obj, depth = 0) {
 }
 
 // ==================== 审计日志哈希链（篡改检测） ====================
-let auditHashChain = crypto
+// [P3 修复] 旧实现把链头放在模块级变量里、每次进程启动都从 genesis 常量重来：
+// 重启后第一条审计的 prevHash 与磁盘上最后一条的 hash 接不上，等于链条从头开始；
+// 且没有任何校验入口。现在把链头落盘到状态文件并在启动时恢复。
+const AUDIT_CHAIN_STATE_FILE = path.join(LOG_DIR, 'audit-chain-head.json');
+const AUDIT_GENESIS_HASH = crypto
   .createHash('sha256')
   .update('fidesorigin-audit-genesis')
   .digest('hex');
 
+function readAuditChainHead() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(AUDIT_CHAIN_STATE_FILE, 'utf8'));
+    if (parsed && typeof parsed.hash === 'string' && /^[0-9a-f]{64}$/.test(parsed.hash)) {
+      return parsed.hash;
+    }
+  } catch (_) {
+    // 首次启动 / 文件不可读 → 回落到 genesis
+  }
+  return null;
+}
+
+function writeAuditChainHead(hash) {
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    fs.writeFileSync(
+      AUDIT_CHAIN_STATE_FILE,
+      JSON.stringify({ hash, updatedAt: new Date().toISOString() }),
+      { mode: 0o600 }
+    );
+  } catch (_) {
+    // 落盘失败不得阻断审计写入本身
+  }
+}
+
+let auditHashChain = readAuditChainHead() || AUDIT_GENESIS_HASH;
+
 function computeAuditHash(entry) {
   const data = JSON.stringify(entry) + auditHashChain;
   return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+/**
+ * [P3 修复] 校验一段审计条目序列的哈希链是否自洽。
+ * 按 audit() 写入时的字段顺序重建 canonical 对象再重算，避免 winston 合并
+ * level/message/timestamp 后键序变化导致的误判。
+ * @param {Array<object>} entries 按写入顺序排列的审计条目
+ * @returns {{ok: boolean, count?: number, head?: string, index?: number, reason?: string}}
+ */
+function verifyAuditChain(entries) {
+  if (!Array.isArray(entries)) {
+    throw new Error('verifyAuditChain: entries must be an array');
+  }
+  let prev = null;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (!e || typeof e !== 'object') {
+      return { ok: false, index: i, reason: 'entry is not an object' };
+    }
+    if (prev !== null && e.prevHash !== prev) {
+      return { ok: false, index: i, reason: 'prevHash does not link to previous entry' };
+    }
+    const canonical = {
+      audit: e.audit,
+      action: e.action,
+      details: e.details,
+      auditTimestamp: e.auditTimestamp,
+      prevHash: e.prevHash,
+    };
+    const expected = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(canonical) + e.prevHash)
+      .digest('hex');
+    if (expected !== e.hash) {
+      return { ok: false, index: i, reason: 'hash mismatch' };
+    }
+    prev = e.hash;
+  }
+  return { ok: true, count: entries.length, head: prev };
 }
 
 // ==================== Logger 创建 ====================
@@ -316,11 +473,14 @@ function createLogger(label = 'app') {
         audit: true,
         action: safeAction,
         details: safeDetails,
-        timestamp: new Date().toISOString(),
+        // 用 auditTimestamp 而非 timestamp：winston 的 format.timestamp() 会覆盖
+        // 同名元数据字段，日志里就再也拿不回写入时的原始时间戳，链校验会失配。
+        auditTimestamp: new Date().toISOString(),
         prevHash: auditHashChain,
       };
       entry.hash = computeAuditHash(entry);
       auditHashChain = entry.hash;
+      writeAuditChainHead(auditHashChain);
 
       logger.log(
         'info',
@@ -342,4 +502,5 @@ module.exports = {
   defaultLogger,
   redactObject,
   sanitizeForLog,
+  verifyAuditChain,
 };

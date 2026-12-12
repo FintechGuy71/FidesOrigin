@@ -18,7 +18,7 @@ from app.schemas import (
     TransactionRiskResponse,
 )
 from app.services.risk_engine_service import RiskEngineService
-from app.validators import validate_chain, validate_tx_hash
+from app.validators import validate_address, validate_chain, validate_tx_hash
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/transaction", tags=["交易监控"])
@@ -150,14 +150,17 @@ async def get_transaction(
                 value_eth=value_eth,
                 gas_price=tx_data.get("gas_price"),
                 gas_used=tx_data.get("gas_used"),
-                block_number=tx_data.get("block_number", 0),
+                block_number=int(tx_data.get("block_number") or 0),  # [AUDIT FIX 2026-12-10] pending 交易该键为 null，与 risk_engine_service.py 写法对齐
+                # [AUDIT FIX 2026-12-08] timestamp 键存在但值为 null 时 .get() 返回 None
+                # -> fromisoformat(None) 抛 TypeError -> 500。与 value/from/to 的既有
+                # 兜底（R3-M10 / B9）对齐，改用 or 兜底。
                 block_timestamp=datetime.fromisoformat(
-                    tx_data.get("timestamp", datetime.now(timezone.utc).isoformat())
+                    tx_data.get("timestamp") or datetime.now(timezone.utc).isoformat()
                 ),
                 risk_score=0,
                 risk_level="low",
                 risk_indicators=[],
-                status=tx_data.get("status", "pending"),
+                status=tx_data.get("status") or "pending",  # [AUDIT FIX 2026-12-10] pending 交易该键为 null，schema status:str 必填
                 analyzed_at=None,
                 created_at=datetime.now(timezone.utc)
             )
@@ -211,7 +214,9 @@ async def list_transactions(
     chain: str = Query(default="ethereum", description="链类型"),
     min_risk_score: float = Query(default=0.0, ge=0, le=100, description="最小风险评分"),
     max_risk_score: float = Query(default=100.0, ge=0, le=100, description="最大风险评分"),
-    page: int = Query(default=1, ge=1, description="页码"),
+    # [AUDIT FIX 2026-12-08] page 加上限：原先只有 ge=1，offset=(page-1)*page_size
+    # 可任意大，单条查询即可让数据库扫描并丢弃海量行（深分页 DoS）。
+    page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
     db: AsyncSession = Depends(get_db),
     current_user: str = Depends(get_current_user)
@@ -223,6 +228,10 @@ async def list_transactions(
     - **min_risk_score/max_risk_score**: 风险评分范围过滤
     """
     chain = validate_chain(chain)
+    # [AUDIT FIX 2026-12-08] address 过滤参数原先未经校验直传仓储层（get_transaction
+    # 校验了 tx_hash，此处却漏了 address）。与其它端点对齐。
+    if address is not None:
+        address = validate_address(address)
     tx_repo = get_container().get_transaction_repository(db)
     
     total, transactions = await tx_repo.list(
@@ -257,7 +266,9 @@ async def list_transactions(
             "risk_level": tx.risk_level.value if hasattr(tx.risk_level, 'value') else tx.risk_level,
             "risk_indicators": tx.risk_indicators or [],
             "status": tx.status,
-            "analyzed_at": tx.block_timestamp,
+            # [AUDIT FIX 2026-12-08] 原填 block_timestamp：区块时间不是分析时间，
+            # 客户端无法区分「已分析」与「未分析」。改用模型上的 analyzed_at。
+            "analyzed_at": tx.analyzed_at,
             "created_at": tx.created_at
         })
     

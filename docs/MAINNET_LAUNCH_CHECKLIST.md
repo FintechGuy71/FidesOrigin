@@ -1,5 +1,10 @@
 # FidesOrigin 主网前检查清单
 
+> **已被取代（2026-12-10 审计）**：本文档自述「版本 v3.0.4 / 最后更新 2026-08-09」，其 §7.1「当前状态快照 (Sepolia)」
+> 列出的全部合约地址均属 `packages/config/deployments.json` 的 `networks.sepolia.deprecated` 段（v2.1 / v3.0.4 代），
+> 与当前权威部署（v3.1.0 + R3 升级）不符。**新集成请以 `DEPLOYED.md` 与 `packages/config/deployments.json` 的
+> `networks.sepolia.current` 为准**；本文件仅作历史存档保留。
+
 > **协议**: FidesOrigin — 链上可编程合规协议  
 > **版本**: v3.0.4 (R2 修复后)  
 > **目标网络**: Ethereum Mainnet (chainId=1)  

@@ -24,7 +24,7 @@ def upgrade() -> None:
     # Empty, zero-score profiles carry no positive low-risk evidence.
     op.execute(
         "UPDATE address_risks SET risk_level = 'UNKNOWN' "
-        "WHERE risk_score = 0 AND tags = '[]'::jsonb"
+        "WHERE risk_score = 0 AND tags::jsonb = '[]'::jsonb"
     )
 
 

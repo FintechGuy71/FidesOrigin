@@ -8,8 +8,14 @@ const { ethers } = require('hardhat');
 const fs = require('fs');
 const path = require('path');
 
+// [P2-8 Fix] Resolve repository paths from the package root. These scripts
+// live in scripts/archive/, so path.join(__dirname, '..') resolved to
+// scripts/ and the deployment records were written to the wrong place.
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+
 // Cache directory for downloaded data
-const CACHE_DIR = path.join(__dirname, '..', '.risk-cache');
+const CACHE_DIR = path.join(REPO_ROOT, '.risk-cache');
 if (!fs.existsSync(CACHE_DIR)) {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
 }
@@ -252,7 +258,7 @@ async function main() {
   const { ethers, network } = require('hardhat');
   
   // Get RiskRegistry address from latest deployment
-  const deploymentsDir = path.join(__dirname, '..', 'deployments');
+  const deploymentsDir = path.join(REPO_ROOT, 'deployments');
   const latestFile = path.join(deploymentsDir, `${network.name}-latest.json`);
   
   if (!fs.existsSync(latestFile)) {
@@ -289,7 +295,10 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch(console.error);
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
 }
 
 module.exports = {

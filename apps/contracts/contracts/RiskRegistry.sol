@@ -81,6 +81,15 @@ contract RiskRegistry is
     /// @notice 存储布局版本
     uint256 public storageLayoutVersion;
 
+    /// @notice [P1-10 FIX] 本实现声明的存储布局版本号（编译期常量，不占用存储槽）
+    /// @dev 链上门禁的「目标侧」标记：目标实现必须暴露 `STORAGE_LAYOUT_VERSION()` getter，
+    ///      且其返回值必须等于代理自身存储中的 `storageLayoutVersion`（initialize 置为 1），
+    ///      否则 `_authorizeUpgrade` 以 `StorageLayoutMismatch` 拒绝升级。
+    /// @dev 为什么用 constant 而不是 state variable：state variable 的 getter 在「直接调用实现合约」
+    ///      时读取的是实现合约自身的空存储（恒返回 0），无法充当布局标记；compile-time constant
+    ///      在实现合约上与在代理上下文中读到的值完全一致，且不改变 UUPS 存储布局（不占槽）。
+    uint256 public constant STORAGE_LAYOUT_VERSION = 1;
+
     /// @notice 升级延迟时间锁
     uint256 public upgradeTimelockDelay;
     mapping(bytes32 => uint256) public upgradeProposals;
@@ -530,6 +539,11 @@ contract RiskRegistry is
         validAddress(newImplementation)
         returns (bytes32 proposalId)
     {
+        // [P1-4 FIX] 防升级到无代码地址（EOA）永久砖化 UUPS 代理：
+        // OZ 的 Address.functionDelegateCall 不做 extcodesize 检查，升级到 EOA 成功后
+        // 代理 fallback 向空地址 delegatecall → 返回空数据 → 所有函数不可调用。
+        // validAddress 修饰符只拒绝 address(0)，此处补 code.length 校验。
+        if (newImplementation.code.length == 0) revert InvalidAddress();
         // D1-AUDIT1-022 fix: include msg.sender and nonce for uniqueness
         proposalId = keccak256(abi.encodePacked(newImplementation, block.timestamp, msg.sender, block.number));
         uint256 executeAfter = block.timestamp + upgradeTimelockDelay;
@@ -556,6 +570,8 @@ contract RiskRegistry is
      * @dev [I-04] Fix: UUPS 授权升级 — 仅 ADMIN_ROLE 可升级
      */
     function _authorizeUpgrade(address newImplementation) internal override onlyRole(ADMIN_ROLE) {
+        // [P1-4 FIX] 提案与执行之间目标地址可能被 selfdestruct，执行时必须再次校验代码存在。
+        if (newImplementation.code.length == 0) revert InvalidAddress();
         bytes32 proposalId = implementationToProposal[newImplementation];
         require(proposalId != bytes32(0), "No proposal for implementation");
         require(
@@ -563,10 +579,49 @@ contract RiskRegistry is
             "Timelock not expired"
         );
 
+        // [P1-10 FIX] 存储布局兼容性「链上」门禁 —— 不可绕过，不再依赖 off-chain 的
+        // upgrades.validateUpgrade（原实现只校验 目标有代码 / 有提案 / 时间锁到期 三项，
+        // 任何 ADMIN_ROLE 持有者（含 Safe/timelock 交易）都能把代理换到布局不兼容的实现）。
+        // 期望值 = 代理自身存储中的 storageLayoutVersion（initialize 置为 1）；
+        // 目标实现必须暴露 STORAGE_LAYOUT_VERSION() getter 且返回值与之相等。
+        //
+        // 【Legacy 语义 —— 刻意的 fail-closed 选择】
+        // 目标实现若未声明该 getter（加门禁之前的 V1、或 V2/V3 这类位打包的废弃实现），
+        // staticcall 失败 → actual = 0 → 必然 != expected(1) → revert StorageLayoutMismatch(1, 0)。
+        // 之所以不静默放行 constant-less 目标：V2/V3 未暴露任何可充当布局标记的值
+        // （V2 的 `version` 是 state var，在实现合约上读自身空存储恒为 0；VERSION 是字符串），
+        // 链上无法区分「legacy 但布局兼容的 V1」与「布局不兼容的 V2/V3」；
+        // 若放行 constant-less 目标，V2/V3 会被一并放行 —— 因此必须 fail-closed。
+        // 代价：仍在跑「加门禁之前的 V1 代码」的已部署代理不会被追溯保护，它必须先升级到
+        // 带门禁的新 V1（门禁放行：新实现声明 1 == 期望 1），此后才持续受保护。
+        // 期望值：代理存储里记录的布局版本（initialize 置为 1）。
+        // 极端情况下代理存储未被初始化（storageLayoutVersion == 0）时，退回到本实现声明的
+        // STORAGE_LAYOUT_VERSION —— 这样 expected 恒不为 0，"未声明布局标记" 的目标
+        // (actual == 0) 永远无法通过门禁，fail-closed 语义不依赖代理状态。
+        uint256 expected = storageLayoutVersion == 0 ? STORAGE_LAYOUT_VERSION : storageLayoutVersion;
+        uint256 actual = _readStorageLayoutVersion(newImplementation);
+        if (actual != expected) revert StorageLayoutMismatch(expected, actual);
+
         delete upgradeProposals[proposalId];
         delete implementationToProposal[newImplementation];
 
         emit UpgradeExecuted(proposalId, newImplementation);
+    }
+
+    /**
+     * @notice [P1-10 FIX] 读取目标实现声明的存储布局版本号
+     * @dev 使用 staticcall：目标实现无法在检查过程中修改任何状态。
+     *      若目标实现未暴露 `STORAGE_LAYOUT_VERSION()` getter，调用会 revert 或返回空数据，
+     *      此时返回 0（表示「未声明」）；由于期望值恒不为 0，0 永远不等于期望值 → fail-closed。
+     * @dev 这里直接 staticcall 目标实现合约（不是 delegatecall）：实现合约上的 constant getter
+     *      返回编译期常量，与调用上下文无关，因此结果可信、可被第三方独立复算。
+     */
+    function _readStorageLayoutVersion(address implementation) private view returns (uint256 version) {
+        (bool success, bytes memory data) = implementation.staticcall(
+            abi.encodeWithSignature("STORAGE_LAYOUT_VERSION()")
+        );
+        if (!success || data.length < 32) return 0;
+        version = abi.decode(data, (uint256));
     }
 
     // ============ View Functions ============

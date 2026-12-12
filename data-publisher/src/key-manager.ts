@@ -6,6 +6,7 @@
 import { Signer, Wallet, JsonRpcProvider } from 'ethers';
 import { config } from './config';
 import logger from './logger';
+import { assertPlaintextSignerAllowed } from './plaintext-signer-guard';
 
 /**
  * Key Manager Interface
@@ -51,18 +52,41 @@ class PlainKeyManager implements KeyManager {
 export async function createKeyManager(provider: JsonRpcProvider): Promise<KeyManager> {
   const { publisher } = config;
 
-  // [Audit Fix #1] Redirect AWS KMS to kms-key-manager.ts secure implementation
-  if (publisher.kmsProvider === 'aws' && publisher.kmsKeyId) {
-    const { createKeyManager: kmsCreate } = await import('./kms-key-manager');
-    return kmsCreate(provider) as Promise<KeyManager>;
-  }
-
-  // [Audit Fix #1] Azure Key Vault not yet implemented in secure module
-  if (publisher.kmsProvider === 'azure' && publisher.kmsKeyId) {
-    throw new Error('Azure KMS not yet implemented');
+  // [Audit 2026-12-08 P1] Fail closed: a configured KMS provider must never
+  // degrade to a plaintext private key (see kms-key-manager.ts).
+  const kmsProvider = publisher.kmsProvider as string | undefined;
+  if (kmsProvider) {
+    if (kmsProvider === 'aws') {
+      if (!publisher.kmsKeyId) {
+        throw new Error(
+          'KMS_PROVIDER=aws requires KMS_KEY_ID. Refusing to fall back to a plaintext private key.'
+        );
+      }
+      const { createKeyManager: kmsCreate } = await import('./kms-key-manager');
+      return kmsCreate(provider) as Promise<KeyManager>;
+    }
+    if (kmsProvider === 'vault') {
+      const { createKeyManager: kmsCreate } = await import('./kms-key-manager');
+      return kmsCreate(provider) as Promise<KeyManager>;
+    }
+    if (kmsProvider === 'azure') {
+      throw new Error(
+        'KMS_PROVIDER=azure is not implemented in data-publisher. ' +
+          'Use KMS_PROVIDER=aws or KMS_PROVIDER=vault.'
+      );
+    }
+    throw new Error(
+      `Unsupported KMS_PROVIDER "${kmsProvider}". Supported providers: aws, vault. ` +
+        'Refusing to fall back to a plaintext private key.'
+    );
   }
 
   if (publisher.privateKey) {
+    // [FIX 2026-12-08] 与 packages/shared/src/kms/KmsSigner.ts 对齐：明文私钥需要
+    // 双重显式 opt-in（NODE_ENV ∈ {development,test} 且 ALLOW_LOCAL_SIGNER=true）。
+    // 守卫 fail-closed：不降级、不静默回退。
+    assertPlaintextSignerAllowed('PUBLISHER_PRIVATE_KEY');
+    logger.warn('[DEV ONLY] Using plaintext private key');
     return new PlainKeyManager(publisher.privateKey, provider);
   }
 

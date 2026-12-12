@@ -1,4 +1,4 @@
-const { withAdminAuth, sendError } = require('../../../_lib/utils');
+const { withAdminAuth, sendError, sendUpstreamError } = require('../../../_lib/utils');
 const { proxyToBackend } = require('../../../_lib/proxy');
 
 // Admin-only storage receipt. This never claims email/webhook delivery.
@@ -14,6 +14,8 @@ async function handler(req, res) {
       headers: { Authorization: req.headers.authorization },
     });
     const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) return sendUpstreamError(res, response, data, 'RECEIPT_LOOKUP_FAILED', 'Receipt lookup failed');
     return res.status(response.status).json(data);
   } catch (error) {
     console.error('[contact/receipt] proxy error:', error.message);

@@ -22,37 +22,31 @@ const path = require("path");
 // ═══════════════════════════════════════════════════════════════════
 // Gnosis Safe 合约常量（Sepolia 已部署地址）
 // ═══════════════════════════════════════════════════════════════════
-const SAFE_ADDRESSES = {
-    // Sepolia
-    11155111: {
-        singleton: "0x29fcb43b46531bca003ddc8fcb67ffe91900c762",       // Safe v1.4.1 Singleton
-        proxyFactory: "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec23",   // SafeProxyFactory v1.4.1
-        fallbackHandler: "0xfd0732Dc9E303f09fCEf3a0648e6da93ee8886E3", // CompatibilityFallbackHandler
-        multiSend: "0x38869bf66a61cF6bDB9B8028a8F5afB2bD1f6D2d",
-        multiSendCallOnly: "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
-        signMessageLib: "0xd53cd0aB83D845Ac265BE939c57F53AD838012c9",
-        createCall: "0x9b35Af71d77eaf8d7e40252370304687390A1A52",
-    },
-    // Mainnet
-    1: {
-        singleton: "0x41675C099F32341bf84BFc5382aF534df5C7461a",
-        proxyFactory: "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec23",
-        fallbackHandler: "0xfd0732Dc9E303f09fCEf3a0648e6da93ee8886E3",
-        multiSend: "0x38869bf66a61cF6bDB9B8028a8F5afB2bD1f6D2d",
-        multiSendCallOnly: "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
-        signMessageLib: "0xd53cd0aB83D845Ac265BE939c57F53AD838012c9",
-        createCall: "0x9b35Af71d77eaf8d7e40252370304687390A1A52",
-    },
-    // Hardhat local
-    31337: {
-        // Will deploy fresh instances on local
-        singleton: null,
-        proxyFactory: null,
-        fallbackHandler: null,
-    },
-};
-
+// [AUDIT FIX 2026-12-07] Safe 常量集中到 lib/safe-constants.cjs。
+// 此前本脚本与 verify-sepolia-safe-multisig.js 各自硬编码一套并已漂移：本脚本的
+// Sepolia proxyFactory / fallbackHandler / multiSend 在 Sepolia 上根本没有代码，
+// singleton 保持本脚本原值：链上实测它有代码、VERSION()=="1.4.1"，且与修正后的
+// 工厂兼容（createProxyWithNonce 对它成功）。共享模块以链上实测存在的那一套为准。
+const {
+    SAFE_ADDRESSES,
+    REQUIRED_SAFE_KEYS,
+    OPTIONAL_SAFE_KEYS,
+} = require("./lib/safe-constants.cjs");
 const THRESHOLD = 3; // 3/5 签名
+
+// [P1 FIX] 公开已知私钥对应的地址 —— 绝不能成为 Safe owner。
+// 这些是 Hardhat / Anvil 的默认账户（默认助记词 "test test ... junk" 是公开知识），
+// 私钥公开 ⇒ 任意外部人员都能凑齐 3/5 签名接管多签，进而配合
+// transfer-ownership-to-safe.js 拿到全部合约的管理员权限。
+// 与 hardhat.config.ts 的 deploymentAccount() 同源思路（那里拒绝私钥，这里拒绝地址）。
+const PUBLICLY_KNOWN_OWNER_ADDRESSES = new Set([
+    "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266", // hardhat account #0
+    "0x70997970c51812dc3a010c7d01b50e0d17dc79c8", // hardhat account #1
+    "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc", // hardhat account #2
+    "0x90f79bf6eb2c4f870365e785982e1f101e93b906", // hardhat account #3
+    "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65", // hardhat account #4
+    "0x0000000000000000000000000000000000000000", // zero address
+]);
 
 // ═══════════════════════════════════════════════════════════════════
 // Safe Singleton ABI（精简版，仅含创建代理所需函数）
@@ -97,8 +91,12 @@ async function predictSafeAddress(factory, singleton, initializer, saltNonce) {
         constructorData,
     ]);
 
+    // [AUDIT FIX 2026-12-07] solidityPackedKeccak256 本身已经做了一次 keccak256，
+    // 旧代码在外面又套了一层 ethers.keccak256(...)，导致 salt 被双重哈希，预测地址
+    // 永远不可能等于工厂 CREATE2 的真实输出。已用 Sepolia 工厂的 createProxyWithNonce
+    // eth_call 模拟实测：下面的单次哈希形式能逐位复现工厂自己的返回值。
     const salt = ethers.keccak256(
-        ethers.solidityPackedKeccak256(
+        ethers.solidityPacked(
             ["bytes", "uint256"],
             [ethers.keccak256(initializer), saltNonce]
         )
@@ -131,42 +129,87 @@ async function main() {
     console.log("Deployer:", deployer.address);
     console.log("");
 
+    // [SAFETY] 链白名单：只允许本地 hardhat 与 Sepolia。
+    const ALLOWED_CHAIN_IDS = new Set([31337, 11155111]);
+    if (!ALLOWED_CHAIN_IDS.has(chainId)) {
+        throw new Error(
+            `Refusing to create a Safe on chainId=${chainId}. ` +
+            'Allowed: 31337 (local hardhat), 11155111 (Sepolia).'
+        );
+    }
+    // [SAFETY] 非本地链必须显式确认，避免误跑创建真实多签。
+    if (chainId !== 31337 && process.env.CONFIRM_SAFE_DEPLOY !== String(chainId)) {
+        throw new Error(
+            `Refusing to create a Safe on chainId=${chainId} without explicit confirmation. ` +
+            `Set CONFIRM_SAFE_DEPLOY=${chainId} to proceed.`
+        );
+    }
+
     // ─── 获取 Owner 地址 ──────────────────────────────────────────
+    // [P1 FIX] owner 集合必须全部来自环境变量 SAFE_OWNERS 且为合法地址。
+    // 旧实现在 SAFE_OWNERS 缺失或不足 5 个时，用 deployer + 0x…02/03/04/05 占位并继续执行，
+    // 而这些地址的私钥就是整数 2/3/4/5（公开知识）：任意外部人员即可凑齐 3/5 签名控制多签，
+    // 随后 transfer-ownership-to-safe.js 会把全部合约的管理员权限授予该多签。
+    // 现在：缺失或不足 → 直接中止；占位仅允许在本地链 + 显式开关下使用，
+    // 且使用随机且无人持有私钥的地址（不再保留任何公开已知的占位地址）。
+    const REQUIRED_OWNERS = 5;
     let owners = [];
     const envOwners = process.env.SAFE_OWNERS;
 
     if (envOwners) {
-        owners = envOwners.split(",").map(a => a.trim()).filter(a => ethers.isAddress(a));
+        const raw = envOwners.split(",").map((a) => a.trim()).filter((a) => a.length > 0);
+        const invalid = raw.filter((a) => !ethers.isAddress(a));
+        if (invalid.length > 0) {
+            console.error("❌ ERROR: invalid address(es) in SAFE_OWNERS:");
+            invalid.forEach((a) => console.error(`     - ${a}`));
+            process.exit(1);
+        }
+        owners = raw.map((a) => ethers.getAddress(a));
         console.log(`✅ Loaded ${owners.length} owners from SAFE_OWNERS env var`);
     }
 
-    // 如果环境变量不足 5 个，提示交互式输入
-    if (owners.length < 5) {
-        console.log("⚠️  SAFE_OWNERS environment variable not set or incomplete.");
-        console.log("   Required: 5 owner addresses separated by commas");
-        console.log("   Example: SAFE_OWNERS=0xA,0xB,0xC,0xD,0xE npx hardhat run scripts/deploy-gnosis-safe.js --network sepolia");
-        console.log("");
-        console.log("   For now, using deployer + 4 placeholder addresses.");
-        console.log("   ⚠️  IMPORTANT: Update these before production use!");
-        console.log("");
-
-        // 使用部署者作为第一个 owner，其余用占位符
-        owners = [deployer.address];
-        for (let i = 1; i < 5; i++) {
-            // 使用确定性占位符（便于测试）
-            const placeholder = ethers.getAddress(
-                "0x" + (i + 1).toString(16).padStart(40, "0")
-            );
-            owners.push(placeholder);
+    if (owners.length < REQUIRED_OWNERS) {
+        const allowPlaceholders =
+            process.env.ALLOW_PLACEHOLDER_OWNERS === "true" && chainId === 31337;
+        if (!allowPlaceholders) {
+            console.error(`❌ ERROR: exactly ${REQUIRED_OWNERS} valid owner addresses are required (SAFE_OWNERS).`);
+            console.error("   Example: SAFE_OWNERS=0xA,0xB,0xC,0xD,0xE npx hardhat run scripts/deploy-gnosis-safe.js --network sepolia");
+            console.error("   Placeholder owners are only allowed on a local hardhat chain with ALLOW_PLACEHOLDER_OWNERS=true.");
+            console.error("   Refusing to create a Safe whose majority signers are publicly known.");
+            process.exit(1);
+        }
+        console.warn("⚠️  ALLOW_PLACEHOLDER_OWNERS=true on a local chain — generating random, unowned mock owners.");
+        console.warn("   These owners cannot sign anything; they only let the local mock Safe be created.");
+        owners = [];
+        for (let i = 0; i < REQUIRED_OWNERS; i++) {
+            owners.push(ethers.Wallet.createRandom().address);
         }
     }
 
     // 去重并排序（Safe 要求排序）
     owners = [...new Set(owners)].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
 
-    if (owners.length < 3) {
-        console.error("❌ ERROR: Need at least 3 unique owners for 3/5 multisig");
+    if (owners.length !== REQUIRED_OWNERS) {
+        console.error(`❌ ERROR: need exactly ${REQUIRED_OWNERS} unique owners for the ${THRESHOLD}/${REQUIRED_OWNERS} multisig, got ${owners.length}`);
         process.exit(1);
+    }
+
+    // [P1 FIX] 公开已知私钥的地址一律不得作为 owner。
+    // 上一条检查只保证"5 个合法且互不相同的地址"，但硬编码默认账户地址同样是公开密钥 ——
+    // 若有人把它们填进 SAFE_OWNERS，Safe 依旧会被公开密钥的持有者控制。
+    // 本地链（31337）只做告警（本地 mock 无资金），非本地链一律硬拒绝。
+    const knownOwners = owners.filter((o) => PUBLICLY_KNOWN_OWNER_ADDRESSES.has(o.toLowerCase()));
+    if (knownOwners.length > 0) {
+        if (chainId === 31337) {
+            console.warn("⚠️  SAFE_OWNERS contains publicly known dev-account addresses (local mock only):");
+            knownOwners.forEach((o) => console.warn(`     - ${o}`));
+        } else {
+            console.error("❌ ERROR: SAFE_OWNERS contains publicly known dev-account addresses:");
+            knownOwners.forEach((o) => console.error(`     - ${o}`));
+            console.error("   Their private keys are public knowledge — anyone could gather 3/5 signatures and take over the Safe.");
+            console.error("   Refusing to create a Safe whose signers are publicly known.");
+            process.exit(1);
+        }
     }
 
     console.log("━━━ Safe Configuration ━━━");
@@ -264,6 +307,35 @@ async function main() {
     console.log(`  FallbackHandler:  ${fallbackHandler}`);
     console.log("");
 
+    // [SAFETY] 三个依赖地址必须有链上代码，否则 createProxyWithNonce 会发给一个空地址，
+    // 交易照样成功（status=1）而 Safe 根本没被创建。
+    for (const [label, address] of REQUIRED_SAFE_KEYS.map((k) => [k, safeAddrs[k]])) {
+        const depCode = await ethers.provider.getCode(address);
+        if (!depCode || depCode === "0x") {
+            throw new Error(
+                `${label} has no code at ${address} on chainId=${chainId}. Refusing to create the Safe.`
+            );
+        }
+    }
+
+    // [AUDIT FIX 2026-12-07] 其余 Safe 库地址只写进部署记录、不参与创建，因此缺失时
+    // 不阻断，但必须显式告警 —— 旧常量里的 multiSend 在 Sepolia 上就是空地址。
+    for (const label of OPTIONAL_SAFE_KEYS) {
+        const address = safeAddrs[label];
+        if (!address) continue;
+        const libCode = await ethers.provider.getCode(address);
+        if (!libCode || libCode === "0x") {
+            console.warn(`⚠️  ${label} has no code at ${address} on chainId=${chainId}; recorded but unusable.`);
+            continue;
+        }
+        // [AUDIT FIX 2026-12-07] 有代码不等于身份正确。这些库从不被调用、只写进部署记录，
+        // 身份未证实的一律显式告警，避免记录里出现一个「看起来像 Safe 库」的错误地址。
+        const verified = safeAddrs.identityVerified ? safeAddrs.identityVerified[label] : undefined;
+        if (verified !== true) {
+            console.warn(`⚠️  ${label} (${address}) has code but its identity was not confirmed; recorded only, never called.`);
+        }
+    }
+
     // ─── 创建 Safe 代理 ───────────────────────────────────────────
     console.log("━━━ Creating Safe Multisig Wallet ━━━");
 
@@ -276,6 +348,7 @@ async function main() {
     console.log(`  Predicted Safe Address: ${predictedAddress}`);
 
     // 检查是否已存在
+    let createdAddress = predictedAddress;
     const code = await ethers.provider.getCode(predictedAddress);
     if (code !== "0x") {
         console.log(`  ⚠️  Safe already exists at predicted address!`);
@@ -288,16 +361,42 @@ async function main() {
         const receipt = await tx.wait();
         console.log(`  ✅ Safe created! Block: ${receipt.blockNumber}, Gas: ${receipt.gasUsed}`);
 
-        // 验证事件
-        const event = receipt.logs.find(
-            log => log.address.toLowerCase() === proxyFactory.toLowerCase()
-        );
-        if (event) {
-            console.log(`  ProxyCreation event found`);
+        // [AUDIT FIX 2026-12-07] 必须解析 ProxyCreation 并采用工厂实际报告的地址。
+        // 旧代码只定位事件、从不解码，且最终沿用预测地址；预测一旦出错，写进
+        // deployments/ 的就是错误地址 —— 而那正是 transfer-ownership-to-safe.js 消费的文件。
+        let parsedProxy = null;
+        for (const log of receipt.logs) {
+            if (log.address.toLowerCase() !== proxyFactory.toLowerCase()) continue;
+            let parsed = null;
+            try {
+                parsed = factory.interface.parseLog(log);
+            } catch (e) {
+                continue;
+            }
+            if (parsed && parsed.name === "ProxyCreation") {
+                parsedProxy = ethers.getAddress(parsed.args.proxy);
+                break;
+            }
         }
+        if (!parsedProxy) {
+            throw new Error(
+                `Safe creation tx ${receipt.hash} emitted no ProxyCreation event from ${proxyFactory}.`
+            );
+        }
+        console.log(`  ProxyCreation event: ${parsedProxy}`);
+        createdAddress = parsedProxy;
     }
 
-    safeAddress = predictedAddress;
+    safeAddress = createdAddress;
+
+    // [SAFETY] Safe 必须真的有代码。预测地址与实际创建地址不一致时立即中止，
+    // 避免把一个不存在的地址写进 deployments/ 记录并被 transfer-ownership-to-safe.js 消费。
+    const safeCode = await ethers.provider.getCode(safeAddress);
+    if (!safeCode || safeCode === "0x") {
+        throw new Error(
+            `No Safe code at ${safeAddress} after creation — the Safe was not created at the expected address.`
+        );
+    }
 
     // ─── 验证 Safe 配置 ───────────────────────────────────────────
     console.log("\n━━━ Verifying Safe Configuration ━━━");
@@ -349,6 +448,7 @@ async function main() {
             proxyFactory: proxyFactory,
             fallbackHandler: fallbackHandler,
             saltNonce: saltNonce,
+            identityVerified: safeAddrs.identityVerified || null,
         },
         deployer: deployer.address,
     };

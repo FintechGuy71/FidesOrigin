@@ -1,6 +1,6 @@
 require('./hardhat-v3.cjs');
 const { expect } = require('chai');
-const {ethers, network} = require('hardhat');
+const {ethers} = require('hardhat');
 const { deployFidesOriginFixture } = require('./shared/fixtures');
 
 /**
@@ -75,16 +75,25 @@ describe('Integration Tests', function () {
       const amount = ethers.parseEther('100');
       const reason = ethers.keccak256(ethers.toUtf8Bytes('SUSPICIOUS_ACTIVITY'));
 
+      // [AUDIT 2026-12-07 P1] 原断言是 balanceOf(user1) >= amount，而 user1 存款前就持有
+      // 10,000e18 —— 存款前、存款后、释放后都为真，释放没付钱或付错金额都检测不到。
+      // 现改为记录存取前后的余额差额（净零往返）。
+      const balanceBefore = await testUSD.balanceOf(user1.address);
+
       await quarantineVault.connect(user1).deposit(user1.address, testUSD.target, amount, reason);
 
       expect(await quarantineVault.getRecordCount()).to.equal(1);
       expect(await testUSD.balanceOf(quarantineVault.target)).to.equal(amount);
+      // 存款确实从 user1 扣款
+      expect(await testUSD.balanceOf(user1.address)).to.equal(balanceBefore - amount);
 
       // Release funds back to owner (user1) via releaseFunds
       const recordId = await quarantineVault.allRecordIds(0);
       await quarantineVault.connect(owner).releaseFunds(recordId);
 
-      expect(await testUSD.balanceOf(user1.address)).to.be.gte(amount);
+      // 释放后必须回到存款前的余额（净额为零），而不是"不少于某个数"
+      expect(await testUSD.balanceOf(user1.address)).to.equal(balanceBefore);
+      expect(await testUSD.balanceOf(quarantineVault.target)).to.equal(0);
     });
 
     // [High Fix #37] TODO: ComplianceEngine needs IWalletCompliance implementation. Re-enable after implementing interface.
@@ -137,8 +146,8 @@ describe('Integration Tests', function () {
       ).to.be.revertedWithCustomError(quarantineVault, 'EmergencyPausedError');
 
       // Advance time past emergency cooldown
-      await network.provider.send('evm_increaseTime', [3601]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [3601]);
+      await ethers.provider.send('evm_mine');
 
       await quarantineVault.emergencyUnpause();
 
@@ -172,8 +181,8 @@ describe('Integration Tests', function () {
       await timelock.proposeEnableEmergencyMode();
 
       // 3. Wait EMERGENCY_DELAY (4 hours)
-      await network.provider.send('evm_increaseTime', [4 * 60 * 60 + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [4 * 60 * 60 + 1]);
+      await ethers.provider.send('evm_mine');
 
       // 4. Execute — emergency mode should be enabled
       await timelock.executeEmergencyModeChange();
@@ -183,8 +192,8 @@ describe('Integration Tests', function () {
       await timelock.proposeDisableEmergencyMode();
 
       // 6. Wait EMERGENCY_DELAY (4 hours)
-      await network.provider.send('evm_increaseTime', [4 * 60 * 60 + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [4 * 60 * 60 + 1]);
+      await ethers.provider.send('evm_mine');
 
       // 7. Execute — emergency mode should be disabled
       await timelock.executeEmergencyModeChange();
@@ -197,8 +206,8 @@ describe('Integration Tests', function () {
       await timelock.addEmergencyOperator(owner.address);
       await timelock.proposeEnableEmergencyMode();
 
-      await network.provider.send('evm_increaseTime', [2 * 24 * 60 * 60 + 1]);
-      await network.provider.send('evm_mine');
+      await ethers.provider.send('evm_increaseTime', [2 * 24 * 60 * 60 + 1]);
+      await ethers.provider.send('evm_mine');
 
       await timelock.executeEmergencyModeChange();
 

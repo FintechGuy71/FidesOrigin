@@ -24,12 +24,15 @@ def main(argv):
     path = argv[1]
     max_high = 0
     max_critical = 0
+    min_detectors = 0
     i = 2
     while i < len(argv):
         if argv[i] == "--max-high":
             max_high = int(argv[i + 1]); i += 2
         elif argv[i] == "--max-critical":
             max_critical = int(argv[i + 1]); i += 2
+        elif argv[i] == "--min-detectors":
+            min_detectors = int(argv[i + 1]); i += 2
         else:
             i += 1
 
@@ -55,6 +58,13 @@ def main(argv):
         print("  !! [%s] %s @ %s" % (
             d.get("impact"), d.get("check"),
             d.get("first_markdown_element", "").split("\n")[0][:80]))
+
+    # [P2 修复] 空 detectors 既可能是「扫描干净」也可能是「扫描器编译失败 / 崩溃后写出空报告」。
+    # 旧实现把两者一律判为 GATE PASS —— 安全闸门静默放行。要求最少检测项数。
+    if min_detectors and len(detectors) < min_detectors:
+        print("\nGATE ERROR: 报告只有 %d 个检测项（要求 >= %d）—— "
+              "扫描器很可能编译失败或崩溃后写出了空报告。" % (len(detectors), min_detectors))
+        return 2
 
     n_high = counts.get("High", 0)
     n_critical = counts.get("Critical", 0)

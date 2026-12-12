@@ -4,6 +4,7 @@ FidesOrigin WebSocket 管理器（重构版）
 """
 
 import asyncio
+import math
 from datetime import UTC, datetime, timedelta
 
 from fastapi import WebSocket
@@ -77,7 +78,11 @@ class WebSocketManager:
         self.connection_configs[client_id] = subscription
         self.connection_times[client_id] = datetime.now(UTC)
         # [HIGH Fix #3] 初始化消息计数
-        self._client_message_counts[client_id] = []
+        # [AUDIT FIX 2026-12-10 P2] 用 setdefault 而非直接赋值：monitor.py 的
+        # update_subscription 分支会 disconnect(keep_rate_limit=True) 后立刻
+        # connect() 同一个 client_id。若此处重新置空，客户端只要交替发送
+        # update_subscription 就能无限重置 30 条/分钟窗口，限速形同虚设。
+        self._client_message_counts.setdefault(client_id, [])
 
         # 建立地址索引
         for address in subscription.addresses:
@@ -94,8 +99,13 @@ class WebSocketManager:
         )
         return True
 
-    def disconnect(self, client_id: str) -> None:
-        """断开连接并清理"""
+    def disconnect(self, client_id: str, *, keep_rate_limit: bool = False) -> None:
+        """断开连接并清理
+
+        [AUDIT FIX 2026-12-10 P2] `keep_rate_limit` 仅供 monitor.py 的
+        update_subscription 分支使用 —— 那是「同一连接换订阅」而不是真正的断开，
+        不应清空该客户端的 30 条/分钟窗口（否则限速可被无限重置）。
+        """
         if client_id in self.active_connections:
             del self.active_connections[client_id]
 
@@ -113,7 +123,7 @@ class WebSocketManager:
             del self.connection_times[client_id]
 
         # [HIGH Fix #3] 清理消息计数
-        if client_id in self._client_message_counts:
+        if not keep_rate_limit and client_id in self._client_message_counts:
             del self._client_message_counts[client_id]
 
         logger.info(
@@ -122,13 +132,31 @@ class WebSocketManager:
             remaining_connections=len(self.active_connections),
         )
 
-    async def send_message(self, client_id: str, message: MonitorStreamMessage) -> bool:
-        """发送消息给特定客户端（带速率限制）"""
+    async def send_message(
+        self,
+        client_id: str,
+        message: MonitorStreamMessage,
+        *,
+        bypass_rate_limit: bool = False,
+    ) -> bool:
+        """发送消息给特定客户端（带速率限制）
+
+        [AUDIT FIX 2026-12-10 P2] `bypass_rate_limit` 仅供服务端主动推送的握手
+        / 初始快照帧使用（connected / initial_risk）。原实现对【所有】出站帧套用
+        30 条/分钟限速，而 monitor.py 建连后要发 1 条 connected + 每个订阅地址
+        1 条 initial_risk（上限 _MAX_SUBSCRIPTION_ADDRESSES = 100），订阅地址一多
+        初始快照就被限速静默丢弃，且调用方从未检查返回值 —— 表现为「订阅成功但
+        收不到任何风险数据」。这些帧由服务端生成、条数已被订阅上限约束，限速对
+        它们没有防护意义。
+
+        必须 keyword-only：既有调用方（tests/test_api_pending.py、
+        tests/test_loop_regressions.py）用位置参数传 client_id / message。
+        """
         if client_id not in self.active_connections:
             return False
 
         # [HIGH Fix #3] 检查客户端消息速率
-        if not self._check_message_rate(client_id):
+        if not bypass_rate_limit and not self._check_message_rate(client_id):
             logger.warning(
                 "websocket_rate_limit_exceeded",
                 client_id=client_id,
@@ -192,7 +220,26 @@ class WebSocketManager:
             return 0
 
         client_ids = self.address_subscriptions[address_lower].copy()
-        msg_risk_score = message.data.get("risk_score", 0)
+        raw_risk_score = message.data.get("risk_score", 0)
+        # [AUDIT FIX 2026-12-08 P3] risk_score 原本未校验：非数值（None/字符串）
+        # 在比较时抛 TypeError，中断【整次】广播——一条坏消息会让该地址的所有
+        # 订阅者都收不到推送。现做数值校验：非法则跳过并告警。
+        try:
+            msg_risk_score = float(raw_risk_score)
+        except (TypeError, ValueError):
+            logger.warning(
+                "websocket_broadcast_invalid_risk_score",
+                address=address,
+                risk_score=repr(raw_risk_score)[:64],
+            )
+            return 0
+        if not math.isfinite(msg_risk_score):
+            logger.warning(
+                "websocket_broadcast_invalid_risk_score",
+                address=address,
+                risk_score=repr(raw_risk_score)[:64],
+            )
+            return 0
         recipients = [
             client_id
             for client_id in client_ids

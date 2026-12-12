@@ -1,6 +1,6 @@
-import { FidesOriginClient } from './client';
+import { FidesOriginClient, resolveChainId } from './client';
 import { DEFAULT_API_BASE_URL } from './config';
-import { toAddressRisk, toBatchRiskCheckResponse } from './risk-mapper';
+import { toAddressRisk, toBatchRiskCheckResponse, normalizeRiskLevel } from './risk-mapper';
 import {
   AddressRisk,
   RiskCheckOptions,
@@ -17,17 +17,52 @@ import {
  */
 
 // [MEDIUM Fix #15] 使用单例 client 避免每次调用 checkAddress 都创建新实例
-// 缓存已创建的 client，按 baseUrl+apiKey 作为 key
+// [P3-3] 缓存键改为 baseUrl + apiKey 的哈希（不把 API 密钥明文写进 map 键），
+// 并用 LRU 上限避免无界增长。
+const MAX_CACHED_CLIENTS = 32;
 const _clientCache = new Map<string, FidesOriginClient>();
 
-function getCachedClient(baseUrl: string, apiKey: string): FidesOriginClient {
-  const cacheKey = `${baseUrl}:${apiKey}`;
-  let client = _clientCache.get(cacheKey);
-  if (!client) {
-    client = new FidesOriginClient({ baseUrl, apiKey });
-    _clientCache.set(cacheKey, client);
+/** FNV-1a 哈希：用于把 API 密钥折叠成不可逆的短键。 */
+function hashSecret(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index++) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+function getCachedClient(baseUrl: string, apiKey: string, hmacSecret?: string): FidesOriginClient {
+  // [R1] hmacSecret 必须进缓存键：否则先缓存的无签名 client 会被后续带签名的
+  // 调用复用，签名静默丢失（后端对 /api/v1/ 下的写操作强制验签，
+  // backend/app/core/security.py:547-572）。
+  const cacheKey = `${baseUrl}:${hashSecret(apiKey)}:${hmacSecret ? hashSecret(hmacSecret) : ''}`;
+  const cached = _clientCache.get(cacheKey);
+  if (cached) {
+    // LRU：命中后移到队尾
+    _clientCache.delete(cacheKey);
+    _clientCache.set(cacheKey, cached);
+    return cached;
+  }
+
+  const client = new FidesOriginClient({ baseUrl, apiKey, hmacSecret });
+  _clientCache.set(cacheKey, client);
+  while (_clientCache.size > MAX_CACHED_CLIENTS) {
+    const oldest = _clientCache.keys().next();
+    if (oldest.done) break;
+    _clientCache.delete(oldest.value);
   }
   return client;
+}
+
+/**
+ * Internal helper: number of cached clients (LRU bound is 32).
+ *
+ * Exported for tests only — the package entry re-exports risk helpers by name,
+ * so this never becomes part of the published API.
+ */
+export function getClientCacheSize(): number {
+  return _clientCache.size;
 }
 
 /**
@@ -44,14 +79,19 @@ function getCachedClient(baseUrl: string, apiKey: string): FidesOriginClient {
 export async function checkAddress(
   address: string,
   apiKey: string,
-  options: RiskCheckOptions & { baseUrl?: string } = {}
+  options: RiskCheckOptions & { baseUrl?: string; hmacSecret?: string } = {}
 ): Promise<AddressRisk> {
-  const { baseUrl = DEFAULT_API_BASE_URL, ...riskOptions } = options;
-  
+  const { baseUrl = DEFAULT_API_BASE_URL, chain, hmacSecret } = options;
+
   // [MEDIUM Fix #15] 使用缓存的 singleton client
-  const client = getCachedClient(baseUrl, apiKey);
-  
-  const result = await client.checkRisk({ address, chainId: 1, ...riskOptions });
+  const client = getCachedClient(baseUrl, apiKey, hmacSecret);
+
+  // [P2-1] 此前硬编码 chainId:1 并丢弃调用方传入的链名 → 永远静默查询以太坊
+  const result = await client.checkRisk({
+    address,
+    chainId: chain ? resolveChainId(chain) : 1,
+    signal: options.signal,
+  });
   return toAddressRisk(result);
 }
 
@@ -71,19 +111,23 @@ export async function checkAddress(
 export async function checkBatchAddresses(
   addresses: string[],
   apiKey: string,
-  options: { baseUrl?: string; chain?: import('./types').Chain; detailed?: boolean } = {}
+  options: { baseUrl?: string; chain?: import('./types').Chain; detailed?: boolean; hmacSecret?: string } = {}
 ): Promise<BatchRiskCheckResponse> {
-  const { baseUrl = DEFAULT_API_BASE_URL, chain, detailed } = options;
+  const { baseUrl = DEFAULT_API_BASE_URL, chain, detailed, hmacSecret } = options;
   
   // [MEDIUM Fix #15] 使用缓存的 singleton client
-  const client = getCachedClient(baseUrl, apiKey);
+  const client = getCachedClient(baseUrl, apiKey, hmacSecret);
   
   // [AUDIT FIX 2026-09-18 R3-L10] 原把 detailed 布尔误映射为 amount:'0' 参数
   // 发往 API（金额字段被污染）。detailed 仅影响返回粒度，不应产生 amount。
   /* [AUDIT FIX 2026-09-18 R3] batchCheckRisk 返回 BatchRiskCheckResult
      （results: RiskCheckResult[]），契约是 BatchRiskCheckResponse
      （results: AddressRisk[]）。显式映射（与 client.checkBatchAddresses 同逻辑）。 */
-  const result = await client.batchCheckRisk({ addresses, chainId: 1, ...(chain ? { chainId: chain } : {}) });
+  // [P2-1] 链名统一经 resolveChainId 解析，不再硬编码以太坊
+  const result = await client.batchCheckRisk({
+    addresses,
+    chainId: chain ? resolveChainId(chain) : 1,
+  });
   return toBatchRiskCheckResponse(result);
 }
 
@@ -108,14 +152,23 @@ export function isRisky(
   riskLevel: RiskLevel,
   threshold: RiskLevel = 'medium'
 ): boolean {
-  if (riskLevel === 'unknown' || threshold === 'unknown') return false;
+  /* [Audit 2026-12-07 #18 P3] 此前对任何无法识别的档位字符串都返回 false
+     （fail-open）：拼错的 'Critical'、后端新增的档位，一律被当成「不 risky」。
+     现在先把两个参数归一化（无法识别 → 'unknown'），并且对无法判定的情形
+     保守处理（fail-closed）：没有证据证明地址低于阈值，就不能报成安全。 */
+  const level = normalizeRiskLevel(riskLevel);
+  const limit = normalizeRiskLevel(threshold);
   const levels: Record<Exclude<RiskLevel, 'unknown'>, number> = {
     low: 0,
     medium: 1,
     high: 2,
     critical: 3,
   };
-  return levels[riskLevel] >= levels[threshold];
+  // 阈值无法识别 → 无法比较，保守返回 true
+  if (limit === 'unknown') return true;
+  // 风险档位无法识别 → 无法证明它低于阈值，保守返回 true
+  if (level === 'unknown') return true;
+  return levels[level] >= levels[limit];
 }
 
 /**
@@ -228,8 +281,11 @@ export function getRiskStatistics(addresses: AddressRisk[]): {
   let maxScore = -1;
   
   addresses.forEach(addr => {
-    const level = addr.risk?.level || 'unknown';
-    stats.byLevel[level]++;
+    // [Audit 2026-12-07 #18 P3] 此前直接用后端返回的原始字符串做下标：
+    // 未识别的档位会写到 byLevel 的新键上并得到 NaN 计数（byLevel 的形状被破坏）。
+    // 现在先归一化，无法识别的档位计入 'unknown'。
+    const level = normalizeRiskLevel(addr.risk?.level);
+    stats.byLevel[level] = (stats.byLevel[level] ?? 0) + 1;
     
     const score = addr.risk?.score || 0;
     totalScore += score;
@@ -261,7 +317,12 @@ export class RiskAssessor {
    * Check single address risk
    */
   async check(address: string, options?: RiskCheckOptions): Promise<AddressRisk> {
-    const result = await this.client.checkRisk({ address, chainId: 1, ...options });
+    // [P2-1] 链名必须被解析，此前硬编码 chainId:1 → 永远查询以太坊
+    const result = await this.client.checkRisk({
+      address,
+      chainId: options?.chain ? resolveChainId(options.chain) : 1,
+      signal: options?.signal,
+    });
     return toAddressRisk(result);
   }
 

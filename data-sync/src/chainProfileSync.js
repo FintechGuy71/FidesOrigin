@@ -88,13 +88,28 @@ function normalizeOnChain(profile) {
   };
 }
 
-/** 目标状态 → 可比对的规范形态 */
-function normalizeTarget(entry) {
+/**
+ * 目标状态 → 可比对的规范形态
+ *
+ * [FIX 2026-12-08 P3] sanctionedDefault 选项此前只写在 JSDoc 里、没有任何代码读取，
+ * 于是「没有显式 sanctioned 字段的条目」一律按 sanctioned=true 写链 ——
+ * 风险情报条目也会被写成链上制裁。现真正实现该选项：
+ *   - entry.sanctioned 显式给出 → 以它为准；
+ *   - 否则用 opts.sanctionedDefault；
+ *   - 仍未给出 → 保持既有默认 true（制裁管道语义，向后兼容）。
+ *
+ * @param {object} entry
+ * @param {object} opts { sanctionedDefault }
+ */
+function normalizeTarget(entry, opts = {}) {
   const { tags } = encodeTags(entry);
+  const fallback = opts && opts.sanctionedDefault !== undefined
+    ? Boolean(opts.sanctionedDefault)
+    : true;
   return {
     riskScore: Number(entry.riskScore) || 0,
     tier: Number(entry.tier) || 0,
-    sanctioned: entry.sanctioned !== undefined ? Boolean(entry.sanctioned) : true,
+    sanctioned: entry.sanctioned !== undefined ? Boolean(entry.sanctioned) : fallback,
     tags: [...tags].sort(),
   };
 }
@@ -169,7 +184,7 @@ async function diffAgainstChain(contract, entries, opts = {}) {
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
-    const target = normalizeTarget(entry);
+    const target = normalizeTarget(entry, opts);
     const onchain = profiles[i] ? normalizeOnChain(profiles[i]) : null;
 
     if (onchain && fingerprint(onchain) === fingerprint(target)) {

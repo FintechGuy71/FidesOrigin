@@ -1,13 +1,32 @@
 """
 风险评分引擎
 实现地址和交易的风险评估算法
+
+.. deprecated::
+    [AUDIT 2026-12-07 #11 P3 / 2026-12-10 复核] 本模块已被生产引擎
+    ``app.services.risk_engine_service`` 取代。``RiskEngine`` 不被任何生产代码
+    路径调用 —— ``app/`` 下对 ``risk_engine`` 的引用全部是注释，唯一真实导入方是
+    ``tests/test_risk_engine.py``（``from app.services.risk_engine import
+    RiskEngine, AlertService``）。
+
+    已知问题（详见 AUDIT_2026-12-07/findings/51）：
+      * 原第 582 行（文件底部）才 ``from sqlalchemy import Numeric, cast as
+        sa_cast``，而 ``_check_large_transfers`` 依赖 ``sa_cast``；底部注释
+        「文件顶部已导入 cast」与事实不符（顶部只导入了 select / func）。
+        本轮已把该导入上提到顶部。
+      * 本文件内定义的 ``AlertService`` 会遮蔽 ``app.services.alert_service``
+        的同名类，同名不同实现容易误用。
+      * ``_get_active_rules`` 的链过滤条件与生产引擎不一致。
+
+    保留本模块仅为不破坏既有测试导入。请勿在新代码中引用，也不要在此处修业务
+    逻辑 —— 修复应落在生产引擎 ``risk_engine_service.py``。
 """
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from sqlalchemy import select, func
+from sqlalchemy import Numeric, cast as sa_cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -578,5 +597,7 @@ class RiskEngine:
 
 # 辅助函数
 # [HIGH Fix #10] 删除自定义 cast() 函数，使用 sqlalchemy 内置 cast
-# 文件顶部已导入 cast，以下导入确保正确引用
-from sqlalchemy import Numeric, cast as sa_cast  # noqa: E402
+# [AUDIT FIX 2026-12-10 P3] 原本在此处（文件底部）才导入 Numeric 与
+# cast as sa_cast，而 _check_large_transfers 依赖 sa_cast；底部注释
+# 「文件顶部已导入 cast」与事实不符。现已上提到文件顶部的 sqlalchemy 导入，
+# 此处不再重复导入。

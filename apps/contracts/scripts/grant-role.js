@@ -1,5 +1,9 @@
 const { ethers } = require('./lib/hardhat-runtime.cjs');
 
+// [AUDIT FIX 2026-12-07] 默认地址取自唯一注册表，避免手抄错地址。
+const DEPLOYMENTS_REGISTRY = require('../../../packages/config/deployments.json');
+const SEPOLIA_CHAIN_ID = 11155111n;
+
 /**
  * Grant ORACLE_ROLE to a data publisher address on RiskRegistry
  * 
@@ -14,7 +18,7 @@ const { ethers } = require('./lib/hardhat-runtime.cjs');
 
 async function main() {
   await require('./lib/hardhat-runtime.cjs').initializeHardhat();
-  const riskRegistryAddress = process.env.RISK_REGISTRY;
+  const riskRegistryAddress = process.env.RISK_REGISTRY || DEPLOYMENTS_REGISTRY.networks.sepolia.current.RiskRegistry;
 
   if (!riskRegistryAddress) {
     console.error('❌ RISK_REGISTRY env var required');
@@ -27,6 +31,20 @@ async function main() {
     console.error('❌ PUBLISHER_ADDRESS env var required');
     console.error('   Example: PUBLISHER_ADDRESS=0x... npx hardhat run scripts/grant-role.js --network sepolia');
     process.exit(1);
+  }
+
+  // [AUDIT FIX 2026-12-07] 旧代码既不校验链也不校验目标是否有代码：ORACLE_ROLE 是
+  // 风控数据写入角色，授到错误的链或错误的合约上会直接污染风险数据。
+  const network = await ethers.provider.getNetwork();
+  if (network.chainId !== SEPOLIA_CHAIN_ID) {
+    throw new Error(`Refusing to run on chainId=${network.chainId}; expected ${SEPOLIA_CHAIN_ID} (Sepolia).`);
+  }
+  if (!ethers.isAddress(riskRegistryAddress)) {
+    throw new Error(`RISK_REGISTRY is not a valid address: ${riskRegistryAddress}`);
+  }
+  const registryCode = await ethers.provider.getCode(riskRegistryAddress);
+  if (!registryCode || registryCode === '0x') {
+    throw new Error(`RiskRegistry has no code at ${riskRegistryAddress} on chainId=${network.chainId}.`);
   }
 
   // Load contract

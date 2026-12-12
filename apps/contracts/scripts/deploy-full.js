@@ -7,8 +7,12 @@
  *
  * 部署内容（与 DEPLOYED.md 权威合约集一致）:
  *   UUPS 代理: RiskRegistry → PolicyEngine → ComplianceEngine → FidesCompliance
- *   直  部 署: QuarantineVault, MerkleRiskRegistry, TestUSD, CompliantStableCoin(演示)
+ *   直  部 署: QuarantineVault, MerkleRiskRegistry, TestUSD, CompliantStableCoin(演示),
+ *               PreTransactionGuard（依赖 RiskRegistry，必须在其之后部署）
  *   角色接线: 沿用 v3.0.4 部署的角色矩阵
+ *   Guard 接线: FidesCompliance.enableGuard(PreTransactionGuard) ——
+ *               使 `guardEnabled && address(guard) != address(0)` 成立，
+ *               否则 FidesCompliance 的三处预检会静默 fail-open（BLOCK 被降级为 WARN）
  *
  * 接口适配 v3.1.0 破坏性变更:
  *   - FidesCompliance.initialize: 4 参 → 3 参（移除 quarantineVault 死引用）
@@ -172,6 +176,23 @@ async function main() {
     throw new Error('Insufficient balance: need at least 0.05 ETH for deployment');
   }
 
+  // [SAFETY] 链白名单：只允许本地 hardhat 与 Sepolia。hardhat.config.ts 目前只有这两个
+  // profile，但新增一行 mainnet profile 就会让本脚本变成真实主网部署。
+  const ALLOWED_CHAIN_IDS = new Set([31337n, 11155111n]);
+  if (!ALLOWED_CHAIN_IDS.has(network.chainId)) {
+    throw new Error(
+      `Refusing to deploy on chainId=${network.chainId}. ` +
+      'Allowed: 31337 (local hardhat), 11155111 (Sepolia).'
+    );
+  }
+  // [SAFETY] 非本地链必须显式确认，避免误跑。
+  if (network.chainId !== 31337n && process.env.CONFIRM_DEPLOY !== String(network.chainId)) {
+    throw new Error(
+      `Refusing to deploy on chainId=${network.chainId} without explicit confirmation. ` +
+      `Set CONFIRM_DEPLOY=${network.chainId} to proceed.`
+    );
+  }
+
   // ═══ Phase 1: UUPS 代理合约（按依赖顺序）═══
   console.log('\n━━━ Phase 1: UUPS Proxies ━━━');
 
@@ -196,6 +217,13 @@ async function main() {
   const quarantineVault = await deployDirect('QuarantineVault');
   const merkleRiskRegistry = await deployDirect('MerkleRiskRegistry', [PLACEHOLDER_MERKLE_ROOT]);
   const testUsd = await deployDirect('TestUSD');
+
+  // [P0-E FIX] PreTransactionGuard —— 交易执行前的最后一道拦截闸门。
+  //   依赖：RiskRegistry（Phase 1 已部署，传入其代理地址）。
+  //   缺失后果：FidesCompliance 的三处 Guard 调用点均以
+  //   `guardEnabled && address(guard) != address(0)` 为前提，未配置时静默 fail-open，
+  //   BLOCK 判定被降级为 WARN，制裁地址可照常转账。
+  const preTransactionGuard = await deployDirect('PreTransactionGuard', [riskRegistry]);
 
   // v3.1.0: 构造 3 参（decimals 已移除）
   const fUsd = await deployDirect('CompliantStableCoin', [
@@ -236,10 +264,51 @@ async function main() {
   await grantAndRecord('RiskRegistry.ORACLE_ROLE → ComplianceEngine(Diamond)', registry, ORACLE_ROLE, complianceEngine, 'RiskRegistry.ORACLE_ROLE');
   await grantAndRecord('RiskRegistry.ORACLE_ROLE → deployer', registry, ORACLE_ROLE, signer.address, 'RiskRegistry.ORACLE_ROLE');
   await grantAndRecord('PolicyEngine.COMPLIANCE_ENGINE_ROLE → ComplianceEngine(Diamond)', policy, COMPLIANCE_ENGINE_ROLE, complianceEngine, 'PolicyEngine.COMPLIANCE_ENGINE_ROLE');
+
+  // [P0-H FIX] PolicyEngine.complianceEngine 必须接线。
+  //   evaluatePolicy（4 参 public view 与 3 参 COMPLIANCE_ENGINE_ROLE 版）首行即
+  //   `if (address(complianceEngine) == address(0)) revert EngineNotSet();`，
+  //   而本脚本此前只授予 COMPLIANCE_ENGINE_ROLE、从不调用 setComplianceEngine，
+  //   导致 evaluatePolicy 在任何真实部署中恒定 revert（线上 Sepolia 已实测：
+  //   complianceEngine() == 0x0，evaluatePolicy(...) → execution reverted）。
+  //   测试夹具（test/PolicyEngine.rules.test.js:83、test/R2AuditFixes.test.js:299）显式接线，
+  //   因此全绿测试掩盖了该部署缺口。
+  const setPolicyEngineTx = await policy.setComplianceEngine(complianceEngine);
+  await setPolicyEngineTx.wait();
+  console.log('  ✅ PolicyEngine.setComplianceEngine → ' + complianceEngine);
   await grantWithReason('ComplianceEngine(Diamond).OPERATOR_ROLE → deployer', OPERATOR_ROLE, signer.address, 'ComplianceEngine.OPERATOR_ROLE');
+  // [P0 FIX] 引擎以调用者身份授权（ComplianceCoreFacet.checkTransferWithDeadline:
+  // msg.sender == from || hasRole(OPERATOR_ROLE, msg.sender)）。FidesCompliance 作为合约
+  // 调用引擎时 msg.sender 是合约本身，既不是 from 也不持有 OPERATOR_ROLE，
+  // 导致所有非白名单路径恒定 revert UnauthorizedCaller。必须在部署时显式授予。
+  await grantWithReason('ComplianceEngine(Diamond).OPERATOR_ROLE → FidesCompliance', OPERATOR_ROLE, fidesCompliance, 'ComplianceEngine.OPERATOR_ROLE');
+  // [AUDIT 2026-12-07] fUSD 必须持有引擎 OPERATOR_ROLE。AssetComplianceFacet.validateTransfer
+  //   首行即 `if (msg.sender != from && !hasRole(OPERATOR_ROLE, msg.sender)) revert UnauthorizedCaller`；
+  //   fUSD 作为合约调用时 msg.sender 是代币本身，既不是 from 也不持角色 →
+  //   CompliantStableCoin.simulateTransfer 的引擎调用恒 revert，catch 分支恒返回
+  //   (true, ALLOW, "engine check skipped")，预检对任何地址都报「可执行」。
+  await grantWithReason('ComplianceEngine(Diamond).OPERATOR_ROLE → fUSD', OPERATOR_ROLE, fUsd, 'ComplianceEngine.OPERATOR_ROLE');
 
   // MerkleRiskRegistry 的 ORACLE_ROLE 已在构造中授予 deployer（data-sync 签名者
   // 生产环境应替换为独立 KMS 密钥，见 DEPLOYED.md 检查清单）
+
+  // [P0-E FIX] Guard 接线 —— 必须让 guardEnabled && address(guard) != address(0) 成立。
+  //   enableGuard() 同时设置地址并置位 guardEnabled（见 FidesCompliance.enableGuard）。
+  //   FidesCompliance 的 deployer 在 initialize 中已获得 ADMIN_ROLE，故可调用。
+  const fcGuard = await ethers.getContractAt('FidesCompliance', fidesCompliance);
+  const enableGuardTx = await fcGuard.enableGuard(preTransactionGuard);
+  await enableGuardTx.wait();
+  console.log('  ✅ FidesCompliance.enableGuard → ' + preTransactionGuard);
+
+  // [P0-E FIX] Guard 自身的 ADMIN_ROLE：PreTransactionGuard 构造只授予
+  //   DEFAULT_ADMIN_ROLE 与 OPERATOR_ROLE，而 setBlockThreshold/setWarnThreshold
+  //   要求 ADMIN_ROLE → 无持有者时阈值永远无法调整（只能沿用 80/50 默认值）。
+  //   这里显式授予 deployer，使阈值治理可用。
+  const guardContract = await ethers.getContractAt('PreTransactionGuard', preTransactionGuard);
+  const GUARD_ADMIN_ROLE = ethers.keccak256(ethers.toUtf8Bytes('ADMIN_ROLE'));
+  await guardContract.grantRole(GUARD_ADMIN_ROLE, signer.address);
+  (deploymentResults.roles['PreTransactionGuard.ADMIN_ROLE'] ||= []).push(signer.address);
+  console.log('  ✅ PreTransactionGuard.ADMIN_ROLE → deployer');
 
   // ═══ Phase 5: 冒烟验证 ═══
   console.log('\n━━━ Phase 5: Smoke Tests ━━━');
@@ -272,7 +341,48 @@ async function main() {
       !await engine.hasRole(OPERATOR_ROLE, signer.address)) {
     throw new Error('Deployment role wiring verification failed');
   }
+
+  // [P0-H FIX] 静态断言：PolicyEngine.complianceEngine 必须已接线，
+  //   否则 evaluatePolicy 恒定 revert EngineNotSet。
+  const wiredPolicyEngine = await policy.complianceEngine();
+  if (wiredPolicyEngine.toLowerCase() !== complianceEngine.toLowerCase()) {
+    throw new Error(
+      `PolicyEngine.complianceEngine is ${wiredPolicyEngine}, expected ${complianceEngine} — ` +
+      'evaluatePolicy would always revert EngineNotSet'
+    );
+  }
+  // [P0 FIX] 静态断言：engine 上的 OPERATOR_ROLE 必须已授予 FidesCompliance。
+  // 缺失时 FidesCompliance → engine 的每一次调用都会 revert UnauthorizedCaller。
+  if (!await engine.hasRole(OPERATOR_ROLE, fidesCompliance)) {
+    throw new Error(
+      'ComplianceEngine(Diamond).OPERATOR_ROLE is NOT granted to FidesCompliance ' +
+      `(${fidesCompliance}) — every FidesCompliance → engine call would revert UnauthorizedCaller`
+    );
+  }
+  // [AUDIT 2026-12-07] 同理断言 fUSD：缺失时 simulateTransfer 恒返回 ALLOW。
+  if (!await engine.hasRole(OPERATOR_ROLE, fUsd)) {
+    throw new Error(
+      'ComplianceEngine(Diamond).OPERATOR_ROLE is NOT granted to fUSD ' +
+      `(${fUsd}) — CompliantStableCoin.simulateTransfer would always report ALLOW`
+    );
+  }
+  // [P0-E FIX] 静态断言：Guard 必须已接线并启用，否则 FidesCompliance 的三处
+  //   Guard 调用点（previewTransaction / evaluateTransaction / _checkAndExecuteTransaction）
+  //   会因 guardEnabled == false 而静默 fail-open。
+  const guardAddr = await fc.guard();
+  if (guardAddr.toLowerCase() !== preTransactionGuard.toLowerCase()) {
+    throw new Error(`FidesCompliance.guard is ${guardAddr}, expected ${preTransactionGuard}`);
+  }
+  if (await fc.guardEnabled() !== true) {
+    throw new Error('FidesCompliance.guardEnabled is false — guard calls would silently fail open');
+  }
+  const guardRiskRegistry = await guardContract.riskRegistry();
+  if (guardRiskRegistry.toLowerCase() !== riskRegistry.toLowerCase()) {
+    throw new Error(`PreTransactionGuard.riskRegistry is ${guardRiskRegistry}, expected ${riskRegistry}`);
+  }
+  console.log('  PreTransactionGuard wired and enabled (guardEnabled == true, riskRegistry matches)');
   console.log('  FidesCompliance dependencies and deployment roles verified');
+  console.log('  ComplianceEngine(Diamond).OPERATOR_ROLE → FidesCompliance: granted');
   const loupeArtifact = await hre.artifacts.readArtifact('DiamondLoupeFacet');
   const loupe = new ethers.Contract(complianceEngine, loupeArtifact.abi, signer);
   const facetList = await loupe.facetAddresses();
@@ -292,7 +402,12 @@ async function main() {
     note: '占位 root；生产 root 由 data-sync 经 updateMerkleRootFromOracle 推送',
   };
 
-  const deploymentsDir = path.join(__dirname, '..', 'deployments');
+  // [AUDIT 2026-12-07 05-P2] 原路径硬编码为仓库内 deployments/，导致 DeploymentScriptSafety
+  // 的单测每跑一次就往工作树写两个文件（已实证堆积 51 个 hardhat-v3.1.0-*.json +
+  // hardhat-latest.json）。允许用 DEPLOYMENTS_DIR 覆写；未设置时行为与原来完全一致。
+  const deploymentsDir = process.env.DEPLOYMENTS_DIR
+    ? path.resolve(process.env.DEPLOYMENTS_DIR)
+    : path.join(__dirname, '..', 'deployments');
   fs.mkdirSync(deploymentsDir, { recursive: true });
   const outFile = path.join(deploymentsDir, `${networkName}-${VERSION}-${Date.now()}.json`);
   fs.writeFileSync(outFile, JSON.stringify(deploymentResults, null, 2));

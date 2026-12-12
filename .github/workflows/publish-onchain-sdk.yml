@@ -53,6 +53,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --ignore-scripts --frozen-lockfile --config.blockExoticSubdeps=false
 
+      # [AUDIT FIX 2026-12-08 P1] 发布前对实际发布的 src/** 做类型检查。
+      - name: Typecheck On-Chain SDK
+        run: pnpm --filter @fintechguy71/on-chain-sdk run typecheck
+
       - name: Build On-Chain SDK (tsup)
         run: pnpm --filter @fintechguy71/on-chain-sdk run build
 
@@ -61,6 +65,26 @@ jobs:
 
       - name: Publish to GitHub Packages
         working-directory: packages/on-chain-sdk
-        run: npm publish --access restricted
+        run: |
+          # [N30 修复] 与 publish-sdk.yml 对齐：setup-node 的 scope registry 只配了
+          # registry 行，未可靠注入 authToken → npm publish 报 401 unauthenticated。
+          echo "@fintechguy71:registry=https://npm.pkg.github.com" > .npmrc
+          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" >> .npmrc
+          npm publish --access restricted
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # [P3 修复] 与 publish-sdk.yml 对齐：发布后必须核对 registry 实际提供的版本，
+      # 否则 on-chain SDK 可以在损坏状态下发布而不被发现。
+      - name: Verify published package version
+        working-directory: packages/on-chain-sdk
+        run: |
+          EXPECTED_VERSION="$(node -p "require('./package.json').version")"
+          PUBLISHED_VERSION="$(npm view "@fintechguy71/on-chain-sdk@${EXPECTED_VERSION}" version)"
+          if [ "$PUBLISHED_VERSION" != "$EXPECTED_VERSION" ]; then
+            echo "Registry version mismatch: expected=$EXPECTED_VERSION actual=$PUBLISHED_VERSION"
+            exit 1
+          fi
+          echo "✅ GitHub Packages serves @fintechguy71/on-chain-sdk@$PUBLISHED_VERSION"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

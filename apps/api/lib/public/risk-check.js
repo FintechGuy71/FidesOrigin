@@ -11,9 +11,9 @@ const { checkRateLimit } = require('../../api/_middleware/rateLimit');
 const {
   withMiddleware,
   isValidEthereumAddress,
-  isValidChainId,
-  getChainName,
+  resolveChain,
   sendError,
+  sendUpstreamError,
   SCOPE,
 } = require('../../api/_lib/utils');
 
@@ -28,7 +28,7 @@ async function handler(req, res) {
   // 端点级更严限流（Redis 后端；跨 serverless 实例一致）
   if (!(await checkRateLimit(req, res, PUBLIC_LIMIT))) return;
 
-  const { address, chainId } = req.query || {};
+  const { address, chain, chainId } = req.query || {};
 
   if (!address) {
     return sendError(res, 400, 'BAD_REQUEST', 'Missing required query parameter: address');
@@ -37,23 +37,22 @@ async function handler(req, res) {
     return sendError(res, 400, 'INVALID_ADDRESS', 'Invalid Ethereum address format');
   }
 
-  // chainId 可选，默认 Sepolia（11155111）
-  const effectiveChainId = chainId === undefined || chainId === '' ? '11155111' : chainId;
-  if (!isValidChainId(effectiveChainId)) {
-    return sendError(res, 400, 'INVALID_CHAIN', 'Invalid chainId');
-  }
-
-  const chain = getChainName(effectiveChainId);
-  if (chain === 'unknown') {
-    return sendError(res, 400, 'UNSUPPORTED_CHAIN', 'Unsupported chain ID');
+  /* [P3-2 / P3-3 FIX] 链解析与 /v1/risk/check、/v1/risk/address/:address 统一：
+     先归一化（空串 chainId 视为未提供 → 默认 Sepolia）再校验，并接受 SDK
+     发送的链名 ?chain=ethereum。 */
+  const resolved = resolveChain({ chain, chainId });
+  if (resolved.error) {
+    return sendError(res, 400, resolved.error, resolved.message);
   }
 
   try {
     const response = await proxyToBackend(
-      `/api/v1/address/${address}/risk?chain=${chain}`,
+      `/api/v1/address/${address}/risk?chain=${resolved.chain}`,
       { timeoutMs: 25000, retries: 1, retryDelayMs: 1000 }
     );
-    const data = await response.json();
+    const data = await response.json().catch(() => null);
+    // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+    if (!response.ok) return sendUpstreamError(res, response, data, 'RISK_CHECK_FAILED', 'Risk check failed');
     return res.status(response.status).json(data);
   } catch (error) {
     console.error('[public/risk-check] Proxy error:', error.message);

@@ -1,4 +1,4 @@
-const { withMiddleware, SCOPE, sendError } = require('../../_lib/utils');
+const { withMiddleware, SCOPE, sendError, sendUpstreamError } = require('../../_lib/utils');
 const { proxyToBackend } = require('../../_lib/proxy');
 const { checkRateLimit } = require('../../_middleware/rateLimit');
 const {
@@ -83,6 +83,8 @@ async function handler(req, res) {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       const data = await response.json().catch(() => null);
+      // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
+      if (!response.ok) return sendUpstreamError(res, response, data, 'AUTH_FAILED', 'Authentication failed');
       return res.status(response.status).json(data);
     } catch (error) {
       console.error('[auth/me] proxy error:', error.message);
@@ -130,8 +132,9 @@ async function handler(req, res) {
         expires_in: safe.expires_in || LOGIN_MAX_AGE_FALLBACK,
       });
     }
-    // 失败（401/423/...）原样透传后端响应
-    return res.status(response.status).json(data);
+    // 失败（401/423/...）：状态码保持不变，响应体归一化为统一错误信封
+    // [P2-5 FIX] 原样透传后端 {detail: ...}，与网关自身的 {code, message} 并存
+    return sendUpstreamError(res, response, data, 'AUTH_FAILED', 'Authentication failed');
   } catch (error) {
     console.error(`[auth/${action}] proxy error:`, error.message);
     return sendError(res, 502, 'PROXY_ERROR', 'Backend unavailable');

@@ -15,7 +15,7 @@ import "./utils/ReentrancyGuardUpgradeable.sol";
 import "./RiskRegistry.sol";
 import "./PolicyEngine.sol";
 
-contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUpgradeable, UUPSUpgradeable, ReentrancyGuardUpgradeable, IComplianceEngine, IWalletCompliance {
+contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUpgradeable, UUPSUpgradeable, ReentrancyGuardUpgradeable, IComplianceEngine, IWalletCompliance, IComplianceHistory {
 
     bytes32 public constant ADMIN_ROLE = keccak256("ADMIN_ROLE");
     bytes32 public constant OPERATOR_ROLE = keccak256("OPERATOR_ROLE");
@@ -29,18 +29,34 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     uint256 public blockedTransactions;
     uint256 public quarantinedTransactions;
 
+    /// @dev [AUDIT 2026-12-07 01-P2-1] 本常量在本合约中未被引用：quarantineList 由
+    ///      ComplianceViews.createQuarantine 无上限 push，getQuarantineListLength() 因此无上界。
+    ///      同名常量在 facets/ComplianceCoreFacet.sol 中用于 checkHistory 的环形缓冲。
+    ///      保留本常量以维持 ABI 兼容。quarantineList 无上限增长属已评估的残留风险：
+    ///      读取侧分页、单条写入由调用方自付 gas、无资金风险；未改为环形缓冲是因为那会
+    ///      改变 getQuarantineListLength() 与分页的既有语义。
     uint256 public constant MAX_HISTORY_SIZE = 10000;
 
     uint256 public quarantineNonce;
 
-    CheckRecord[] public checkHistory;
+    /// @dev [P1-1 FIX] 原为 `CheckRecord[] public checkHistory`：Solidity 自动生成的
+    ///      getter 以「扁平多返回值」编码（address,uint256,bool,uint256,uint256,bytes32,string），
+    ///      而 IComplianceHistory.checkHistory(uint256) 声明的是「单个 struct tuple」
+    ///      编码（[0x20][members...]）。解码器把 word0（地址值）当作 tuple offset 读取，
+    ///      越界 → ABI 解码失败 → getCheckHistoryPaginated 对任何非空页都 revert。
+    ///      改为 internal 存储 + 显式 struct getter（与 Diamond 的 AdminFacet 语义一致）。
+    ///      注意：仅变量名/可见性变化，存储槽位与顺序完全不变（无迁移需求）。
+    CheckRecord[] internal _checkHistory;
     mapping(address => uint256) public addressCheckCount;
     mapping(bytes32 => bool) public pausedRules;
     mapping(address => IssuerPolicy) public issuerPolicies;
     mapping(address => mapping(uint256 => uint256)) public dailySpent;
     mapping(address => uint256) public lastTransferTime;
 
-    mapping(bytes32 => QuarantineRecord) public quarantinedTxs;
+    /// @dev [P1-1 FIX] 同 _checkHistory：public mapping 的自动 getter 同样返回扁平编码，
+    ///      与 IComplianceHistory.quarantinedTxs(bytes32) 的 tuple 编码不一致。
+    ///      存储槽位不变。
+    mapping(bytes32 => QuarantineRecord) internal _quarantinedTxs;
     bytes32[] public quarantineList;
 
     uint256 public upgradeTimelockDelay;
@@ -224,7 +240,7 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
         return ComplianceViews.recordAddressCheck(
             riskRegistry,
             blockUnknownProfiles,
-            checkHistory,
+            _checkHistory,
             addressCheckCount,
             _checkCounter(),
             addr
@@ -237,7 +253,19 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     {
         if (msg.sender != from && !hasRole(OPERATOR_ROLE, msg.sender))
             revert UnauthorizedCaller(msg.sender);
-        return checkTransferWithDeadline(from, to, amount, token, block.timestamp + 1 hours);
+        // [P1-8 FIX] check 类 API 改为只读评估：预检不再消耗每日限额 / 刷新冷却时钟 /
+        // 写入隔离记录（此前一次预检 + 一次真实转账 = 每日限额被扣两次，
+        // 且冷却期内的预检会把自己写进隔离记录）。
+        (decision, reason, ) = _evaluateTransfer(from, to, amount, token, true);
+    }
+
+    /// @notice [P1-8 FIX] 带调用方鉴权的只读评估（供 checkTransactionCompliance 使用）
+    function _assessTransfer(address from, address to, uint256 amount, address token)
+        internal view returns (Decision decision, string memory reason)
+    {
+        if (msg.sender != from && !hasRole(OPERATOR_ROLE, msg.sender))
+            revert UnauthorizedCaller(msg.sender);
+        (decision, reason, ) = _evaluateTransfer(from, to, amount, token, true);
     }
 
     function checkTransferWithDeadline(
@@ -258,7 +286,7 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
             issuerPolicies,
             dailySpent,
             lastTransferTime,
-            quarantinedTxs,
+            _quarantinedTxs,
             quarantineList,
             _executionState(),
             from,
@@ -273,14 +301,14 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     ) external onlyRole(OPERATOR_ROLE) whenNotPaused nonReentrant returns (bytes32) {
         if (from == address(0)) revert InvalidAddress();
         return ComplianceViews.createQuarantine(
-            _executionState(), quarantinedTxs, quarantineList, from, to, amount, token, reason
+            _executionState(), _quarantinedTxs, quarantineList, from, to, amount, token, reason
         );
     }
 
     function releaseQuarantine(bytes32 quarantineId)
         external onlyRole(OPERATOR_ROLE) whenNotPaused nonReentrant
     {
-        QuarantineRecord storage r = quarantinedTxs[quarantineId];
+        QuarantineRecord storage r = _quarantinedTxs[quarantineId];
         if (r.released) revert AlreadyReleased();
         if (r.from == address(0)) revert QuarantineNotFound();
         r.released = true;
@@ -290,7 +318,7 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     }
 
     function getQuarantineRecord(bytes32 id) external view returns (QuarantineRecord memory) {
-        return quarantinedTxs[id];
+        return _quarantinedTxs[id];
     }
 
     function getQuarantineListLength() external view returns (uint256) {
@@ -298,7 +326,19 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     }
 
     function getCheckHistoryLength() external view returns (uint256) {
-        return checkHistory.length;
+        return _checkHistory.length;
+    }
+
+    /// @notice [P1-1 FIX] 与 IComplianceHistory.checkHistory(uint256) 编码一致的显式 getter。
+    /// @dev 返回单个 struct tuple（而非 public 数组的扁平多返回值）。
+    function checkHistory(uint256 index) external view returns (CheckRecord memory) {
+        if (index >= _checkHistory.length) revert IndexOutOfBounds();
+        return _checkHistory[index];
+    }
+
+    /// @notice [P1-1 FIX] 与 IComplianceHistory.quarantinedTxs(bytes32) 编码一致的显式 getter。
+    function quarantinedTxs(bytes32 id) external view returns (QuarantineRecord memory) {
+        return _quarantinedTxs[id];
     }
 
     function getCheckHistoryPaginated(uint256 offset, uint256 limit)
@@ -314,8 +354,8 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     }
 
     function getCheckRecord(uint256 index) external view returns (CheckRecord memory) {
-        if (index >= checkHistory.length) revert IndexOutOfBounds();
-        return checkHistory[index];
+        if (index >= _checkHistory.length) revert IndexOutOfBounds();
+        return _checkHistory[index];
     }
 
     function setRiskRegistry(address _r) external onlyRole(ADMIN_ROLE) whenNotPaused {
@@ -492,8 +532,10 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     function checkTransactionCompliance(
         address from, address to, uint256 amount, address token, uint256 deadline
     ) external returns (bool isCompliant, uint8[] memory actionTypes) {
-        (Decision d, ) = checkTransferWithDeadline(from, to, amount, token, deadline);
-        isCompliant = d != Decision.BLOCK;
+        // [P1-8 FIX] 预检路径只读；HOLD 不再被当作"合规"（此前 d != BLOCK 即视为合规）。
+        if (deadline < block.timestamp) revert DeadlineExpired(deadline, block.timestamp);
+        (Decision d, ) = _assessTransfer(from, to, amount, token);
+        isCompliant = d == Decision.ALLOW || d == Decision.FLAG;
         actionTypes = new uint8[](1);
         actionTypes[0] = uint8(d);
     }
@@ -501,8 +543,9 @@ contract ComplianceEngine is Initializable, AccessControlUpgradeable, PausableUp
     function checkTransactionCompliance(
         address from, address to, uint256 amount, address token
     ) external returns (bool isCompliant, uint8[] memory actionTypes) {
-        (Decision d, ) = checkTransfer(from, to, amount, token);
-        isCompliant = d != Decision.BLOCK;
+        // [P1-8 FIX] 预检路径只读；HOLD 不再被当作"合规"。
+        (Decision d, ) = _assessTransfer(from, to, amount, token);
+        isCompliant = d == Decision.ALLOW || d == Decision.FLAG;
         actionTypes = new uint8[](1);
         actionTypes[0] = uint8(d);
     }
