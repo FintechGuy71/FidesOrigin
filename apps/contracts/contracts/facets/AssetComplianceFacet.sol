@@ -104,7 +104,10 @@ contract AssetComplianceFacet is BaseFacet, IAssetCompliance {
             return (Decision.BLOCK, "Max tx");
         if (p.dailyLimit > 0) {
             if (
-                s.dailySpent[from][block.timestamp / 1 days] + amount >
+                s.dailySpentByAsset[from][assetContract][
+                    block.timestamp / 1 days
+                ] +
+                    amount >
                 p.dailyLimit
             ) return (Decision.BLOCK, "Daily limit exceeded");
         }
@@ -180,12 +183,16 @@ contract AssetComplianceFacet is BaseFacet, IAssetCompliance {
         return LibComplianceStorage.diamondStorage().issuerPolicies[issuer];
     }
 
+    /// @notice [02-P2-9 FIX] 按 asset 返回当日累计
+    /// @dev asset 为零地址时返回账户总账（向后兼容旧调用方）
     function getDailySpent(
         address account,
-        address
+        address asset
     ) external view returns (uint256) {
-        return LibComplianceStorage
-            .diamondStorage()
-            .dailySpent[account][block.timestamp / 1 days];
+        LibComplianceStorage.AppStorage storage s = LibComplianceStorage
+            .diamondStorage();
+        uint256 dayKey = block.timestamp / 1 days;
+        if (asset == address(0)) return s.dailySpent[account][dayKey];
+        return s.dailySpentByAsset[account][asset][dayKey];
     }
 }

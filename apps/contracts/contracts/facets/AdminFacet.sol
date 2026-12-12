@@ -241,6 +241,7 @@ contract AdminFacet is BaseFacet {
         return LibComplianceStorage.diamondStorage().pausedRules[ruleId];
     }
 
+    /// @notice 账户总账（跨 asset 汇总，兼容视图）
     function dailySpent(address account, uint256 dayKey)
         external
         view
@@ -249,6 +250,18 @@ contract AdminFacet is BaseFacet {
         return LibComplianceStorage.diamondStorage().dailySpent[account][
             dayKey
         ];
+    }
+
+    /// @notice [02-P2-9 FIX] 按 (account, asset, dayKey) 的日累计
+    function dailySpentByAsset(
+        address account,
+        address asset,
+        uint256 dayKey
+    ) external view returns (uint256) {
+        return
+            LibComplianceStorage.diamondStorage().dailySpentByAsset[account][
+                asset
+            ][dayKey];
     }
 
     function lastTransferTime(address account) external view returns (uint256) {
@@ -261,9 +274,45 @@ contract AdminFacet is BaseFacet {
     /// @notice [M-7 FIX] ETH 提取时间锁参数（与 QuarantineVault F-10 FIX 标准对齐：
     ///      原实现仅 owner 校验且无时间锁——同一代码库内两套标准不一致）
     uint256 public constant WITHDRAWAL_DELAY = 48 hours;
-    address public pendingWithdrawalTo;
-    uint256 public pendingWithdrawalAmount;
-    uint256 public pendingWithdrawalExecuteAfter;
+
+    /// @dev [02-P2-8 FIX] 提现三字段原先从 slot 0 起，与 DiamondCutFacet 的
+    ///      diamondCutProposals 争用同一存储区。改为 keccak 命名空间槽，
+    ///      并以显式 getter 保留原 public 状态变量的选择器与返回类型。
+    bytes32 constant ADMIN_WITHDRAWAL_STORAGE_POSITION =
+        keccak256("fidesorigin.admin.facet.withdrawal.storage");
+
+    struct AdminWithdrawalStorage {
+        address to;
+        uint256 amount;
+        uint256 executeAfter;
+    }
+
+    function _withdrawalStorage()
+        private
+        pure
+        returns (AdminWithdrawalStorage storage ws)
+    {
+        bytes32 position = ADMIN_WITHDRAWAL_STORAGE_POSITION;
+        assembly {
+            ws.slot := position
+        }
+    }
+
+    function pendingWithdrawalTo() external view returns (address) {
+        return _withdrawalStorage().to;
+    }
+
+    function pendingWithdrawalAmount() external view returns (uint256) {
+        return _withdrawalStorage().amount;
+    }
+
+    function pendingWithdrawalExecuteAfter()
+        external
+        view
+        returns (uint256)
+    {
+        return _withdrawalStorage().executeAfter;
+    }
 
     event ETHWithdrawalProposed(address indexed to, uint256 amount, uint256 executeAfter);
     event ETHWithdrawalExecuted(address indexed to, uint256 amount);
@@ -280,10 +329,11 @@ contract AdminFacet is BaseFacet {
         if (to == address(0)) revert InvalidAddress();
         uint256 balance = address(this).balance;
         require(balance > 0, "No ETH to withdraw");
-        pendingWithdrawalTo = to;
-        pendingWithdrawalAmount = balance;
-        pendingWithdrawalExecuteAfter = block.timestamp + WITHDRAWAL_DELAY;
-        emit ETHWithdrawalProposed(to, balance, pendingWithdrawalExecuteAfter);
+        AdminWithdrawalStorage storage ws = _withdrawalStorage();
+        ws.to = to;
+        ws.amount = balance;
+        ws.executeAfter = block.timestamp + WITHDRAWAL_DELAY;
+        emit ETHWithdrawalProposed(to, balance, ws.executeAfter);
     }
 
     /**
@@ -291,16 +341,17 @@ contract AdminFacet is BaseFacet {
      */
     function executeWithdrawETH() external nonReentrant {
         LibDiamond.enforceIsContractOwner();
-        address to = pendingWithdrawalTo;
-        uint256 amount = pendingWithdrawalAmount;
+        AdminWithdrawalStorage storage ws = _withdrawalStorage();
+        address to = ws.to;
+        uint256 amount = ws.amount;
         if (to == address(0)) revert NothingPending();
-        if (block.timestamp < pendingWithdrawalExecuteAfter) {
-            revert TooEarly(pendingWithdrawalExecuteAfter);
+        if (block.timestamp < ws.executeAfter) {
+            revert TooEarly(ws.executeAfter);
         }
         require(address(this).balance >= amount, "Insufficient ETH balance");
-        delete pendingWithdrawalTo;
-        delete pendingWithdrawalAmount;
-        delete pendingWithdrawalExecuteAfter;
+        delete ws.to;
+        delete ws.amount;
+        delete ws.executeAfter;
         (bool ok, ) = to.call{value: amount}("");
         require(ok, "ETH withdrawal failed");
         emit ETHWithdrawalExecuted(to, amount);
@@ -311,11 +362,12 @@ contract AdminFacet is BaseFacet {
      */
     function cancelWithdrawETH() external {
         LibDiamond.enforceIsContractOwner();
-        if (pendingWithdrawalTo == address(0)) revert NothingPending();
-        address to = pendingWithdrawalTo;
-        delete pendingWithdrawalTo;
-        delete pendingWithdrawalAmount;
-        delete pendingWithdrawalExecuteAfter;
+        AdminWithdrawalStorage storage ws = _withdrawalStorage();
+        if (ws.to == address(0)) revert NothingPending();
+        address to = ws.to;
+        delete ws.to;
+        delete ws.amount;
+        delete ws.executeAfter;
         emit ETHWithdrawalCancelled(to);
     }
 
