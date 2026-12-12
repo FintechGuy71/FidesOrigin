@@ -28,7 +28,7 @@ export default function ContentDocsSdkJP() {
 
 
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST v0.3.5</span></h1>
+      <h1>SDK <span className="docs-version">REST SDK v0.3.5</span></h1>
       <p className="docs-lead">REST API 統合、読み取り専用オンチェーンクエリ、明示的に設定するコントラクト制御のための JavaScript SDK。</p>
 
       <h2>Packages</h2>

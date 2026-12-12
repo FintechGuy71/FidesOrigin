@@ -32,7 +32,7 @@ export default function ContentDocsSdkEN() {
 
     
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST v0.3.5</span></h1>
+      <h1>SDK <span className="docs-version">REST SDK v0.3.5</span></h1>
       <p className="docs-lead">JavaScript SDKs for REST API integration, read-only on-chain queries, and explicitly configured contract controls.</p>
 
       <h2>Packages</h2>

@@ -28,7 +28,7 @@ export default function ContentDocsSdkCN() {
 
 
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST v0.3.5</span></h1>
+      <h1>SDK <span className="docs-version">REST SDK v0.3.5</span></h1>
       <p className="docs-lead">用于 REST API 集成、只读链上查询和显式配置合约控制的 JavaScript SDK。</p>
 
       <h2>Packages</h2>
