@@ -21,7 +21,7 @@ python-dotenv==1.2.4
 
 # Data Validation
 pydantic==2.13.4
-pydantic-settings==2.15.0
+pydantic-settings==2.16.4
 
 # Utilities
 python-multipart==0.0.34
