@@ -14,7 +14,7 @@ asyncpg==0.29.0
 alembic==1.13.1
 
 # Cache
-redis[hiredis]==5.0.1
+redis[hiredis]==8.2.0
 
 # Environment
 python-dotenv==1.2.4
