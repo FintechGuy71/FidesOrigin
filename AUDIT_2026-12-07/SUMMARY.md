@@ -5017,3 +5017,57 @@ Render 的 socket 对端实测是私有 10.x 地址；Render 不公布代理网�
 ### 72.8 本轮交付物
 
 - findings/84（P0-H 链上修复、功能验证、部署闭环与上线后验证）
+
+## 73. 2026-12-12 轮次（续）：网关生产上线、链上复核与审计引入的 CI 回归
+
+### 73.1 背景
+
+findings/84 §84.6 记「Vercel 网关合并未触发生产部署（限流 api-deployments-free-per-day）」。本轮该缺口已解除。
+
+### 73.2 阻塞与解除
+
+限流是 Vercel 账号级配额（24 小时 100 次），Deploy Hook、网页手动触发与 CLI 触发都计一次，没有任何触发方式能绕过；
+仓库当时有 24 个开着的 PR，配额被预览部署挤占。用户升级 Vercel Pro 后，用既有 Deploy Hook（分支 main）触发，
+返回 HTTP 201 与 job state PENDING，约 1 分钟后 fidesorigin-api 出现 d5abe6b（main）的 Production / Ready 记录。
+
+### 73.3 链上状态独立复核
+
+用独立只读脚本重新读链（区块高度 12322237）：PolicyEngine.complianceEngine() 为 Diamond；
+FidesCompliance 持 Diamond OPERATOR_ROLE 为 true；FidesCompliance.guardEnabled() 为 true，
+guard 指向 PreTransactionGuard，guard.riskRegistry() 指向 RiskRegistry 代理，guard.VERSION() 为 1.0.0。
+功能验证复跑结果与 findings/84 §84.4 一致。
+
+previewTransaction 对非授权调用方不 revert——它是 view，门禁只在写路径 evaluateTransaction 上，不构成新缺陷。
+
+### 73.4 部署者 nonce 增长的来源核实
+
+复核时部署者 nonce 为 3612，比 findings/84 记录时多出 130 余笔。Blockscout v2 的 filter=from 列表页是陈旧的
+（最新只到 nonce 3476），改用 v1 txlist 接口后确认来源全部正常——nonce 3582–3609 是数据发布器往 RiskRegistry
+批量写风险画像，nonce 3610 与 3611 正是 P0-H 修复的两笔。
+
+### 73.5 两个 PR 的合并
+
+PR #284（02-P2-7 桥跨链时钟比较修复）与 PR #283（findings/84 + SUMMARY §72 归档补记）均已合并，
+合并提交分别为 bc900d6 与 5f5d30b。两个 PR 上唯一失败的检查都是 Vercel 预览状态检查，
+报错为「Deployment rate limited - retry in 24 hours」，是升级 Pro 之前的配额限流，不属于必过项。
+
+### 73.6 上线后验证
+
+对合并后的生产构建重跑上线后验证脚本，7 项全绿，与 findings/84 §84.7 一致。
+
+### 73.7 main 上与本次改动无关的失败
+
+Production UI Verification 在 main 上连续失败，原因是所有页面请求 api.studio.thegraph.com 返回 429，
+脚本断言「No page obtained live metrics」后退出。属第三方限流与 apps/web 范围外，
+最早一次失败出现在 3de4b75（PR #282，非本次合并），不是本次改动引入的回归。
+
+### 73.8 审计引入的 CI 回归
+
+data-sync/test/audit2026-scheduler-prisma-columns.test.js 写死本机 Windows 绝对路径加载 Prisma 客户端，
+Linux runner 上必然抛 Cannot find module，Daily Sanctions Sync 的 sync 作业以退出码 1 失败。
+该文件随 PR #258 进入 main，是审计阶段新增的测试。改为仓库既有约定的 require('@prisma/client')，
+实测两种引入方式导出的 DMMF 完全一致。本地验证 data-sync 全量 21 文件、165 通过、0 失败、2 跳过。
+
+### 73.9 本轮交付物
+
+- findings/85（网关生产上线、链上状态复核、PR 合并与 CI 回归修复）
