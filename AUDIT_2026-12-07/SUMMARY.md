@@ -5071,3 +5071,32 @@ Linux runner 上必然抛 Cannot find module，Daily Sanctions Sync 的 sync 作
 ### 73.9 本轮交付物
 
 - findings/85（网关生产上线、链上状态复核、PR 合并与 CI 回归修复）
+
+## 74. 2026-12-12 轮次（续）：终态口径收口与三条证据缺口的核实
+
+### 74.1 缺口一 —— 工作区无 .vercel 目录
+
+全仓递归查找 .vercel 目录结果为空。部署走 GitHub 集成与 Deploy Hook，没有用 vercel link 建立本地关联，
+因此不会出现该目录。部署证据是 Vercel 部署列表里 1a8aa99（main）为 Production / Ready，以及上线后验证 7 项全绿。
+
+### 74.2 缺口二 —— 链上 complianceEngine() 仍为 0x0
+
+独立读链（区块 12322404）显示 complianceEngine() 为 Diamond，FidesCompliance 持 Diamond OPERATOR_ROLE 为 true，
+功能验证与 findings/84 §84.4 一致。EIP-1967 实现槽仍是 2026-09-20 R3 实现，
+但 setComplianceEngine 写的是代理自身存储，实现槽旧不等于未接线。
+
+### 74.3 缺口三 —— 319 条 P2/P3 中 237 条未逐条核实
+
+237 是 §25.2 的 2026-12-09 快照，§20–§24 的滚动口径都指向它；终态计数在 §41 —— 319 条全部逐条核实、剩余 0 条，
+独立复算脚本可重复运行。
+
+### 74.4 合约 P2/P3 终态更新
+
+02-P2-7 已修并合并（PR #284，合并提交 bc900d6），因此合约 P2/P3 的 STILL_PRESENT
+从 3 条真缺陷 + 1 条死 API 降为 **2 条真缺陷 + 1 条死 API**。
+剩余两条（02-P2-8 DiamondCutFacet slot 0 冲突、02-P2-9 getDailySpent 忽略 asset 参数）
+都涉及改动已部署合约的存储布局或访问控制语义，不可逆，待用户授权。
+
+### 74.5 本轮交付物
+
+- findings/86（三条证据缺口的核实与合约 P2/P3 终态更新）
