@@ -5100,3 +5100,43 @@ Linux runner 上必然抛 Cannot find module，Daily Sanctions Sync 的 sync 作
 ### 74.5 本轮交付物
 
 - findings/86（三条证据缺口的核实与合约 P2/P3 终态更新）
+
+## 75. 2026-12-12 轮次（续）：残留两条合约缺陷的修复
+
+### 75.1 修复前的链上现状
+
+读链确认 Diamond slot 0/1/2 全零（无在飞提现）、历史上唯一的时间锁提案已执行（无在飞提案）、
+AppStorage 布局与当前源码一致 —— 修复不会破坏线上状态。
+
+### 75.2 02-P2-8
+
+真实性质是布局隐患而非数据损坏：mapping 的数据落在 keccak 派生槽，从不直接读写槽 0。
+修复方式是把 DiamondCutFacet 的提案表与 AdminFacet 的提现三字段各自移入 keccak 命名空间槽，
+并用显式 getter 保留原选择器与返回类型。
+
+### 75.3 02-P2-9
+
+dailySpent 按 (account, dayKey) 累加而限额按 issuerPolicies[token] 配置，多发行方共用累加器。
+在 AppStorage 末尾追加 dailySpentByAsset(account, asset, dayKey)（不移动既有槽位），
+三个 facet 的读写路径改为按 asset 维度；dailySpent 继续写入作为账户总账兼容视图；
+getDailySpent 按 asset 返回，零地址回退账户总账。
+
+### 75.4 验证与 ABI
+
+hardhat build exit 0；check-bytecode-size 34 个可部署产物全部在限额内；hardhat test 548 passing / 0 failing。
+六个既有选择器签名逐项核对未变，SDK 的 ABI 字符串继续有效，只新增 dailySpentByAsset 视图。
+
+### 75.5 链上未应用及其理由
+
+已部署 Diamond 应用需 diamondCut（48 小时时间锁 + 部署者私钥），本轮不上链：
+02-P2-8 当前无数据损坏；02-P2-9 会改变执法语义并清空当日累计，而当前 Sepolia 只有一个发行方，
+收益低于风险。链上无在飞提案，日后若决定上链不会孤立任何提案。
+
+### 75.6 合约 P2/P3 终态
+
+02-P2-7 / 02-P2-8 / 02-P2-9 全部已修，02-P3-4 为死 API。
+合约 P2/P3 的 STILL_PRESENT 现为 **0 条真缺陷 + 1 条死 API**。
+
+### 75.7 本轮交付物
+
+- findings/87（两条残留合约缺陷的修复、ABI 核对与验证）
