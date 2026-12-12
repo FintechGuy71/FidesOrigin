@@ -5140,3 +5140,38 @@ hardhat build exit 0；check-bytecode-size 34 个可部署产物全部在限额�
 ### 75.7 本轮交付物
 
 - findings/87（两条残留合约缺陷的修复、ABI 核对与验证）
+
+## 76. 2026-12-12 轮次（续）：Production UI Verification 残留的根因修复
+
+### 76.1 根因
+
+官网是静态导出，浏览器侧没有服务端，链上档案数由每个访客直连 The Graph Studio 分页查询。
+上游配额打满后 useLiveMetrics 退回 cached，而 verify-release-ui 只在 live 时置 liveMetricsSeen，断言因此失败。
+关键缺口在网关：官网早已请求 /api/v1/public/onchain-profiles，但网关公开动作表只登记了 stats 与 risk-check，
+该端点返回 404。修复其实已在本地完整实现，只是从未推送。
+
+### 76.2 修复
+
+网关新增 GET /v1/public/onchain-profiles —— 与 public/stats 一致的防护组合（CORS 白名单、端点级限流、强制 GET-only），
+60s 实例内缓存 + 上游失败 30s 冷却，游标分页带安全边界，上游不可用时 503 且 no-store。
+官网 live-metrics 改为读取该端点，移除浏览器直连 Subgraph 的分页逻辑。
+
+### 76.3 连带修复
+
+static-server 补该端点桩（缺它 Lighthouse 因 404 掉 best-practices 分，实测 0.96 对要求 ≥1）；
+十个视觉用例把 Subgraph 桩换成新端点桩；live-metrics 单测与 verify-all-routes 同步。
+
+### 76.4 验证
+
+网关单测 6/6 通过；PR #294 共 22 项检查全部通过（含 Lighthouse 桌面与移动、Visual Regression）；
+线上实测网关与官网的该端点均返回 200 onchain_profiles_total 145；
+Production UI Verification 在合并提交上成功，此前同一工作流在连续四个 main 提交上失败。
+
+### 76.5 并行修复与合约残留
+
+另一个会话同时提交 PR #295 做了同一件事，先于本轮合并进入 main，两者内容一致互不冲突。
+合约两条修复仍按 findings/87 §87.8 的判断不上链（需 48h 时间锁与部署者私钥，且收益低于风险）。
+
+### 76.6 本轮交付物
+
+- findings/88（Production UI Verification 残留的根因、修复与验证）
