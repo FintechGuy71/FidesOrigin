@@ -178,10 +178,17 @@ test("SDK React example matches the exported hook in every locale", async ({ pag
   for (const prefix of ["", "/cn", "/tw", "/jp"]) {
     await page.goto(`${prefix}/docs/sdk`, { waitUntil: "networkidle" });
     const block = page.locator(".docs-code-block").last();
-    await expect(block).toContainText("useRiskCheck({");
-    await expect(block).toContainText("void check(address, 'sepolia')");
-    await expect(block).toContainText("data.risk_level");
-    await expect(block).toContainText("data.risk_score");
-    await expect(block).not.toContainText("data.risk.level");
+    // [AUDIT 2026-12-12] 本断言原先锁的是**已废弃**的示例形状：
+    //   useRiskCheck({ baseUrl, apiKey }) + check(address, chain) + data.risk_level /
+    //   data.risk_score，并显式 not.toContainText("data.risk.level")。
+    //   packages/sdk/examples/website-react.tsx 已改为已发布入口的真实签名
+    //   useRiskCheck(address, options) + refetch() + data.risk.level / data.risk.score
+    //   （docs-sdk-react-example.ts 由 sync-sdk-docs-example.mjs 从该源生成）。
+    //   断言随示例一起更新，否则示例修对了、测试却把它判为回归。
+    await expect(block).toContainText("useRiskCheck(address, {");
+    await expect(block).toContainText("void refetch()");
+    await expect(block).toContainText("data.risk.level");
+    await expect(block).toContainText("data.risk.score");
+    await expect(block).not.toContainText("data.risk_level");
   }
 });
