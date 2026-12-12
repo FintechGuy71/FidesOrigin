@@ -8,7 +8,7 @@
 #     1) 对 https://registry-1.docker.io/v2/library/node/manifests/22-alpine 发 GET，
 #        带 Accept: application/vnd.oci.image.index.v1+json，读取响应头 Docker-Content-Digest；
 #     2) 改下面的 @sha256 值，并同步 data-sync/docker-compose.yml 的构建说明。
-FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4
 
 WORKDIR /app
 
