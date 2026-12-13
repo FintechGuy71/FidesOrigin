@@ -68,6 +68,7 @@ function loadRecord() {
 
 async function main() {
   await require('./lib/hardhat-runtime.cjs').initializeHardhat();
+  await require('./lib/sepolia-overlap.cjs').assertNoSepoliaOverlap(ethers, ADDR.Diamond);
   const [signer] = await ethers.getSigners();
   if (signer.address.toLowerCase() !== ADMIN.toLowerCase()) throw new Error("signer != ADMIN");
 

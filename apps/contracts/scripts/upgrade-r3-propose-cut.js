@@ -26,6 +26,7 @@ const CUT_ABI = ["function proposeDiamondCut(tuple(address facetAddress, uint8 a
 
 async function main() {
   await require('./lib/hardhat-runtime.cjs').initializeHardhat();
+  await require('./lib/sepolia-overlap.cjs').assertNoSepoliaOverlap(ethers, DIAMOND);
   const [signer] = await ethers.getSigners();
   if (signer.address.toLowerCase() !== ADMIN.toLowerCase()) throw new Error("signer mismatch");
 
