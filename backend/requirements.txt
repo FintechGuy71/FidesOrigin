@@ -9,8 +9,8 @@ uvicorn[standard]==0.27.1
 gunicorn==27.0.1
 
 # Database
-sqlalchemy[asyncio]==2.0.27
-asyncpg==0.29.0
+sqlalchemy[asyncio]==2.0.59
+asyncpg==0.31.0
 alembic==1.13.1
 
 # Cache
