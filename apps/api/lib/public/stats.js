@@ -5,11 +5,33 @@
 //   + 全局 60/min/IP 限流 + 本端点 20/min/IP 更严限流 + 强制 GET-only。
 // 只读代理到后端 /api/v1/public/stats（聚合计数，无任何地址级明细）。
 const { proxyToBackend } = require('../../api/_lib/proxy');
+const { aggregateCache, sendAggregate } = require('./aggregate-cache');
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
 const { withMiddleware, sendError, sendUpstreamError, SCOPE } = require('../../api/_lib/utils');
 
 // 端点级配额：20 req/min/IP（独立计数桶）
 const PUBLIC_LIMIT = { max: 20, window: 60, prefix: 'ratelimit:public-stats' };
+
+const readStats = aggregateCache(async () => {
+  // A 28s cold start used to interrupt the first request. Keep the 51s total budget.
+  const response = await proxyToBackend('/api/v1/public/stats', {
+    timeoutMs: 35000,
+    retries: 1,
+    retryDelayMs: 1000,
+    retryTimeoutMs: 15000,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw Object.assign(new Error('Statistics unavailable'), { response, data });
+  }
+  const counts = ['risk_addresses_total', 'risk_addresses_high', 'monitored_transactions', 'blocked_today'];
+  if (response.status !== 200 || !Number.isSafeInteger(data?.risk_addresses_total)
+      || counts.some(key => key in data && (!Number.isSafeInteger(data[key]) || data[key] < 0))
+      || typeof data.generated_at !== 'string' || !Number.isFinite(Date.parse(data.generated_at))) {
+    throw new Error('Unexpected statistics payload');
+  }
+  return data;
+});
 
 async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -19,25 +41,12 @@ async function handler(req, res) {
   if (!(await checkRateLimit(req, res, PUBLIC_LIMIT))) return;
 
   try {
-    // Render 免费实例冷启动可能超过 10 秒；仅只读请求允许一次受控重试。
-    const response = await proxyToBackend('/api/v1/public/stats', {
-      timeoutMs: 25000,
-      retries: 1,
-      retryDelayMs: 1000,
-    });
-    const data = await response.json().catch(() => null);
-    /* [P2-3 FIX] 只在上游成功时才允许边缘缓存：原实现无条件设置
-       public, max-age=60, stale-while-revalidate=300 → 上游 500/502/503 的
-       JSON 错误体会被 CDN 缓存最多 5 分钟并分发给所有访客。 */
-    if (response.ok) {
-      // 聚合指标允许短暂 CDN 缓存（60s），降低源站压力
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    } else {
-      res.setHeader('Cache-Control', 'no-store');
-      return sendUpstreamError(res, response, data, 'PUBLIC_STATS_FAILED', 'Statistics unavailable');
-    }
-    return res.status(response.status).json(data);
+    return sendAggregate(res, await readStats());
   } catch (error) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (error.response) {
+      return sendUpstreamError(res, error.response, error.data, 'PUBLIC_STATS_FAILED', 'Statistics unavailable');
+    }
     console.error('[public/stats] Proxy error:', error.message);
     return sendError(res, 502, 'PROXY_ERROR', 'Backend unavailable');
   }

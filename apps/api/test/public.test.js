@@ -47,6 +47,59 @@ test('public dispatcher preserves the statistics URL and response', async () => 
   assert.deepEqual(calls, ['https://backend.example.com/api/v1/public/stats']);
 });
 
+test('concurrent statistics readers share one request and never cache bad payloads', async t => {
+  const file = require.resolve('../lib/public/stats');
+  delete require.cache[file];
+  const stats = require(file);
+  const valid = { risk_addresses_total: 0, generated_at: '2026-12-01T00:00:00Z' };
+  const results = [
+    new Response('unavailable', { status: 503 }),
+    new Response('not JSON'),
+    Response.json({ ...valid, risk_addresses_total: -1 }),
+    Response.json({ ...valid, blocked_today: 1.5 }),
+    Response.json({ ...valid, generated_at: '' }),
+    Response.json(valid),
+  ];
+  const fetchMock = t.mock.method(global, 'fetch', async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    return results.shift();
+  });
+  for (const status of [503, 502, 502, 502, 502]) {
+    const res = response();
+    await stats(request('GET'), res);
+    assert.equal(res.statusCode, status);
+    assert.equal(res.headers['cache-control'], 'no-store');
+    assert.equal(res.headers['vercel-cdn-cache-control'], undefined);
+  }
+  const responses = [response(), response(), response()];
+  await Promise.all(responses.map(res => stats(request('GET'), res)));
+  for (const res of responses) {
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, valid);
+    assert.match(res.headers['vercel-cdn-cache-control'], /s-maxage=60/);
+  }
+  assert.equal(fetchMock.mock.callCount(), 6);
+});
+
+test('aggregate freshness is measured from completion and never extended by a cache hit', async t => {
+  const { aggregateCache, sendAggregate } = require('../lib/public/aggregate-cache');
+  let clock = 100000;
+  t.mock.method(Date, 'now', () => clock);
+  let calls = 0;
+  const read = aggregateCache(async () => {
+    clock += 28426;
+    return ++calls;
+  });
+  const first = await read();
+  clock += 59000;
+  const res = response();
+  sendAggregate(res, await read());
+  assert.equal(res.body, first.value);
+  assert.match(res.headers['cache-control'], /max-age=1,/);
+  clock += 1000;
+  assert.equal((await read()).value, 2);
+});
+
 test('public dispatcher preserves strict risk-check validation', async () => {
   let called = false;
   global.fetch = async () => { called = true; throw new Error('unexpected'); };

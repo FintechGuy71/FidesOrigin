@@ -1,6 +1,24 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+test('a cold read can retry with a shorter timeout without forwarding proxy options', async t => {
+  const timeouts = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    timeouts.push(ms);
+    return new AbortController().signal;
+  });
+  t.mock.method(global, 'fetch', async (_url, opts) => {
+    assert.equal('retryTimeoutMs' in opts, false);
+    if (timeouts.length === 1) throw new Error('timeout');
+    return Response.json({ ok: true });
+  });
+  const result = await proxyToBackend('/api/v1/public/stats', {
+    timeoutMs: 35000, retryTimeoutMs: 15000, retries: 1, retryDelayMs: 0,
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(timeouts, [35000, 15000]);
+});
+
 process.env.BACKEND_API_URL = 'https://backend.example.com';
 process.env.BACKEND_API_KEY = 'backend-key';
 process.env.HMAC_SECRET = 'audit-hmac-secret-at-least-32-characters';

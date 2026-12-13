@@ -315,7 +315,7 @@ export function Node({
       {/* 护圈：与图版底面同色、比节点描边宽一倍，把节点描边压在底下的那条线**遮掉**。
           没有它时，节点描边的外半圈（r → r+1px）叠在 40%/50% 的线上，实测 13.012:1，
           比强调色 10.445:1 还亮。强调节点是实心的，本身就盖住线，不需要护圈。 */}
-      {tone === "node" ? <circle className="fio-art-node-guard" cx={x} cy={y} r={r} /> : null}
+      {tone === "node" || tone === "dim" ? <circle className="fio-art-node-guard" cx={x} cy={y} r={r} /> : null}
       <circle className={NODE_CLASS[tone]} cx={x} cy={y} r={r} />
     </>
   );
