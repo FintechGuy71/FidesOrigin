@@ -39,6 +39,7 @@ const LOUPE_ABI = [
 
 async function main() {
   await require('./lib/hardhat-runtime.cjs').initializeHardhat();
+  await require('./lib/sepolia-overlap.cjs').assertNoSepoliaOverlap(ethers, ADDR.Diamond);
   const [signer] = await ethers.getSigners();
   console.log("signer:", signer.address);
   if (signer.address.toLowerCase() !== ADMIN.toLowerCase()) {

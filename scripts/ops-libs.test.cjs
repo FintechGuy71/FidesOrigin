@@ -22,6 +22,67 @@ const asn1 = require('./lib/asn1');
 const riskData = require('./lib/risk-data');
 const merkle = require('./lib/merkle');
 const { compare, check } = require('./check-sepolia-overlap.cjs');
+const { diamond, proposals, getter, assertNoSepoliaOverlap } = require('../apps/contracts/scripts/lib/sepolia-overlap.cjs');
+
+function fakeReader(states, chainId = 11155111n) {
+  const calls = [];
+  const provider = {
+    getNetwork: async () => ({ chainId }),
+    getBlockNumber: async () => 12330581,
+  };
+  class Contract {
+    constructor(address, abi, runner) {
+      assert.equal(address, diamond);
+      assert.deepEqual(abi, [getter]);
+      assert.equal(runner, provider);
+    }
+    async diamondCutProposals(hash, { blockTag }) {
+      assert.equal(blockTag, 12330581);
+      calls.push(hash);
+      const result = states[proposals.findIndex(p => p.hash === hash)];
+      if (result instanceof Error) throw result;
+      return result;
+    }
+  }
+  return { provider, Contract, calls };
+}
+
+test('finding 89 holds both pending cuts even after unlock, using only same-block reads', async () => {
+  const reader = fakeReader([[1n, 0n], [2n, 0n]]);
+  await assert.rejects(assertNoSepoliaOverlap(reader, diamond.toUpperCase()), /DiamondCut hold/);
+  assert.deepEqual(reader.calls, proposals.map(p => p.hash));
+  assert.notEqual(reader.calls[0], reader.calls[1]);
+});
+
+test('finding 89 treats a deleted peer as unresolved, and distinguishes an explicit cancellation', async () => {
+  const pending = [10n, 0n], absent = [0n, 0n], cancelled = [10n, 1n];
+  for (const pair of [[pending, absent], [absent, pending]]) {
+    await assert.rejects(assertNoSepoliaOverlap(fakeReader(pair), diamond), /DiamondCut hold/);
+  }
+  for (const pair of [[cancelled, pending], [pending, cancelled], [absent, absent], [cancelled, cancelled]]) {
+    await assertNoSepoliaOverlap(fakeReader(pair), diamond);
+  }
+});
+
+test('finding 89 fails closed on unreadable state and is scoped to the recorded target', async () => {
+  for (const bad of [new Error('RPC failure'), [8n, 2n], [0n, 1n], []]) {
+    await assert.rejects(assertNoSepoliaOverlap(fakeReader([[9n, 1n], bad]), diamond), /RPC failure|Unexpected/);
+  }
+  await assert.rejects(assertNoSepoliaOverlap(fakeReader([], 1n), diamond), /Expected Sepolia/);
+  const reader = fakeReader([], 31337n);
+  await assertNoSepoliaOverlap(reader, diamond);
+  await assertNoSepoliaOverlap({}, ethers.ZeroAddress);
+  assert.deepEqual(reader.calls, []);
+});
+
+test('all four retained cut entry points check the hold before obtaining a signer', () => {
+  for (const name of ['upgrade-r3-propose', 'upgrade-r3-propose-cut', 'upgrade-r3-execute', 'deploy-merkle-sepolia']) {
+    const script = fs.readFileSync(path.resolve(__dirname, '../apps/contracts/scripts', name + '.js'), 'utf8');
+    const main = script.slice(script.indexOf('async function main()'));
+    const guard = main.indexOf('.assertNoSepoliaOverlap(ethers, ');
+    assert.ok(guard > 0 && guard < main.indexOf('await ethers.getSigners()'), name);
+  }
+});
 
 test('finding 89 only flags distinct pending proposals sharing a selector', () => {
   const a = { hash: 'a', state: 'pending', selectors: new Set(['x', 'y']) };

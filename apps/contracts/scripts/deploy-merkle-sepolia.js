@@ -323,7 +323,6 @@ async function executePhase(diamondAddr, loupe, networkName, signer) {
 
 async function main() {
     await hre.initializeHardhat();
-    const [signer] = await ethers.getSigners();
     const network = await ethers.provider.getNetwork();
     const isLocal = network.chainId === 31337n;
     const networkName = isLocal ? "hardhat" : network.name;
@@ -333,7 +332,6 @@ async function main() {
     console.log("═══════════════════════════════════════════════");
     console.log("Network:", network.name || `chainId=${network.chainId}`);
     console.log("Phase   :", PHASE);
-    console.log("Signer  :", signer.address);
     console.log("");
 
     // ── 链白名单 ──────────────────────────────────────────────────
@@ -346,6 +344,9 @@ async function main() {
 
     // ── Resolve Diamond address ─────────────────────────────────────
     const diamondAddr = resolveDiamondAddress(network, isLocal);
+    await require('./lib/sepolia-overlap.cjs').assertNoSepoliaOverlap(ethers, diamondAddr);
+    const [signer] = await ethers.getSigners();
+    console.log("Signer  :", signer.address);
     console.log("Target Diamond:", diamondAddr);
     const diamondCode = await ethers.provider.getCode(diamondAddr);
     if (!diamondCode || diamondCode === "0x") {
