@@ -3,7 +3,7 @@
  * 封装Prisma操作
  */
 
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('../utils/prismaClient');
 const { createLogger } = require('../utils/logger');
 const logger = createLogger('databaseService');
 
@@ -41,7 +41,7 @@ function sanitizeObject(obj) {
 
 class DatabaseService {
   constructor() {
-    this.prisma = new PrismaClient();
+    this.prisma = createPrismaClient();
   }
 
   /**

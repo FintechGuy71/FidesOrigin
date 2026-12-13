@@ -64,7 +64,9 @@ apps/subgraph/node_modules/
 # Data sync
 /data-sync/node_modules/
 /data-sync/dist/
-/data-sync/prisma/migrations/
+# SQL migration history is part of a clean install. Local databases are not.
+/data-sync/prisma/**/*.db*
+/data-sync/prisma/**/*.sqlite*
 /data-sync/db/
 
 # API

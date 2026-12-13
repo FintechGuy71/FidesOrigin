@@ -16,7 +16,7 @@
  */
 
 const axios = require('axios');
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('../src/utils/prismaClient');
 require('dotenv').config();
 
 const {
@@ -24,7 +24,7 @@ const {
   CANONICAL_SANCTIONED_ADDRESSES,
 } = require('../src/adapters/canonicalAddresses');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 /**
  * 待筛查地址 = 规范制裁地址表（单一权威来源）+ 明确标注的对照组地址。

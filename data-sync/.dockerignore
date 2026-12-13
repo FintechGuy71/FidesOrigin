@@ -14,4 +14,7 @@ coverage
 *.pfx
 *.crt
 prisma/data
+prisma/**/*.db*
+prisma/*.db*
+prisma/**/*.sqlite*
 test

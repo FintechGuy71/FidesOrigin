@@ -1,0 +1,70 @@
+name: Sync database compatibility
+
+on:
+  pull_request:
+    paths: ['data-sync/**', '.github/workflows/sync-databases.yml']
+  push:
+    branches: [main]
+    paths: ['data-sync/**', '.github/workflows/sync-databases.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  providers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: sync_test
+          POSTGRES_PASSWORD: ci-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sync_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: data-sync
+    env:
+      DRY_RUN: 'true'
+      FATF_DRY_RUN: 'true'
+      CHECKPOINT_DISABLE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: data-sync/package-lock.json
+      - run: npm ci
+      - name: SQLite migrations, adapter, and offline tests
+        env:
+          DATABASE_URL: file:./integration-local.db
+        run: |
+          npm run db:generate
+          npm run db:migrate:prod
+          npm run db:migrate:prod
+          node scripts/check-db-runtime.cjs
+          node --test --test-reporter=tap "test/*.test.js"
+      - name: PostgreSQL migrations, adapter and both shadow checks
+        env:
+          DATABASE_URL: postgresql://postgres:ci-postgres@127.0.0.1:5432/sync_test
+          MIGRATION_SHADOW_DATABASE_URL: postgresql://postgres:ci-postgres@127.0.0.1:5432/sync_shadow
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE sync_shadow'
+          npm run db:generate:pg
+          npm run db:migrate:prod:pg
+          node scripts/check-db-runtime.cjs
+          npm run db:verify-migrations
+      - name: Check pruned Node 24 Alpine images without starting the scheduler
+        run: |
+          for provider in sqlite postgres; do
+            docker build --build-arg DB_PROVIDER="$provider" -t "sync-ci:$provider" .
+            url='file:/tmp/smoke.db'
+            if [ "$provider" = postgres ]; then url='postgresql://127.0.0.1:1/unused'; fi
+            docker run --rm --network none -e DATABASE_URL="$url" "sync-ci:$provider" \
+              node -e 'const p=require("./src/utils/prismaClient").createPrismaClient(); p.$disconnect()'
+          done

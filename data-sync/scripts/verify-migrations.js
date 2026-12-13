@@ -14,7 +14,7 @@
  *      （仅 datasource 块不同）—— 两份 schema 漂移 = 两种 provider 建出不同的库；
  *   2) 静态：两套迁移 SQL 必须覆盖 schema 里的【每一个】模型表（含隐式多对多连接表）；
  *   3) 动态：SQLite 迁移集 vs schema 的真实漂移检查
- *      （prisma migrate diff --from-migrations --to-schema-datamodel，用影子库重放迁移）；
+ *      （prisma migrate diff --from-migrations --to-schema，用影子库重放迁移）；
  *      PostgreSQL 的同类检查需要一个可用的 PostgreSQL 影子库 —— 设置环境变量
  *      MIGRATION_SHADOW_DATABASE_URL 后一并执行，未设置时明确跳过（不静默通过）。
  *
@@ -23,7 +23,6 @@
 'use strict';
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -40,7 +39,7 @@ function prismaCli() {
   return fs.existsSync(cli) ? cli : null;
 }
 
-function runPrisma(args) {
+function runPrisma(args, env) {
   const cli = prismaCli();
   if (!cli) {
     failures.push('本地找不到 prisma CLI（node_modules/prisma/build/index.js）—— 请先 npm install');
@@ -48,6 +47,7 @@ function runPrisma(args) {
   }
   const res = spawnSync(process.execPath, [cli].concat(args), {
     cwd: ROOT,
+    env: { ...process.env, ...env },
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
   });
@@ -158,14 +158,12 @@ function checkTablesCovered() {
 
 /** 检查 3：SQLite 迁移集 vs schema 的真实漂移（影子库重放） */
 function checkSqliteDrift() {
-  const shadow = 'file:' + path.join(os.tmpdir(), 'fides-migrations-shadow.sqlite').replace(/\\/g, '/');
   const res = runPrisma([
     'migrate', 'diff',
     '--from-migrations', SQLITE_MIGRATIONS,
-    '--to-schema-datamodel', SQLITE_SCHEMA,
-    '--shadow-database-url', shadow,
+    '--to-schema', SQLITE_SCHEMA,
     '--exit-code',
-  ]);
+  ], { DATABASE_URL: 'file::memory:', MIGRATION_SHADOW_DATABASE_URL: '' });
   if (!res.ok) {
     failures.push('SQLite 迁移集与 schema.prisma 存在漂移（prisma migrate diff 报差异）');
     return;
@@ -181,13 +179,16 @@ function checkPostgresDrift() {
     console.log('        （静态表覆盖检查已在 [2/4] 完成；要跑动态检查请提供 PostgreSQL 影子库 URL）');
     return;
   }
+  if (!/^postgres(ql)?:\/\//.test(shadow) || shadow === process.env.DATABASE_URL) {
+    failures.push('Use a separate, disposable PostgreSQL shadow database');
+    return;
+  }
   const res = runPrisma([
     'migrate', 'diff',
     '--from-migrations', PG_MIGRATIONS,
-    '--to-schema-datamodel', PG_SCHEMA,
-    '--shadow-database-url', shadow,
+    '--to-schema', PG_SCHEMA,
     '--exit-code',
-  ]);
+  ], { DATABASE_URL: 'postgresql://127.0.0.1:1/unused', MIGRATION_SHADOW_DATABASE_URL: shadow });
   if (!res.ok) {
     failures.push('PostgreSQL 迁移集与 prisma/postgres/schema.prisma 存在漂移');
     return;

@@ -32,7 +32,6 @@ generator client {
 
 datasource db {
   provider = "sqlite" // SQLite（默认）。PostgreSQL 用 prisma/postgres/schema.prisma，勿手改
-  url      = env("DATABASE_URL")
 }
 
 // 风险地址主表

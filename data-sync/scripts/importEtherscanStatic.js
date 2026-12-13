@@ -12,14 +12,14 @@
  *   3) 入口失败以非 0 退出码结束。
  */
 
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('../src/utils/prismaClient');
 require('dotenv').config();
 
 const {
   CANONICAL_SANCTIONED_ADDRESSES,
 } = require('../src/adapters/canonicalAddresses');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 // [FIX 2026-12-09 P2] --dry-run：不连库、不写库、不写审计日志，只报告影响面。
 //   此前批量写库既无 dry-run 也无确认/快照。

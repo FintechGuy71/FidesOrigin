@@ -14,14 +14,14 @@
  *      现按失败累积出 PARTIAL/FAILED + 明细，并在失败时以非 0 退出码结束。
  */
 
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('../src/utils/prismaClient');
 const { OpenSourceEnhancedAdapter } = require('../src/adapters/openSourceEnhancedAdapter');
 const { EtherscanAdapter } = require('../src/adapters/etherscanAdapter');
 const { OFACAdapter } = require('../src/adapters/ofacAdapter');
 const { ChainalysisAdapter } = require('../src/adapters/chainalysisAdapter');
 require('dotenv').config();
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 class ComprehensiveDataImporter {
   constructor() {
