@@ -229,6 +229,8 @@
   @media (min-width: 48rem) {
     .article-cover-frame .fio-plate :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 9px; }
     .article-cover-frame .fio-plate .fio-art-text-dim { font-size: 8.5px; }
+    .article-cover-frame .fio-plate > svg > text:nth-child(2) { transform: translateY(-12px); }
+    .article-cover-frame .fio-plate .screening-input { transform: translateY(29px); }
   }
   /* 内页 Hero 与案例插画：800 单位 / 591–603px → 0.74–0.75 */
   :is(.editorial-hero-art, .scenario-art) > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 17px; letter-spacing: .07em; }
@@ -288,6 +290,7 @@
     .fio-plate .fio-art-text { fill: var(--art-node); }
     .fio-plate .fio-art-text-dim { font-size: 19px; letter-spacing: .02em; fill: var(--art-node); opacity: .88; }
     .fio-plate .capability-secondary { display: none; }
+    .fio-plate .proof-node { transform: translateY(2.5px); }
     .editorial-hero-art > .fio-art text { display: block; }
     .editorial-hero-art > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 24px; letter-spacing: .03em; }
     .editorial-hero-art > .fio-art .fio-art-text-dim { font-size: 21px; letter-spacing: .03em; }

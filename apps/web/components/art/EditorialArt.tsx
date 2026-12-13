@@ -267,7 +267,7 @@ function OfacScreening() {
         );
       })}
       <Node x={sx} y={sy} r={sr} tone="node" />
-      <Label x={sx} y={sy - 78} anchor="middle" className="fio-art-text">ADDRESS</Label>
+      <Label x={sx} y={sy - 78} anchor="middle" className="fio-art-text screening-input">ADDRESS</Label>
     </Fig>
   );
 }

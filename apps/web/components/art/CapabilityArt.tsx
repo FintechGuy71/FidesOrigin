@@ -1,19 +1,10 @@
 import type { ReactNode } from "react";
+import { receipts, rootUpdate, shortHash } from "./auditEvidence";
 import { Arc, Bar, Diamond, Label, Node, Path, Rings, Scene, Ticks, polar } from "./primitives";
 
 /* 800 × 600. All three plates use the same side margins and evidence baseline. */
 const W = 800;
 const H = 600;
-
-/* 三笔交易是 2026-12-12 写入 Sepolia 的真实收据；Merkle 根 0x62c7…0c53 是
-   2026-12-10 的链上更新（tx 0x02cafd11…1b88，区块 12309982）。两者日期不同，
-   因此正文只说「可在 Etherscan 上核对」，不写统一的同步日期。 */
-const RECEIPTS: Array<[string, string]> = [
-  ["0x2a2c…4da4", "12322502"],
-  ["0xef1a…20cc", "12322503"],
-  ["0xed4a…c108", "12322504"],
-];
-const MERKLE_ROOT = "0x62c7…0c53";
 
 /** 坐标精度：一位小数。 */
 const n1 = (v: number) => (Math.round(v * 10) / 10).toString();
@@ -86,12 +77,12 @@ export function PolicyEngineArt() {
       {/* 三幅能力图版共用左轨 x=48 与右轨 x=751：此前 cap-1 是 48–750、cap-2 是 84–749.5、
           cap-3 是 84–716，三幅并排时没有共同横向度量。 */}
       <Path d={`M48 ${y}H84M176 ${y}H224M316 ${y}H364M456 ${y}H504`} className="fio-art-link" />
-      <Path d="M569.2 335.2L640 236H683M569.3 388.7L640 486H683" className="fio-art-link" />
+      <Path d="M570.4 336.4L650 236H683M570.5 387.5L650 486H683" className="fio-art-link" />
       {gates.map(([name, x]) => (
         <g key={name}>
           <Diamond cx={x} cy={y} r={46} className="fio-art-figure-surface" />
           <Node x={x} y={y} r={x === 550 ? 8 : 6} tone={x === 550 ? "accent" : "node"} />
-          <Label x={x === 550 ? x - 12 : x} y={y - 76} anchor="middle" className="fio-art-text">{name}</Label>
+          <Label x={x} y={y - 76} anchor="middle" className="fio-art-text">{name}</Label>
         </g>
       ))}
       <Label x={698} y={240} className="fio-art-text">ALLOW</Label>
@@ -117,37 +108,37 @@ export function AuditLedgerArt() {
           两条入边对称落在 ROOT 底边的 x=380 / x=420，互不重合。 */}
       <Path d="M301 350V338H224V324M498 350V338H695V350M596 338V324M596 292V276H420V264" className="fio-art-link" />
       <Bar x={330} y={232} width={140} height={32} className="fio-art-figure-surface" />
-      <Label x={400} y={253} anchor="middle" className="fio-art-text">ROOT</Label>
+      <Label x={400} y={253} anchor="middle" className="fio-art-text proof-node">ROOT</Label>
       {mids.map(([x, name]) => (
         <g key={name}>
           <Bar x={x - 62} y={292} width={124} height={32} className="fio-art-figure-surface" />
-          <Label x={x} y={313} anchor="middle" className="fio-art-text-dim">{name}</Label>
+          <Label x={x} y={313} anchor="middle" className="fio-art-text-dim proof-node">{name}</Label>
         </g>
       ))}
       {leaves.map(([x, name], index) => (
         <g key={name}>
           <Bar x={x - 56} y={350} width={112} height={32} className={index === 0 ? "fio-art-accent-surface" : "fio-art-figure-surface"} />
-          <Label x={x} y={371} anchor="middle" className={index === 0 ? "fio-art-text-accent" : "fio-art-text-dim"}>{name}</Label>
+          <Label x={x} y={371} anchor="middle" className={index === 0 ? "fio-art-text-accent proof-node" : "fio-art-text-dim proof-node"}>{name}</Label>
         </g>
       ))}
       {/* 强调路径必须画在方框之后：它的三个端点都落在方框边缘上，画在之前会被方框
           的 50% 白描边盖住，叠出 11.626 / 10.533 / 10.657:1 —— 比面板强调色 9.243:1
           还亮。画在之后是强调色盖住方框边，接点处是纯强调色。 */}
       <Path d="M104 350V338H180V324M202 292V276H380V264" className="fio-art-accent" />
-      <Label x={50} y={422} className="fio-art-text-dim">RISK RECEIPTS</Label>
-      <Label x={50} y={458} className="fio-art-text fio-art-hash">12 DEC 2026</Label>
-      {RECEIPTS.map(([tx, block], index) => {
+      <Label x={50} y={418} className="fio-art-text-dim">RISK RECEIPTS</Label>
+      <Label x={50} y={452} className="fio-art-text fio-art-hash">12 DEC 2026</Label>
+      {receipts.map(({ tx, block }, index) => {
         const y = 414 + index * 34;
         return (
           <g key={tx}>
-            <Label x={354} y={y + 4} className="fio-art-text fio-art-hash">{tx}</Label>
+            <Label x={354} y={y + 4} className="fio-art-text fio-art-hash">{shortHash(tx)}</Label>
             <Label x={750} y={y + 4} anchor="end" className="fio-art-text fio-art-hash">BLOCK {block}</Label>
           </g>
         );
       })}
       <Path d="M50 506H750" className="fio-art-link" />
       <Label x={50} y={538} className="fio-art-text-dim">MERKLE ROOT · 10 DEC 2026</Label>
-      <Label x={750} y={538} anchor="end" className="fio-art-text fio-art-hash">{MERKLE_ROOT}</Label>
+      <Label x={750} y={538} anchor="end" className="fio-art-text fio-art-hash">{shortHash(rootUpdate.root)}</Label>
     </Fig>
   );
 }

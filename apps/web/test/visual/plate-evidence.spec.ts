@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { receipts, rootUpdate, shortHash } from "../../components/art/auditEvidence";
 
 const routes = [
   ["/", "hero", "cap-1", "cap-2", "cap-3"],
@@ -15,6 +16,38 @@ const routes = [
     "mica-stablecoin-compliance", "why-on-chain-compliance",
   ].map(slug => ["/blog/" + slug, slug]),
 ];
+
+test("mobile audit evidence can be read and verified outside the SVG in every locale", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/v1/public/**", route => route.abort());
+  for (const url of ["/", "/cn", "/tw", "/jp"]) {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    const links = page.locator(".capability-source a");
+    await expect(links).toHaveCount(4);
+    if (process.env.PLATE_EVIDENCE_DIR) {
+      const locale = url.slice(1) || "en";
+      await page.locator(".capability-source").screenshot({
+        path: path.join(process.env.PLATE_EVIDENCE_DIR, "sources", locale + ".png"),
+        animations: "disabled",
+      });
+    }
+    for (const [i, record] of [...receipts, rootUpdate].entries()) {
+      const link = links.nth(i);
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute("href", "https://eth-sepolia.blockscout.com/tx/" + record.tx);
+      await expect(link).toContainText("#" + record.block);
+      await expect(link).toContainText(shortHash("root" in record ? record.root : record.tx));
+      const bounds = await link.evaluate(a => {
+        const rect = a.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, font: parseFloat(getComputedStyle(a).fontSize) };
+      });
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(320);
+      expect(bounds.font).toBeGreaterThanOrEqual(14);
+    }
+  }
+});
 
 for (const width of [1440, 390, 320]) {
   test(`17 illustrations at ${width}px keep their labels inside the plate and clear of paths`, async ({ page }, info) => {
