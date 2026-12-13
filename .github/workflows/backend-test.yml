@@ -39,9 +39,11 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 [pin]
         with:
-          python-version: '3.12'
+          python-version: '3.13'
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
 
       - name: Install backend dependencies
         run: |
@@ -65,9 +67,15 @@ jobs:
           pytest tests/ -v --tb=short 2>&1 | tee pytest.log
           exit ${PIPESTATUS[0]}
 
+      - name: Verify production image and compiled drivers
+        run: |
+          docker build -t fidesorigin-backend:ci backend
+          docker run --rm --network none fidesorigin-backend:ci python -c \
+            'import sys, asyncpg, sqlalchemy, redis, gunicorn, uvicorn; assert sys.version_info[:2] == (3, 13)'
+
       # 失败时把关键信息转成 check-run 注解（供 API 读取，便于远程诊断）
       - name: Report failures as annotations
-        if: failure()
+        if: failure() && hashFiles('backend/pytest.log') != ''
         run: |
           cd backend
           grep -E "^(FAILED|ERROR)" pytest.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
