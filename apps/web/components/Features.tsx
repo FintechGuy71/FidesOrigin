@@ -19,13 +19,15 @@ type Feature = {
   description: string;
   tags: string[];
   caption: string;
+  /** 图版里印着可核对数据时，正文必须给出处；没有数据的三幅不传。 */
+  source?: string;
 };
 
 export default function Features({ d }: { d: Dict["home"]["features"] }) {
   const features: Feature[] = [
     { number: "01", title: d.f1Title, subtitle: d.f1Sub, description: d.f1Desc, tags: ["OFAC", "UKSL", "OpenSanctions", "Scam Sniffer"], caption: d.radarCaption },
     { number: "02", title: d.f2Title, subtitle: d.f2Sub, description: d.f2Desc, tags: ["KYC/AML", "Tx Limits", "Timelock"], caption: d.policyCaption },
-    { number: "03", title: d.f3Title, subtitle: d.f3Sub, description: d.f3Desc, tags: ["Receipts", "Merkle Proofs", "Final State"], caption: d.shieldCaption },
+    { number: "03", title: d.f3Title, subtitle: d.f3Sub, description: d.f3Desc, tags: ["Receipts", "Merkle Proofs", "Final State"], caption: d.shieldCaption, source: d.f3Source },
   ];
 
   return (
@@ -50,6 +52,7 @@ export default function Features({ d }: { d: Dict["home"]["features"] }) {
                     <li key={tag}>{tag}</li>
                   ))}
                 </ul>
+                {feature.source ? <p className="capability-source">{feature.source}</p> : null}
               </div>
               <figure className="capability-visual">
                 <figcaption className="capability-art-caption">

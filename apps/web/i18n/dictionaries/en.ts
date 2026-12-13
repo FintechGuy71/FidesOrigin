@@ -239,6 +239,7 @@ const en = {
       f3Title: "Audit & Compliance",
       f3Sub: "Verifiable audit evidence",
       f3Desc: "Chain updates retain transaction receipts and final-state readback evidence, with independently verifiable Merkle proofs for sanctioned profiles.",
+      f3Source: "The figure's receipts 0x2a2c…4da4 / 0xef1a…20cc / 0xed4a…c108 are in Sepolia blocks 12322502–12322504 and the Merkle root is 0x62c7…0c53 — check each on Etherscan.",
       radarCaption: "Risk Radar — Verified Intelligence",
       policyCaption: "Policy Chain — On-chain Execution",
       shieldCaption: "Audit Shield — Verifiable Trail",

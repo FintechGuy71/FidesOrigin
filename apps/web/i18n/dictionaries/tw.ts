@@ -240,6 +240,7 @@ const tw: Dict = {
       f3Title: "審計與合規",
       f3Sub: "可驗證審計證據",
       f3Desc: "鏈上更新保留交易回執與最終狀態回讀證據，制裁檔案附有可獨立驗證的 Merkle 證明。",
+      f3Source: "圖中的交易回執 0x2a2c…4da4 / 0xef1a…20cc / 0xed4a…c108 位於 Sepolia 區塊 12322502–12322504，Merkle 根為 0x62c7…0c53 —— 均可逐條在 Etherscan 上核對。",
       radarCaption: "風險雷達 — 已驗證情報",
       policyCaption: "策略鏈 — 鏈上執行",
       shieldCaption: "審計之盾 — 可驗證追蹤",

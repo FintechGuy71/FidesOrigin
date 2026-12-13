@@ -40,7 +40,10 @@
        几乎不可读（案例页三幅图版实测底色 rgb(237,243,245)）。
        这里改为墨面令牌，与 .editorial-hero-art 的 #050c16 底同源。 */
     --editorial-art-bg: var(--p-night);
-    --editorial-art-line: var(--p-night-3);
+    /* 画框发丝线：--p-night-3（#1b2c38）对 #0a1319 只有 1.307:1，跌破「纯装饰发丝线
+       ≥1.5:1」；--p-night-4（#2a4252）是 1.785:1 / 1.580:1。五类画框必须同色 ——
+       同一角色两种色就是用户明确要求消灭的样式冲突。 */
+    --editorial-art-line: var(--p-night-4);
 
     /* 按钮在两种表面上的取值；ink 区块只需覆盖这四个变量即可整体翻转。 */
     --btn-secondary-border: var(--hairline-paper);
@@ -174,19 +177,17 @@
     height: auto;
     max-height: none;
     aspect-ratio: 2048 / 1900;
-    border: 1px solid var(--hairline-ink);
+    border: 1px solid var(--p-night-4);
     border-radius: 0;
-    background:
-      radial-gradient(120% 90% at 50% 0%, rgba(60, 210, 225, .07), transparent 62%),
-      var(--p-night);
+    /* 平墨底：原先叠了一层极淡的青色径向光，实测顶部 [12,27,33] 而其余 12 幅是
+       #0a1319 —— 17 幅图版因此落在两种底面上，线条对比度也随之分叉。 */
+    background: var(--p-night);
     object-fit: cover;
   }
-  /* 面板底是 --p-night，而 .fio-art 的 ink 色块默认只有 --p-night-2（差 4% 亮度），
-     在深色面板上几乎读不出形状。Hero 里的插画整体提一档。 */
-  .fio-art-hero .editorial-hero-art .fio-art {
-    --art-surface: var(--p-night-3);
-    --art-line-soft: var(--p-night-4);
-  }
+  /* 曾在这里把 --art-surface / --art-line-soft 提一档，结果同一幅图版在
+     内页 Hero 与案例页渲染出两套配色（实测 wallet 菱形填充 #1b2c38 / #12202a，
+     stablecoin 表盘环对比度 1.404:1 / 1.184:1）。图形本体现在统一走
+     .fio-art-figure，不再依赖底面提亮，覆写删除。 */
   .fio-art-hero .display { font-size: clamp(2.75rem, 5vw, 4.5rem) !important; }
   .blog-hero + .hr-fade { display: none; }
 
@@ -505,7 +506,7 @@
     width: 100%;
     height: auto;
     aspect-ratio: 1536 / 900;
-    border: 1px solid var(--editorial-art-line);
+    border: 1px solid var(--p-night-4);
     border-radius: 0;
     background: var(--editorial-art-bg);
     object-fit: contain;
