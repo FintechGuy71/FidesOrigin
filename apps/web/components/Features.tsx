@@ -1,4 +1,5 @@
 import { CapabilityArt } from "@/components/art/CapabilityArt";
+import { receiptUrl, receipts, rootUpdate, shortHash } from "@/components/art/auditEvidence";
 import type { Dict } from "@/i18n/dictionaries/en";
 
 /* ================================================================
@@ -19,15 +20,14 @@ type Feature = {
   description: string;
   tags: string[];
   caption: string;
-  /** 图版里印着可核对数据时，正文必须给出处；没有数据的三幅不传。 */
-  source?: string;
+  evidence?: boolean;
 };
 
 export default function Features({ d }: { d: Dict["home"]["features"] }) {
   const features: Feature[] = [
     { number: "01", title: d.f1Title, subtitle: d.f1Sub, description: d.f1Desc, tags: ["OFAC", "UKSL", "OpenSanctions", "Scam Sniffer"], caption: d.radarCaption },
     { number: "02", title: d.f2Title, subtitle: d.f2Sub, description: d.f2Desc, tags: ["KYC/AML", "Tx Limits", "Timelock"], caption: d.policyCaption },
-    { number: "03", title: d.f3Title, subtitle: d.f3Sub, description: d.f3Desc, tags: ["Receipts", "Merkle Proofs", "Final State"], caption: d.shieldCaption, source: d.f3Source },
+    { number: "03", title: d.f3Title, subtitle: d.f3Sub, description: d.f3Desc, tags: ["Receipts", "Merkle Proofs", "Final State"], caption: d.shieldCaption, evidence: true },
   ];
 
   return (
@@ -52,7 +52,24 @@ export default function Features({ d }: { d: Dict["home"]["features"] }) {
                     <li key={tag}>{tag}</li>
                   ))}
                 </ul>
-                {feature.source ? <p className="capability-source">{feature.source}</p> : null}
+                {feature.evidence && (
+                  <dl className="capability-source">
+                    <dt>{d.f3Source} <time dateTime="2026-12-12">2026-12-12</time></dt>
+                    <dd>
+                      {receipts.map(({ tx, block }) => (
+                        <a key={tx} href={receiptUrl(tx)}>
+                          <span>#{block}</span> {shortHash(tx)} <span aria-hidden="true">↗</span>
+                        </a>
+                      ))}
+                    </dd>
+                    <dt>{d.f3RootSource} <time dateTime="2026-12-10">2026-12-10</time></dt>
+                    <dd>
+                      <a href={receiptUrl(rootUpdate.tx)}>
+                        <span>#{rootUpdate.block}</span> {shortHash(rootUpdate.root)} <span aria-hidden="true">↗</span>
+                      </a>
+                    </dd>
+                  </dl>
+                )}
               </div>
               <figure className="capability-visual">
                 <figcaption className="capability-art-caption">

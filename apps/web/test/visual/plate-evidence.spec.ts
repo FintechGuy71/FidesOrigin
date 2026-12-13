@@ -1,0 +1,131 @@
+import { expect, test } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { receipts, rootUpdate, shortHash } from "../../components/art/auditEvidence";
+
+const routes = [
+  ["/", "hero", "cap-1", "cap-2", "cap-3"],
+  ["/about", "about-trust"],
+  ["/security", "security-review"],
+  ["/use-cases/stablecoin-compliance", "use-case-stablecoin"],
+  ["/use-cases/rwa-tokenization", "use-case-rwa"],
+  ["/use-cases/smart-wallet", "use-case-smart-wallet"],
+  ["/case-studies", "scenario-stablecoin-controls", "scenario-rwa-controls", "scenario-wallet-controls"],
+  ...[
+    "travel-rule-on-chain", "ofac-sanctions-screening-blockchain", "hong-kong-stablecoin-license",
+    "mica-stablecoin-compliance", "why-on-chain-compliance",
+  ].map(slug => ["/blog/" + slug, slug]),
+];
+
+test("mobile audit evidence can be read and verified outside the SVG in every locale", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/v1/public/**", route => route.abort());
+  for (const url of ["/", "/cn", "/tw", "/jp"]) {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    const links = page.locator(".capability-source a");
+    await expect(links).toHaveCount(4);
+    if (process.env.PLATE_EVIDENCE_DIR) {
+      const locale = url.slice(1) || "en";
+      await page.locator(".capability-source").screenshot({
+        path: path.join(process.env.PLATE_EVIDENCE_DIR, "sources", locale + ".png"),
+        animations: "disabled",
+      });
+    }
+    for (const [i, record] of [...receipts, rootUpdate].entries()) {
+      const link = links.nth(i);
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute("href", "https://eth-sepolia.blockscout.com/tx/" + record.tx);
+      await expect(link).toContainText("#" + record.block);
+      await expect(link).toContainText(shortHash("root" in record ? record.root : record.tx));
+      const bounds = await link.evaluate(a => {
+        const rect = a.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, font: parseFloat(getComputedStyle(a).fontSize) };
+      });
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(320);
+      expect(bounds.font).toBeGreaterThanOrEqual(14);
+    }
+  }
+});
+
+for (const width of [1440, 390, 320]) {
+  test(`17 illustrations at ${width}px keep their labels inside the plate and clear of paths`, async ({ page }, info) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const root = process.env.PLATE_EVIDENCE_DIR || info.outputPath("plates");
+    const dest = width === 1440 ? root : path.join(root, String(width));
+    await mkdir(dest, { recursive: true });
+    const manifest = [];
+    // The static export already contains its timestamped metrics.
+    await page.route("**/api/v1/public/**", route => route.abort());
+    for (const [url, ...names] of routes) {
+      const response = await page.goto(url, { waitUntil: "domcontentloaded" });
+      expect(response?.ok()).toBeTruthy();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const frames = page.locator(".hero-field-art, .fio-plate");
+      await expect(frames).toHaveCount(names.length);
+      for (const [i, name] of names.entries()) {
+        const frame = frames.nth(i);
+        await frame.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+        await expect(frame).toBeVisible();
+        await expect(frame.locator("svg").first()).toBeVisible();
+        const geometry = await frame.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          const labels = Array.from(el.querySelectorAll("text")).map(node => {
+            const r = node.getBoundingClientRect();
+            return { text: node.textContent, x: r.left - box.left, y: r.top - box.top, width: r.width, height: r.height };
+          }).filter(r => r.width && r.height);
+          const collisions = new Set<string>();
+          for (const [j, a] of labels.entries()) {
+            for (const b of labels.slice(j + 1)) {
+              if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) {
+                collisions.add(`${a.text} / ${b.text}`);
+              }
+            }
+          }
+          // Sample actual outlines. A containing circle or rectangle can share a
+          // bounding box with a label without crossing the text.
+          for (const shape of el.querySelectorAll<SVGGeometryElement>("path, circle, rect, line, ellipse")) {
+            const matrix = shape.getScreenCTM();
+            if (!matrix || !labels.length) continue;
+            const len = shape.getTotalLength();
+            const step = 0.75 / Math.hypot(matrix.a, matrix.b);
+            for (let d = 0; d <= len; d += step) {
+              const p = shape.getPointAtLength(d).matrixTransform(matrix);
+              const x = p.x - box.left, y = p.y - box.top;
+              for (const a of labels) {
+                if (x >= a.x && x <= a.x + a.width && y >= a.y && y <= a.y + a.height) {
+                  collisions.add(`${a.text} / ${shape.tagName}`);
+                }
+              }
+            }
+          }
+          return { width: box.width, height: box.height, labels, collisions: [...collisions] };
+        });
+        expect(geometry.width).toBeGreaterThan(100);
+        const visible = geometry.labels.map(label => label.text);
+        if (name !== "hero" || width === 1440) expect(visible.length, name).toBeGreaterThan(0);
+        if (name === "travel-rule-on-chain") {
+          expect(visible).toEqual(expect.arrayContaining(["PAYMENT REQUEST", "COMPLIANCE ACK"]));
+        }
+        if (name === "cap-3") {
+          expect(visible).toEqual(expect.arrayContaining(["12 DEC 2026", "MERKLE ROOT · 10 DEC 2026"]));
+        }
+        if (name === "security-review") expect(visible.some(label => label?.includes("EXAMPLE"))).toBe(true);
+        for (const label of geometry.labels) {
+          expect.soft(label.x, name + " " + label.text).toBeGreaterThanOrEqual(-1);
+          expect.soft(label.y, name + " " + label.text).toBeGreaterThanOrEqual(-1);
+          expect.soft(label.x + label.width, name + " " + label.text).toBeLessThanOrEqual(geometry.width + 1);
+          expect.soft(label.y + label.height, name + " " + label.text).toBeLessThanOrEqual(geometry.height + 1);
+        }
+        expect.soft(geometry.collisions, name + " label collisions").toEqual([]);
+        await frame.screenshot({ path: path.join(dest, name + ".png"), animations: "disabled", type: "png" });
+        manifest.push({ name, url, ...geometry });
+      }
+    }
+    expect(manifest).toHaveLength(17);
+    await writeFile(path.join(dest, "measures.json"), JSON.stringify(manifest, null, 2));
+  });
+}
