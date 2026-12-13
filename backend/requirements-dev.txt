@@ -7,7 +7,7 @@ isort==5.13.2
 mypy==1.8.0
 aiosqlite==0.20.0
 asgi-lifespan==2.1.0
-fakeredis[lua]==2.21.3
+fakeredis[lua]==2.41.0
 
 # [AUDIT 2026-12-09 P2] 临时 PostgreSQL 实例。tests/ 全套依赖实时 PostgreSQL
 # （conftest.py 的 TEST_DATABASE_URL），此前该依赖未声明 → 套件只能在装有

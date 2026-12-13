@@ -14,6 +14,7 @@ from redis.asyncio import Redis
 
 from app.config import get_settings
 from app.core.logging import get_logger
+from app.core.redis_policy import single_attempt
 
 logger = get_logger(__name__)
 # settings = get_settings()  # 不再在模块级别缓存
@@ -51,6 +52,7 @@ class CacheService:
             "max_connections": _settings.REDIS_POOL_SIZE,
             "socket_connect_timeout": _settings.REDIS_POOL_TIMEOUT,
             "socket_timeout": _settings.REDIS_POOL_TIMEOUT,
+            "retry": single_attempt(),
             "socket_keepalive": True,
             "health_check_interval": 30,
             "decode_responses": True,
