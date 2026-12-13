@@ -91,21 +91,16 @@ export function HeroFieldArt() {
           档案数来自 metrics.generated.ts（构建期拉取的真实值），SNAPSHOT 是这两个
           数的拉取日期。此前这里印着编造的区块高度、经纬度与冻结的同步时间。 */}
       <Brackets x={24} y={24} width={952} height={952} len={24} className="fio-art-figure" />
-      {/* 四角读数整体必须落在外环（r=478）之外：文字包围盒离圆心最近的那个角要 > 479。
-          原先放在 y=92/116，CHAIN 11155111（152 单位）在 y=116 的可用宽度只有 137，
-          末尾两位数压在环上；把日期接在 RECORDS 后面更长（223 单位），直接穿过环。
-          68/92 与 908/932 之后 CHAIN 11155111 距外环实测只有 3.61px，再移到
-          60/84 与 916/940。实测四块的净空：CHAIN 11155111 **14.4 单位（9.2px）**、
-          SEPOLIA 52.8、RECORDS 53.2、5,348 49.7、PROFILES 31.2、145 67.3、
-          SNAPSHOT 31.2、2026-12-07 34.0 —— 单位是 viewBox 单位。 */}
-      <Label x={72} y={60} className="fio-art-text-dim">SEPOLIA</Label>
+      {/* Allow 32 units per row for Firefox's taller Linux fallback font.
+          The inner two baselines stay clear of the outer ring. */}
+      <Label x={72} y={52} className="fio-art-text-dim">SEPOLIA</Label>
       <Label x={72} y={84} className="fio-art-text-dim">CHAIN 11155111</Label>
-      <Label x={928} y={60} anchor="end" className="fio-art-text-dim">RECORDS</Label>
+      <Label x={928} y={52} anchor="end" className="fio-art-text-dim">RECORDS</Label>
       <Label x={928} y={84} anchor="end" className="fio-art-text-dim">{siteMetrics.riskAddresses}</Label>
       <Label x={72} y={916} className="fio-art-text-dim">PROFILES</Label>
-      <Label x={72} y={940} className="fio-art-text-dim">{siteMetrics.onchainProfiles}</Label>
+      <Label x={72} y={948} className="fio-art-text-dim">{siteMetrics.onchainProfiles}</Label>
       <Label x={928} y={916} anchor="end" className="fio-art-text-dim">SNAPSHOT</Label>
-      <Label x={928} y={940} anchor="end" className="fio-art-text-dim">{snapshot}</Label>
+      <Label x={928} y={948} anchor="end" className="fio-art-text-dim">{snapshot}</Label>
     </Scene>
   );
 }

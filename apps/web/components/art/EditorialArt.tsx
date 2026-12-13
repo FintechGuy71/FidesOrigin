@@ -45,7 +45,7 @@ function Fig({
   return (
     <Scene viewBox={`0 0 ${w} ${h}`} tone="ink" className="editorial-plate fio-plate">
       <Label x={48} y={78} className="fio-art-text">{title}</Label>
-      <Label x={48} y={110} className="fio-art-text-dim">{caption}</Label>
+      <Label x={48} y={h === 740 ? 118 : 110} className="fio-art-text-dim">{caption}</Label>
       {children}
     </Scene>
   );

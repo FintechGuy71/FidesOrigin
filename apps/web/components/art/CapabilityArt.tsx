@@ -77,7 +77,7 @@ export function PolicyEngineArt() {
       {/* 三幅能力图版共用左轨 x=48 与右轨 x=751：此前 cap-1 是 48–750、cap-2 是 84–749.5、
           cap-3 是 84–716，三幅并排时没有共同横向度量。 */}
       <Path d={`M48 ${y}H84M176 ${y}H224M316 ${y}H364M456 ${y}H504`} className="fio-art-link" />
-      <Path d="M570.4 336.4L650 236H683M570.5 387.5L650 486H683" className="fio-art-link" />
+      <Path d="M572.4 338.4L670 236H683M572.6 385.4L670 486H683" className="fio-art-link" />
       {gates.map(([name, x]) => (
         <g key={name}>
           <Diamond cx={x} cy={y} r={46} className="fio-art-figure-surface" />
@@ -106,25 +106,25 @@ export function AuditLedgerArt() {
       {/* NODE B 必须也有通往 ROOT 的边：只有左侧一条入边时，{LEAF 03, LEAF 04, NODE B}
           与 {LEAF 01, LEAF 02, NODE A, ROOT} 是两个不连通分量，NODE B 读作孤儿。
           两条入边对称落在 ROOT 底边的 x=380 / x=420，互不重合。 */}
-      <Path d="M301 350V338H224V324M498 350V338H695V350M596 338V324M596 292V276H420V264" className="fio-art-link" />
-      <Bar x={330} y={232} width={140} height={32} className="fio-art-figure-surface" />
-      <Label x={400} y={253} anchor="middle" className="fio-art-text proof-node">ROOT</Label>
+      <Path d="M301 338V326H224V314M498 338V326H695V338M596 326V314M596 270V258H420V246" className="fio-art-link" />
+      <Bar x={330} y={202} width={140} height={44} className="fio-art-figure-surface" />
+      <Label x={400} y={229} anchor="middle" className="fio-art-text proof-node">ROOT</Label>
       {mids.map(([x, name]) => (
         <g key={name}>
-          <Bar x={x - 62} y={292} width={124} height={32} className="fio-art-figure-surface" />
-          <Label x={x} y={313} anchor="middle" className="fio-art-text-dim proof-node">{name}</Label>
+          <Bar x={x - 62} y={270} width={124} height={44} className="fio-art-figure-surface" />
+          <Label x={x} y={297} anchor="middle" className="fio-art-text-dim proof-node">{name}</Label>
         </g>
       ))}
       {leaves.map(([x, name], index) => (
         <g key={name}>
-          <Bar x={x - 56} y={350} width={112} height={32} className={index === 0 ? "fio-art-accent-surface" : "fio-art-figure-surface"} />
-          <Label x={x} y={371} anchor="middle" className={index === 0 ? "fio-art-text-accent proof-node" : "fio-art-text-dim proof-node"}>{name}</Label>
+          <Bar x={x - 56} y={338} width={112} height={44} className={index === 0 ? "fio-art-accent-surface" : "fio-art-figure-surface"} />
+          <Label x={x} y={365} anchor="middle" className={index === 0 ? "fio-art-text-accent proof-node" : "fio-art-text-dim proof-node"}>{name}</Label>
         </g>
       ))}
       {/* 强调路径必须画在方框之后：它的三个端点都落在方框边缘上，画在之前会被方框
           的 50% 白描边盖住，叠出 11.626 / 10.533 / 10.657:1 —— 比面板强调色 9.243:1
           还亮。画在之后是强调色盖住方框边，接点处是纯强调色。 */}
-      <Path d="M104 350V338H180V324M202 292V276H380V264" className="fio-art-accent" />
+      <Path d="M104 338V326H180V314M202 270V258H380V246" className="fio-art-accent" />
       <Label x={50} y={418} className="fio-art-text-dim">RISK RECEIPTS</Label>
       <Label x={50} y={452} className="fio-art-text fio-art-hash">12 DEC 2026</Label>
       {receipts.map(({ tx, block }, index) => {
