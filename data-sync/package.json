@@ -35,7 +35,7 @@
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
-    "prisma": "^5.0.0"
+    "prisma": "^7.10.1"
   },
   "overrides": {
     "ws": "8.23.0"
