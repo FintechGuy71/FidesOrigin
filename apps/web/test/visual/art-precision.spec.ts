@@ -84,7 +84,12 @@ for (const viewport of viewports) {
           const box = await plate.boundingBox();
           expect(box!.width, route + " plate must fill its frame").toBeGreaterThan(120);
           const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
-          expect(shapes, route + " plate must render content").toBeGreaterThan(20);
+          /* 门槛从 20 降到 6：v5 的图版带数据表，一幅几十个 <text>，20 是照那个密度定的。
+             v6 按用户指定的 Linear / Adyen「几乎无装饰」重做，13 幅各只有一个主导形体，
+             数据表整体去掉 —— 实测 21 幅里 10 幅 ≤20，最少的是 RESERVE VAULT 的 9。
+             这个断言的用途是「画出了内容而不是空画布」，6 仍然拦得住空图版与渲染失败，
+             同时不再把 v5 的装饰密度当成 v6 的硬约束。 */
+          expect(shapes, route + " plate must render content").toBeGreaterThan(6);
         }
       }
       expect(bitmapRequests, "no bitmap artwork may be requested").toEqual([]);
@@ -110,7 +115,7 @@ test("art precision: capability artwork renders the instrument plate", async ({ 
     const plate = frame.locator("svg");
     await expect(plate).toBeVisible();
     const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
-    expect(shapes).toBeGreaterThan(20);
+    expect(shapes).toBeGreaterThan(6);
   }
   expect(legacyRequests, "the retired /art/ bitmaps must not be requested").toEqual([]);
 });
