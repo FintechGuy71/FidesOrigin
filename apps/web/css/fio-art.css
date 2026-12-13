@@ -144,9 +144,12 @@
      强调节点（.fio-art-node-accent）保持实心，是画面里唯一的实心点。 */
   .fio-art-node { fill: var(--art-surface); stroke: var(--art-node); stroke-width: 2; stroke-opacity: .72; }
   .fio-plate .fio-art-node,
-  .fio-plate .fio-art-node-guard { vector-effect: non-scaling-stroke; }
+  .fio-plate .fio-art-node-guard,
+  .hero-field-art .fio-art-node-guard { vector-effect: non-scaling-stroke; }
   /* 护圈：4px 宽的图版底色描边，盖住 r−2px…r+2px；节点描边（2px，r±1px）画在它上面。 */
   .fio-art-node-guard { fill: none; stroke: var(--art-plate-bg); stroke-width: 4; }
+  /* 半透明节点中心也要遮住底层连线。 */
+  .fio-art-node-guard:has(+ .fio-art-node-dim) { fill: var(--art-plate-bg); }
   .fio-art-node-dim { fill: var(--art-node); opacity: .35; }
   .fio-art-node-line { fill: var(--art-surface); stroke: var(--art-node); stroke-width: 1; }
   .fio-art-node-accent { fill: var(--art-accent); }

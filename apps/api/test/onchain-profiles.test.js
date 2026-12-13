@@ -99,6 +99,20 @@ test('serves the cached value without a second upstream query', async () => {
   assert.equal(calls, 1);
 });
 
+test('concurrent profile readers share a single pagination pass', async () => {
+  let calls = 0;
+  global.fetch = async () => {
+    calls += 1;
+    await new Promise(resolve => setImmediate(resolve));
+    return page(['one', 'two']);
+  };
+  const handler = load();
+  const replies = [response(), response(), response()];
+  await Promise.all(replies.map(res => handler(request(), res)));
+  assert.deepEqual(replies.map(res => res.body.onchain_profiles_total), [2, 2, 2]);
+  assert.equal(calls, 1);
+});
+
 test('a failed upstream is not retried inside the cooldown window', async () => {
   let calls = 0;
   global.fetch = async () => {

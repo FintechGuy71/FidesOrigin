@@ -82,7 +82,7 @@ async function proxyToBackend(backendPath, options = {}) {
       headers['X-Request-Signature'] = _signRequest(method, backendPath, timestamp, bodyStr);
     }
 
-    const { sign, forwardAuth, timeoutMs = 10000, retries: _retries, retryDelayMs: _retryDelayMs, ...fetchOptions } = options;
+    const { sign, forwardAuth, timeoutMs = 10000, retries: _retries, retryDelayMs: _retryDelayMs, retryTimeoutMs: _retryTimeoutMs, ...fetchOptions } = options;
     const response = await fetch(url, {
       ...fetchOptions,
       method,
@@ -98,7 +98,11 @@ async function proxyToBackend(backendPath, options = {}) {
       const delay = Number.isFinite(options.retryDelayMs) ? Math.max(0, options.retryDelayMs) : 500;
       console.error(`[proxyToBackend] Network error; retrying ${method} once more in ${delay}ms:`, err.message);
       await new Promise(resolve => setTimeout(resolve, delay));
-      return proxyToBackend(backendPath, { ...options, retries: retries - 1 });
+      return proxyToBackend(backendPath, {
+        ...options,
+        timeoutMs: options.retryTimeoutMs ?? options.timeoutMs,
+        retries: retries - 1,
+      });
     }
     // [ERR-FIX] Wrap network errors so callers get a predictable response shape.
     // [AUDIT FIX 2026-09-17 B2-013] 不再把 err.message 透传给客户端

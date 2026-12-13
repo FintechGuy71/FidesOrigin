@@ -80,7 +80,7 @@ async function getVerifiedMetrics(): Promise<VerifiedMetrics> {
   if (metricsInFlight) return metricsInFlight;
 
   const controller = new AbortController();
-  // 网关只读请求允许 25s × 2 的冷启动窗口；前端不能更早放弃。
+  // 网关统计请求的两次尝试及等待合计最多 51 秒。
   const timeout = setTimeout(() => controller.abort(), 60000);
   const request = Promise.all([
     fetchJson(STATS_URL, controller.signal),

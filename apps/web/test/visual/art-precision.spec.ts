@@ -107,6 +107,18 @@ test("art precision: capability artwork renders the instrument plate", async ({ 
     if (pathname.startsWith("/art/") || /art-capability/.test(pathname)) legacyRequests.push(pathname);
   });
   await page.goto("/", { waitUntil: "networkidle" });
+  const dim = page.locator(".hero-field-art .fio-art-node-dim");
+  expect(await dim.count()).toBeGreaterThan(0);
+  for (const node of await dim.all()) {
+    const masked = await node.evaluate(dot => {
+      const guard = dot.previousElementSibling;
+      if (!guard?.classList.contains("fio-art-node-guard")) return false;
+      const style = getComputedStyle(guard);
+      return style.vectorEffect === "non-scaling-stroke" && style.fill === style.stroke
+        && style.fill !== "none" && ["cx", "cy", "r"].every(k => guard.getAttribute(k) === dot.getAttribute(k));
+    });
+    expect(masked, "dim hero nodes must mask the line beneath them").toBe(true);
+  }
   const frames = page.locator(".capability-art-frame");
   await expect(frames).toHaveCount(3);
   for (const frame of await frames.all()) {

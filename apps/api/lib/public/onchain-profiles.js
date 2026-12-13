@@ -6,6 +6,7 @@
 // 改由本网关统一查询并缓存：防护组合与 public/stats 一致 —— CORS 白名单
 // （withMiddleware）+ 端点级限流 + 强制 GET-only。
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
+const { aggregateCache, sendAggregate } = require('./aggregate-cache');
 const { withMiddleware, sendError, SCOPE } = require('../../api/_lib/utils');
 
 // 端点级配额：20 req/min/IP（独立计数桶）
@@ -18,12 +19,12 @@ const SUBGRAPH_URL =
 const PAGE_SIZE = 1000;
 const MAX_PROFILES = 100000;
 const UPSTREAM_TIMEOUT_MS = 20000;
-/* 与响应头的 60s CDN 窗口对齐的实例内缓存：同一实例的并发请求共用一次上游查询。 */
-const CACHE_TTL_MS = 60000;
 /* 上游失败后的冷却：配额耗尽期间不再逐请求去撞 429。 */
 const FAILURE_COOLDOWN_MS = 30000;
 
-let cached = null; // { value, expiresAt }
+const readProfiles = aggregateCache(async () => ({
+  onchain_profiles_total: await countOnchainProfiles(),
+}));
 let lastFailureAt = 0;
 
 async function countOnchainProfiles() {
@@ -64,20 +65,13 @@ async function handler(req, res) {
   if (!(await checkRateLimit(req, res, PUBLIC_LIMIT))) return;
 
   const now = Date.now();
-  if (cached && now < cached.expiresAt) {
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    return res.status(200).json({ onchain_profiles_total: cached.value });
-  }
   if (now - lastFailureAt < FAILURE_COOLDOWN_MS) {
     res.setHeader('Cache-Control', 'no-store');
     return sendError(res, 503, 'ONCHAIN_PROFILES_UNAVAILABLE', 'On-chain profile count unavailable');
   }
 
   try {
-    const value = await countOnchainProfiles();
-    cached = { value, expiresAt: now + CACHE_TTL_MS };
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    return res.status(200).json({ onchain_profiles_total: value });
+    return sendAggregate(res, await readProfiles());
   } catch (error) {
     lastFailureAt = Date.now();
     console.error('[public/onchain-profiles] Subgraph error:', error.message);
