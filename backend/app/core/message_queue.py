@@ -16,6 +16,7 @@ from redis.asyncio import Redis
 
 from app.config import get_settings
 from app.core.logging import get_logger
+from app.core.redis_policy import single_attempt
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -124,6 +125,7 @@ class MessageQueue:
                 max_connections=settings.REDIS_POOL_SIZE,
                 socket_connect_timeout=settings.REDIS_POOL_TIMEOUT,
                 socket_timeout=settings.REDIS_POOL_TIMEOUT,
+                retry=single_attempt(),
                 socket_keepalive=True,
                 health_check_interval=30,
                 decode_responses=True,

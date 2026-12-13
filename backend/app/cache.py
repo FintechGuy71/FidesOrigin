@@ -10,6 +10,8 @@ from typing import Optional
 import redis.asyncio as redis
 from redis.asyncio import Redis
 
+from app.core.redis_policy import single_attempt
+
 # ============================================
 # Redis 配置
 # ============================================
@@ -40,7 +42,8 @@ def get_redis_pool() -> redis.ConnectionPool:
             port=REDIS_PORT,
             password=REDIS_PASSWORD,
             db=REDIS_DB,
-            ssl=REDIS_SSL,
+            connection_class=redis.SSLConnection if REDIS_SSL else redis.Connection,
+            retry=single_attempt(),
             max_connections=REDIS_POOL_SIZE,
             socket_connect_timeout=REDIS_POOL_TIMEOUT,
             socket_keepalive=True,
