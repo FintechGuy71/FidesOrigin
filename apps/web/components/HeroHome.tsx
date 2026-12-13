@@ -4,7 +4,6 @@ import Link from "next/link";
 import CountUp from "@/components/CountUp";
 import HeroScreen from "@/components/HeroScreen";
 import OriginField from "@/components/OriginField";
-import { HeroBackdrop } from "@/components/art/HeroFieldArt";
 import type { Dict } from "@/i18n/dictionaries/en";
 import type { Locale } from "@/i18n/locales";
 import { useLiveMetrics } from "@/lib/live-metrics";
@@ -16,8 +15,8 @@ import { useLiveMetrics } from "@/lib/live-metrics";
    整屏是同一个圆角卡片语言重复三遍，没有主次，也没有纵深。
 
    v2 的结构：
-   · 整个区块是一张图纸 —— HeroBackdrop 铺满版心（网格 + 地平线），
-     墨色表面自带光与颗粒；
+   · 整个区块是一张图纸 —— 墨色表面自带光与颗粒，底纹网格已删除（实测
+     只有 1.055:1，近乎不可见却要占一份装饰发丝线的对比度预算）；
    · 左栏是「标题 → 论证 → 行动 → 实时查询台」的单一下行阅读流；
    · 右栏是一个无边框的正方形仪器场，刻度环与粒子地球严格同心；
    · 指标不再是四个卡片，而是一条被发丝线分栏的读数带。
@@ -28,8 +27,6 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
 
   return (
     <section className="origin-hero fx-ink" aria-labelledby="origin-hero-title">
-      <HeroBackdrop />
-
       <div className="origin-hero-grid">
         <div className="origin-copy">
           <p className="fx-eyebrow origin-kicker fx-rise">

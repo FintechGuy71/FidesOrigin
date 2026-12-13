@@ -437,7 +437,7 @@
     max-width: 56rem;
     margin-inline: auto;
     aspect-ratio: 1536 / 900;
-    border: 1px solid var(--fx-hairline-ink);
+    border: 1px solid var(--fx-hairline-ink-soft);
     overflow: hidden;
   }
   /* 桌面端：封面带铺满首屏，插画成为文章页的「封面版」。

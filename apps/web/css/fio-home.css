@@ -82,14 +82,7 @@
     padding-top: var(--header-h);
     overflow: clip;
   }
-  .origin-hero > .hero-backdrop {
-    position: absolute;
-    inset: 0;
-    z-index: var(--z-decor);
-    pointer-events: none;
-    opacity: 0.55;
-  }
-  .origin-hero > *:not(.hero-backdrop) { position: relative; z-index: var(--z-content); }
+  .origin-hero > * { position: relative; z-index: var(--z-content); }
 
   .origin-hero-grid {
     display: grid;
@@ -246,11 +239,16 @@
     max-width: min(100%, 44rem);
     aspect-ratio: 1 / 1;
     isolation: isolate;
-    background: radial-gradient(circle at 50% 50%, rgba(60, 210, 225, 0.11), transparent 62%);
+    /* 底面改为平墨：径向青色光会让同一圈线在不同方位读到不同对比度
+       （基准环实测 3.52 → 7.66），「同一圈线单一亮度」无从成立。 */
+    background: none;
     color: var(--p-on-dark);
   }
-  .origin-field > .hero-field-art { position: absolute; inset: 0; z-index: var(--z-decor); }
-  .origin-field-canvas { position: absolute; inset: 0; z-index: var(--z-content); display: block; pointer-events: none; }
+  /* 仪器层必须在粒子地球**之上**（HeroFieldArt 的注释就是这么写的）：canvas 压在上面时，
+     白粒子与航线端点会叠在仪器线上，实测把 r=200 内环与强调色航线端点洗到 12.994:1，
+     比强调色 10.445:1 还亮。z-index 之前写反了。 */
+  .origin-field > .hero-field-art { position: absolute; inset: 0; z-index: var(--z-content); }
+  .origin-field-canvas { position: absolute; inset: 0; z-index: var(--z-decor); display: block; pointer-events: none; }
   .origin-field-top,
   .origin-field-bottom {
     position: absolute;
@@ -553,6 +551,17 @@
     text-transform: uppercase;
   }
   .capability-description { margin: 1.5rem 0 0; max-width: 52ch; color: var(--p-on-dark-muted); font-size: var(--step-0); line-height: 1.75; }
+  /* 图版里印着区块号与 Merkle 根时，正文必须给出处 —— 数字只出现在图版里
+     等于没有出处，读者无法判断它是编的还是有据可查。 */
+  .capability-source {
+    margin: 1.25rem 0 0;
+    max-width: 52ch;
+    color: var(--p-on-dark-muted);
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    line-height: 1.6;
+    letter-spacing: 0.02em;
+  }
   .capability-copy ul { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 2rem 0 0; padding: 0; list-style: none; }
   .capability-copy li {
     padding: 0.4rem 0.7rem;
@@ -568,7 +577,7 @@
     display: grid;
     grid-template-rows: auto 1fr;
     margin: 0;
-    border: 1px solid var(--p-night-3);
+    border: 1px solid var(--p-night-4);
     background: var(--p-night-2);
     color: var(--p-on-dark);
     overflow: hidden;
@@ -578,7 +587,7 @@
     justify-content: space-between;
     gap: 1rem;
     padding: 0.875rem 1.125rem;
-    border-bottom: 1px solid var(--p-night-3);
+    border-bottom: 1px solid var(--p-night-4);
     color: var(--p-on-dark-muted);
     font-family: var(--font-mono);
     font-size: var(--step--2);
@@ -592,6 +601,9 @@
     .capability-row { grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 4rem; align-items: center; }
     .capability-row:nth-child(even) .capability-copy { order: 2; }
     .capability-row:nth-child(even) .capability-visual { order: 1; }
+    /* 偶数行把图版换到第一栏时必须同时把栏宽也换过来，否则三幅同规格的图版
+       会渲染成 674 / 574 / 674px 三种宽度（实测 cap-2 比另两幅小 15%）。 */
+    .capability-row:nth-child(even) { grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); }
   }
 
   /* ═══════════════════════════════════════════════════════════════
@@ -890,7 +902,6 @@
 
   /* ── 打印 ─────────────────────────────────────────────────────── */
   @media print {
-    .origin-hero > .hero-backdrop,
     .origin-field-canvas { display: none !important; }
   }
 }

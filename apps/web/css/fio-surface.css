@@ -34,7 +34,10 @@
     --p-night: #0a1319;
     --p-night-2: #12202a;
     --p-night-3: #1b2c38;
-    --p-night-4: #253a48;
+    /* 最淡的发丝线。#253a48 对 #0a1319 只有 1.587:1、对 #12202a 只有 1.404:1 ——
+       图版画框（.article-cover-frame / .scenario-art / .capability-visual）坐在
+       #12202a 上时跌破「纯装饰发丝线 ≥1.5:1」。提到 #2a4252：1.785:1 / 1.579:1。 */
+    --p-night-4: #2a4252;
     --p-on-dark: oklch(97.5% 0.006 225);
     --p-on-dark-muted: oklch(78% 0.016 235);
     --p-white: #fcfcf9;

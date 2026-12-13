@@ -128,7 +128,9 @@ export default function OriginField({ label, detail }: { label: string; detail: 
 
       for (const point of rotated) {
         const front = point.z > 0;
-        ctx.globalAlpha = front ? 0.26 + point.z * 0.6 : 0.06 + (point.z + 1) * 0.045;
+        /* 峰值透明度压到 .55：满不透明时粒子是 18.2:1，比仪器场的强调色 10.445:1 还亮 ——
+           画面最亮元素因此不是强调色。.55 是 10.3:1，仍高于所有线级而低于强调色。 */
+        ctx.globalAlpha = front ? 0.26 + point.z * 0.29 : 0.06 + (point.z + 1) * 0.045;
         ctx.fillStyle = white;
         const size = (front ? 0.65 + point.z * 0.65 : 0.5) * point.scale;
         ctx.beginPath();
@@ -150,7 +152,7 @@ export default function OriginField({ label, detail }: { label: string; detail: 
           else ctx.lineTo(point.x, point.y);
           drawing = true;
         }
-        ctx.globalAlpha = 0.85;
+        ctx.globalAlpha = 0.45;
         ctx.strokeStyle = route.color === "sun" ? sun : sky;
         ctx.lineWidth = 1.15;
         ctx.stroke();
@@ -164,7 +166,7 @@ export default function OriginField({ label, detail }: { label: string; detail: 
           ctx.beginPath();
           ctx.arc(point.x, point.y, 8 + pulse, 0, Math.PI * 2);
           ctx.fill();
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = 0.5;
           ctx.beginPath();
           ctx.arc(point.x, point.y, 2.8, 0, Math.PI * 2);
           ctx.fill();
@@ -173,7 +175,7 @@ export default function OriginField({ label, detail }: { label: string; detail: 
         const travel = reduced ? 0.55 : (elapsed * 0.09 + routeIndex * 0.23) % 1;
         const packet = project(rotate(routePoint(route, travel), rotation));
         if (packet.z > -0.1) {
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = 0.5;
           ctx.fillStyle = white;
           ctx.beginPath();
           ctx.arc(packet.x, packet.y, 2.1, 0, Math.PI * 2);

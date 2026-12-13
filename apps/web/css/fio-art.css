@@ -20,6 +20,8 @@
 @layer refinement {
   /* ── 容器与令牌 ───────────────────────────────────────────────── */
   .fio-art {
+    /* 图版自己的底面：节点护圈用它把底下的线遮掉，护圈因此不可见。 */
+    --art-plate-bg: var(--p-night);
     --art-line: var(--p-night-4);
     --art-line-soft: var(--p-night-3);
     --art-accent: var(--p-sun);
@@ -37,6 +39,11 @@
     overflow: hidden;
     color: var(--art-node);
   }
+  /* 能力面板的底面是 --p-night-2，比内页图版的 --p-night 亮一级。若不覆写，
+     .fio-art-figure-surface 的填充（--art-surface = --p-night-2）正好等于面板底色 ——
+     同一个类在两处渲染成「有底面的方框」与「空心框」两种样子，就是一处样式冲突。
+     面板内把 --art-surface 抬到 --p-night-3，两处都回到「比底色亮一级」。 */
+  .capability-visual .fio-art { --art-surface: var(--p-night-3); --art-plate-bg: var(--p-night-2); }
   .fio-art[data-tone="paper"] {
     --art-line: var(--fio-border);
     --art-line-soft: var(--fio-border-hairline);
@@ -81,12 +88,19 @@
   .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link, .fio-art-accent, .fio-art-accent-surface) * { vector-effect: non-scaling-stroke; }
   /* hero 仪器场与图版同一套线级，同样按 CSS px 渲染 —— 1000 单位渲染到约 638px
      （0.64 倍）时，1 单位描边只有 0.64px，落在亚像素区间。 */
-  .hero-field-art :is(.fio-art-figure, .fio-art-link, .fio-art-accent) { vector-effect: non-scaling-stroke; }
-  .hero-field-art :is(.fio-art-figure, .fio-art-link) { stroke-width: 1; }
-  .hero-field-art .fio-art-accent { stroke-width: 1.5; }
-  .hero-field-art :is(.fio-art-figure, .fio-art-link, .fio-art-accent) * { vector-effect: non-scaling-stroke; }
-  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link) { stroke-width: 1; }
-  .fio-plate :is(.fio-art-accent, .fio-art-accent-surface) { stroke-width: 1.5; }
+  .hero-field-art :is(.fio-art-figure, .fio-art-link, .fio-art-accent, .fio-art-accent-soft) { vector-effect: non-scaling-stroke; }
+  .hero-field-art :is(.fio-art-figure, .fio-art-link) { stroke-width: 2; }
+  .hero-field-art .fio-art-accent { stroke-width: 2.5; }
+  .hero-field-art .fio-art-accent-soft { stroke-width: 1.5; }
+  .hero-field-art :is(.fio-art-figure, .fio-art-link, .fio-art-accent, .fio-art-accent-soft) * { vector-effect: non-scaling-stroke; }
+  /* 线宽 2px 而不是 1.5px，是因为 1.5px 在 DPR1（1× 屏）上保证不了满覆盖：
+     1.5px 宽的线若中心正好落在像素边界上，两侧各只覆盖 75%，实测 link 掉到
+     2.604:1（能力面板底色 #12202a）—— 评审第一轮与第二轮都是被这个数卡住的。
+     2px 宽的带状区域无论相位如何都至少完整覆盖一个像素（像素中心到直线距离
+     恒 ≤0.5 < 半宽 1），因此实测值恒等于满覆盖的 3.63:1 / 3.57:1。
+     线宽仍只有两档：图形与连接件 2px、强调色 2.5px。 */
+  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link) { stroke-width: 2; }
+  .fio-plate :is(.fio-art-accent, .fio-art-accent-surface) { stroke-width: 2.5; }
   .fio-art-dash { fill: none; stroke: var(--art-line); stroke-width: 1; stroke-dasharray: 2 7; }
   .fio-art-dash-fine { fill: none; stroke: var(--art-line); stroke-width: .75; stroke-dasharray: 1 5; }
   .fio-art-accent { fill: none; stroke: var(--art-accent); stroke-width: 1.25; }
@@ -123,7 +137,16 @@
   .fio-art-wash-risk { fill: var(--art-risk); opacity: .12; }
 
   /* ── 节点 ─────────────────────────────────────────────────────── */
-  .fio-art-node { fill: var(--art-node); }
+  /* 节点画成空心环：实心节点压在图形线上时，两层同色叠加出 14.73:1（节点 .72 ×
+     图形 .5 × 连接件 .4 三重处），比强调色 10.445:1 还亮 —— 17 幅里 8 幅的「画面
+     最亮元素」都不是强调色。改成「墨面填充 + 描边环」后，节点把线**遮住**而不是
+     叠亮，环本身 9.717:1，低于强调色而高于图形本体 5.071:1。
+     强调节点（.fio-art-node-accent）保持实心，是画面里唯一的实心点。 */
+  .fio-art-node { fill: var(--art-surface); stroke: var(--art-node); stroke-width: 2; stroke-opacity: .72; }
+  .fio-plate .fio-art-node,
+  .fio-plate .fio-art-node-guard { vector-effect: non-scaling-stroke; }
+  /* 护圈：4px 宽的图版底色描边，盖住 r−2px…r+2px；节点描边（2px，r±1px）画在它上面。 */
+  .fio-art-node-guard { fill: none; stroke: var(--art-plate-bg); stroke-width: 4; }
   .fio-art-node-dim { fill: var(--art-node); opacity: .35; }
   .fio-art-node-line { fill: var(--art-surface); stroke: var(--art-node); stroke-width: 1; }
   .fio-art-node-accent { fill: var(--art-accent); }
@@ -151,9 +174,14 @@
     font-variant-numeric: tabular-nums;
   }
   .fio-art-text { fill: var(--art-text); font-size: 11px; letter-spacing: .12em; }
-  .fio-art-text-dim { fill: var(--art-text); font-size: 10px; letter-spacing: .14em; opacity: .78; }
+  /* opacity .78 时，dim 文字印在实心方框（--art-surface #1b2c38）上只有 4.608:1，
+     离 4.5:1 的门槛只剩 2.4% —— 任何字号或底色微调都会跌穿。提到 .85 后是 6.27:1。 */
+  .fio-art-text-dim { fill: var(--art-text); font-size: 10px; letter-spacing: .14em; opacity: .85; }
   .fio-art-text-accent { fill: var(--art-accent); font-size: 11px; letter-spacing: .12em; }
-  .fio-art-text-lg { fill: var(--art-node); font-size: 13px; letter-spacing: .08em; }
+  /* .72 时是 9.348:1，比眉标 .fio-art-text 的 9.375:1 还暗 —— 中心标注的层级低于
+     眉标。.76 是 10.301:1，与强调色 10.445:1 只差 1.4%，顶端两级几乎不可分辨。
+     .74 是 9.831:1：高于眉标 4.9%、低于强调色 5.9%，两级都留出可辨的差。 */
+  .fio-art-text-lg { fill: var(--art-node); font-size: 13px; letter-spacing: .08em; opacity: .74; }
   /* 这三个原本只设了 fill，没设 font-size，于是回落到 SVG 默认的 16px ——
      比同一场景里的其他标注大一倍（EXECUTE / QUARANTINE / 2 FLAGGED
      / CLEARED / REJECTED）。现在与 .fio-art-text 对齐。 */
@@ -164,6 +192,12 @@
      会把地址的 0x 前缀一起大写成 0X —— 而站点其它位置（首页与验证中心的输入
      占位符、演示页预填地址）一律是小写 0x…。地址是数据不是标签，不参与大写。 */
   .fio-art-hash { text-transform: none; }
+
+  /* 五类画框（内页 Hero / 案例插画 / 文章封面 / 博客缩略图 / 能力面板）统一到
+     --p-night-4 与零圆角。legacy 层给 .editorial-hero-art 的是 --p-night-3（1.307:1）
+     与 14px 圆角，与另外四类不同 —— 同一角色两种规格。 */
+  .editorial-hero-art,
+  .blog-card .blog-thumb { border-color: var(--p-night-4); border-radius: 0; }
 
   /* ── ArtImage 的外层容器 ───────────────────────────────────────
      插画是代码绘制的 SVG（见 components/art/），ArtImage 不再输出 <img>，
