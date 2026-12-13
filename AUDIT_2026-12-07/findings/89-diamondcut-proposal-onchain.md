@@ -34,7 +34,7 @@ findings/87 §87.8 记两条合约修复（02-P2-8 / 02-P2-9）「未上链应�
 
 回读确认 `diamondCutProposals(该哈希)` 的 `executeAfter` 与本地记录一致；
 第一个选择器当前仍指向旧 facet `0x496A…`，说明 cut 尚未执行。
-扫描最近 18 万个区块只有这一条待执行提案。
+该次扫描不包含随后在区块 12323318 确认的第二笔交易。最新复核见下文。
 
 ## 89.4 预检口径
 
@@ -50,7 +50,7 @@ findings/87 §87.8 记两条合约修复（02-P2-8 / 02-P2-9）「未上链应�
 
 执行必须满足时间锁（48 小时），且必须**原样**传入与提案完全相同的 cuts / init / calldata，
 否则提案哈希对不上会 revert `NoProposalFound`。
-参数已落盘在 `.verify/scratch/diamondcut-proposal.json`。
+复核时 `.verify/scratch/diamondcut-proposal.json` 仅匹配第二笔提案，不能代表本节第一笔。
 
 ## 89.6 已知问题
 
@@ -60,3 +60,16 @@ findings/87 §87.8 记两条合约修复（02-P2-8 / 02-P2-9）「未上链应�
 ## 89.7 本轮交付物
 
 - 本文件（两条合约修复的上链提案、链上回读与执行前提）
+
+## 复核记录
+
+2026-12-14 在 Sepolia 复核两笔成功回执。两笔提案在区块 12330017 均为 Pending。
+
+| 区块 | 交易 | 提案哈希 | 时间锁下限（UTC） |
+|---|---|---|---|
+| 12323295 | [第一笔](https://eth-sepolia.blockscout.com/tx/0x43a47eaaefca593348baa31ad3a97849777e065a31ad72e28b5a9feece24787a) | `0x03b26281650ffea0375de5dd50255e2abfb5c9cdc3e6afbca019407f3bd9ebbe` | 2026-12-14 16:01:48 |
+| 12323318 | [第二笔](https://eth-sepolia.blockscout.com/tx/0x89c9c756dffbc6e7bc6766e777c1ac262fbd72b83b6dc9ab065045a0d3bfcd45) | `0xc5e9409ecb368da6b5e8fecd3ad6fa0e07467f1bc85638fc2468e300db2f1115` | 2026-12-14 16:06:36 |
+
+两笔均包含 75 个不同选择器。动作逐项相同，目标地址逐项不同，5 对实现的运行字节码逐对一致。该结论仅覆盖这两笔。时间锁届满不解决选择器冲突。
+
+在仓库根目录运行 `node scripts/check-sepolia-overlap.cjs` 即可重新读取公开回执和同一区块的状态。退出码 2 表示仍存在重叠的待处理提案，1 表示无法核验，0 只表示这两笔未同时处于重叠待处理状态。脚本不签名，不提交交易。

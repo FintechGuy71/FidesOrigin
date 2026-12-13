@@ -39,6 +39,12 @@ permissions:
   # 于是快照/溯源缓存静默不落盘 —— 跨轮次比对与静态后备会永久失效却无人察觉。
   actions: write
 
+# Each runner has a separate Redis service. Serialize scheduled and manual
+# runs here as well, without interrupting a run that is already in progress.
+concurrency:
+  group: fidesorigin-daily-sanctions-sync
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
