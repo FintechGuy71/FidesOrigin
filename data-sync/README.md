@@ -238,6 +238,18 @@ npx prisma generate --schema prisma/postgres/schema.prisma
 > 两份 schema 的模型定义必须完全一致（仅 datasource 块不同）：
 > `scripts/switch-db.js` 负责派生，`scripts/verify-migrations.js` 负责校验。
 
+#### Node 24 LTS 与 Prisma 7
+
+同步镜像和定时任务均使用 Node 24。CLI、客户端、SQLite 和 PostgreSQL 适配器固定在相同的 7.x 版本。
+保留 CommonJS 入口，连接地址通过 `prisma.config.js` 与客户端共用的解析器读取。
+SQLite 相对路径仍相对于 `prisma/`，旧数据文件无需搬迁。空库先设置 `DATABASE_URL=file:./data/riskdb.sqlite`，
+再运行 `npm run db:migrate:prod` 和 `npm run db:generate`。已有文件不会被截断。
+
+PostgreSQL 使用 `npm run db:migrate:prod:pg` 和 `npm run db:generate:pg`。
+升级前核对已有迁移历史及备份。新增迁移复用关联表的唯一索引，保留历史数据。
+仅对**独立可清空**的 PostgreSQL 影子库设置 `MIGRATION_SHADOW_DATABASE_URL` 后运行
+`npm run db:verify-migrations`。构建、日常同步及测试不会自动迁移任何生产数据库。
+
 #### 容器内的可写目录
 
 compose 以 `read_only: true` 运行，只有 `/tmp`（tmpfs）、`./logs`、`./cache`（制裁名单缓存）

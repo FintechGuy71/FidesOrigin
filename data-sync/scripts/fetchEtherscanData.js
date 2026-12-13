@@ -15,14 +15,14 @@
  */
 
 const axios = require('axios');
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('../src/utils/prismaClient');
 require('dotenv').config();
 
 const {
   CANONICAL_SANCTIONED_ADDRESSES,
 } = require('../src/adapters/canonicalAddresses');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const API_KEY = process.env.ETHERSCAN_API_KEY;
 const BASE_URL = 'https://api.etherscan.io/api';

@@ -1,14 +1,6 @@
-# [FIX 2026-12-10 P2] 基础镜像已固定 digest（此前按 tag 浮动，构建不可复现、供应链可被上游改写）。
-#   摘要来源（2026-12-10 实测，非推测）：Docker Hub Registry API
-#     GET https://registry-1.docker.io/v2/library/node/manifests/22-alpine
-#     响应头 Docker-Content-Digest: sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
-#   已按该 digest 回取校验：mediaType = application/vnd.oci.image.index.v1+json（多架构索引，10 个 manifest，
-#   覆盖 linux/amd64 · linux/arm/v6 · linux/arm/v7 · linux/arm64/v8 · linux/s390x + attestation）。
-#   ⚠️ 固定 digest 后基础镜像不再自动获得安全更新，升级必须显式改这一行。更新步骤：
-#     1) 对 https://registry-1.docker.io/v2/library/node/manifests/22-alpine 发 GET，
-#        带 Accept: application/vnd.oci.image.index.v1+json，读取响应头 Docker-Content-Digest；
-#     2) 改下面的 @sha256 值，并同步 data-sync/docker-compose.yml 的构建说明。
-FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
+# Node 24 LTS. Pin the multi-platform index verified against docker-library/repo-info.
+# https://github.com/docker-library/repo-info/blob/master/repos/node/remote/24-alpine.md
+FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 
 WORKDIR /app
 
@@ -27,9 +19,9 @@ COPY . .
 #   DB_PROVIDER=postgres         -> prisma/postgres/schema.prisma
 ARG DB_PROVIDER=sqlite
 RUN if [ "$DB_PROVIDER" = "postgres" ]; then \
-      npx prisma generate --schema prisma/postgres/schema.prisma; \
+      npm run db:generate:pg; \
     else \
-      npx prisma generate; \
+      npm run db:generate; \
     fi
 
 # Remove development-only packages after generating the client.

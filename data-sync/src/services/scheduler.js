@@ -12,7 +12,7 @@
 
 'use strict';
 
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('../utils/prismaClient');
 const { defaultLogger: secureLog } = require('../utils/logger');
 const { DLQService, INCREMENTAL_FALLBACK_THRESHOLD } = require('./dlq');
 const { SanctionsDataManager } = require('../../sanctions-sync');
@@ -31,7 +31,7 @@ const DATA_SOURCE_KEYS = {
 // ==================== 增量同步调度器 ====================
 class IncrementalSyncScheduler {
   constructor(prismaInstance) {
-    this.prisma = prismaInstance || new PrismaClient();
+    this.prisma = prismaInstance || createPrismaClient();
     this.isExternalPrisma = !!prismaInstance;
     this.dlq = new DLQService(this.prisma);
     this.sanctionsManager = new SanctionsDataManager();

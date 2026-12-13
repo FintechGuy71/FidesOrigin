@@ -9,9 +9,11 @@
     "cl:save": "node chainlink-automation.js --save-source",
     "cl:sync": "node chainlink-automation.js --sanctions",
     "cl:check": "node chainlink-automation.js --check",
-    "db:generate": "prisma generate",
+    "db:generate": "prisma generate --schema prisma/schema.prisma",
+    "predb:migrate": "node scripts/prepare-sqlite.cjs",
     "db:migrate": "prisma migrate dev",
-    "db:migrate:prod": "prisma migrate deploy",
+    "predb:migrate:prod": "node scripts/prepare-sqlite.cjs",
+    "db:migrate:prod": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:migrate:prod:pg": "prisma migrate deploy --schema prisma/postgres/schema.prisma",
     "db:generate:pg": "prisma generate --schema prisma/postgres/schema.prisma",
     "db:switch": "node scripts/switch-db.js",
@@ -21,7 +23,9 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@prisma/client": "^5.0.0",
+    "@prisma/adapter-libsql": "7.10.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "axios": "^1.20.0",
     "dotenv": "^18.0.10",
     "ethers": "^6.10.0",
@@ -35,13 +39,16 @@
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
-    "prisma": "^5.0.0"
+    "prisma": "7.10.1"
   },
   "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.6"
+    },
     "ws": "8.23.0"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": "^22.12.0 || >=24.0.0"
   },
   "keywords": [
     "sanctions",

@@ -10,7 +10,7 @@
 
 'use strict';
 
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('../utils/prismaClient');
 const { defaultLogger: secureLog } = require('../utils/logger');
 const { sendAlert } = require('../alertManager');
 
@@ -23,7 +23,7 @@ const INCREMENTAL_FALLBACK_THRESHOLD = 5000; // 增量数据量超过此阈值 f
 class DLQService {
   constructor(prismaInstance) {
     // 允许注入已有的 PrismaClient（如 databaseService 中的实例）
-    this.prisma = prismaInstance || new PrismaClient();
+    this.prisma = prismaInstance || createPrismaClient();
     this.isExternalPrisma = !!prismaInstance;
   }
 

@@ -22,7 +22,7 @@ const fs = require('fs');
 const os = require('os');
 require('dotenv').config();
 
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./utils/prismaClient');
 const { defaultLogger: secureLog } = require('./utils/logger');
 const { setupGlobalErrorHandlers } = require('./utils/errors');
 const { HealthCheckServer } = require('./utils/healthCheck');
@@ -35,13 +35,17 @@ const { initBlockchain, getProvider } = require('./chainSyncer');
 const { scheduleSyncJobs, cleanupTimersAndListeners, setShuttingDown } = require('./scheduler');
 
 // ==================== Prisma 客户端 ====================
-const prisma = new PrismaClient({
-  log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-});
+let prisma;
+function getPrisma() {
+  // Importing the logger or error hooks should not open a database.
+  return prisma ??= createPrismaClient({
+    log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+  });
+}
 
 // ==================== 审计日志（轻量级，供模块共享）====================
 class AuditLogger {
-  constructor(database = prisma) {
+  constructor(database) {
     this.database = database;
     this.logs = [];
     this.maxBufferSize = 1000;
@@ -79,7 +83,7 @@ class AuditLogger {
     const batch = this.logs.splice(0, this.logs.length);
     const operation = (async () => {
       try {
-        await this.database.auditLog.createMany({ data: batch, skipDuplicates: true });
+        await (this.database ?? getPrisma()).auditLog.createMany({ data: batch, skipDuplicates: true });
       } catch (error) {
         try {
           this.writeFallback(batch);
@@ -118,7 +122,7 @@ let healthCheckServer = null;
 async function connectDatabase() {
   let lastError;
   for (let attempt = 1; attempt <= 10; attempt++) {
-    try { await prisma.$connect(); secureLog.info('[DB] 数据库连接成功'); return; }
+    try { await getPrisma().$connect(); secureLog.info('[DB] 数据库连接成功'); return; }
     catch (error) {
       lastError = error;
       secureLog.error(`[DB] 连接失败 (尝试 ${attempt}/10):`, error.message);
@@ -141,7 +145,7 @@ shutdownManager.register('flush-audit-log', () => auditLogger.flush(), 90);
 shutdownManager.register('stop-health-check', async () => {
   if (healthCheckServer) await healthCheckServer.stop();
 }, 80);
-shutdownManager.register('disconnect-database', () => prisma.$disconnect(), 70);
+shutdownManager.register('disconnect-database', () => prisma?.$disconnect(), 70);
 shutdownManager.register('destroy-provider', () => {
   const provider = getProvider();
   if (provider && typeof provider.destroy === 'function') provider.destroy();
@@ -214,6 +218,7 @@ async function main() {
     secureLog.info(`[Main] PID: ${process.pid}, Node: ${process.version}`);
 
     configureGlobalErrorHandlers();
+    getPrisma();
     await connectDatabase();
 
     const healthPort = parseInt(process.env.HEALTH_CHECK_PORT || '3001');
@@ -236,9 +241,9 @@ async function main() {
 
 // ==================== 导出（向后兼容）====================
 module.exports = {
-  prisma,
+  get prisma() { return getPrisma(); },
   AuditLogger,
-  runSyncCycle: () => require('./scheduler').runSyncCycle(prisma, auditLogger),
+  runSyncCycle: () => require('./scheduler').runSyncCycle(getPrisma(), auditLogger),
   gracefulShutdown,
   // [findings/16 P2-12] 测试接缝：main() 不可测，导出注册函数供单元测试驱动
   configureGlobalErrorHandlers,

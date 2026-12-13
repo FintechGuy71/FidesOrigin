@@ -141,7 +141,6 @@ jobs:
   #   本文件的两处 `pnpm audit`（build job 的 --prod / security-scan job 的全量）只覆盖
   #   pnpm workspace（packages: apps/* + packages/*），而 data-sync 不在其中，
   #   且由 daily-sanctions-sync.yml 用 `cd data-sync && npm ci` 独立安装。
-  #   实测（2026-12-10）`npm audit` 对该树报 0 漏洞（105 个依赖）；本 job 把该事实变成持续闸门。
   #   刻意不放在 daily-sanctions-sync.yml：新增公告不应直接阻断生产制裁同步。
   data-sync-audit:
     runs-on: ubuntu-latest
@@ -149,7 +148,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: data-sync/package-lock.json
       - name: Audit data-sync npm dependency tree
