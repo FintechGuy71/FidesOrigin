@@ -1508,6 +1508,8 @@ async function main() {
 
   try {
     const result = await service.run(dryRun);
+    const { recordEvidence } = require('../src/dailyEvidence');
+    const verified = recordEvidence(result);
 
     // [AUDIT-FIX] 写链失败不再被吞成 exit 0：
     // 原实现 syncToChain 的每个 batch 失败被 try/catch 捕获后仅打印，
@@ -1548,6 +1550,12 @@ async function main() {
       process.exit(1);
     }
 
+    // The scheduled run must verify both destinations. Local runs keep their
+    // existing optional database policy and manual dry runs never qualify.
+    if (!dryRun && process.env.GITHUB_EVENT_NAME === 'schedule' && !verified) {
+      console.error('Daily sync incomplete. See database, chain and public checks in the run summary.');
+      process.exit(1);
+    }
     if (result?.runtimeVerification?.pass === false) {
       console.error('\n❌ Daily runtime verification failed (chain/public/local checks); see runtimeVerification in the sync log');
       process.exit(1);

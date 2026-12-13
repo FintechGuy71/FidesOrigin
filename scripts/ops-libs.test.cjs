@@ -21,6 +21,24 @@ const { ethers } = requireDep('ethers');
 const asn1 = require('./lib/asn1');
 const riskData = require('./lib/risk-data');
 const merkle = require('./lib/merkle');
+const { compare, check } = require('./check-sepolia-overlap.cjs');
+
+test('finding 89 only flags distinct pending proposals sharing a selector', () => {
+  const a = { hash: 'a', state: 'pending', selectors: new Set(['x', 'y']) };
+  const b = { hash: 'b', state: 'pending', selectors: new Set(['y', 'z']) };
+  assert.deepEqual(compare(a, b), { overlap: 1, conflict: true });
+  assert.equal(compare(a, a).conflict, false);
+  assert.equal(compare(a, { ...b, state: 'cancelled' }).conflict, false);
+  assert.equal(compare(a, { ...b, state: 'absent' }).conflict, false);
+  assert.equal(compare(a, { ...b, selectors: new Set(['z']) }).conflict, false);
+});
+
+test('proposal check stops before reading any transaction on another chain', async () => {
+  await assert.rejects(check(async method => {
+    assert.equal(method, 'eth_chainId');
+    return '0x1';
+  }), /Expected Sepolia/);
+});
 
 const SCRIPTS_DIR = __dirname;
 
