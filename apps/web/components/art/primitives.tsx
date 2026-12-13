@@ -243,6 +243,7 @@ export function Orbit({
   rx,
   ry,
   rotate = 0,
+  gaps = [],
   className = "fio-art-dash",
 }: {
   cx: number;
@@ -250,9 +251,24 @@ export function Orbit({
   rx: number;
   ry: number;
   rotate?: number;
+  /** Ellipse parameter angles occupied by observation markers, in degrees. */
+  gaps?: readonly number[];
   className?: string;
 }) {
-  return <ellipse className={className} cx={cx} cy={cy} rx={rx} ry={ry} transform={`rotate(${rotate} ${cx} ${cy})`} />;
+  const transform = `rotate(${rotate} ${cx} ${cy})`;
+  if (!gaps.length) return <ellipse className={className} cx={cx} cy={cy} rx={rx} ry={ry} transform={transform} />;
+  const stops = [...gaps].sort((a, b) => a - b).map(deg => {
+    const t = deg * Math.PI / 180;
+    // Leave the same physical clearance on the short and long axes.
+    const dt = 5 / Math.hypot(rx * Math.sin(t), ry * Math.cos(t));
+    return { start: t - dt, end: t + dt };
+  });
+  const point = (t: number) => `${num(cx + rx * Math.cos(t))} ${num(cy + ry * Math.sin(t))}`;
+  const d = stops.map(({ end }, i) => {
+    const to = stops[i + 1]?.start ?? stops[0].start + 2 * Math.PI;
+    return `M${point(end)}A${rx} ${ry} 0 ${to - end > Math.PI ? 1 : 0} 1 ${point(to)}`;
+  }).join("");
+  return <path className={className} d={d} transform={transform} />;
 }
 
 export function Diamond({ cx, cy, r, className = "fio-art-surface-line" }: { cx: number; cy: number; r: number; className?: string }) {
