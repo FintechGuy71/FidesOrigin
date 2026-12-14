@@ -19,6 +19,7 @@ export interface FATFPipelineResult {
   error?: string;
   addressesEnriched: number;
   published: number;
+  simulated: number;
   failed: number;
   skipped: number;
   elapsedMs: number;
@@ -90,6 +91,7 @@ export class FATFScheduler {
           error: result.error,
           addressesEnriched: result.addressesEnriched,
           published: result.published,
+          simulated: result.simulated,
           failed: result.failed,
           skipped: result.skipped,
           elapsedMs: result.elapsedMs,
@@ -137,6 +139,7 @@ export class FATFScheduler {
         error: 'A FATF pipeline run is already in progress',
         addressesEnriched: 0,
         published: 0,
+        simulated: 0,
         failed: 0,
         skipped: 0,
         elapsedMs: 0,
@@ -170,6 +173,7 @@ export class FATFScheduler {
           error: 'No OFAC crypto entries were collected',
           addressesEnriched: 0,
           published: 0,
+          simulated: 0,
           failed: 0,
           skipped: 0,
           elapsedMs: Date.now() - startedAt,
@@ -199,6 +203,7 @@ export class FATFScheduler {
           error: 'No Ethereum addresses to publish',
           addressesEnriched: enrichments.size,
           published: 0,
+          simulated: 0,
           failed: 0,
           skipped: 0,
           elapsedMs: Date.now() - startedAt,
@@ -218,24 +223,36 @@ export class FATFScheduler {
 
       if (!this.publisher) {
         // Initialise publisher on first run
-        this.publisher = new FATFPublisher();
-        await this.publisher.initialize();
+        const publisher = new FATFPublisher();
+        await publisher.initialize();
+        this.publisher = publisher;
       }
 
       const results = await this.publisher.publish(ethEnrichments);
-      const success = results.filter(r => r.status === 'success' || r.status === 'dry-run').length;
+      const published = results.filter(r => r.status === 'success').length;
+      const simulated = results.filter(r => r.status === 'dry-run').length;
       const failed = results.filter(r => r.status === 'failed').length;
       // [Audit 2026-12-07 #08 P2] 频率窗口内被跳过的地址单独计数，
       // 否则它们和真正的失败混在一起，看不出制裁数据有没有写上链。
       const skipped = results.filter(r => r.status === 'skipped').length;
 
+      const reported = new Set(results.map(r => r.address));
+      const complete = results.length === ethEnrichments.size
+        && reported.size === ethEnrichments.size
+        && [...ethEnrichments.keys()].every(addr => reported.has(addr));
+      const error = !complete ? 'FATF publish results do not match the requested addresses'
+        : failed > 0 ? `${failed} FATF updates failed` : undefined;
+      const status = error ? 'failed' : skipped === results.length ? 'skipped' : 'success';
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
       logger.info('═══════════════════════════════════════');
-      logger.info('  FATF Pipeline — complete', {
+      logger.log(error ? 'error' : 'info', `FATF Pipeline — ${status}`, {
+        error,
         elapsed: `${elapsed}s`,
         totalAddresses: ethEnrichments.size,
-        published: success,
+        published,
+        simulated,
         failed,
+        skipped,
         critical,
         high,
         medium,
@@ -243,9 +260,11 @@ export class FATFScheduler {
       logger.info('═══════════════════════════════════════');
 
       return {
-        status: 'success',
+        status,
+        error,
         addressesEnriched: enrichments.size,
-        published: success,
+        published,
+        simulated,
         failed,
         skipped,
         elapsedMs: Date.now() - startedAt,
@@ -264,6 +283,7 @@ export class FATFScheduler {
         error: (error as Error).message,
         addressesEnriched: 0,
         published: 0,
+        simulated: 0,
         failed: 0,
         skipped: 0,
         elapsedMs: Date.now() - startedAt,

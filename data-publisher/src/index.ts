@@ -75,6 +75,7 @@ async function main(): Promise<void> {
             logger.info('FATF initial pipeline completed', {
               addressesEnriched: result.addressesEnriched,
               published: result.published,
+              simulated: result.simulated,
               failed: result.failed,
               skipped: result.skipped,
               elapsedMs: result.elapsedMs,
@@ -85,6 +86,7 @@ async function main(): Promise<void> {
               error: result.error,
               addressesEnriched: result.addressesEnriched,
               published: result.published,
+              simulated: result.simulated,
               failed: result.failed,
               skipped: result.skipped,
               elapsedMs: result.elapsedMs,

@@ -179,7 +179,7 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 | 变量 | 说明 |
 |------|------|
 | `GAS_LIMIT` | 必须 ≥ 21000，默认 `300000` |
-| `FATF_GAS_LIMIT` | 必须 ≥ 21000，默认 `300000` |
+| `FATF_GAS_LIMIT` | 必须 ≥ 21000，默认 `300000`。FATF 使用该值与全局 `GAS_LIMIT` 中较低的上限，逐条只读预演，失败或无法确认时不发送该条 |
 | `MAX_FEE_PER_GAS` / `MAX_PRIORITY_FEE_PER_GAS` | 设置时必须为正数 |
 | `BATCH_SIZE` | 1–1000，默认 `50` |
 | `TX_INTERVAL_MS` | 必须 ≥ 0，默认 `2000` |
