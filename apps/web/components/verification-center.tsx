@@ -7,6 +7,7 @@ import {
   COMPLIANCE_ENGINE_ADDRESS,
   MERKLE_RISK_REGISTRY_ADDRESS,
   POLICY_ENGINE_ADDRESS,
+  EVIDENCE_VERSION,
   RELEASE_EVIDENCE_URL,
   RELEASE_URL,
   RISK_REGISTRY_ADDRESS,
@@ -134,7 +135,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
         <div className="container">
           <div className="reveal mx-auto max-w-4xl border p-7 text-center sm:p-12" style={{ borderColor: "var(--border)", background: "var(--bg-card)" }}>
             <h2 className="h2">{d.evidenceTitle}</h2>
-            <p className="lead mx-auto mt-5 max-w-2xl">{d.evidenceBody}</p>
+            <p className="lead mx-auto mt-5 max-w-2xl">{d.evidenceBody.replace("{version}", EVIDENCE_VERSION)}</p>
             <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
               <a href={RELEASE_EVIDENCE_URL} target="_blank" rel="noopener noreferrer" className="btn btn-primary" style={{ justifyContent: "center" }}>
                 {d.downloadEvidence}<ExternalIcon />

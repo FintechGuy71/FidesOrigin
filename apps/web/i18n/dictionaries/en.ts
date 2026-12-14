@@ -331,7 +331,7 @@ const en = {
     network: "Sepolia · Chain ID 11155111",
     openExplorer: "View on Etherscan",
     evidenceTitle: "Release evidence, reproducible",
-    evidenceBody: "Download the verification bundle attached to the latest release, including test results, deployment readbacks, browser evidence, and the file manifest.",
+    evidenceBody: "The {version} archive contains test results, deployment checks, browser screenshots, and a file manifest from that release.",
     downloadEvidence: "Download evidence bundle",
     releaseNotes: "Read release notes",
     evidenceNote: "The release notes publish the bundle's SHA-256 so you can verify the download independently.",

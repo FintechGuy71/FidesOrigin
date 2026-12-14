@@ -332,7 +332,7 @@ const tw: Dict = {
     network: "Sepolia · 鏈 ID 11155111",
     openExplorer: "在 Etherscan 查看",
     evidenceTitle: "可複核的發布證據",
-    evidenceBody: "下載最新 Release 附帶的驗證證據包，包含測試結果、部署回讀、瀏覽器驗收與逐文件清單。",
+    evidenceBody: "下載 {version} 版本的驗證證據包，查看該版本的測試結果、部署驗證、瀏覽器截圖與檔案清單。",
     downloadEvidence: "下載驗證證據包",
     releaseNotes: "閱讀發布說明",
     evidenceNote: "發布說明提供證據包 SHA-256，便於獨立校驗下載文件。",
