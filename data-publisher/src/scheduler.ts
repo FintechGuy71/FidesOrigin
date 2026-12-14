@@ -317,23 +317,26 @@ export class JobScheduler {
         await this.assertClusterLockOwnership(type);
       });
 
-      job.addressesUpdated = results.filter(r => r.status === 'success').length;
+      // Dry-run placeholders are successful simulations, never on-chain updates.
+      const actual = results.filter(r => !r.hash.startsWith('dryrun-') || r.status !== 'success');
+      job.addressesUpdated = actual.filter(r => r.status === 'success').length;
       const failures = results.filter(r => r.status === 'failed');
 
-      this.recordPublishResults(results);
+      this.recordPublishResults(actual);
 
       for (const f of failures) {
         if (job.errors.length >= MAX_ERRORS_PER_JOB) break;
         job.errors.push(truncateError(f.error || 'Unknown error'));
       }
 
-      job.status = 'completed';
+      job.status = failures.length ? 'failed' : 'completed';
       job.completedAt = new Date();
-      
-      logger.info(`${type} sync completed`, {
+
+      logger.log(failures.length ? 'error' : 'info', `${type} sync ${job.status}`, {
         jobId,
         processed: job.addressesProcessed,
         updated: job.addressesUpdated,
+        simulated: results.length - actual.length,
         failed: failures.length,
         duration: job.completedAt.getTime() - job.startedAt.getTime(),
       });

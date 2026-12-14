@@ -104,8 +104,9 @@ export class FATFPublisher {
     // [AUDIT FIX 2026-12-08 P1] 原实现只读 config.publisher.dryRun（DRY_RUN），
     // FATF_DRY_RUN（config.fatf.dryRun）完全不门控 FATF 发布 —— 文档化的 FATF dry-run
     // 姿态下依然会发真实交易。两个开关任一为真都视为 dry-run。
-    this.dryRun = opts?.dryRun ?? (config.fatf.dryRun || config.publisher.dryRun);
-    this.gasLimit = opts?.gasLimit ?? config.publisher.gasLimit;
+    this.dryRun = Boolean(opts?.dryRun || config.fatf.dryRun || config.publisher.dryRun);
+    // A FATF-specific cap may tighten the global budget, never raise it.
+    this.gasLimit = Math.min(opts?.gasLimit ?? Infinity, config.fatf.gasLimit, config.publisher.gasLimit);
     this.batchSize = opts?.batchSize ?? config.publisher.batchSize;
     this.txInterval = opts?.txInterval ?? config.publisher.txInterval;
   }
@@ -115,6 +116,7 @@ export class FATFPublisher {
    * [Audit-Fix #7] Uses createKeyManager() instead of `new Wallet(privateKey)`.
    */
   async initialize(): Promise<void> {
+    if (this.dryRun) return;
     // [Audit-Fix #7] Use the factory function which enforces KMS in production
     const keyManager = await createKeyManager(this.provider);
     this.signer = await keyManager.getSigner() as AbstractSigner;
@@ -131,10 +133,7 @@ export class FATFPublisher {
         signer: signerAddress,
         oracleRole,
       });
-      // Don't throw in dry-run mode
-      if (!this.dryRun) {
-        throw new Error(`Address ${signerAddress} lacks ORACLE_ROLE on RiskRegistry`);
-      }
+      throw new Error(`Address ${signerAddress} lacks ORACLE_ROLE on RiskRegistry`);
     }
 
     logger.info('FATFPublisher initialised', {
@@ -197,18 +196,20 @@ export class FATFPublisher {
       // Log progress every batch
       if (i % this.batchSize === 0) {
         logger.info('FATFPublisher: progress', {
-          published: i,
+          processed: i,
           total,
-          successRate: `${results.filter(r => r.status === 'success' || r.status === 'dry-run').length}/${i}`,
+          published: results.filter(r => r.status === 'success').length,
+          simulated: results.filter(r => r.status === 'dry-run').length,
         });
       }
     }
 
-    const success = results.filter(r => r.status === 'success' || r.status === 'dry-run').length;
+    const success = results.filter(r => r.status === 'success').length;
+    const simulated = results.filter(r => r.status === 'dry-run').length;
     const failed = results.filter(r => r.status === 'failed').length;
     const skipped = results.filter(r => r.status === 'skipped').length;
 
-    logger.info('FATFPublisher: publish complete', { total: results.length, success, failed, skipped });
+    logger.info('FATFPublisher: publish complete', { total: results.length, success, simulated, failed, skipped });
 
     return results;
   }
@@ -273,6 +274,18 @@ export class FATFPublisher {
       };
     }
 
+    // A supplied gasLimit bypasses automatic estimation. Simulate the exact
+    // update at that cap before signing. A failed RPC must also block this item.
+    const args = [address, riskScore, tierNum, tagsBytes32, true] as const;
+    if (!Number.isSafeInteger(this.gasLimit) || this.gasLimit < 21000) {
+      throw new Error('Invalid FATF gas limit');
+    }
+    try {
+      await this.contract.updateRiskProfile.staticCall(...args, { gasLimit: this.gasLimit });
+    } catch {
+      throw new Error(`FATF preflight failed at gas limit ${this.gasLimit}; no transaction submitted`);
+    }
+
     // Build gas params
     // [Audit-Fix #33] Gas params: In production, consider adding maxFeePerGas and maxPriorityFeePerGas
     // overrides from config to prevent gas price spikes from draining the oracle wallet.
@@ -283,14 +296,7 @@ export class FATFPublisher {
     else if (feeData.gasPrice) gasParams.gasPrice = feeData.gasPrice;
 
     // Send transaction
-    const tx: TransactionResponse = await this.contract.updateRiskProfile(
-      address,
-      riskScore,
-      tierNum,
-      tagsBytes32,
-      true, // isSanctioned — these are all OFAC SDN addresses
-      gasParams,
-    );
+    const tx: TransactionResponse = await this.contract.updateRiskProfile(...args, gasParams);
 
     // [Audit 2026-12-07 #08 P2] 加确认超时，避免交易不出块时无限期挂起。
     const receipt = await tx.wait(1, CONFIRMATION_TIMEOUT_MS);

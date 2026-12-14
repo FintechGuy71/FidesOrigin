@@ -75,6 +75,8 @@ pnpm --filter=subgraph build
 - 后台在 `backend` 使用 Python 3.13、隔离虚拟环境和临时 PostgreSQL。按[测试作业](../.github/workflows/backend-test.yml)安装 `requirements-dev.txt` 并执行 `python -m pytest tests/ -q`。用 Linux 验证 Gunicorn 和容器启动。Alembic 迁移先在临时库验证版本路径、旧数据读写与恢复。
 - 同步器在 `data-sync` 使用 Node 24、npm 和 Prisma 7。按[双库作业](../.github/workflows/sync-databases.yml)分别验证 SQLite、PostgreSQL、影子库和裁剪后的镜像。仅对临时库执行迁移。不要把后台的 Alembic 与同步器的 Prisma 迁移混用。
 - 发布器在 `data-publisher` 使用独立 npm 锁文件，按 Node 20、22 矩阵运行 lint 与测试。工作区根目录执行 `node --test deployment/windows/service-env-contract.test.cjs deployment/windows/service-supervisor.test.cjs`。启动服务前核对命令、工作目录、状态文件和互斥锁，避免并行发布。
+  - 分别核对常规全量、增量和 FATF 周任务。单条失败会让当轮失败，保留其余成功的计数。FATF 的 `simulated`、`skipped` 和 `published` 分列，全部跳过时记录 skipped。将每个输入地址与唯一结果对应，缺项也要调查。进程健康和每日同步通过均不能代替周任务验收。
+  - FATF 在现有 gas 上限内只读预演，失败时停止该条。核对原回执、失败区块前状态、频率窗口与角色。历史状态不可用时，单列当前区块模拟结果。不要据此自动提高上限或重放已提交交易。
 
 ## 4. PR 与发布顺序
 
