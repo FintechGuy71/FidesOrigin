@@ -18,8 +18,6 @@ const AC_CSS = `
 .ac-hero h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); margin-bottom: 12px; }
 .ac-hero p.lead { color: var(--text-secondary); max-width: 500px; margin: 0 auto; }
 .ac-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
-/* subgraph 未返回数据时整块占位但不可见：留出最终高度，数据到达时零位移。 */
-.ac-stats[data-pending] .ac-stat-box { visibility: hidden; }
 .ac-sources { margin-top: 16px; text-align: center; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.2em; color: var(--text-muted); }
 @media (max-width: 600px) { .ac-sources { letter-spacing: 0.06em; font-size: 0.625rem; } }
 @media (max-width: 600px) { .ac-stats { grid-template-columns: repeat(2, 1fr); } }
@@ -127,11 +125,12 @@ function BadgeIcon({ kind }: { kind: 'high' | 'medium' | 'low' }) {
 }
 
 export default function AddressCheck({ dict }: { dict: D }) {
+  const [statsPending, setStatsPending] = useState(true);
   const [stats, setStats] = useState<{ total: string; allowed: string; black: string; grey: string }>({
-    total: '--',
-    allowed: '--',
-    black: '--',
-    grey: '--',
+    total: '—',
+    allowed: '—',
+    black: '—',
+    grey: '—',
   });
   const [input, setInput] = useState('');
   const ready = useHydrationReady();
@@ -158,7 +157,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
 
   // Auxiliary stats are independent of the shared hydration-ready control gate.
   useEffect(() => {
-    loadStatsFromSubgraph();
+    void loadStatsFromSubgraph().finally(() => setStatsPending(false));
   }, []);
 
   const fetchBackendRisk = async (address: string): Promise<BackendRiskResponse | null> => {
@@ -181,6 +180,8 @@ export default function AddressCheck({ dict }: { dict: D }) {
 
   const loadStatsFromSubgraph = async () => {
     if (!SUBGRAPH_URL) return;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
     try {
       const query = `query {
         protocolStats(id: "stats") {
@@ -190,29 +191,22 @@ export default function AddressCheck({ dict }: { dict: D }) {
           totalFlagged
           totalHeld
         }
-        sanctionedAddresses(where: {isActive: true}) { id }
       }`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000);
       const res = await fetch(SUBGRAPH_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query }),
         signal: controller.signal,
       });
-      clearTimeout(timeoutId);
+      if (!res.ok) return;
       const data = await res.json();
       if (data.data && data.data.protocolStats) {
         const s = data.data.protocolStats;
-        /* 三张卡片必须同属一个总体：totalComplianceChecks 的拆分。
-           原先 black = totalBlocked + totalSanctioned 把「注册表里活跃制裁地址数」
-           （实测 132，对应链上 145 个档案）与「筛查结果」相加，页面读起来变成
-           「4 次筛查里拦了 132 个」—— 本文件下方注释自己写的「混用就是虚假陈述」。
-           totalBlocked 实测为 0，totalSanctioned 132 是注册表规模，不是筛查结果。 */
-        const total = Number(s.totalComplianceChecks || 0);
-        const allowed = Number(s.totalAllowed || 0);
-        const black = Number(s.totalBlocked || 0);
-        const grey = Number(s.totalFlagged || 0) + Number(s.totalHeld || 0);
+        // All four counts come from protocol checks, never from registry size.
+        const fields = [s.totalComplianceChecks, s.totalAllowed, s.totalBlocked, s.totalFlagged, s.totalHeld];
+        if (!fields.every(value => /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)))) return;
+        const [total, allowed, black, flagged, held] = fields.map(Number);
+        const grey = flagged + held;
         setStats({
           total: total.toLocaleString(),
           allowed: allowed.toLocaleString(),
@@ -221,7 +215,9 @@ export default function AddressCheck({ dict }: { dict: D }) {
         });
       }
     } catch {
-      /* stats stay at -- */
+      // The form works independently of aggregate statistics.
+    } finally {
+      clearTimeout(timeoutId);
     }
   };
 
@@ -391,33 +387,6 @@ export default function AddressCheck({ dict }: { dict: D }) {
 
       <section className="section" style={{ paddingTop: '0' }}>
         <div className="container" style={{ maxWidth: '800px' }}>
-          {/* 统计卡在 subgraph 返回数据前用 visibility:hidden 占位：既不摆 "--" 空壳，
-              又占住最终高度，数据到达时零位移。条件渲染会把下方内容整体推开，
-              /address-check 的 CLS 会从 0 冲到 0.248（预算 ≤0.1），实测必挂。
-              Graph Studio 托管端点对本项目长期返回 429（间隔 6s 连续 5 次全部 429），
-              所以线上多数时候这里就是一段留白；subgraph 恢复时计数就地出现。
-              不加重试：向已被限流的第三方多发请求只会让所有访问者更慢。
-              也不拿 /api/v1/public/stats 顶替：那是风险库记录数（5,348），与
-              「筛查次数 / 拦截 / 标记」语义不同，混用就是虚假陈述。 */}
-          <div className="ac-stats" data-pending={stats.total === '--' ? '' : undefined}>
-            <div className="ac-stat-box">
-              <div className="num">{stats.total}</div>
-              <div className="label">{dict.totalLabel}</div>
-            </div>
-            <div className="ac-stat-box">
-              <div className="num">{stats.allowed}</div>
-              <div className="label">{dict.allowedLabel}</div>
-            </div>
-            <div className="ac-stat-box">
-              <div className="num">{stats.black}</div>
-              <div className="label">{dict.blackLabel}</div>
-            </div>
-            <div className="ac-stat-box">
-              <div className="num">{stats.grey}</div>
-              <div className="label">{dict.greyLabel}</div>
-            </div>
-          </div>
-
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
           <div className="ac-sources">
             DATA SOURCES · OFAC · UKSL · OPENSANCTIONS · SCAM SNIFFER
@@ -512,6 +481,29 @@ export default function AddressCheck({ dict }: { dict: D }) {
             <div className="compliance-result" id="compliance-result" style={{ display: 'none' }}>
               <div id="compliance-status"></div>
               <div id="compliance-details" style={{ marginTop: '12px' }}></div>
+            </div>
+          </div>
+
+          {/* Reserve the final count sizes even when the subgraph is unavailable. */}
+          <div className="ac-summary" data-empty={stats.total === '—' ? '' : undefined}>
+            <p role="status">{statsPending ? dict.statsLoading : stats.total === '—' ? dict.statsUnavailable : dict.statsTitle}</p>
+            <div className="ac-stats">
+              <div className="ac-stat-box">
+                <div className="num">{stats.total}</div>
+                <div className="label">{dict.totalLabel}</div>
+              </div>
+              <div className="ac-stat-box">
+                <div className="num">{stats.allowed}</div>
+                <div className="label">{dict.allowedLabel}</div>
+              </div>
+              <div className="ac-stat-box">
+                <div className="num">{stats.black}</div>
+                <div className="label">{dict.blackLabel}</div>
+              </div>
+              <div className="ac-stat-box">
+                <div className="num">{stats.grey}</div>
+                <div className="label">{dict.greyLabel}</div>
+              </div>
             </div>
           </div>
         </div>

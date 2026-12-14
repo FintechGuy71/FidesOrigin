@@ -1,29 +1,5 @@
-/* ═══════════════════════════════════════════════════════════════════
-   FidesOrigin — legacy 内容页版式统一（content）
-   ═══════════════════════════════════════════════════════════════════
-   覆盖对象：博客文章（.blog-article / .article）、文档（.docs-*）、
-   法务页（.legal-page），以及仍带 v1「圆角描边卡片」的其余 legacy 页面。
-
-   为什么需要这个文件
-   ────────────────────
-   上一轮重绘只覆盖了首页与 12 个带 .fio-page-hero 的编辑页。全站审计
-   （.verify/audit-pages.json，94 页 / 0 页面错误）显示仍有 365 个 h2 与
-   195 个 h3 停在 v1 的 Inter 600，20 类 v1 圆角卡片未清零，博客文章 /
-   文档 / 法务三族共 44 页连页面 Hero 都没有。
-
-   这些页面各自用 <style precedence="legacy-page">@layer legacy{…}</style>
-   注入自己的标题与卡片样式，legacy-world.css:27 又在 legacy 层把
-   .display / .h1 / .h2 / .docs-content h1 统一成 Inter 600。
-   层叠层规则是「后层胜前层，与选择器特异性无关」，因此本文件不改任何
-   一个页面文件，即可一次性收敛全部 44 页。
-
-   本文件在 style.css 的 import 顺序里排在 fio-editorial-system.css 与
-   fio-home.css 之后 —— 同层内后写的规则胜出，因此可以覆盖它们。
-
-   硬约束（_verify.py / _crosscheck.py）：
-   ① z-index 走 var(--z-*)；② 不产生页面内联 <style>；
-   ③ `@keyframes` 跨文件唯一，统一 fio-* 前缀。
-   ═══════════════════════════════════════════════════════════════════ */
+/* Shared typography, reading widths, forms and figures for the content routes.
+   Layouts load sections.css in the legacy layer before these refinements. */
 
 @layer refinement {
   /* ── 1. 展示级标题（.h1 / .h2）─────────────────────────────────
@@ -233,7 +209,17 @@
     text-transform: uppercase;
   }
   .docs-version { border-radius: 0; }
-  .ac-stats { margin-top: clamp(2rem, 4vw, 3rem); }
+  .ac-sources { margin: clamp(2rem, 4vw, 3rem) 0 1rem; line-height: 1.65; }
+  .ac-summary { margin-top: 2rem; }
+  .ac-summary p { font: 500 .9rem/1.6 var(--font-sans); margin-bottom: 1rem; color: var(--text-muted); }
+  .ac-summary .ac-stats { gap: .75rem; }
+  .ac-summary .ac-stat-box { padding: 1rem .65rem; min-width: 0; overflow-wrap: anywhere; }
+  .ac-summary[data-empty] .num { color: var(--text-muted); }
+  @media (min-width: 48rem) {
+    .ac-search { display: flex; gap: .75rem; }
+    .ac-search input { min-width: 0; }
+    .ac-search button { width: auto; flex-shrink: 0; margin-top: 0; padding-inline: 1.6rem; }
+  }
 
   /* ── 5b-5. 文档移动端折叠按钮回到纸面表面 ────────────────────────
      legacy-world.css:70 把 .docs-sidebar-toggle 填成 --p-sun —— 那是墨面强调
@@ -332,7 +318,7 @@
   }
   :is(.blog-content,.article,.legal-section) :is(ul,ol) { list-style: revert; }
   :is(.blog-content,.article,.legal-section) li::marker { color: var(--accent-paper); }
-  :is(.blog-content,.article) .source-link { min-height: 44px; align-items: center; }
+  :is(.blog-content,.article) .source-link, .blog-nav-back, .blog-nav-card { min-height: 48px; }
   @media (max-width: 54rem) {
     .article-cover > .container { grid-template-columns: minmax(0,1fr); gap: 1.85rem; }
     .article-cover-frame { max-width: 32rem; }
@@ -342,13 +328,13 @@
      .brand-grid 是两列等高网格，Logo 卡内容比 Palette 卡短，底部会留下 133px
      空白（实测卡片 493–811，内容底 678）。让卡片成为纵向 flex、按钮
      margin-top: auto 贴底，空白落在 Logo 与按钮之间，读作有意的呼吸，而不是
-     卡片底部缺了一块。页面内联样式（brand.*.tsx 的 PAGE_CSS）在 @layer legacy，
+     卡片底部缺了一块。品牌页样式（sections.css）在 @layer legacy，
      本层在后因此胜出 —— 包括 .brand-download 的 margin-top: 16px。 */
   .brand-panel { display: flex; flex-direction: column; }
   .brand-panel > .brand-download { margin-top: auto; }
 
   /* ── 8. 两栏代码面板的纵向对齐与文档 Base URL ───────────────────
-     三个用例页的 PAGE_CSS（@layer legacy）给 .uc-grid 写的是 align-items:center：
+     三个用例页的共享样式（@layer legacy）给 .uc-grid 写的是 align-items:center：
      代码面板比文字栏短 210–366px，居中后上下各留 105–183px 空洞，代码像是
      浮在行中间而不是「这一节的示例」。改为 start 后代码与标题齐平。
      案例页的 .case-study-card 同理（见 legacy.css），并让代码面板 sticky 跟随

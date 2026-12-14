@@ -13,9 +13,9 @@ export function HeroFieldArt({ lang }: { lang: Locale }) {
   const [data, policy, execution] = labels[lang];
   return (
     <Scene viewBox="0 0 1000 1000" tone="ink" className="hero-field-art">
-      <path d="M703 212l81-81h147M255 414l-58-58H60M790 681l60-60h131" />
+      <path d="M703 212l81-81h147M277 436l-80-80H60M790 681l60-60h131" />
       <Node x={703} y={212} r={4} tone="dim" />
-      <Node x={255} y={414} r={4} tone="dim" />
+      <Node x={277} y={436} r={4} tone="dim" />
       <Node x={790} y={681} r={4} tone="dim" />
       <text x={928} y={112} textAnchor="end">
         {data}
