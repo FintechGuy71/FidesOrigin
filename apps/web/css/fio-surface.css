@@ -1,58 +1,11 @@
-/* ═══════════════════════════════════════════════════════════════════
-   FidesOrigin — 表面与排版系统 v2（surface）
-   ═══════════════════════════════════════════════════════════════════
-   v1 的三个根因（为什么整站「不够精细」）：
-   ① 全站只有一个色相。墨色、纸色、强调色全部落在 220–240 的青灰上，
-      没有冷暖对位，--fio-gold* 之类命名也早已名不副实。
-   ② 排版只有 Inter 一种声音，--font-serif 被别名成 sans，
-      大标题与正文没有质感落差。
-   ③ 表面是纯色 + 1px 描边，没有光、没有颗粒、没有层次。
-
-   v2 的三条规矩：
-   ① 墨色加深并带蓝绿底调，纸色转暖；强调色只保留一个（青），
-      暖色（琥珀 / 珊瑚）只用于风险与警示语义。
-   ② 展示衬线只服务拉丁大标题；CJK 走 sans，不下载任何 CJK 衬线字体。
-   ③ 每个墨色表面都有「光 + 颗粒 + 发丝线」三层，深色才立得住。
-
-   本文件在 @layer refinement 内重写 :root —— 级联层规则是「后层胜前层，
-   与选择器特异性无关」，因此这里覆盖 @layer base 的原始令牌后，
-   全站（含 64 个 legacy 页面）自动跟随，不需要改任何一个页面文件。
-
-   硬约束（_verify.py / _crosscheck.py）：
-   ① z-index 一律走 var(--z-*)；② 不产生页面内联 <style>；
-   ③ `@keyframes` 跨文件唯一，统一 fio-* 前缀。
-   ═══════════════════════════════════════════════════════════════════ */
-
+/* Type, illumination and emphasis on light and dark surfaces. */
 @layer refinement {
   :root {
-    /* ── 1. 调色板：与品牌页文档值逐项对齐 ────────────────────────
-       品牌页（components/legacy/pages/brand.*.tsx 的 SWATCHES）写的是
-       Night Ink #0a1319 / Paper White #fcfcf9 / Cool Paper #f0f6f9 /
-       Sky Data #d8f0f8 / Lavender Data #e6eafd，hero 文案也写「cool reading
-       fields」。此前实现用的是另一套 oklch 值（纸色偏暖 #f6f4ef），与文档
-       和文案都不一致 —— 这里统一到文档值。 */
-    --p-night: #0a1319;
-    --p-night-2: #12202a;
-    --p-night-3: #1b2c38;
-    /* 最淡的发丝线。#253a48 对 #0a1319 只有 1.587:1、对 #12202a 只有 1.404:1 ——
-       图版画框（.article-cover-frame / .scenario-art / .capability-visual）坐在
-       #12202a 上时跌破「纯装饰发丝线 ≥1.5:1」。提到 #2a4252：1.785:1 / 1.579:1。 */
-    --p-night-4: #2a4252;
+    --p-night-4: #364864;
     --p-on-dark: oklch(97.5% 0.006 225);
-    --p-on-dark-muted: oklch(78% 0.016 235);
-    --p-white: #fcfcf9;
-    --p-sage: #f0f6f9;
-    --p-sky: #d8f0f8;
-    /* --p-sun 保持 v1 取值：后台登录按钮的品牌色被 layout-integrity.spec.ts
-       以 rgb(53, 197, 220) 断言，改动它会连带改掉后台。强调色的「提亮」改由
-       墨色加深与纸色转暖来达成，而不是换一个青色。 */
-    --p-sun: oklch(80% 0.14 220);
-    --p-cyan-dark: oklch(50% 0.108 212);
-    --p-cream: #e6eafd;
-    --p-muted: oklch(45% 0.018 248);
+
     --p-green: #006743;
     --p-red: #ba1d27;
-    --p-amber: oklch(48% 0.11 80);
 
     /* ── 2. 语义色：两种表面各自取一套，保证对比度恒达 AA ───────── */
     --fx-ok-ink: oklch(80% 0.13 165);
@@ -82,18 +35,9 @@
     --step-5: clamp(2.75rem, 2.05rem + 3.5vw, 5.25rem);
     --step-6: clamp(3.25rem, 2.3rem + 4.75vw, 6.5rem);
 
-    /* ── 5. 颗粒与光 ──────────────────────────────────────────────
-       颗粒是内联 SVG 噪声（feTurbulence），以 background-blend-mode:
-       overlay 叠在渐变之上 —— 中灰噪声在 overlay 下对底色不做平均偏移，
-       只产生明暗抖动，因此不需要额外的透明度层，也不会压住内容。 */
-    --fx-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.34 0.33 0.33 0 0 0.34 0.33 0.33 0 0 0.34 0.33 0.33 0 0 0 0 0 0 1'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='2.4' intercept='-0.7'/%3E%3CfeFuncG type='linear' slope='2.4' intercept='-0.7'/%3E%3CfeFuncB type='linear' slope='2.4' intercept='-0.7'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
-    --fx-grain-size: 220px;
 
-    --fx-light-top: radial-gradient(120% 88% at 50% -12%, rgba(60, 210, 225, .13), transparent 62%);
-    --fx-light-corner: radial-gradient(90% 78% at 100% 108%, rgba(60, 210, 225, .07), transparent 60%);
-    --fx-light-soft: radial-gradient(100% 100% at 50% 50%, rgba(60, 210, 225, .09), transparent 68%);
-
-    /* ── 6. 发丝线与刻度 ────────────────────────────────────────── */
+    --fx-light-top: radial-gradient(80% 110% at 91% 100%, #14397c4d, transparent 78%);
+    --fx-light-soft: radial-gradient(80% 90% at 50% 50%, #132c5c77, transparent 70%);
     --fx-hairline-ink: var(--p-night-3);
     --fx-hairline-ink-soft: var(--p-night-4);
     --fx-hairline-paper: var(--fio-border);
@@ -102,8 +46,8 @@
     --fx-tick-paper: repeating-linear-gradient(90deg, var(--fio-border) 0 1px, transparent 1px 8px);
 
     /* ── 7. 版心 ────────────────────────────────────────────────── */
-    --fx-max: 88rem;
-    --fx-gutter: clamp(1.25rem, 3.2vw, 3.5rem);
+    --fx-max: var(--site-max);
+    --fx-gutter: var(--site-inset);
   }
 
   /* ── 墨色表面 ───────────────────────────────────────────────────
@@ -114,13 +58,7 @@
     position: relative;
     isolation: isolate;
     background-color: var(--p-night);
-    background-image:
-      var(--fx-grain),
-      var(--fx-light-top),
-      var(--fx-light-corner),
-      linear-gradient(180deg, var(--p-night-2), var(--p-night) 46%);
-    background-size: var(--fx-grain-size) var(--fx-grain-size), auto, auto, auto;
-    background-blend-mode: overlay, normal, normal, normal;
+    background-image: var(--fx-light-top);
     color: var(--p-on-dark);
   }
 
@@ -138,25 +76,6 @@
      原先靠 rgba(...,0.97) + backdrop-filter 做毛玻璃。backdrop-filter 在
      「减弱动效」偏好下会被全站 !important 关掉，滚动时正文就会从半透明
      底里透出来。改成实色后不再依赖任何滤镜，任何滚动位置都不透底。 */
-  .site-header.nav {
-    background-color: var(--p-night);
-    background-image: none;
-    border-bottom-color: var(--fx-hairline-ink);
-  }
-
-  /* ── 站脚：与墨色表面同一材质 ─────────────────────────────────
-     首页 CTA 是 .fx-ink（底色 + 颗粒 + 顶部光），页脚紧接其下却是纯色 ——
-     两种材质在发丝线处硬撞。页脚补上同一层颗粒（不补顶部光，因为它在页面
-     末尾），CTA 与页脚就成了一整块被发丝线分开的暗面。
-     颗粒走已有的 --fx-grain / --fx-grain-size，不新增任何位图或 data URI。 */
-  .site-footer.footer {
-    background-color: var(--p-night);
-    background-image: var(--fx-grain);
-    background-size: var(--fx-grain-size) var(--fx-grain-size);
-    background-blend-mode: overlay;
-  }
-
-  /* ── 排版基元 ─────────────────────────────────────────────────── */
   .fx-display {
     margin: 0;
     font-family: var(--font-display);
@@ -369,11 +288,11 @@
 
   /* 首屏元素不等待观察器，直接按 --fx-delay 错峰升起。 */
   .fx-rise {
-    animation: fio-rise 1100ms var(--ease-emphasized) both;
+    animation: fio-rise 550ms var(--ease-emphasized) both;
     animation-delay: var(--fx-delay, 0ms);
   }
   @keyframes fio-rise {
-    from { opacity: 0; transform: translate3d(0, 26px, 0); }
+    from { opacity: 0; transform: translate3d(0, 10px, 0); }
     to { opacity: 1; transform: none; }
   }
   /* 全局 reduced-motion 块（fio-design-system.css）只压 animation-duration 与
@@ -549,15 +468,6 @@
     font-family: var(--font-display);
     font-weight: 400;
     color: var(--accent-paper);
-  }
-
-  /* 其余 legacy 卡片：只去掉圆角，保留各自的底色与描边 —— 底色在
-     .bg-secondary 这类反色区块上仍然承担分隔作用。 */
-  :is(.uc-feature, .value-card, .pricing-card, .feature-card, .docs-card,
-      .brand-panel, .contact-form, .reg-card, .audit-card, .security-item,
-      .demo-card, .ac-stat-box) {
-    border-radius: 0;
-    box-shadow: none;
   }
 
   /* ── 404 语言切换窗口 ─────────────────────────────────────────────

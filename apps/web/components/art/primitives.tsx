@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 /* ═══════════════════════════════════════════════════════════════════
    ART PRIMITIVES — 代码绘制插画的图元库
@@ -74,10 +74,23 @@ export function Scene({
   /** 图版在窄屏把主图下移居中，位移量按图版高度给（--plate-shift）。 */
   style?: Record<string, string>;
 }) {
+  const material = useId().replace(/:/g, "");
+  const plate = className.includes("fio-plate");
+  const paint = plate ? { ...style, "--plate-reflection": "url(#" + material + ")" } : style;
   return (
-    <div className={`fio-art ${className}`.trim()} data-tone={tone} style={style} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
+    <div className={`fio-art ${className}`.trim()} data-tone={tone} style={paint} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
       <svg viewBox={viewBox} preserveAspectRatio={`xMidYMid ${fit}`} aria-hidden="true" focusable="false">
         {children}
+        {plate && (
+          <defs>
+            <linearGradient id={material} x1="0%" y1="0%" x2="78%" y2="100%">
+              <stop stopColor="var(--plate-light)" />
+              <stop offset=".46" stopColor="var(--plate-half)" />
+              <stop offset=".48" stopColor="var(--plate-edge)" />
+              <stop offset="1" stopColor="var(--plate-shadow)" />
+            </linearGradient>
+          </defs>
+        )}
       </svg>
     </div>
   );

@@ -41,7 +41,10 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
       );
       if (!response.ok) throw new Error(String(response.status));
       const data = (await response.json()) as ApiResponse;
-      setState({ kind: "done", score: data.risk_score ?? 0, level: (data.risk_level ?? "UNKNOWN").toUpperCase(), tag: data.tags?.[0] ?? null });
+      if (typeof data.risk_score !== "number" || data.risk_score < 0 || data.risk_score > 100 || !data.risk_level) {
+        throw new Error("Incomplete screening response");
+      }
+      setState({ kind: "done", score: data.risk_score, level: data.risk_level.toUpperCase(), tag: data.tags?.[0] ?? null });
     } catch {
       setState({ kind: "error" });
     } finally {
@@ -50,22 +53,21 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
   };
 
   const levelColor = (level: string) =>
-    level === "CRITICAL" || level === "HIGH" ? "var(--fio-danger)" : level === "MEDIUM" ? "var(--fio-warn)" : "var(--fio-success)";
+    level === "CRITICAL" || level === "HIGH" ? "var(--fio-danger)" : level === "MEDIUM" ? "var(--fio-warn)" : level === "LOW" ? "var(--fio-success)" : "inherit";
 
   return (
-    <div className="origin-screen fx-frame">
-      <div className="origin-screen-heading">
+    <div className="origin-screen">
+      <label htmlFor="hero-address" className="origin-screen-heading">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M2 12h20" /></svg>
         <span>{d.label}</span>
-        <span className="fx-live" aria-hidden="true" />
-      </div>
+      </label>
       <form onSubmit={submit} noValidate className="origin-screen-form" aria-busy={!ready}>
-        <label htmlFor="hero-address" className="sr-only">{d.label}</label>
         <input
           id="hero-address"
           type="text"
-          disabled={!ready}
+          disabled={!ready || state.kind === "checking"}
           value={value}
-          onChange={(event) => { setValue(event.target.value); if (state.kind === "invalid") setState({ kind: "idle" }); }}
+          onChange={(event) => { setValue(event.target.value); if (state.kind !== "idle") setState({ kind: "idle" }); }}
           placeholder={d.placeholder}
           spellCheck={false}
           autoComplete="off"
@@ -79,9 +81,6 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
         </button>
       </form>
       <div id="hero-screen-result" className="origin-screen-result" role="status" aria-live="polite">
-        {/* idle 时结果槽不留白：填入数据源行（与 step1Sub / j2Detail 同一字符串）。
-            槽位本身有 min-height: 1.75rem 预留，填入后既消除面板底部 63px 空白，
-            又给出可信度信息；压缩面板高度会导致结果出现时布局抖动。 */}
         {state.kind === "idle" && <span>{d.sources}</span>}
         {state.kind === "checking" && <span>{d.checking}</span>}
         {state.kind === "invalid" && <span className="origin-result-warning">{d.invalid}</span>}

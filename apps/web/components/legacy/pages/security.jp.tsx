@@ -1,115 +1,9 @@
-/* Auto-generated from public/jp/security.html — do not edit by hand. */
 import Image from "@/components/ArtImage";
-const PAGE_CSS = `
-.sec-hero { padding: 140px 0 60px; text-align: center; }
-    .sec-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
-    .audit-stats {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 24px;
-      margin-top: 48px;
-    }
-    .audit-stat {
-      padding: 32px 24px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      text-align: center;
-    }
-    .audit-stat .num {
-      font-size: 2.5rem;
-      font-weight: 800;
-      background: linear-gradient(135deg, var(--gold-bright) 0%, var(--fio-gold-2) 55%, var(--gold) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-    .audit-stat .label { font-size: 0.875rem; color: var(--text-secondary); margin-top: 4px; }
-    .audit-card {
-      padding: 32px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      margin-bottom: 24px;
-    }
-    .audit-card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 16px;
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-    .audit-card h3 { font-size: 1.25rem; font-weight: 600; }
-    .audit-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 12px;
-      border-radius: 100px;
-      font-size: 0.75rem;
-      font-weight: 600;
-    }
-    .badge-success { background: var(--success-dim); color: var(--success); }
-    .audit-list { list-style: none; padding: 0; }
-    .audit-list li {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      padding: 10px 0;
-      border-bottom: 1px solid var(--fio-border-hairline);
-      font-size: 0.875rem;
-      color: var(--text-secondary);
-    }
-    .audit-list li:last-child { border-bottom: none; }
-    .severity {
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 0.7rem;
-      font-weight: 600;
-      flex-shrink: 0;
-    }
-    .sev-critical { background: var(--danger-dim); color: var(--danger); }
-    .sev-high { background: var(--warning-dim); color: var(--warning); }
-    .sev-medium { background: var(--info-dim); color: var(--info); }
-    .sev-low { background: var(--success-dim); color: var(--success); }
-    .security-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 20px;
-      margin-top: 48px;
-    }
-    .security-item {
-      padding: 28px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-    }
-    .security-item h3 { font-size: 1rem; font-weight: 600; margin: 12px 0 8px; }
-    .security-item p { font-size: 0.875rem; color: var(--text-secondary); line-height: 1.6; }
-    .security-icon {
-      width: 44px; height: 44px;
-      border-radius: var(--radius-sm);
-      background: var(--accent-dim);
-      color: var(--accent);
-      display: flex; align-items: center; justify-content: center;
-    }
-    .security-icon svg { width: 22px; height: 22px; }
-    @media (max-width: 900px) {
-      .audit-stats { grid-template-columns: repeat(2, 1fr); }
-      .security-grid { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 480px) {
-      .audit-stats { grid-template-columns: 1fr; }
-    }
-`;
 
 export default function ContentSecurityJP() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
-
-    <section className="sec-hero fio-page-hero fio-art-hero">
+      <section className="sec-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/security-review.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -137,7 +31,6 @@ export default function ContentSecurityJP() {
         </div>
       </div>
     </section>
-
 
     <section className="section bg-secondary">
       <div className="container">
@@ -193,7 +86,6 @@ export default function ContentSecurityJP() {
       </div>
     </section>
 
-
     <section className="section">
       <div className="container">
         <div className="reveal section-intro">
@@ -246,7 +138,6 @@ export default function ContentSecurityJP() {
         </div>
       </div>
     </section>
-
     </>
   );
 }

@@ -1,165 +1,15 @@
-/* Auto-generated from public/tw/blog/why-on-chain-compliance.html — do not edit by hand. */
+import ArticleCover from "@/components/legacy/ArticleCover";
 import Link from "next/link";
 import BlogNav from "../BlogNav";
-
-const PAGE_CSS = `
-.blog-hero {
-      position: relative;
-      padding: 160px 0 40px;
-      overflow: hidden;
-    }
-    .blog-hero .glow {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(100px);
-      opacity: 0.08;
-      pointer-events: none;
-    }
-    .blog-hero .glow-1 {
-      width: 400px; height: 400px;
-      background: var(--accent);
-      top: -100px; right: -100px;
-    }
-    .blog-hero-content {
-      position: relative;
-      z-index: var(--z-content);
-    }
-    .blog-hero .display {
-      font-size: clamp(2rem, 4.5vw, 3.2rem);
-      font-weight: 700;
-      line-height: 1.1;
-      letter-spacing: -0.03em;
-    }
-    .blog-hero .display span {
-      background: linear-gradient(135deg, var(--gold-bright) 0%, var(--fio-gold-2) 55%, var(--gold) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-    .hr-fade {
-      height: 1px;
-      background: linear-gradient(90deg, transparent, var(--fio-border-light), transparent);
-      margin: 0 auto;
-      max-width: 800px;
-    }
-    .article {
-      font-size: 1rem;
-      line-height: 1.75;
-      color: var(--text-secondary);
-    }
-    .article p { margin-bottom: 1.5rem; }
-    .article h2 {
-      color: var(--text);
-      font-size: 1.5rem;
-      font-weight: 600;
-      margin-top: 2.5rem;
-      margin-bottom: 1rem;
-      letter-spacing: -0.02em;
-    }
-    .article h3 {
-      color: var(--text);
-      font-size: 1.125rem;
-      font-weight: 600;
-      margin-top: 2rem;
-      margin-bottom: 0.75rem;
-      letter-spacing: -0.01em;
-    }
-    .article ul { margin-bottom: 1.5rem; padding-left: 1.5rem; }
-    .article ul li { margin-bottom: 0.5rem; }
-    .article a { color: var(--accent); text-decoration: none; }
-    .article a:hover { text-decoration: underline; }
-    .article blockquote {
-      border-left: 2px solid var(--accent);
-      padding-left: 1.25rem;
-      margin: 1.5rem 0;
-      color: var(--text);
-      font-weight: 500;
-    }
-    .article strong { color: var(--text); font-weight: 600; }
-    .article em { color: var(--accent); font-style: italic; }
-    .article .callout {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 1.25rem 1.5rem;
-      margin: 1.5rem 0;
-    }
-    .article .callout p:last-child { margin-bottom: 0; }
-    .blog-code-block {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      overflow: hidden;
-      margin: 1.5rem 0;
-    }
-    .blog-code-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0.5rem 1rem;
-      background: var(--bg-elevated);
-      border-bottom: 1px solid var(--border);
-      font-size: 0.8rem;
-      color: var(--text-muted);
-      font-family: var(--font-mono);
-    }
-    .blog-code-body {
-      padding: 1rem;
-      overflow-x: auto;
-    }
-    .blog-code-body pre {
-      font-family: var(--font-mono);
-      font-size: 0.8rem;
-      line-height: 1.7;
-      color: var(--text-secondary);
-      margin: 0;
-    }
-    .tk-keyword { color: var(--code-kw); }
-    .tk-type { color: var(--code-type); }
-    .tk-func { color: var(--code-func); }
-    .tk-comment { color: var(--code-comment); }
-    .tk-string { color: var(--code-str); }
-    .blog-cta {
-      text-align: center;
-      padding: 80px 40px;
-    }
-    .blog-cta .btn-primary {
-      background: var(--accent);
-      color: var(--bg);
-      box-shadow: none;
-    }
-    .blog-cta .btn-primary:hover {
-      background: var(--gold);
-      transform: translateY(-1px);
-    }
-    @media (max-width: 600px) {
-      .blog-hero { padding: 120px 0 30px; }
-      .blog-code-body pre { white-space: pre-wrap; word-break: break-all; }
-    }
-    .article ul, .article ol { color: var(--text-secondary); line-height: 1.8; margin: 0 0 24px; padding-left: 24px; }
-    .article li { margin-bottom: 10px; }
-    .article .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
-`;
 
 export default function ContentBlogWhyOnChainComplianceTW() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
-
-    <section className="blog-hero fio-page-hero">
-      <div className="glow glow-1"></div>
-      <div className="container blog-hero-content">
-        <div className="reveal">
-          <p className="micro">部落格 — 2026 年 6 月 · 架構 · 6 分鐘閱讀</p>
-          <h1 className="display">鏈上<br /><span>控制邊界</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>鏈上執行與鏈下服務解決合規系統的不同問題。需要明確每層提供的保證、證據與失敗行為。</p>
-        </div>
-      </div>
-    </section>
-
-    <div className="hr-fade"></div>
-
+      <ArticleCover slug="why-on-chain-compliance">
+        <p className="micro">部落格 — 2026 年 6 月 · 架構 · 6 分鐘閱讀</p>
+        <h1>鏈上<br /><span>控制邊界</span></h1>
+        <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>鏈上執行與鏈下服務解決合規系統的不同問題。需要明確每層提供的保證、證據與失敗行為。</p>
+      </ArticleCover>
 
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>
       <p>合規架構常被描述為外部 API 與智能合約之間的二選一，但這會掩蓋真正的設計工作。身分、所有權、分析、調查、報告和交易執行具有不同的信任與證據要求。穩健系統會將每項責任分配給明確層級，並記錄層級之間如何互動。</p>
@@ -242,7 +92,6 @@ export default function ContentBlogWhyOnChainComplianceTW() {
 </article>
 
     <div className="hr-fade"></div>
-
 
     <section className="blog-cta">
       <div className="container" style={{ "maxWidth": "600px" }}>

@@ -1,61 +1,7 @@
-/* Auto-generated from public/tw/changelog.html — do not edit by hand. */
-const PAGE_CSS = `
-.cl-hero { padding: 140px 0 60px; text-align: center; }
-    .cl-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
-    .timeline { position: relative; max-width: 800px; margin: 48px auto 0; }
-    .timeline::before {
-      content: '';
-      position: absolute;
-      left: 24px;
-      top: 0;
-      bottom: 0;
-      width: 2px;
-      background: var(--border);
-    }
-    .timeline-item {
-      position: relative;
-      padding-left: 64px;
-      padding-bottom: 40px;
-    }
-    .timeline-item:last-child { padding-bottom: 0; }
-    .timeline-dot {
-      position: absolute;
-      left: 16px;
-      top: 4px;
-      width: 16px;
-      height: 16px;
-      border-radius: 50%;
-      background: var(--accent);
-      border: 3px solid var(--bg);
-    }
-    .timeline-badge {
-      display: inline-block;
-      padding: 4px 12px;
-      border-radius: 100px;
-      font-size: 0.75rem;
-      font-weight: 600;
-      margin-bottom: 8px;
-    }
-    .badge-latest { background: var(--accent-dim); color: var(--accent); }
-    .badge-major { background: var(--success-dim); color: var(--success); }
-    .badge-minor { background: var(--bg-card); color: var(--text-muted); }
-    .timeline-item h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 8px; }
-    .timeline-item .date { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 12px; }
-    .timeline-item ul { color: var(--text-secondary); font-size: 0.875rem; line-height: 1.7; padding-left: 18px; }
-    .timeline-item li { margin-bottom: 4px; }
-    @media (max-width: 600px) {
-      .timeline::before { left: 12px; }
-      .timeline-item { padding-left: 40px; }
-      .timeline-dot { left: 4px; }
-    }
-`;
-
 export default function ContentChangelogTW() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
-    <section className="cl-hero fio-page-hero">
+      <section className="cl-hero fio-page-hero">
       <div className="container">
         <div className="reveal">
           <p className="micro">更新日誌</p>
@@ -142,7 +88,6 @@ export default function ContentChangelogTW() {
         </div>
       </div>
     </section>
-
     </>
   );
 }

@@ -3,19 +3,19 @@
 @layer base {
 
   :root {
-    --p-night: oklch(18% 0.018 240);
-    --p-night-2: oklch(23% 0.02 240);
-    --p-night-3: oklch(30% 0.022 240);
+    --p-night: #040916;
+    --p-night-2: #0c162a;
+    --p-night-3: #202d44;
     --p-on-dark: oklch(97% 0.006 220);
-    --p-on-dark-muted: oklch(76% 0.018 230);
+    --p-on-dark-muted: #afbdd3;
     --p-black: var(--p-night);
-    --p-white: oklch(99% 0.003 90);
-    --p-sage: oklch(97% 0.008 220);
-    --p-sky: oklch(94% 0.028 220);
-    --p-sun: oklch(80% 0.14 220);
-    --p-cyan-dark: oklch(51% 0.105 220);
+    --p-white: #ffffff;
+    --p-sage: #f4f7fb;
+    --p-sky: #deebff;
+    --p-sun: #91bcff;
+    --p-cyan-dark: #2452b5;
     --p-cream: oklch(94% 0.025 275);
-    --p-muted: oklch(46% 0.016 240);
+    --p-muted: #506077;
     --p-green: oklch(45% 0.11 163);
     --p-red: oklch(51% 0.19 25);
     --p-amber: oklch(48% 0.11 80);
@@ -69,7 +69,11 @@
     --dur-4: 260ms;
     --section-py: 4.5rem;
     --section-py-lg: 6.5rem;
-    --header-h: 4.5rem;
+    --header-h: 5rem;
+    --action: #225ee5;
+    --action-hover: #1449c8;
+    --site-max: 90rem;
+    --site-inset: clamp(1.25rem, 6.25vw, 6rem);
     --fio-shadow-card: 0 12px 32px rgba(12, 24, 34, 0.07);
     --fio-shadow-pop: 0 18px 48px rgba(12, 24, 34, 0.14);
     --fio-scrollbar: rgba(30, 50, 65, 0.25);
@@ -194,7 +198,7 @@
 
 @layer legacy {
   /* Shared dark chrome across every route. */
-  .site-header.nav { position: fixed; inset: 0 0 auto; z-index: var(--z-nav); height: var(--header-h); border-bottom: 1px solid var(--p-night-3); background: rgba(14,22,30,.97); color: var(--p-on-dark); box-shadow: none; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+  .site-header.nav { position: fixed; inset: 0 0 auto; z-index: var(--z-nav); height: var(--header-h); border-bottom: 1px solid var(--p-night-3); background: var(--p-night); color: var(--p-on-dark); box-shadow: none; transition: background-color .25s; }
   .site-header.nav.scrolled { border-bottom-color: var(--p-night-3); box-shadow: none; }
   .site-header-inner { display: flex; width: 100%; max-width: 86rem; height: var(--header-h); align-items: center; justify-content: space-between; gap: 1rem; margin: 0 auto; padding: 0 1.25rem; }
   .site-brand { display: inline-flex; min-width: 0; align-items: center; gap: .75rem; color: var(--p-on-dark); }

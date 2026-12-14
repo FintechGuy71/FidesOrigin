@@ -1,31 +1,11 @@
-/* Auto-generated from public/tw/blog/mica-stablecoin-compliance.html — do not edit by hand. */
+import ArticleCover from "@/components/legacy/ArticleCover";
 import BlogNav from "../BlogNav";
-
-const PAGE_CSS = `
-.blog-article { padding: 140px 0 60px; }
-    .blog-article .container { max-width: 800px; }
-    .blog-article h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); font-weight: 700; line-height: 1.2; margin-bottom: 16px; }
-    .blog-meta { display: flex; align-items: center; gap: 16px; margin-bottom: 32px; color: var(--text-muted); font-size: 0.875rem; }
-    .blog-meta .tag { background: var(--accent-dim); color: var(--accent); padding: 2px 10px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; }
-    .blog-content h2 { font-size: 1.4rem; font-weight: 600; margin: 48px 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-    .blog-content h3 { font-size: 1.1rem; font-weight: 600; margin: 32px 0 12px; color: var(--accent); }
-    .blog-content p { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; }
-    .blog-content ul, .blog-content ol { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; padding-left: 24px; }
-    .blog-content li { margin-bottom: 8px; }
-    .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
-    .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
-    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
-    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
-`;
 
 export default function ContentBlogMicaStablecoinComplianceTW() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
-    <article className="blog-article">
-      <div className="container">
-        <div className="reveal">
+      <article className="blog-article">
+        <ArticleCover slug="mica-stablecoin-compliance">
           <p className="micro">部落格 · 監管</p>
           <h1>MiCA 穩定幣監管</h1>
           <div className="blog-meta">
@@ -33,9 +13,9 @@ export default function ContentBlogMicaStablecoinComplianceTW() {
             <span className="tag">監管</span>
             <span>6 分鐘閱讀</span>
           </div>
-        </div>
-
-        <div className="blog-content reveal">
+        </ArticleCover>
+        <div className="container">
+          <div className="blog-content reveal">
           <p>歐盟第 2023/1114 號條例，即《加密資產市場條例》（MiCA），為資產參考代幣（ART）和電子貨幣代幣（EMT）建立了不同制度。架構設計之前必須先完成分類。ART 不是 EMT，它透過參考其他價值、權利或其組合來維持穩定價值；EMT 則參考單一官方貨幣。分析還應檢查適用的排除條款及其他金融服務法律。</p>
 
           <h2>ART 與 EMT 的義務並不相同</h2>

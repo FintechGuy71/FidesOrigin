@@ -1,30 +1,11 @@
-/* Auto-generated from public/cn/blog/hong-kong-stablecoin-license.html — do not edit by hand. */
+import ArticleCover from "@/components/legacy/ArticleCover";
 import BlogNav from "../BlogNav";
-
-const PAGE_CSS = `
-.blog-article { padding: 140px 0 60px; }
-    .blog-article .container { max-width: 800px; }
-    .blog-article h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); font-weight: 700; line-height: 1.2; margin-bottom: 16px; }
-    .blog-meta { display: flex; align-items: center; gap: 16px; margin-bottom: 32px; color: var(--text-muted); font-size: 0.875rem; }
-    .blog-meta .tag { background: var(--accent-dim); color: var(--accent); padding: 2px 10px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; }
-    .blog-content h2 { font-size: 1.4rem; font-weight: 600; margin: 48px 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-    .blog-content h3 { font-size: 1.1rem; font-weight: 600; margin: 32px 0 12px; color: var(--accent); }
-    .blog-content p { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; }
-    .blog-content ul, .blog-content ol { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; padding-left: 24px; }
-    .blog-content li { margin-bottom: 8px; }
-    .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
-    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
-    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
-`;
 
 export default function ContentBlogHongKongStablecoinLicenseCN() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
-    <article className="blog-article">
-      <div className="container">
-        <div className="reveal">
+      <article className="blog-article">
+        <ArticleCover slug="hong-kong-stablecoin-license">
           <p className="micro">博客 · 监管</p>
           <h1>中国香港稳定币牌照</h1>
           <div className="blog-meta">
@@ -32,9 +13,9 @@ export default function ContentBlogHongKongStablecoinLicenseCN() {
             <span className="tag">监管</span>
             <span>6 分钟阅读</span>
           </div>
-        </div>
-
-        <div className="blog-content reveal">
+        </ArticleCover>
+        <div className="container">
+          <div className="blog-content reveal">
           <p>中国香港《稳定币条例》（第 656 章）于 2025 年 8 月 1 日生效，为受规管稳定币活动建立发牌制度。香港金融管理局（HKMA）于 2026 年 4 月 10 日发出首批稳定币发行方牌照。当前持牌状态应以 HKMA 登记册为准，不能从产品公告或技术集成推断。</p>
 
           <h2>先确定监管适用范围</h2>
@@ -88,7 +69,7 @@ export default function ContentBlogHongKongStablecoinLicenseCN() {
 
       </div>
     </article>
-  
+
       <BlogNav locale="cn" back="返回博客" prevLabel="上一篇" nextLabel="下一篇" prev={ { href: "/blog/ofac-sanctions-screening-blockchain", title: "" } } next={ { href: "/blog/mica-stablecoin-compliance", title: "" } } />
     </>
   );
