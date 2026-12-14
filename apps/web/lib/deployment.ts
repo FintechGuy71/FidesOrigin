@@ -13,9 +13,7 @@ export const DIAMOND_FACET_COUNT = Object.keys(sepolia.diamond.facets).length;
 export const SUBGRAPH_URL =
   process.env.NEXT_PUBLIC_SUBGRAPH_URL ||
   "https://api.studio.thegraph.com/query/1749664/fidesorigin-sepolia/version/latest";
-export const RELEASE_URL = "https://github.com/FintechGuy71/FidesOrigin/releases/latest";
-export const RELEASE_EVIDENCE_URL =
-  "https://github.com/FintechGuy71/FidesOrigin/releases/latest/download/fidesorigin-verification-evidence.zip";
+export { EVIDENCE_VERSION, RELEASE_URL, RELEASE_EVIDENCE_URL } from "./verification-release.mjs";
 
 /** 图版里的地址缩写：首 6 位 + 末 4 位，与 Etherscan 的显示习惯一致。 */
 export function abbreviateAddress(address: string): string {

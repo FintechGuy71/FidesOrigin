@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EVIDENCE_VERSION, RELEASE_EVIDENCE_URL, RELEASE_URL } from '../lib/verification-release.mjs';
+import { checkEvidenceLinks, verifyEvidenceArchive } from './verify-evidence.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:7100';
@@ -26,7 +28,6 @@ const deployments = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../..
 const CONTRACTS = Object.fromEntries(
   ['RiskRegistry', 'MerkleRiskRegistry', 'PolicyEngine', 'ComplianceEngine'].map(name => [name, deployments.networks.sepolia.current[name]]),
 );
-const EVIDENCE_HREF = 'https://github.com/FintechGuy71/FidesOrigin/releases/latest/download/fidesorigin-verification-evidence.zip';
 
 async function observe(page, name) {
   // Core production checks must not emit analytics or depend on a third-party telemetry network.
@@ -135,7 +136,12 @@ async function openVerification(browser, name, locale, viewport, expected, image
     const href = `https://sepolia.etherscan.io/address/${address}`;
     assert.strictEqual(await page.locator(`a[href="${href}"]`).count(), 1, `${name} missing current contract ${address}`);
   }
-  assert.strictEqual(await page.locator(`a[href="${EVIDENCE_HREF}"]`).count(), 1, `${name} missing evidence download`);
+  const download = page.locator(`a[href="${RELEASE_EVIDENCE_URL}"]`);
+  const notes = page.locator(`a[href="${RELEASE_URL}"]`);
+  assert.equal(await download.count(), 1, `${name} missing evidence download`);
+  assert.equal(await notes.count(), 1, `${name} missing matching release notes`);
+  checkEvidenceLinks(await download.getAttribute('href'), await notes.getAttribute('href'));
+  assert.ok(await page.getByText(EVIDENCE_VERSION, { exact: false }).first().isVisible(), `${name} missing archive version`);
   const dimensions = await assertNoOverflow(page, name);
   const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
   assert.ok(canonical?.endsWith(locale), `${name} has incorrect canonical ${canonical}`);
@@ -267,6 +273,9 @@ try {
   await openVerification(browser, 'mobile-verification-cn', '/cn/verification', { width: 375, height: 812 }, ['公开验证中心', '当前 Sepolia 合约部署', '下载验证证据包'], 'mobile-verification-cn.jpg');
   await openContact(browser);
   await verifyProductionContent(browser);
+  if (new URL(base).hostname === 'fidesorigin.com') {
+    result.checks.evidenceArchive = await verifyEvidenceArchive();
+  }
 
   assert.ok(liveMetricsSeen, 'No page obtained live metrics; contact write was not attempted');
   if (process.env.UI_TEST_LIVE_QUERY === 'true') await verifyLiveQuery(browser);

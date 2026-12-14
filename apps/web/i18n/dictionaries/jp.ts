@@ -333,7 +333,7 @@ const jp: Dict = {
     network: "Sepolia · チェーン ID 11155111",
     openExplorer: "Etherscan で表示",
     evidenceTitle: "再確認可能なリリース証拠",
-    evidenceBody: "最新リリースに添付された検証証拠バンドルをダウンロードできます。テスト結果、デプロイ読み戻し、ブラウザ検証、ファイルマニフェストを含みます。",
+    evidenceBody: "{version} の検証資料には、リリース時のテスト結果、デプロイの確認結果、ブラウザのスクリーンショット、ファイル一覧が含まれます。",
     downloadEvidence: "検証証拠をダウンロード",
     releaseNotes: "リリースノートを読む",
     evidenceNote: "リリースノートにバンドルの SHA-256 を掲載しているため、ダウンロードを独立して検証できます。",

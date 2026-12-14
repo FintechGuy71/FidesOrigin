@@ -332,7 +332,7 @@ const cn: Dict = {
     network: "Sepolia · 链 ID 11155111",
     openExplorer: "在 Etherscan 查看",
     evidenceTitle: "可复核的发布证据",
-    evidenceBody: "下载最新 Release 附带的验证证据包，包含测试结果、部署回读、浏览器验收和逐文件清单。",
+    evidenceBody: "下载 {version} 版本的验证证据包，查看该版本的测试结果、部署核验、浏览器截图和文件清单。",
     downloadEvidence: "下载验证证据包",
     releaseNotes: "阅读发布说明",
     evidenceNote: "发布说明提供证据包 SHA-256，便于独立校验下载文件。",
