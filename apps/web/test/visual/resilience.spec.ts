@@ -53,6 +53,25 @@ for (const scenario of [
   });
 }
 
+test("address check keeps the query usable when screening totals are incomplete", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({
+    json: { data: { protocolStats: { totalComplianceChecks: 12, totalBlocked: 1 } } },
+  }));
+  await page.goto("/address-check");
+  await expect(page.locator(".ac-summary [role=status]")).toContainText("temporarily unavailable");
+  await expect(page.locator(".ac-stat-box .num")).toHaveText(["—", "—", "—", "—"]);
+  await expect(page.locator(".ac-search input")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Check Risk Level" })).toBeInViewport();
+});
+
+test("screening totals separate blocked checks from the size of the registry", async ({ page }) => {
+  const protocolStats = { totalComplianceChecks: 12, totalAllowed: 8, totalBlocked: 1, totalHeld: 1, totalFlagged: 2, totalSanctioned: 132 };
+  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ json: { data: { protocolStats } } }));
+  await page.goto("/address-check");
+  await expect(page.locator(".ac-stat-box .num")).toHaveText(["12", "8", "1", "3"]);
+});
+
 test("address check never presents an unavailable result as low risk", async ({ page }) => {
   await page.route("**/v1/public/risk-check*", route => route.abort("internetdisconnected"));
   await page.route("https://api.studio.thegraph.com/**", route => route.abort("internetdisconnected"));

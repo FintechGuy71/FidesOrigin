@@ -1,26 +1,7 @@
-/* Auto-generated from public/privacy.html — do not edit by hand. */
-const PAGE_CSS = `
-.legal-page { padding: 120px 0 80px; }
-    .legal-page .container { max-width: 800px; }
-    .legal-page h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); font-weight: 700; margin-bottom: 0.5rem; letter-spacing: -0.02em; }
-    .legal-page .last-updated { color: var(--text-secondary); margin-bottom: 3rem; font-size: 0.9rem; }
-    .legal-section { margin-bottom: 2.5rem; }
-    .legal-section h2 { font-size: 1.15rem; font-weight: 600; margin-bottom: 1rem; color: var(--text); }
-    .legal-section p, .legal-section li { color: var(--text-secondary); line-height: 1.7; margin-bottom: 0.75rem; }
-    .legal-section ul { padding-left: 1.5rem; margin-bottom: 1rem; }
-    .legal-section a { color: var(--accent); transition: opacity 0.2s; text-decoration: underline; text-underline-offset: 3px; }
-    .legal-section a:hover { opacity: 0.8; text-decoration: underline; }
-    .legal-section strong { color: var(--text); font-weight: 600; }
-    @media (max-width: 768px) {
-      .legal-page { padding: 100px 0 60px; }
-    }
-`;
-
 export default function ContentPrivacyEN() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-<div className="legal-page">
+      <div className="legal-page">
     <div className="container">
       <h1>Privacy Policy</h1>
       <p className="last-updated">Last updated: November 2026</p>

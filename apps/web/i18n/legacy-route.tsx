@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import LegacyShell from "@/components/legacy/LegacyShell";
-import ArticleCover from "@/components/legacy/ArticleCover";
 import { SITE_NAME, ogImageFor } from "@/app/_lib/site";
 import { pageDefs, pageContent } from "./registry";
 import { canonicalUrl, hreflangAlternates, ogLocale, type Locale } from "./locales";
@@ -14,11 +13,7 @@ export function legacyStaticParams(locale: Locale): { slug: string[] }[] {
     .map(([slug]) => ({ slug: slug.split("/") }));
 }
 
-/* 博客文章专属插画 slug。两个用途：
-   ① legacyMetadata 里的 OG 封面（public/brand/covers/<slug>.jpg，重绘后的位图，
-      社交平台抓取用，与站内视觉无关）；
-   ② renderLegacyPage 里的 ArticleCover —— 站内用同一 slug 的代码绘制图版
-      （components/art/EditorialArt，与索引页缩略图同源）。 */
+/* Keep original social preview files independent of the in-page diagrams. */
 const ARTICLE_ART: Record<string, string> = {
   "blog/travel-rule-on-chain": "travel-rule-on-chain",
   "blog/ofac-sanctions-screening-blockchain": "ofac-sanctions-screening-blockchain",
@@ -66,7 +61,6 @@ export function renderLegacyPage(locale: Locale, slugParts: string[]) {
   const Content = def && def.available.includes(locale) ? pageContent[slug]?.[locale] : undefined;
   if (!def || !Content) notFound();
   const isDocs = slug === "docs" || slug.startsWith("docs/");
-  const coverArt = ARTICLE_ART[slug];
   return (
     <LegacyShell
       lang={locale}
@@ -75,7 +69,6 @@ export function renderLegacyPage(locale: Locale, slugParts: string[]) {
       wallet={def.wallet}
       docsFx={isDocs}
     >
-      {coverArt && <ArticleCover slug={coverArt} />}
       <Content />
     </LegacyShell>
   );

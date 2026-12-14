@@ -1,14 +1,7 @@
 import type { Metadata } from "next";
 
 import { SITE_NAME, homeMeta, ogImageFor } from "@/app/_lib/site";
-import Features from "@/components/Features";
-import Hero from "@/components/HeroHome";
-import HomeContact from "@/components/HomeContact";
-import Segments from "@/components/Segments";
-import Testimonials from "@/components/Testimonials";
-import Trust from "@/components/Trust";
-import Workflows from "@/components/Workflows";
-import { getDictionary } from "@/i18n/dictionaries";
+import HomeContent from "@/components/Home";
 import { canonicalUrl, hreflangAlternates, ogLocale } from "@/i18n/locales";
 
 /* [AUDIT FIX 2026-12-10] 页面级 openGraph 会整体替换 layout 的 openGraph（Next 不做
@@ -35,16 +28,5 @@ export function generateMetadata(): Metadata {
 }
 
 export default function Home() {
-  const dict = getDictionary("en");
-  return (
-    <>
-      <Hero d={dict.home.hero} lang="en" />
-      <Workflows d={dict.home.workflows} />
-      <Features d={dict.home.features} />
-      <Segments d={dict.home.segments} />
-      <Trust d={dict.home.trust} lang="en" />
-      <Testimonials d={dict.home.journey} />
-      <HomeContact d={dict.home.contact} lang="en" />
-    </>
-  );
+  return <HomeContent lang="en" />;
 }

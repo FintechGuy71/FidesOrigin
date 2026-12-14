@@ -159,10 +159,16 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
 
   useEffect(() => {
     if (!mobileOpen) return;
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const onResize = () => { if (desktop.matches) setMobileOpen(false); };
+    desktop.addEventListener("change", onResize);
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     mobileRef.current?.querySelector<HTMLButtonElement>(".site-mobile-close")?.focus();
-    return () => { document.body.style.overflow = previous; };
+    return () => {
+      desktop.removeEventListener("change", onResize);
+      document.body.style.overflow = previous;
+    };
   }, [mobileOpen]);
 
   const closeAll = () => { setMobileOpen(false); setLangOpen(false); setOpenGroup(null); };
@@ -215,7 +221,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
           })}
         </nav>
         <div className="site-actions">
-          <div className="site-language" ref={langRef}>
+          <div className="site-language" ref={langRef} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setLangOpen(false); }}>
             <button
               ref={langButtonRef}
               type="button"
@@ -231,6 +237,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
                 if (next) requestAnimationFrame(() => langRef.current?.querySelector<HTMLAnchorElement>('a[role="menuitem"]')?.focus());
               }}
             >
+              <svg className="language-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" aria-hidden="true"><circle cx="12" cy="12" r="9.3" /><ellipse cx="12" cy="12" rx="4.3" ry="9.3" /><path d="M3 12h18" /></svg>
               {langShort[lang]}<CaretIcon />
             </button>
             {langOpen && <div id="lang-menu" className="site-language-menu" role="menu" aria-label={dict.nav.language}>
@@ -241,7 +248,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
             <button className="wallet-btn" id="wallet-btn" aria-label={dict.nav.connect}>{dict.nav.connect}</button>
             <div className="wallet-connected" id="wallet-connected"><div className="wallet-info"><span className="wallet-address" id="wallet-address" /><span className="wallet-network-badge" id="wallet-network">Sepolia</span></div><button className="wallet-disconnect" id="wallet-disconnect" aria-label={dict.nav.disconnect}>{dict.nav.disconnect}</button></div>
           </div>}
-          <Link href="/admin/dashboard" prefetch={false} className="site-dashboard">{chrome.dashboard}</Link>
+          <Link href="/admin/dashboard" prefetch={false} className="site-dashboard">{chrome.dashboard}<ArrowIcon /></Link>
         </div>
         <button ref={mobileButtonRef} type="button" disabled={!ready} className="site-mobile-toggle" aria-label={dict.nav.toggleMenu} aria-expanded={mobileOpen} aria-controls="mobile-menu" onClick={() => { setOpenGroup(null); setLangOpen(false); setMobileOpen((open) => !open); }}>
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7h18M3 17h18" stroke="currentColor" strokeWidth="1.5" /></svg>
@@ -249,7 +256,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
       </div>
 
       {mobileOpen && <div id="mobile-menu" ref={mobileRef} className="site-mobile" role="dialog" aria-modal="true" aria-label={dict.nav.mobileNav}>
-        <div className="site-mobile-head"><span>FidesOrigin / Menu</span><button type="button" className="site-mobile-close" aria-label={dict.nav.closeMenu} onClick={() => { setMobileOpen(false); mobileButtonRef.current?.focus(); }}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19" stroke="currentColor" strokeWidth="1.5" /></svg></button></div>
+        <div className="site-mobile-head"><span>{dict.nav.mainNav}</span><button type="button" className="site-mobile-close" aria-label={dict.nav.closeMenu} onClick={() => { setMobileOpen(false); mobileButtonRef.current?.focus(); }}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19" stroke="currentColor" strokeWidth="1.5" /></svg></button></div>
         <nav aria-label={dict.nav.mobileNav}>
           {items.map((item) => item.kind === "link"
             ? renderLink(item.link, "site-mobile-link")

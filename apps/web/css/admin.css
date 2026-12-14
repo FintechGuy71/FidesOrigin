@@ -2,8 +2,8 @@
   .admin-shell {
     --fio-ink: var(--p-black);
     --fio-ink-soft: oklch(12% 0 0);
-    --fio-surface: oklch(15% 0 0);
-    --fio-surface-2: oklch(21% 0 0);
+    --fio-surface: var(--p-night-2);
+    --fio-surface-2: var(--p-night-3);
     --fio-surface-3: oklch(26% 0 0);
     --fio-elevated: oklch(30% 0 0);
     --fio-ink-scrim: rgba(0,0,0,.92);
@@ -12,11 +12,11 @@
     --fio-border-subtle: rgba(255,255,255,.18);
     --fio-border-hairline: rgba(255,255,255,.14);
     --fio-text: var(--p-white);
-    --fio-text-2: #b2b2b2;
-    --fio-text-3: #b2b2b2;
+    --fio-text-2: var(--p-on-dark-muted);
+    --fio-text-3: var(--p-on-dark-muted);
     --fio-gold: var(--p-sun);
     --fio-gold-bright: var(--p-sun);
-    --fio-gold-dim: rgba(255,230,0,.18);
+    --fio-gold-dim: rgba(83,150,250,.18);
     --fio-accent: var(--p-sky);
     --fio-cream: var(--p-white);
     --fio-success: #00bb7f;
@@ -30,7 +30,7 @@
     color-scheme: dark;
   }
   .admin-shell :focus-visible { outline-color: var(--p-sun); }
-  .admin-shell input { border-radius: 0; }
+  .admin-shell input { border-radius: var(--radius-md); }
   .admin-shell table { font-variant-numeric: tabular-nums; }
   .admin-shell th { letter-spacing: .08em; }
   .admin-shell [aria-disabled="true"] { opacity: .68; }
@@ -38,9 +38,9 @@
 
 
 @layer components {
-  .admin-login { padding: 1.25rem; }
-  .admin-login-card { width: 100%; max-width: 27rem; padding: 2rem; border: 1px solid rgba(255,255,255,.4); background: var(--fio-surface); }
-  .admin-login-kicker { margin: 0 0 3rem; color: var(--p-sky); font-family: var(--font-mono); font-size: .625rem; letter-spacing: .12em; }
+  .admin-login { padding: 1.25rem; background: var(--fx-light-top),var(--p-night); }
+  .admin-login-card { width: 100%; max-width: 27rem; padding: clamp(1.25rem,5vw,2.4rem); border-radius: var(--radius-lg); border: 1px solid var(--p-night-4); background: var(--fio-surface); }
+  .admin-login-kicker { margin: 0 0 3rem; color: var(--p-sky); font-family: var(--font-mono); font-size: .75rem; letter-spacing: .12em; }
   .admin-login-card h1 { margin: 0; color: var(--p-white); font-size: 2.25rem; font-weight: 500; letter-spacing: -.045em; }
   .admin-login-lead { margin: .75rem 0 2rem; color: var(--fio-text-2); font-size: .875rem; }
   .admin-login-card label { display: block; margin: 1rem 0 .5rem; color: var(--fio-text-2); font-size: .8125rem; }

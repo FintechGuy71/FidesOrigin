@@ -68,7 +68,7 @@
      透明度约 5:1，仍是发丝线但明确可读。 */
   .fio-art-figure { fill: none; stroke: var(--art-node); stroke-width: 1; opacity: .5; }
   /* 带底面的图形本体（方框、菱形）：描边走 figure，填充仍是极淡的墨面。 */
-  .fio-art-figure-surface { fill: var(--art-surface); stroke: var(--art-node); stroke-width: 1; stroke-opacity: .5; }
+  .fio-art-figure-surface { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-node); stroke-width: 1; stroke-opacity: .5; }
   /* 连接件：账本行线、闸门穿过的流程线、流水线、报文往返、表盘轨道 —— 这些线
      承载语义，不是装饰。评审实测 .fio-art-line-soft 只有 1.09–1.18:1，缩略图里
      1.06:1，等于把五幅图版的语义画在看不见的线上。--art-node 压到 .4 约 3.6:1：
@@ -76,7 +76,7 @@
   .fio-art-link { fill: none; stroke: var(--art-node); stroke-width: 1; opacity: .4; }
   /* 命中态的带底图形：强调色描边 + 墨面填充。fio-art-accent 是 fill:none，
      直接拿来画方框会得到空心框 —— 命中项反而比三个未命中项轻。 */
-  .fio-art-accent-surface { fill: var(--art-surface); stroke: var(--art-accent); stroke-width: 1.5; }
+  .fio-art-accent-surface { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-accent); stroke-width: 1.5; }
   /* 图版线条一律按 CSS px 渲染：1 单位描边在 0.30–1.44 倍缩放下会落在半像素上，
      覆盖率被摊薄，同一幅图里同一条线实测相差 39%。线宽因此只有两档：
      发丝线 1px、强调色 1.5px。 */
@@ -88,19 +88,14 @@
   .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link, .fio-art-accent, .fio-art-accent-surface) * { vector-effect: non-scaling-stroke; }
   /* hero 仪器场与图版同一套线级，同样按 CSS px 渲染 —— 1000 单位渲染到约 638px
      （0.64 倍）时，1 单位描边只有 0.64px，落在亚像素区间。 */
-  .hero-field-art :is(.fio-art-figure, .fio-art-link, .fio-art-accent, .fio-art-accent-soft) { vector-effect: non-scaling-stroke; }
-  .hero-field-art :is(.fio-art-figure, .fio-art-link) { stroke-width: 2; }
-  .hero-field-art .fio-art-accent { stroke-width: 2.5; }
-  .hero-field-art .fio-art-accent-soft { stroke-width: 1.5; }
-  .hero-field-art :is(.fio-art-figure, .fio-art-link, .fio-art-accent, .fio-art-accent-soft) * { vector-effect: non-scaling-stroke; }
   /* 线宽 2px 而不是 1.5px，是因为 1.5px 在 DPR1（1× 屏）上保证不了满覆盖：
      1.5px 宽的线若中心正好落在像素边界上，两侧各只覆盖 75%，实测 link 掉到
      2.604:1（能力面板底色 #12202a）—— 评审第一轮与第二轮都是被这个数卡住的。
      2px 宽的带状区域无论相位如何都至少完整覆盖一个像素（像素中心到直线距离
      恒 ≤0.5 < 半宽 1），因此实测值恒等于满覆盖的 3.63:1 / 3.57:1。
      线宽仍只有两档：图形与连接件 2px、强调色 2.5px。 */
-  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link) { stroke-width: 2; }
-  .fio-plate :is(.fio-art-accent, .fio-art-accent-surface) { stroke-width: 2.5; }
+  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link) { stroke-width: 1.35; }
+  .fio-plate :is(.fio-art-accent, .fio-art-accent-surface) { stroke-width: 1.8; }
   .fio-art-dash { fill: none; stroke: var(--art-line); stroke-width: 1; stroke-dasharray: 2 7; }
   .fio-art-dash-fine { fill: none; stroke: var(--art-line); stroke-width: .75; stroke-dasharray: 1 5; }
   .fio-art-accent { fill: none; stroke: var(--art-accent); stroke-width: 1.25; }
@@ -110,7 +105,7 @@
   .fio-art-line-bold { fill: none; stroke: var(--art-line); stroke-width: 1.75; }
   .fio-art-accent-bold { fill: none; stroke: var(--art-accent); stroke-width: 1.75; }
   .fio-art-warn-bold { fill: none; stroke: var(--art-warn); stroke-width: 1.75; }
-  .fio-art-surface-bold { fill: var(--art-surface); stroke: var(--art-line); stroke-width: 1.5; }
+  .fio-art-surface-bold { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-line); stroke-width: 1.5; }
   /* 墨色印记：徽记与印章从发丝线改成实心圆盘，主体是亮色几何记号。
      浅色纸面上它们是整栏的视觉锚点，而不是一圈细线。 */
   .fio-art-disc { fill: var(--p-night); }
@@ -128,8 +123,8 @@
   .fio-art-risk { fill: none; stroke: var(--art-risk); stroke-width: 1.25; }
 
   /* ── 面 ───────────────────────────────────────────────────────── */
-  .fio-art-surface { fill: var(--art-surface); }
-  .fio-art-surface-line { fill: var(--art-surface); stroke: var(--art-line); stroke-width: 1; }
+  .fio-art-surface { fill: var(--plate-reflection, var(--art-surface)); }
+  .fio-art-surface-line { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-line); stroke-width: 1; }
   .fio-art-wash { fill: var(--art-accent); opacity: .07; }
   .fio-art-wash-2 { fill: var(--art-accent); opacity: .13; }
   .fio-art-wash-warn { fill: var(--art-warn); opacity: .12; }
@@ -142,7 +137,7 @@
      最亮元素」都不是强调色。改成「墨面填充 + 描边环」后，节点把线**遮住**而不是
      叠亮，环本身 9.717:1，低于强调色而高于图形本体 5.071:1。
      强调节点（.fio-art-node-accent）保持实心，是画面里唯一的实心点。 */
-  .fio-art-node { fill: var(--art-surface); stroke: var(--art-node); stroke-width: 2; stroke-opacity: .72; }
+  .fio-art-node { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-node); stroke-width: 2; stroke-opacity: .72; }
   .fio-plate .fio-art-node,
   .fio-plate .fio-art-node-guard,
   .hero-field-art .fio-art-node-guard { vector-effect: non-scaling-stroke; }
@@ -151,8 +146,8 @@
   /* 半透明节点中心也要遮住底层连线。 */
   .fio-art-node-guard:has(+ .fio-art-node-dim) { fill: var(--art-plate-bg); }
   .fio-art-node-dim { fill: var(--art-node); opacity: .35; }
-  .hero-field-art .fio-art-node-dim { opacity: .44; }
-  .fio-art-node-line { fill: var(--art-surface); stroke: var(--art-node); stroke-width: 1; }
+
+  .fio-art-node-line { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-node); stroke-width: 1; }
   .fio-art-node-accent { fill: var(--art-accent); }
   .fio-art-node-ok { fill: var(--art-ok); }
   .fio-art-node-warn { fill: var(--art-warn); }
@@ -216,7 +211,7 @@
   /* ── 场景缩放补偿 ───────────────────────────────────────────────
      目标：桌面端标注落在 10–12px。缩放取自各场景的实测渲染宽度。 */
   /* Hero 角度环：1000 单位 / 638px → 0.64 */
-  .hero-field-art .fio-art-text-dim { font-size: 17px; }
+
   /* 验证印章：240 单位 / 208px → 0.87 */
   .seal-art :is(.fio-art-text, .fio-art-text-dim) { font-size: 12px; }
   /* Common plate labels. Preserve enough room for the narrowest gate. */
@@ -224,14 +219,6 @@
   .fio-plate .fio-art-text-dim { font-size: 14px; letter-spacing: .09em; }
   .capability-art.fio-plate .fio-art-text-lg { font-size: 20px; font-weight: 600; }
   .fio-plate > svg > text:first-child { fill: var(--art-node); font-weight: 600; }
-  /* 文章封面带：800 单位 / 实测 1152px → 1.44，13 单位会涨到 18.7px。
-     按 9/8.5 单位回到 13/12.2px。窄屏仍走下面的 18 单位规则。 */
-  @media (min-width: 48rem) {
-    .article-cover-frame .fio-plate :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 9px; }
-    .article-cover-frame .fio-plate .fio-art-text-dim { font-size: 8.5px; }
-    .article-cover-frame .fio-plate > svg > text:nth-child(2) { transform: translateY(-12px); }
-    .article-cover-frame .fio-plate .screening-input { transform: translateY(29px); }
-  }
   /* 内页 Hero 与案例插画：800 单位 / 591–603px → 0.74–0.75 */
   :is(.editorial-hero-art, .scenario-art) > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 17px; letter-spacing: .07em; }
   :is(.editorial-hero-art, .scenario-art) > .fio-art .fio-art-text-dim { font-size: 16px; letter-spacing: .08em; }
@@ -284,7 +271,7 @@
   /* Use wider, brighter letterforms on compact frames. Keep example,
      provenance and direction labels alongside their marks. */
   @media (max-width: 47.99rem) {
-    .fio-art text { display: none; }
+    .fio-art:where(:not(.hero-field-art)) text { display: none; }
     .fio-plate text { display: block; font-weight: 600; }
     .fio-plate :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 20px; letter-spacing: .02em; }
     .fio-plate .fio-art-text { fill: var(--art-node); }

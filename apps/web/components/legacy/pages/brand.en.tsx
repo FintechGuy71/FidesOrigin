@@ -1,83 +1,13 @@
-/* Brand book — v4 Editorial Verification 品牌资产页（EN-only，对客/对媒体） */
+/* Interface palette and original designer assets */
 import { siteMetrics } from "@/i18n/metrics.generated";
 
-const PAGE_CSS = `
-    .brand-hero { padding: 140px 0 60px; }
-    .brand-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 40px; }
-    @media (max-width: 900px) { .brand-grid { grid-template-columns: 1fr; } }
-    .brand-panel {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 28px;
-    }
-    .brand-panel h3 { font-size: 0.95rem; font-weight: 600; margin-bottom: 16px; color: var(--text); }
-    .brand-logo-row { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
-    .brand-logo-cell { text-align: center; }
-    .brand-logo-cell img { margin: 0 auto 8px; display: block; }
-    .brand-logo-cell .lbl { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted); }
-    .swatch-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-    @media (max-width: 600px) { .swatch-grid { grid-template-columns: repeat(2, 1fr); } }
-    .swatch { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
-    .swatch .chip { height: 56px; }
-    .swatch .meta { padding: 8px 10px; }
-    .swatch .name { font-size: 0.75rem; font-weight: 600; color: var(--text); }
-    .swatch .hex { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted); }
-    .type-row { padding: 14px 0; border-bottom: 1px solid var(--fio-border-hairline); }
-    .type-row:last-child { border-bottom: none; }
-    .type-row .spec { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted); margin-top: 4px; }
-    .brand-download { display: inline-flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
-    .brand-download a {
-      font-family: var(--font-mono); font-size: 0.75rem; color: var(--accent);
-      border: 1px solid var(--accent-line); border-radius: var(--radius-sm);
-      padding: 6px 12px; transition: all 0.2s;
-    }
-    .brand-download a:hover { background: var(--accent-dim); }
-    .motif-demo {
-      height: 140px; position: relative; overflow: hidden;
-      border: 1px solid var(--border); border-radius: var(--radius-sm);
-      /* [AUDIT FIX 2026-09-25 R9-A5] 中心盾形徽标线条（与 Hero seal 同语言）：
-         此前仅四角刻线，预览框读作"空白"（OG 卡为下载资产不在框内展示）。 */
-      display: flex; align-items: center; justify-content: center;
-      background:
-        linear-gradient(var(--accent), var(--accent)) left 8px top 8px / 10px 1px,
-        linear-gradient(var(--accent), var(--accent)) left 8px top 8px / 1px 10px,
-        linear-gradient(var(--accent), var(--accent)) right 8px top 8px / 10px 1px,
-        linear-gradient(var(--accent), var(--accent)) right 8px top 8px / 1px 10px,
-        linear-gradient(var(--accent), var(--accent)) left 8px bottom 8px / 10px 1px,
-        linear-gradient(var(--accent), var(--accent)) left 8px bottom 8px / 1px 10px,
-        linear-gradient(var(--accent), var(--accent)) right 8px bottom 8px / 10px 1px,
-        linear-gradient(var(--accent), var(--accent)) right 8px bottom 8px / 1px 10px,
-        radial-gradient(ellipse 70% 60% at 50% 0%, var(--accent-glow) 0%, transparent 65%);
-      background-repeat: no-repeat;
-    }
-    .motif-demo::before {
-      content: "";
-      width: 44px; height: 52px;
-      border: 1px solid var(--accent);
-      border-radius: 2px 2px 10px 10px / 2px 2px 16px 16px;
-      opacity: 0.75;
-    }
-    .motif-demo::after {
-      content: "";
-      position: absolute;
-      left: 50%; top: 50%;
-      width: 16px; height: 9px;
-      margin: -4.5px 0 0 -8px;   /* 勾形上沿对齐盾牌中心略上 */
-      border-left: 1.5px solid var(--gold-bright);
-      border-bottom: 1.5px solid var(--gold-bright);
-      transform: rotate(-45deg);
-      opacity: 0.9;
-    }
-`;
-
 const SWATCHES = [
-  { name: "Cool Paper", hex: "#f0f6f9", token: "--fio-ink" },
-  { name: "Paper White", hex: "#fcfcf9", token: "--fio-surface" },
-  { name: "Cyan Action", hex: "#24d2fc", token: "--fio-gold" },
-  { name: "Sky Data", hex: "#d8f0f8", token: "--fio-steel" },
+  { name: "Cool Paper", hex: "#f4f7fb", token: "--fio-ink" },
+  { name: "Paper White", hex: "#ffffff", token: "--fio-surface" },
+  { name: "Action Blue", hex: "#225ee5", token: "--action" },
+  { name: "Sky Data", hex: "#deebff", token: "--fio-steel" },
   { name: "Lavender Data", hex: "#e6eafd", token: "--p-cream" },
-  { name: "Night Ink", hex: "#0a1319", token: "--p-black" },
+  { name: "Night Ink", hex: "#040916", token: "--p-black" },
   { name: "Data Green", hex: "#006743", token: "--fio-success" },
   { name: "Risk Red", hex: "#ba1d27", token: "--fio-danger" },
 ];
@@ -85,8 +15,6 @@ const SWATCHES = [
 export default function ContentBrandEN() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
       <section className="brand-hero fio-page-hero">
         <div className="container">
           <p className="micro">Brand</p>
@@ -94,7 +22,7 @@ export default function ContentBrandEN() {
             FidesOrigin <span>brand assets</span>
           </h1>
           <p className="lead" style={{ maxWidth: "640px", marginTop: "20px" }}>
-            The institutional product identity — deep ink surfaces, cool reading fields, cyan actions, and precise data interfaces.
+            The institutional product identity — deep ink surfaces, cool reading fields, blue actions, and precise data interfaces.
             Original designer logo files are fixed and must never be redrawn or recolored.
           </p>
         </div>
@@ -163,7 +91,7 @@ export default function ContentBrandEN() {
               </div>
               <div className="type-row">
                 <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.85rem", color: "var(--text)" }}>
-                  JetBrains Mono — {siteMetrics.riskAddresses} records · HTTP 200
+                  System Mono — {siteMetrics.riskAddresses} records · HTTP 200
                 </div>
                 <div className="spec">Metrics · labels · tabular numerals · verified live data</div>
               </div>

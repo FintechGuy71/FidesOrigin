@@ -1,59 +1,9 @@
-/* Auto-generated from public/tw/use-cases/stablecoin-compliance.html — do not edit by hand. */
 import Image from "@/components/ArtImage";
-
-const PAGE_CSS = `
-.uc-hero { padding: 140px 0 60px; }
-    .uc-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
-    .uc-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 64px;
-      align-items: center;
-      margin-top: 48px;
-    }
-    /* .uc-code / .uc-code-header / .uc-code pre / .uc-code .{comment,kw,type,func,str,num}
-       已上移到 css/legacy.css（共享）：这套类名跨 4 个 use-cases 家族 +
-       case-studies 共用，原先每个页面各写一份且数值不一致
-       （#5c6370 对比度仅 3.23:1、#c678dd 紫色破坏金色体系、缺 .str/.num）。
-       此处不再重复定义。 */
-    .uc-features {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 20px;
-      margin-top: 48px;
-    }
-    .uc-feature {
-      padding: 24px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-    }
-    .uc-feature h3 { font-size: 1rem; font-weight: 600; margin-bottom: 8px; }
-    .uc-feature p { font-size: 0.875rem; color: var(--text-secondary); line-height: 1.6; }
-    .uc-checklist { list-style: none; padding: 0; }
-    .uc-checklist li {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      padding: 12px 0;
-      border-bottom: 1px solid var(--fio-border-hairline);
-      font-size: 0.9rem;
-      color: var(--text-secondary);
-    }
-    .uc-checklist svg { width: 20px; height: 20px; color: var(--success); flex-shrink: 0; margin-top: 2px; }
-    @media (max-width: 900px) {
-      .uc-grid { grid-template-columns: 1fr; }
-      .uc-features { grid-template-columns: 1fr; }
-    }
-`;
 
 export default function ContentUseCasesStablecoinComplianceTW() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
-
-    <section className="uc-hero fio-page-hero fio-art-hero">
+      <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/use-case-stablecoin.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -63,7 +13,6 @@ export default function ContentUseCasesStablecoinComplianceTW() {
         </div>
       </div>
     </section>
-
 
     <section className="section" style={{ "paddingTop": "0" }}>
       <div className="container">
@@ -107,7 +56,6 @@ export default function ContentUseCasesStablecoinComplianceTW() {
       </div>
     </section>
 
-
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
@@ -135,7 +83,6 @@ export default function ContentUseCasesStablecoinComplianceTW() {
       </div>
     </section>
 
-
     <section className="section">
       <div className="container">
         <div className="cta-section reveal">
@@ -148,7 +95,6 @@ export default function ContentUseCasesStablecoinComplianceTW() {
         </div>
       </div>
     </section>
-
     </>
   );
 }

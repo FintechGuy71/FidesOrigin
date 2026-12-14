@@ -1,28 +1,5 @@
-/* ═══════════════════════════════════════════════════════════════════
-   FidesOrigin — 首页版式（home）
-   ═══════════════════════════════════════════════════════════════════
-   首页七个区块的全部版式。v1 的版式在 css/fio-design-system.css 的
-   @layer components 里（.origin-hero / .home-section / .capability-row …），
-   那里已被整段删除 —— 本文件是唯一真源。
-
-   一条贯穿全站的版式纪律
-   ────────────────────────
-   v1 每一段都是「圆角 + 1px 描边 + 卡片」：首屏四个指标卡、流程三张卡、
-   能力三行卡、客群三张卡、信任四张卡、旅程四张卡。同一个形状重复六次，
-   于是没有任何一段是重点。
-
-   v2 只用两种结构：
-   ① 发丝线分栏（border-top / border-left 把内容切成刻度格），
-      节点落在分栏线上，编号与内容挂在节点下；
-   ② 墨色仪器面板（发丝线边框 + 四角定位标记 + 顶部读数条），
-      只在真正需要「设备感」的地方出现：查询台、流程台账、能力图、核验索引。
-
-   硬约束：z-index 走 var(--z-*)；不产生页面内联 <style>；
-   `@keyframes` 统一 fio-* 前缀且跨文件唯一。
-   ═══════════════════════════════════════════════════════════════════ */
-
+/* Landing page and shared live screening. */
 @layer refinement {
-  /* ── 表面令牌在两种表面上的取值 ───────────────────────────────── */
   .fx-ink {
     --fx-accent: var(--p-sun);
     --fx-muted: var(--p-on-dark-muted);
@@ -69,338 +46,256 @@
     .home-head > .fx-lead { grid-column: 9 / 13; align-self: end; }
   }
 
-  /* 首屏错峰升起 */
-  .fx-rise-1 { --fx-delay: 110ms; }
-  .fx-rise-2 { --fx-delay: 220ms; }
-  .fx-rise-3 { --fx-delay: 330ms; }
-
-  /* ═══════════════════════════════════════════════════════════════
-     1. HERO
-     ═══════════════════════════════════════════════════════════════ */
+  /* The optical view has one intrinsic square. The image, light paths and
+     localized leaders share it at every width, even before hydration. */
   .origin-hero {
-    position: relative;
     padding-top: var(--header-h);
     overflow: clip;
+    background: var(--p-night);
   }
-  .origin-hero > * { position: relative; z-index: var(--z-content); }
-
   .origin-hero-grid {
     display: grid;
-    gap: clamp(2.5rem, 5vw, 4rem);
+    grid-template-columns: minmax(0,1fr) minmax(0,1.08fr);
+    align-items: center;
     width: 100%;
     max-width: var(--fx-max);
     margin-inline: auto;
-    padding: clamp(3rem, 6vw, 5rem) var(--fx-gutter) clamp(2.5rem, 4vw, 3.5rem);
-    align-items: center;
+    padding: clamp(1.75rem,2.6vw,3.75rem) var(--fx-gutter) clamp(2.25rem,3.15vw,4.25rem);
   }
-  @media (min-width: 60rem) {
-    .origin-hero-grid {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
-      /* 指标行（.origin-metrics）是 .origin-hero 的子元素。把网格撑到首屏高度，
-         指标行就必然落在折叠线上或以下 —— 任何视口高度都不再出现「半截数字」。
-         实测 121 组合（11 宽 × 11 高）：metricsCut 从 50+ 降到 0；#202 的「输入框
-         不被切」保证完全不受影响（inputCut 仍为 3，与 #202 一致）—— 因为本规则
-         不压缩 hero 内部任何间距。align-items: center 让 hero 内容在首屏内垂直
-         居中，构图随视口高度自适应。 */
-      min-height: calc(100vh - var(--header-h));
-    }
+  .origin-copy { position: relative; z-index: var(--z-content); min-width: 0; }
+  .origin-hero .origin-kicker {
+    display: flex;
+    width: fit-content;
+    font: 500 .8125rem/1.45 var(--font-sans);
+    letter-spacing: .005em;
+    text-transform: none;
+    gap: .7rem;
+    color: #c5d4ea;
   }
-
-  .origin-copy { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
-  .origin-kicker { color: var(--p-sun); }
-  .origin-title { margin-top: 1.75rem; max-width: 14ch; }
-  .origin-title em { display: block; }
-  /* 拉丁标题在 14ch（≈ 左栏 610px）里放不下 "Compliance, executed at" 一整行：
-     104px 时折成三行（299px 高），把 .origin-screen 推到 1440×900 与 1536×864
-     的折叠线以下 —— 筛查输入框被视口底边切成两半，1366×768 / 1280×800 则整块
-     落在折叠线以下。字号改为随视口高度收放：矮视口降到 68px 折成两行，整块仪器
-     面板回到首屏；高视口仍回到 81–104px 的三行大标题（1920×1080 实测 81.54px）。
-     max-width 必须一起放开，否则 14ch 会按新字号重新收窄，把两行又挤回三行。 */
-  @media (min-width: 60rem) {
-    [lang="en"] .origin-title {
-      font-size: clamp(4.25rem, 7.55vh, var(--step-6));
-      max-width: none;
-    }
+  .origin-kicker::before { content: none; }
+  .origin-kicker .fx-live { background: #66e0ba; color: #66e0ba; margin-left: .2rem; }
+  .origin-title {
+    margin: clamp(1.3rem,1.7vw,2rem) 0 0;
+    font: 530 clamp(3.5rem,5.75vw,5.55rem)/1.01 var(--font-sans);
+    letter-spacing: -.063em;
+    text-wrap: balance;
   }
-  .origin-lead { margin-top: 1.75rem; color: var(--p-on-dark-muted); }
-  .origin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.75rem; margin-top: 2.25rem; }
-
-  .origin-text-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 44px;
-    border-bottom: 1px solid transparent;
-    color: inherit;
-    font-size: var(--step-0);
+  .origin-title span { display: block; max-width: 11.6ch; }
+  .origin-title em {
+    display: block;
+    width: fit-content;
+    padding: 0 .08em .11em 0;
+    font-style: normal;
+    color: #85baff;
+    background: linear-gradient(108deg,#a3d7ff 0%,#649bff 67%,#668aff);
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  :root:not([lang="en"]) .origin-title {
+    font-size: clamp(2.65rem,4.35vw,4.4rem);
+    line-height: 1.2;
     font-weight: 600;
-    text-decoration: none;
-    transition: color var(--dur-base) var(--ease-standard), border-color var(--dur-base) var(--ease-standard);
+    letter-spacing: -.038em;
   }
-  .origin-text-link:hover { border-bottom-color: currentColor; color: var(--p-sun); }
-
-  /* ── 实时查询台：结构与配色分离 ─────────────────────────────────
-     HeroScreen 用在两处：首页的 .origin-hero（墨色）与 /verification 的
-     .bg-secondary（纸色）。结构（尺寸 / 内边距 / display / 字体）不带
-     .origin-hero 前缀 —— 否则纸色面板会整块退化：legacy-world.css 的
-     `.bg-secondary .origin-screen-form { grid-template-columns: minmax(0,1fr) }`
-     在 display 不是 grid 时是惰性声明，而 legacy 层恒输 refinement 层。
-     配色（底色 / 描边 / 文字色 / 焦点环）继续限定在 .origin-hero 内，
-     否则 refinement 层会反向覆盖 legacy 层的纸色规则。 */
-  .origin-screen {
-    width: 100%;
-    padding: 1.25rem;
-    border-radius: 0;
-    box-shadow: none;
+  :root:not([lang="en"]) .origin-title span { max-width: none; }
+  :root[lang="ja"] .origin-title { font-size: clamp(2rem,3.65vw,3.6rem); line-break: strict; }
+  .origin-copy .origin-lead {
+    margin: 1.25rem 0 0;
+    max-width: min(93%, 32rem);
+    font: 400 clamp(1rem,1.21vw,1.15rem)/1.65 var(--font-sans);
+    letter-spacing: -.009em;
+    color: var(--p-on-dark-muted);
+    text-wrap: pretty;
   }
-  .origin-hero .origin-screen {
-    margin-top: 2.5rem;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015));
-    color: var(--p-on-dark);
+  .origin-actions { display: flex; gap: .875rem; flex-wrap: wrap; margin-top: 2.125rem; }
+  .origin-actions .fio-btn { width: auto; min-height: 3.125rem; padding-inline: 1.45rem; gap: .875rem; }
+  .origin-visual { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-width: 0; position: relative; }
+  .origin-visual::before {
+    content: "";
+    position: absolute;
+    inset: -22% -42%;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, #0a2b6a77, transparent 68%);
   }
-  .bg-secondary .origin-screen { margin-top: 1.5rem; }
-  .origin-screen-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding-bottom: 0.875rem;
-    border-bottom: 1px solid var(--fx-hairline, var(--fio-border));
-    font-family: var(--font-mono);
-    font-size: var(--step--2);
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-  }
-  .origin-hero .origin-screen-heading { border-bottom-color: var(--p-night-3); color: var(--p-on-dark-muted); }
-  .origin-hero .origin-screen-heading > span:last-child { color: var(--p-sun); }
-  .origin-screen-form { display: grid; gap: 0.75rem; margin-top: 1rem; }
-  /* 两列只属于首页 Hero；纸色面板由 legacy-world.css 压回单列。 */
-  @media (min-width: 40rem) {
-    .origin-hero .origin-screen-form { grid-template-columns: minmax(0, 1fr) auto; }
-  }
-  .origin-screen-form .fio-input {
-    width: 100%;
-    min-height: 48px;
-    padding: 0.75rem 1rem;
-    border-radius: var(--radius-xs);
-    font-family: var(--font-mono);
-    font-size: 0.875rem;
-  }
-  .origin-screen-form .fio-btn { min-height: 48px; border-radius: var(--radius-xs); }
-  .origin-hero .origin-screen-form .fio-input {
-    border: 1px solid var(--p-night-3);
-    background: rgba(255, 255, 255, 0.03);
-    color: var(--p-on-dark);
-  }
-  .origin-hero .origin-screen-form .fio-input::placeholder { color: var(--p-on-dark-muted); }
-  .origin-hero .origin-screen-form .fio-input:focus-visible,
-  .origin-hero .origin-screen-form .fio-input:focus {
-    outline: none;
-    border-color: var(--p-sun);
-    box-shadow: 0 0 0 3px rgba(60, 210, 225, 0.18);
-  }
-  .bg-secondary .origin-screen-form .fio-input:focus-visible,
-  .bg-secondary .origin-screen-form .fio-input:focus {
-    outline: none;
-    border-color: var(--p-cyan-dark);
-    box-shadow: 0 0 0 3px var(--p-sky);
-  }
-  .origin-screen-result {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 0.75rem;
-    min-height: 1.75rem;
-    margin-top: 0.875rem;
-    font-family: var(--font-mono);
-    font-size: var(--step--2);
-    line-height: 1.5;
-  }
-  .origin-hero .origin-screen-result { color: var(--p-on-dark-muted); }
-  .origin-screen-result a { margin-left: auto; min-height: 32px; text-decoration: none; }
-  .origin-hero .origin-screen-result a { color: var(--p-sun); }
-  .origin-hero .origin-result-warning,
-  .origin-hero .origin-result-error { color: var(--fx-risk-ink); }
-  .bg-secondary .origin-result-warning,
-  .bg-secondary .origin-result-error { color: var(--fx-risk-paper); }
-
-  /* 仪器场：正方形，SVG 与 canvas 共用圆心。
-     角标读数带贴在方框上下边缘的外侧（bottom / top: 100%）—— 环线、刻度环
-     与旋转扫描弧全部画在方框内，读数带永远碰不到它们。读数原先放在方框
-     内部（inset 5.6%），实测外环与刻度环静态就穿过文字，扫描弧在约 11% 的
-     相位里还会扫过文字。
-     读数带放在外侧不占布局高度：.origin-field 的外框与仪器场尺寸都不变，
-     四语种首屏的栅格行高因此不变（若让读数带参与布局，cn / tw / jp 的左栏
-     会被迫重新居中、整体下移 18px）。overflow 因此必须放开。 */
-  .origin-visual { display: flex; justify-content: center; min-width: 0; }
   .origin-field {
     position: relative;
-    width: 100%;
-    max-width: min(100%, 44rem);
-    aspect-ratio: 1 / 1;
-    isolation: isolate;
-    /* 底面改为平墨：径向青色光会让同一圈线在不同方位读到不同对比度
-       （基准环实测 3.52 → 7.66），「同一圈线单一亮度」无从成立。 */
-    background: none;
-    color: var(--p-on-dark);
+    width: 107%;
+    aspect-ratio: 1;
+    margin: -4% -3.5%;
+    user-select: none;
+    mix-blend-mode: screen;
   }
-  /* 仪器层必须在粒子地球**之上**（HeroFieldArt 的注释就是这么写的）：canvas 压在上面时，
-     白粒子与航线端点会叠在仪器线上，实测把 r=200 内环与强调色航线端点洗到 12.994:1，
-     比强调色 10.445:1 还亮。z-index 之前写反了。 */
-  .origin-field > .hero-field-art { position: absolute; inset: 0; z-index: var(--z-content); }
-  .origin-field-canvas { position: absolute; inset: 0; z-index: var(--z-decor); display: block; pointer-events: none; }
-  .origin-field-top,
-  .origin-field-bottom {
+  .origin-static, .origin-field-canvas, .origin-field .hero-field-art {
     position: absolute;
-    inset: auto 5.4% 100%;
-    z-index: var(--z-content);
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    color: var(--p-on-dark-muted);
-    font-family: var(--font-mono);
-    font-size: var(--step--2);
-    line-height: 1.5;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    inset: 0;
+    width: 100%;
+    height: 100%;
   }
-  .origin-field-bottom { inset: 100% 5.4% auto; color: var(--p-sun); }
-  .origin-field-cross { color: var(--p-sun); }
-
-  /* ── 矮视口 / 窄桌面：让整块筛查面板与两条读数带回到首屏 ──────────────
-     1440 宽下左栏 647px + 顶部偏移 152px = 799px，仪器场 638px 且底部读数带
-     挂在方框外侧（+18px）—— 视口高度低于 814px 时必然被折叠线切开；1366×768
-     笔记本加浏览器外框后实际内高约 694px，是最常见的受影响档位。矮视口整体收紧
-     垂直节奏、给仪器场加高度上限（仍保持 1:1，读数带与环线同心不受影响）。
-     阈值取 820px：821px 及以上逐像素不变，1440×900 视觉基线与 390×844 移动端
-     都不受影响（已逐字节比对）。英文标题在 820px 处正好等于 4.25rem，与上面的
-     高度自适应规则连续。
-     这一段必须排在 .origin-field / .origin-hero .origin-screen 之后：同层同特异度
-     时靠后的规则才赢。 */
-  @media (min-width: 60rem) and (max-height: 51.25rem) {
-    .origin-hero-grid { padding-top: 1.75rem; }
-    .origin-title { margin-top: 1rem; }
-    .origin-lead { margin-top: 1rem; }
-    .origin-actions { margin-top: 1.25rem; }
-    .origin-hero .origin-screen { margin-top: 1.5rem; }
-    .origin-field { max-width: min(100%, 44rem, calc(100vh - 12rem)); }
-    [lang="en"] .origin-title { font-size: clamp(3.25rem, min(8.72vh, 5.2vw), 4.25rem); }
+  .origin-static, .origin-field-canvas {
+    -webkit-mask-image: radial-gradient(ellipse farthest-side, #000 80%, transparent 100%);
+    mask-image: radial-gradient(ellipse farthest-side, #000 80%, transparent 100%);
   }
-  /* 窄桌面（≤1180px）：左栏只剩 445–521px，68px 的 "executed at scale." 放不进
-     一行，标题折回三行，把 .origin-screen 推到 1024–1200 宽的折叠线以下。字号改随
-     视口宽度收放（53–61px 折成两行）。这条必须排在矮视口规则之后：既窄又矮的视口
-     由它取更小的字号。1200px 及以上逐像素不变。 */
-  @media (min-width: 60rem) and (max-width: 73.75rem) {
-    [lang="en"] .origin-title { font-size: clamp(3.25rem, 5.2vw, 4.25rem); }
+  /* Reserve the same perspective during hydration on slow connections. */
+  .origin-preview { position: absolute; inset: 0; pointer-events: none; }
+  .origin-preview i {
+    display: block; position: absolute; inset: 2% 25% auto; aspect-ratio: 1;
+    transform: rotateX(63deg) rotateZ(45deg); border: 1px solid #99c9ff; border-radius: 6%;
+    background: linear-gradient(140deg,#5d9aff45,#12358550);
+    box-shadow: inset 0 0 2rem #679fff47, .85rem .85rem #2365d167;
   }
-
-  /* 极矮视口（≤660px）：1366×768 笔记本加浏览器外框后，实际内高只有 600–650px。
-     上一档（≤820px）只收紧垂直节奏；这一档把栅格内边距、面板内边距与导语行高再压
-     一次，让整块筛查面板回到折叠线以上 —— 只露输入框、面板底边发丝线被切时，视觉
-     上像「渗出屏幕」而不是一个完整仪器。
-     实测 44 组合（11 宽 × 600 高）× 四语种：panelCut / resultCut / inputCut 全部为 0；
-     1024 宽的 620 / 640 / 660 三档同样为 0。收紧前 vh=600 的溢出为 panelCut 15 组
-     （en 1024 +10、en 1100 +19、cn 1200 +4、tw 1200 +4、jp 全部 11 档 +1 至 +35），
-     resultCut 3 组（jp 1024 +18、jp 1180 +4、en 1100 +2）—— 数据源行被拦腰截断。
-     阈值取 41.25rem = 660px：661px 及以上逐像素不变，1440×900 视觉基线、
-     390×844 移动端、1024×768 平板横屏与 1180×820 都不受影响（已逐字节比对）。 */
-  @media (min-width: 60rem) and (max-height: 41.25rem) {
-    .origin-hero-grid { padding-top: 0.75rem; padding-bottom: 1.25rem; }
-    .origin-hero .origin-title { margin-top: 0.5rem; }
-    .origin-hero .origin-lead { margin-top: 0.5rem; line-height: 1.45; }
-    .origin-hero .origin-actions { margin-top: 0.625rem; }
-    .origin-hero .origin-screen { margin-top: 0.625rem; padding: 0.75rem; }
-    .origin-hero .origin-screen-heading { padding-bottom: 0.375rem; }
-    .origin-hero .origin-screen-form { margin-top: 0.5rem; }
-    .origin-hero .origin-screen-result { margin-top: 0.375rem; }
-    /* 读数带随仪器场收放：仪器场在 ≤820px 档被压到 calc(100vh - 12rem)，读数字号
-       却仍随视口宽度涨到 12px。vh=600 时方框只有 408px、读数行 364px，而
-       「RISK REGISTRY · FINAL-STATE READBACK」+ 数值需要 367px —— 「READBACK」
-       被挤成孤行（实测 vh=600 的 1366–2560 宽 6 组、vh=604 的 1536–2560 宽 4 组）。
-       字号改为随仪器场宽度收放；vh=660 时 (100vh - 12rem) × 0.0275 = 12.87px 仍大于
-       var(--step--2)，因此 660px 与 661px 逐像素连续。0.6875rem 下限只在一并压到
-       极矮（vh < 592px，仪器场不足 400px）时生效 —— 那里宁可读数带折行，也不让
-       装饰性标注缩到 5–6px 的不可读字号。 */
-    .origin-field-top,
-    .origin-field-bottom {
-      font-size: max(0.6875rem, min(var(--step--2), calc((100vh - 12rem) * 0.0275)));
-    }
+  .origin-preview i:nth-child(2) { top: 22%; background: radial-gradient(#64ddff,#144fe1a8 45%,#053ba92e); }
+  .origin-preview i:nth-child(3) { top: 42%; opacity: .72; }
+  .origin-field:has(.origin-static) .origin-preview,
+  .origin-field-canvas:is([data-painted],[data-static]) + .origin-preview { display: none; }
+  .origin-static, .origin-field-canvas[data-static] { background: center / contain no-repeat url("/optics/engine.avif"); }
+  @media (max-width: 37rem) {
+    .origin-static, .origin-field-canvas[data-static] { background-image: url("/optics/engine-640.avif"); }
   }
-  /* 窄 + 极矮：cn / tw 的标题首行「合规，以区块速度」是 8 个全角字，57px 字号下需要
-     456px，而 ≤1180px 宽时左栏只有 445–521px —— 1024 宽下折成三行（209px 高），
-     把筛查面板整块推到折叠线以下。字号改为随视口宽度收放（51–56px 折成两行）。
-     只作用于非拉丁标题：en 在 1024×600 的切位已由上一档规则解决，无需再缩字号。 */
-  @media (min-width: 60rem) and (max-width: 73.75rem) and (max-height: 41.25rem) {
-    :root:not([lang="en"]) .origin-title { font-size: clamp(2.75rem, 5vw, 3.5rem); }
+  .origin-field .hero-field-art { pointer-events: none; background: none; }
+  .hero-field-art svg > path { stroke: #a0bde388; fill: none; stroke-width: 1.2; }
+  .hero-field-art text {
+    fill: #cbd8eb;
+    font: 450 19px var(--font-sans);
+    letter-spacing: .018em;
   }
-
-  /* 读数带：发丝线分栏，数值在上、标签在下 */
+  .hero-field-art circle.fio-art-node-dim { fill: #d1e8ff; stroke: none; opacity: 1; }
   .origin-metrics {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-    max-width: var(--fx-max);
-    margin-inline: auto;
-    padding-inline: var(--fx-gutter);
-    border-top: 1px solid var(--p-night-3);
+    grid-template-columns: repeat(4,minmax(0,1fr));
+    margin: 0;
+    padding-block: clamp(1.5rem,2.4vw,2.7rem);
+    border-block: 1px solid var(--fx-hairline);
   }
-  .origin-metric {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    padding: 1.75rem 1.25rem 1.75rem 0;
-    border-bottom: 1px solid var(--p-night-3);
-  }
-  .origin-metric dt {
-    order: 2;
-    margin-top: 0.875rem;
-    color: var(--p-on-dark-muted);
-    font-family: var(--font-mono);
-    font-size: var(--step--2);
-    line-height: 1.5;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-  /* 日文标签不需要 0.1em 的拉丁式字距：390 宽下「検証済み稼働ネットワーク」
-     12 个假名要 157px，栏宽只有 155px，于是被断成「…ネットワー／ク」并留下
-     单字孤行。收到 0.04em 后 12 字落在 149px，整词回到一行。 */
-  [lang="ja"] .origin-metric dt { letter-spacing: 0.04em; }
-  .origin-metric dd { order: 1; margin: 0; }
-  .origin-metric strong {
-    display: block;
-    color: var(--p-on-dark);
-    font-family: var(--font-display);
-    font-size: clamp(2.5rem, 5.2vw, 4rem);
-    font-weight: 400;
-    line-height: 1;
-    letter-spacing: -0.02em;
-  }
-  @media (min-width: 60rem) {
-    .origin-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .origin-metric { padding: 2.25rem 2rem; border-bottom: 0; border-left: 1px solid var(--p-night-3); }
-    .origin-metric:first-child { padding-left: 0; border-left: 0; }
-    .origin-metric:last-child { padding-right: 0; }
-  }
-  .origin-metrics-status {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.5rem 1.5rem;
-    width: 100%;
-    max-width: var(--fx-max);
-    margin-inline: auto;
-    padding: 1rem var(--fx-gutter) clamp(2.5rem, 4vw, 3.5rem);
-    color: var(--p-on-dark-muted);
-    font-family: var(--font-mono);
-    font-size: var(--step--2);
-    line-height: 1.5;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
+  .origin-metric { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: .6rem; }
+  .origin-metric + .origin-metric { padding-left: clamp(1.4rem,3.5vw,3.75rem); border-left: 1px solid var(--fx-hairline); }
+  .origin-metric dt { color: var(--fx-muted); font-size: clamp(.81rem,.99vw,.925rem); line-height: 1.5; }
+  .origin-metric dd { margin: 0; }
+  .origin-metric strong.fio-num { display: block; font: 500 clamp(2rem,3.15vw,3.25rem)/1.1 var(--font-sans); letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+  .origin-metrics-status { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding: 1.125rem 0 1.4rem; color: #99aac5; font-size: .76rem; }
+  .origin-metrics-status time { font: .75rem/1.5 var(--font-mono); }
+  .origin-metrics-status span { display: inline-flex; align-items: center; gap: .5rem; }
+  .origin-metrics-status span::before { content: ""; width: 6px; height: 6px; background: var(--fx-warn-ink); border-radius: 50%; }
+  .origin-metrics-status[data-metrics-status="live"] span::before { background: var(--fx-ok-ink); }
 
-  /* ═══════════════════════════════════════════════════════════════
-     2. WORKFLOWS
-     ═══════════════════════════════════════════════════════════════ */
+  /* One form shared by the landing page and verification center. */
+  .screening-strip { background: var(--p-sage); border-bottom: 1px solid var(--fio-border); }
+  .origin-screen {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    gap: 1.25rem;
+    padding: clamp(1.25rem,2vw,2rem);
+    background: var(--p-white);
+    color: var(--p-night);
+    border: 1px solid var(--fio-border);
+    border-radius: var(--radius-lg);
+  }
+  .origin-screen-heading { display: flex; align-items: center; gap: .75rem; font-size: 1.125rem; font-weight: 550; letter-spacing: -.025em; }
+  .origin-screen-heading svg { flex: none; color: var(--accent-paper); }
+  .origin-screen-form { display: grid; grid-template-columns: minmax(0,1fr); gap: .625rem; min-width: 0; }
+  .origin-screen-form .fio-input {
+    min-width: 0;
+    width: 100%;
+    padding: .825rem 1rem;
+    background: var(--p-white);
+    border: 1px solid #97a8bf;
+    border-radius: var(--radius-md);
+    font: 400 .9375rem/1.5 var(--font-sans);
+    color: var(--p-night);
+  }
+  .origin-screen-form .fio-input::placeholder { color: var(--p-muted); opacity: 1; }
+  .origin-screen-form .fio-input:focus-visible { outline: 2px solid var(--accent-paper); outline-offset: 2px; }
+  .origin-screen-form .fio-input[aria-invalid="true"] { border-color: var(--fio-danger); }
+  .origin-screen-result { display: flex; gap: .25rem .7rem; flex-wrap: wrap; align-items: center; min-height: 1.4rem; color: var(--p-muted); font-size: .8125rem; line-height: 1.6; overflow-wrap: anywhere; }
+  .origin-screen-result a { color: var(--accent-paper); text-decoration: underline; text-underline-offset: .2em; }
+  .origin-result-warning, .origin-result-error { color: var(--fio-danger); }
+  .screening-strip .origin-screen { background: transparent; padding: clamp(2rem,3.7vw,4rem) 0; border: 0; }
+  .screening-strip .origin-screen-heading { font-size: clamp(1.25rem,2vw,1.75rem); letter-spacing: -.035em; }
+  @media (min-width: 34rem) {
+    .screening-strip .origin-screen-form { grid-template-columns: minmax(0,1fr) auto; }
+    .screening-strip .origin-screen-form .fio-btn { min-width: 7.5rem; }
+  }
+  @media (min-width: 56rem) {
+    .screening-strip .origin-screen { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); align-items: center; gap: .65rem 3rem; }
+    .screening-strip .origin-screen-form { grid-area: 1 / 2 / 3 / 3; }
+    .screening-strip .origin-screen-result { padding-left: 2.3rem; }
+  }
+  @media (min-width: 56rem) and (max-height: 820px) {
+    .origin-hero-grid { padding-block: 2.2rem; }
+    .origin-title { font-size: clamp(3.2rem,min(5.6vw,9.3vh),4.75rem); }
+    .origin-visual { max-width: min(100%,71vh); margin: auto; width: 100%; }
+    .origin-copy .origin-lead { margin-top: 1rem; line-height: 1.55; }
+    .origin-actions { margin-top: 1.6rem; }
+  }
+  @media (max-width: 55.999rem) {
+    .origin-hero-grid { grid-template-columns: minmax(0,1fr); padding-block: 2.75rem 1.375rem; }
+    .origin-visual { width: min(100%,31rem); margin: 1.85rem auto 0; }
+    .origin-copy .origin-lead { max-width: 36rem; }
+    .origin-title { font-size: clamp(3.25rem,10vw,4.8rem); }
+    .origin-title span { max-width: 100%; text-wrap: balance; }
+    .origin-copy { max-width: 39rem; }
+    .origin-actions { margin-top: 1.6rem; gap: .65rem; }
+    .origin-actions .fio-btn { padding-inline: .95rem; gap: .5rem; min-height: 3rem; }
+    .origin-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.75rem 0; }
+    .origin-metric:nth-child(odd) { border: 0; padding: 0 .8rem 0 0; }
+    .origin-metric:nth-child(even) { padding-left: 1.2rem; }
+    .origin-metric dt { text-wrap: balance; }
+  }
+  @media (max-width: 37rem) {
+    .origin-hero-grid { padding-top: 2.3rem; }
+    .origin-hero .fx-rise { animation: none; }
+    .origin-title { font-size: clamp(2.8rem,12.8vw,4.25rem); }
+    :root:not([lang="en"]) .origin-title { font-size: clamp(1.875rem,10.45vw,3.3rem); }
+    .origin-copy .origin-lead { margin-top: 1rem; font-size: 1rem; line-height: 1.6; }
+    .origin-field { width: 108%; margin-inline: -4%; }
+    .origin-visual { margin-top: 1rem; }
+    .hero-field-art svg > * { display: none; }
+    .origin-actions { display: grid; grid-template-columns: 1fr 1fr; }
+    .origin-actions .fio-btn { width: 100%; padding-inline: .45rem; }
+    .origin-screen-form .fio-input { font-size: 1rem; padding-inline: .75rem; }
+    .origin-actions .fio-btn { font-size: .83rem; padding-inline: .4rem; }
+    :root[lang="ja"] .origin-actions .fio-btn { padding-inline: .55rem; font-size: .78rem; gap: .35rem; }
+  }
+  @media (min-width: 37.01rem) and (max-width: 55.999rem) and (orientation: portrait) {
+    .origin-copy { margin-inline: auto; text-align: center; }
+    .origin-kicker, .origin-title span, .origin-title em, .origin-copy .origin-lead { margin-inline: auto; }
+    .origin-actions { justify-content: center; }
+    .origin-title { font-size: clamp(3.625rem,8.7vw,4.3rem); }
+    :root:not([lang="en"]) .origin-title { font-size: 3.15rem; }
+    :root[lang="ja"] .origin-title { font-size: 2.7rem; }
+  }
+  @media (min-width: 37.01rem) and (max-width: 60rem) and (orientation: landscape) {
+    .origin-hero-grid { grid-template-columns: 1.08fr 1fr; padding: 1.5rem 4vw 2rem; }
+    .origin-visual { margin: 0; width: 100%; max-width: none; }
+    .origin-title { margin-top: .9rem; font-size: 5.7vw; }
+    :root:not([lang="en"]) .origin-title { font-size: 4vw; }
+    :root[lang="ja"] .origin-title { font-size: 3.5vw; }
+    .origin-copy .origin-lead { max-width: 98%; font-size: .94rem; line-height: 1.52; margin-top: .75rem; }
+    .origin-actions { margin-top: 1.1rem; gap: .6rem; }
+    .origin-actions .fio-btn { min-height: 2.85rem; font-size: .815rem; padding-inline: .75rem; gap: .4rem; }
+    .hero-field-art svg > * { display: none; }
+  }
+  @media (min-width: 37.01rem) and (max-width: 60rem) and (max-height: 30rem) {
+    .origin-hero-grid { padding-block: 1rem 1.375rem; grid-template-columns: minmax(0,1.18fr) minmax(0,1fr); }
+    .origin-title { margin-top: .6rem; font-size: clamp(2rem,4.45vw,2.625rem); }
+    .origin-copy .origin-lead { font-size: .9rem; margin-top: .55rem; line-height: 1.42; }
+    .origin-actions { margin-top: .8rem; }
+    .origin-actions .fio-btn { min-height: 2.75rem; padding-inline: .625rem; }
+    .origin-visual { margin: auto; max-width: 78svh; }
+  }
+  @media (max-width: 37rem) {
+    :root[lang="ja"] .origin-title { font-size: 7.6vw; }
+    :root[lang="ja"] .origin-copy .origin-lead { word-break: normal; line-break: strict; }
+  }
+  @media (max-width: 23rem) {
+    .origin-actions .fio-btn { font-size: .78rem; gap: .25rem; padding-inline: .25rem; }
+    [lang="ja"] .origin-actions .fio-btn svg { display: none; }
+    .origin-actions .fio-btn svg { height: 1rem; width: 1rem; }
+    .origin-metrics-status { gap: .375rem .75rem; }
+  }
+  @media (forced-colors: active) { .origin-title em { -webkit-text-fill-color: currentColor; } }
+
   .workflow-steps { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--fx-hairline); }
   .workflow-steps > li { position: relative; padding: 2rem 0 2.5rem; border-bottom: 1px solid var(--fx-hairline); }
   .workflow-steps > li::before {
@@ -646,6 +541,10 @@
      放大到 11rem（176px，缩放 1.47）后主体落到 34–106px。 */
   .segment-emblem { width: 11rem; height: 11rem; margin-bottom: 1.25rem; }
   .segment-index h3 { margin: 0; font-size: var(--step-2); font-weight: 600; letter-spacing: -0.03em; }
+  .segment-index h3 a { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 44px; }
+  .segment-index h3 a svg { flex: none; color: var(--accent-paper); transition: transform .22s; }
+  .segment-index h3 a:hover { color: var(--accent-paper); }
+  .segment-index h3 a:hover svg { transform: translate(2px,-2px); }
   .segment-index p { margin: 0; max-width: 46ch; color: var(--fx-muted); font-size: var(--step-0); line-height: 1.7; }
   .segment-index ul { margin: 0.5rem 0 0; padding: 0; list-style: none; font-family: var(--font-mono); font-size: var(--step--2); line-height: 1.6; }
   .segment-index li { display: flex; gap: 0.625rem; padding: 0.6rem 0; border-top: 1px solid var(--fx-hairline-soft); }
@@ -663,8 +562,7 @@
     @media (min-width: 60rem) {
       .segment-index { row-gap: 1rem; }
       .segment-index article {
-        /* 五个子元素：.segment-emblem / span.fx-index / h3 / p / ul */
-        grid-row: span 5;
+        grid-row: span 4;
         grid-template-rows: subgrid;
         align-items: start;
       }
@@ -913,7 +811,7 @@
     display: inline-flex;
     align-items: center;
     align-self: flex-start;
-    min-height: 44px;
+    min-height: 48px;
     margin-top: 2rem;
     border-bottom: 1px solid transparent;
     color: var(--p-sun);

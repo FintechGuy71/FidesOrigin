@@ -1,40 +1,20 @@
-/* Auto-generated from public/jp/blog/travel-rule-on-chain.html — do not edit by hand. */
+import ArticleCover from "@/components/legacy/ArticleCover";
 import BlogNav from "../BlogNav";
-
-const PAGE_CSS = `
-.blog-article { padding: 140px 0 60px; }
-    .blog-article .container { max-width: 800px; }
-    .blog-article h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); font-weight: 700; line-height: 1.2; margin-bottom: 16px; }
-    .blog-meta { display: flex; align-items: center; gap: 16px; margin-bottom: 32px; color: var(--text-muted); font-size: 0.875rem; }
-    .blog-meta .tag { background: var(--accent-dim); color: var(--accent); padding: 2px 10px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; }
-    .blog-content h2 { font-size: 1.4rem; font-weight: 600; margin: 48px 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-    .blog-content h3 { font-size: 1.1rem; font-weight: 600; margin: 32px 0 12px; color: var(--accent); }
-    .blog-content p { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; }
-    .blog-content ul, .blog-content ol { color: var(--text-secondary); line-height: 1.8; margin-bottom: 20px; padding-left: 24px; }
-    .blog-content li { margin-bottom: 8px; }
-    .blog-content code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-elevated); padding: 2px 6px; border-radius: 4px; color: var(--accent); }
-    .blog-content pre { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 20px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.7; color: var(--text-secondary); margin: 20px 0; }
-    .blog-content blockquote { border-left: 1px solid var(--accent); padding-left: 20px; margin: 24px 0; color: var(--text-secondary); font-style: normal; }
-    .blog-content .source-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
-`;
 
 export default function ContentBlogTravelRuleOnChainJP() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
       <article className="blog-article">
-        <div className="container">
-          <div className="reveal">
-            <p className="micro">ブログ · 規制</p>
-            <h1>トラベルルール<br className="jp-title-mobile-break" />の設計</h1>
-            <div className="blog-meta">
-              <span>2026年8月</span>
-              <span className="tag">規制</span>
-              <span>5分で読めます</span>
-            </div>
+        <ArticleCover slug="travel-rule-on-chain">
+          <p className="micro">ブログ · 規制</p>
+          <h1>トラベルルール<br className="jp-title-mobile-break" />の設計</h1>
+          <div className="blog-meta">
+            <span>2026年8月</span>
+            <span className="tag">規制</span>
+            <span>5分で読めます</span>
           </div>
-
+        </ArticleCover>
+        <div className="container">
           <div className="blog-content reveal">
             <p>FATF 勧告16と仮想資産ガイダンスは、対象となる VASP およびその他の義務主体に、指定された送付人・受取人情報の取得、保持、伝達を求めます。管轄区域は特定の仮想資産移転に最大1,000米ドル／ユーロのデミニミス閾値を採用できますが、これは世界的な一律免除ではありません。実施、監督、記録保持義務は管轄区域ごとに異なります。</p>
 

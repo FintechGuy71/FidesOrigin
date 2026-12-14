@@ -4,6 +4,7 @@ import { jsonLd, siteMetadata } from "../_lib/site";
 import "@/css/style.css";
 import "@/css/legacy.css";
 import "@/css/legacy-world.css";
+import "@/css/sections.css";
 
 export const metadata = siteMetadata;
 

@@ -28,10 +28,9 @@ export default function NotFoundView({
 
   return (
     <div
-      className={`flex min-h-screen flex-col items-center justify-center px-6 text-center${pending ? " nf-pending" : ""}`}
-      style={{ background: "var(--fio-ink)", color: "var(--fio-text)" }}
+      className={`missing-page flex min-h-screen flex-col items-center justify-center px-6 text-center${pending ? " nf-pending" : ""}`}
     >
-      <p className="mb-4 font-mono text-xs font-medium uppercase tracking-[0.2em] text-[var(--p-black)]">
+      <p className="mb-4 font-mono text-xs font-medium uppercase tracking-[0.2em] text-[var(--accent-ink)]">
         404
       </p>
       {/* Tailwind 的 font-serif 走 --font-serif，而本项目把它别名成 --font-sans
@@ -44,7 +43,7 @@ export default function NotFoundView({
       >
         {d.title}
       </h1>
-      <p className="mb-10 max-w-md text-sm leading-relaxed text-[var(--fio-text-3)]">{d.body}</p>
+      <p className="mb-10 max-w-md text-sm leading-relaxed text-[var(--on-ink-muted)]">{d.body}</p>
       <div className="flex flex-col items-center gap-3 sm:flex-row">
         {/* 无尾斜杠：静态导出产物是 out/cn.html；localize("/", lang) 已修复为 "/cn"（2026-09-17 B2-017） */}
         <a href={localize("/", lang) || "/"} className="fio-btn fio-btn-primary">

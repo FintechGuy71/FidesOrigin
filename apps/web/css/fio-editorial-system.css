@@ -30,8 +30,8 @@
 
 @layer refinement {
   :root {
-    --editorial-max: 84rem;
-    --editorial-gutter: clamp(1.25rem, 3vw, 3rem);
+    --editorial-max: var(--site-max);
+    --editorial-gutter: var(--site-inset);
     --editorial-rule: var(--fio-border);
     /* 图版底色与描边：全站插画已全部改为代码绘制的墨色仪器图版（内联 SVG，
        自身透明、依赖容器提供墨色底）。这两个令牌原先是位图时代的纸色底，
@@ -83,16 +83,7 @@
     --btn-ghost-fg: var(--on-ink);
     --editorial-rule: var(--hairline-ink);
   }
-  .fio-page-hero::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: var(--z-decor);
-    pointer-events: none;
-    background:
-      radial-gradient(120% 95% at 8% 0%, rgba(60, 210, 225, .12), transparent 58%),
-      radial-gradient(90% 80% at 100% 100%, rgba(60, 210, 225, .06), transparent 60%);
-  }
+  .fio-page-hero::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--fx-light-top); }
   .fio-page-hero > * { position: relative; z-index: var(--z-content); }
   .fio-page-hero .container { max-width: var(--editorial-max); }
   .fio-page-hero :is(.reveal, .hero-copy) {
@@ -116,15 +107,14 @@
     text-transform: none;
   }
   .fio-page-hero .display {
-    max-width: 15ch;
-    margin: var(--space-5) 0 0 !important;
+    margin: 1.375rem 0 0 !important;
     color: var(--on-ink);
-    font-family: var(--font-display);
-    font-size: clamp(2.75rem, 5.6vw, 5rem) !important;
-    font-weight: 400;
-    line-height: 1.02 !important;
-    letter-spacing: -.022em !important;
+    font: 520 clamp(2.6rem,4.35vw,4.35rem)/1.08 var(--font-sans);
+    font-size: clamp(2.6rem,4.35vw,4.35rem) !important;
+    line-height: 1.08 !important;
+    letter-spacing: -.052em !important;
     text-wrap: balance;
+    overflow-wrap: anywhere;
   }
   /* legacy-world.css 用 -webkit-text-fill-color 覆盖了 color（只改 color 无效，
      字形仍按 text-fill-color 绘制），因此三处必须同时覆盖。 */
@@ -132,7 +122,7 @@
     color: var(--accent-ink);
     -webkit-text-fill-color: var(--accent-ink);
     text-fill-color: var(--accent-ink);
-    font-style: italic;
+    font-style: normal;
   }
   .fio-page-hero .lead {
     max-width: 58ch !important;
@@ -242,16 +232,6 @@
   :is(.btn, .fio-btn, .demo-btn):hover { transform: translateY(-1px); }
   :is(.btn, .fio-btn, .demo-btn):active { transform: translateY(0); }
   :is(.btn, .fio-btn, .demo-btn):disabled { cursor: wait; opacity: .58; transform: none; }
-  :is(.btn-primary, .fio-btn-primary) {
-    border-color: var(--accent-ink);
-    background: var(--accent-ink);
-    color: var(--surface-ink);
-  }
-  :is(.btn-primary, .fio-btn-primary):hover {
-    border-color: var(--on-ink);
-    background: var(--on-ink);
-    color: var(--surface-ink);
-  }
   :is(.btn-secondary, .fio-btn-ghost) {
     border-color: var(--btn-secondary-border);
     background: transparent;
@@ -444,21 +424,6 @@
     background: transparent;
     color: var(--accent-paper);
   }
-  .blog-article { padding: calc(var(--header-h) + 3.5rem) 0 5rem; background: var(--surface-paper-2); }
-  .blog-article .container { max-width: var(--editorial-max); }
-  .blog-article .container > .reveal:first-child {
-    max-width: 68rem;
-    padding-bottom: var(--space-7);
-    border-bottom: 1px solid var(--editorial-rule);
-  }
-  .blog-article h1 {
-    max-width: 18ch;
-    font-size: clamp(2.25rem, 4.6vw, 4rem) !important;
-    line-height: 1.08 !important;
-    letter-spacing: -.045em;
-    text-wrap: balance;
-  }
-  .blog-article .blog-content { max-width: 72ch; margin-top: var(--space-8); }
   .blog-article .blog-content h2 { font-size: 1.65rem; line-height: 1.3; }
   .blog-article .blog-content blockquote { font-style: normal; }
 
@@ -574,19 +539,6 @@
        grid-column: 1 / 7 特异性更高，会把统计带压进左半栏、标签折成三行。
        这里用同样高的特异性把统计带放回整行。 */
     .fio-art-hero .container > .audit-stats { grid-column: 1 / -1; order: 3; }
-    /* /security 的统计带原先落在 y=830–937（数字 855–907）：1440×900 下数字底边
-       被折叠线切掉 7px，读作「半截数字」—— 首页 Hero 的 .origin-metrics 明确
-       规避过同一件事。插画面板与统计带之间原有 132px（栅格 row-gap 72px +
-       统计带 margin-top 56px），把 row-gap 收到 20px 让统计带整体上移 52px，
-       数字落到 803–855，1440×900 下完整可见；插画尺寸与列宽都不变。
-       只作用于 .sec-hero：about / use-cases 的 Hero 没有统计带，不受影响。 */
-    /* 视口感知：hero 内容（插画面板 + 统计带）的高度随视口宽度变化，固定高度下
-       1280×800（数字 773–820）与 1440×900（855–907）都会被折叠线切一半。给 hero
-       取 min-height: 100vh、容器 align-content: space-between，统计带就贴到内容框
-       底部 —— 数字恒在折叠线之上；内容高于视口时 hero 自然长高，统计带仍在容器底。
-       row-gap 同时收到 20px（原 72px + 统计带 margin-top 56px = 132px 间距），
-       给空间不足的矮视口留出余量。插画尺寸与列宽都不变。
-       只作用于 .sec-hero：about / use-cases 的 Hero 没有统计带，不受影响。 */
     .fio-art-hero.sec-hero .container { row-gap: 1.25rem; }
     /* 1280×800 下栅格行高由文字栏（600px）决定，插画上限不生效；顶部内边距原为
        header-h + 4.8rem，收敛到 header-h + 2.5rem（与 ≤63.99rem 档一致），整体
@@ -597,13 +549,13 @@
     .fio-page-hero:not(.fio-art-hero) .container {
       display: grid;
       grid-template-columns: repeat(12, minmax(0, 1fr));
-      gap: var(--space-5) var(--space-6);
+      gap: 0 var(--space-6);
       align-items: end;
     }
     .fio-page-hero:not(.fio-art-hero) .container > .reveal { display: contents; }
     .fio-page-hero:not(.fio-art-hero) .micro { grid-column: 1 / 5; grid-row: 1; align-self: start; }
-    .fio-page-hero:not(.fio-art-hero) .display { grid-column: 1 / 9; grid-row: 2; }
-    .fio-page-hero:not(.fio-art-hero) .lead { grid-column: 9 / 13; grid-row: 2; align-self: end; }
+    .fio-page-hero:not(.fio-art-hero) .display { grid-column: 1 / 8; grid-row: 2; }
+    .fio-page-hero:not(.fio-art-hero) .lead { grid-column: 8 / 13; grid-row: 2; align-self: end; }
     .case-studies-hero .container > .reveal > p:last-child { grid-column: 1 / 9; grid-row: 3; }
 
     .section-intro { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-6); }

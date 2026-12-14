@@ -1,20 +1,15 @@
+import Link from "next/link";
+import { localize, type Locale } from "@/i18n/locales";
 import { AgentEmblem, RwaEmblem, StablecoinEmblem } from "@/components/art/SectionArt";
 import type { Dict } from "@/i18n/dictionaries/en";
 
-/* ================================================================
-   SEGMENTS — 三类受监管主体
-   ================================================================
-   v1：三张等宽卡片，编号 + 标题 + 描述 + 列表，四段文字堆叠，没有视觉锚点。
 
-   v2：每类主体先给一枚徽记（稳定币的冻结闸、RWA 的白名单闸、代理的策略边界），
-   再给编号与文案；徽记本身就说明了「这类客户最关键的那个动作」。
-   ================================================================ */
 
-export default function Segments({ d }: { d: Dict["home"]["segments"] }) {
+export default function Segments({ d, lang }: { lang: Locale; d: Dict["home"]["segments"] }) {
   const segments = [
-    { number: "S.01", title: d.s1Title, description: d.s1Desc, points: d.s1Points, emblem: <StablecoinEmblem /> },
-    { number: "S.02", title: d.s2Title, description: d.s2Desc, points: d.s2Points, emblem: <RwaEmblem /> },
-    { number: "S.03", title: d.s3Title, description: d.s3Desc, points: d.s3Points, emblem: <AgentEmblem /> },
+    { path: "/use-cases/stablecoin-compliance", title: d.s1Title, description: d.s1Desc, points: d.s1Points, emblem: <StablecoinEmblem /> },
+    { path: "/use-cases/rwa-tokenization", title: d.s2Title, description: d.s2Desc, points: d.s2Points, emblem: <RwaEmblem /> },
+    { path: "/use-cases/smart-wallet", title: d.s3Title, description: d.s3Desc, points: d.s3Points, emblem: <AgentEmblem /> },
   ];
 
   return (
@@ -28,10 +23,9 @@ export default function Segments({ d }: { d: Dict["home"]["segments"] }) {
 
         <div className="segment-index">
           {segments.map((segment) => (
-            <article key={segment.number}>
+            <article key={segment.path}>
               <div className="segment-emblem">{segment.emblem}</div>
-              <span className="fx-index">{segment.number}</span>
-              <h3>{segment.title}</h3>
+              <h3><Link href={localize(segment.path, lang)} prefetch={false}>{segment.title}<svg width="21" height="21" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M4 4h12v12" stroke="currentColor" strokeWidth="1.5" /></svg></Link></h3>
               <p>{segment.description}</p>
               <ul>
                 {segment.points.map((point) => (

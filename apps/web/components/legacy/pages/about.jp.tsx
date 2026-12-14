@@ -1,61 +1,9 @@
-/* Auto-generated from public/jp/about.html — do not edit by hand. */
 import Image from "@/components/ArtImage";
-const PAGE_CSS = `
-.about-hero { padding: 140px 0 60px; text-align: center; }
-    .about-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
-    .about-mission { text-align: center; max-width: 700px; margin: 0 auto; padding: 60px 0; }
-    .about-mission h2 { font-size: 1.5rem; font-weight: 600; margin-bottom: 20px; }
-    .about-mission p { color: var(--text-secondary); line-height: 1.8; font-size: 1.05rem; }
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 24px;
-      margin-top: 48px;
-    }
-    .stat-item {
-      padding: 32px 24px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      text-align: center;
-    }
-    .stat-item .num {
-      font-size: 2.5rem;
-      font-weight: 800;
-      background: linear-gradient(135deg, var(--gold-bright) 0%, var(--fio-gold-2) 55%, var(--gold) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-    .stat-item .label { font-size: 0.875rem; color: var(--text-secondary); margin-top: 4px; }
-    .values-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 20px;
-      margin-top: 48px;
-    }
-    .value-card {
-      padding: 28px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-    }
-    .value-card h3 { font-size: 1rem; font-weight: 600; margin-bottom: 8px; }
-    .value-card p { font-size: 0.875rem; color: var(--text-secondary); line-height: 1.6; }
-    @media (max-width: 900px) {
-      .stats-grid { grid-template-columns: repeat(2, 1fr); }
-      .values-grid { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 480px) {
-      .stats-grid { grid-template-columns: 1fr; }
-    }
-`;
 
 export default function ContentAboutJP() {
   return (
     <>
-      <style precedence="legacy-page" dangerouslySetInnerHTML={{ __html: "@layer legacy{" + PAGE_CSS + "}" }} />
-
-    <section className="about-hero fio-page-hero fio-art-hero">
+      <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
         <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
         <div className="reveal">
@@ -129,7 +77,6 @@ export default function ContentAboutJP() {
         </div>
       </div>
     </section>
-
     </>
   );
 }

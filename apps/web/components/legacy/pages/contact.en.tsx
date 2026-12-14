@@ -29,9 +29,16 @@ export default function ContentContactEN() {
     setErrorMsg(null);
     /* A contact write is never automatically retried, including after a timeout. */
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    // Include body parsing in the deadline, even on transports that delay abort events.
+    let timeoutId: number | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timeoutId = window.setTimeout(() => {
+        controller.abort();
+        reject(new DOMException("Contact request timed out", "AbortError"));
+      }, 30_000);
+    });
     try {
-      const res = await fetch(`${API_BASE}/contact`, {
+      const request = fetch(`${API_BASE}/contact`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         signal: controller.signal,
@@ -44,7 +51,9 @@ export default function ContentContactEN() {
           website: fd.get("website") || "",
         }),
       });
-      const payload = await res.json().catch(() => null) as { success?: boolean } | null;
+      const res = await Promise.race([request, deadline]);
+      const body = res.json().catch(() => null) as Promise<{ success?: boolean } | null>;
+      const payload = await Promise.race([body, deadline]);
       if (res.ok && payload?.success === true) {
         setStatus("success");
         form.reset();
@@ -60,12 +69,12 @@ export default function ContentContactEN() {
       }
     } catch (error) {
       setStatus("error");
-      setErrorMsg(error instanceof DOMException && error.name === "AbortError"
+      setErrorMsg(controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")
         ? "Request timed out. No automatic retry was made; please try again later."
         : "Network error. No automatic retry was made; please try again later.");
     } finally {
       submitting.current = false;
-      clearTimeout(timeoutId);
+      window.clearTimeout(timeoutId);
     }
   };
 

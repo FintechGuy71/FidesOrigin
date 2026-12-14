@@ -38,7 +38,7 @@ export default function LegacyFx({ scrollTopLabel }: { scrollTopLabel: string })
     window.addEventListener("scroll", onScroll);
     // Hydration or browser history restoration may happen without a new scroll event.
     onScroll();
-    const onClick = () => window.scrollTo({ top: 0, behavior: "smooth" });
+    const onClick = () => window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     btn.addEventListener("click", onClick);
 
     /* [R11-M6] 合约地址点击复制（docs 页 .copyable[data-copy]）：
