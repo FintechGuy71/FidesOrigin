@@ -1,0 +1,181 @@
+# FidesOrigin 开发、上线与验收
+
+从一次变更开始，按影响范围选择测试和发布路径。每次发布最终交付一份[验收记录](#release-record)，附具体提交、运行、线上版本和业务证据。下列条件来自仓库工作流及应用代码。平台自动部署开关、域名归属和当前运行状态须在每次发布时复核。
+
+## 1. 先界定变更
+
+1. 记录可复现现象、影响路径、预期输出以及相同输入下的回归测试。分类为页面、网关、后台、数据、合约、索引或工具链，允许多选。
+2. 在干净副本拉取主线，记录 `git rev-parse origin/main` 和 `git status --short --branch`。原工作区有未提交修改时保留原位，逐文件比对，避免把旧构建、环境文件与新源码混合提交。
+3. 记录变更前的部署 ID、提交、数据时间及可回退版本。跨系统修改先部署兼容旧客户端的接口或增量结构，确认旧版本仍可工作，再切换消费者。删除旧字段和地址另开变更。
+4. 区分只读检查、可回退的应用发布、会产生外部写入的操作。迁库、生产表单提交、包发布和链上交易逐项核对执行范围。生产凭据由对应的运行环境管理，报告只保留公开链接和脱敏汇总。
+
+```mermaid
+flowchart TD
+  A[复现问题并锁定基线] --> B[按影响范围开发和离线检查]
+  B --> C[PR 当前提交的 CI 与预览]
+  C -->|失败| B
+  C -->|通过| D[合并并记录主线提交]
+  D --> E[官网和网关]
+  D --> F[后台及数据服务]
+  D --> G[索引与独立发布任务]
+  D --> H[合约只读预检]
+  H -->|已授权且无冲突| I[签名确认与交易回执]
+  H -->|存在冲突| J[暂停相关升级并记录治理决定]
+  I --> K[业务读回与索引核对]
+  E --> K
+  F --> K
+  G --> K
+  K -->|失败| L[定位边界并按层回退]
+  K -->|通过| M[记录证据与下一轮指标]
+```
+
+<a id="delivery-map"></a>
+## 2. 变更范围与上线入口
+
+| 变更 | 验证与触发 | 上线完成的依据 |
+|---|---|---|
+| `apps/web`、`packages/ui` | [CI](../.github/workflows/ci.yml)、[视觉](../.github/workflows/visual-regression.yml)、[性能](../.github/workflows/performance.yml)；Vercel 的 `fidesorigin-website` | 生产别名指向目标提交，根域和 www 可用，四语页面、真实指标、下载与公开查询通过 |
+| `apps/api`、共享库 | 网关测试和 Vercel 的 `fidesorigin-api` 预览；同时核对同库的 `repo` 项目 | 官网转发与独立 API 的状态、字段、时间和计数一致。分别查域名绑定，勿凭项目名猜测流量归属 |
+| `backend` | [Python 测试](../.github/workflows/backend-test.yml)、[Dockerfile](../backend/Dockerfile)，Render 服务 `fidesorigin-backend` 跟踪 `main` 的后台目录 | 部署为 live，核对代码树、健康、就绪和业务样本。未变更后台时允许部署 SHA 不同，见第 5 节 |
+| `data-sync` | [数据库兼容](../.github/workflows/sync-databases.yml)；[自然同步](../.github/workflows/daily-sanctions-sync.yml)每日 07:17 UTC，即北京时间 15:17 | 记录实际触发时间、来源、入库、回执、公开抽样、剩余差异和读取错误 |
+| `data-publisher`、本地服务 | [发布器测试](../.github/workflows/data-publisher-test.yml)、[Windows 服务约定](../deployment/windows/SERVICE_ENV.md) | 单独核实运行实例的版本、最近成功周期、失败重试和业务输出。CI 成功不能证明常驻进程已换版 |
+| `apps/contracts`、`packages/config` | [合约测试](../.github/workflows/contracts-test.yml)；[全量部署](../.github/workflows/deploy-contracts.yml)只支持手动 Sepolia | 区分已有部署、全量新部署和治理升级。验收按第 7 节执行 |
+| `apps/subgraph` | [索引发布](../.github/workflows/deploy-subgraph.yml)由 `main` 上子图目录、工作流自身或 `pnpm-lock.yaml` 变化触发 | Studio 版本 `v-<提交前七位>` 对应目标，索引高度覆盖交易区块，无索引错误，实体与日志一致 |
+| 两个 SDK | [普通 SDK](../.github/workflows/publish-sdk.yml) 监听 `v*`，[链上 SDK](../.github/workflows/publish-onchain-sdk.yml) 监听 `onchain-v*` | 先核对包名、版本、打包内容、访问范围，再按已批准的版本发布。发布后从干净目录安装并验证导入。网站标记避免误触包发布 |
+| `apps/guard-sdk`、`apps/mempool-watcher`、`packages/shared`、`forta-agents` | 核对各自入口和下游引用；工作区之外的进程单独验证 | 记录实际消费方与运行实例。没有部署记录时保留“未验证” |
+| `k8s`、`monitoring`、Cloudflare | [清单检查](../.github/workflows/k8s-manifest-check.yml)、[监控说明](../monitoring/README.md)，核对 DNS、代理、证书及 Workers 路由 | 形成真实集群、服务和流量路径清单。只看到清单或存储选项时，不推断已经启用 |
+
+## 3. 建立可复现环境
+
+根目录使用 Node 22 和 `package.json` 固定的 pnpm 11.6.0。与 CI 一样从锁文件安装，记录 Node、pnpm、Python 和浏览器版本。下面的命令适用于独立副本，按范围选择。安装、测试和构建不加载生产环境文件。
+
+```sh
+pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
+pnpm exec turbo run build --filter=@fidesorigin/shared --filter=@fidesorigin/config
+pnpm lint
+pnpm typecheck
+pnpm test
+node --test scripts/lib/ops.test.cjs scripts/ops-libs.test.cjs scripts/verify-sepolia-batch.test.cjs
+pnpm --dir apps/api test
+pnpm --dir apps/web build
+pnpm --dir apps/web verify:style
+node --test apps/web/scripts/workflow-alert.test.mjs apps/web/scripts/verify-evidence.test.mjs
+pnpm --dir apps/web exec playwright install chromium firefox webkit
+pnpm --dir apps/web test:visual
+pnpm --dir apps/contracts build
+pnpm --dir apps/contracts exec hardhat test --network hardhat
+pnpm --filter=subgraph codegen
+pnpm --filter=subgraph build
+```
+
+视觉基线对应 Linux。先查看差异图和布局断言，确认设计变更后才更新基线。全路由脚本用固定数据隔离视觉噪声，生产核验另跑真实请求。官网构建可能刷新 `i18n/metrics.generated.ts`，提交前区分数据刷新和功能变更。性能测试区分 Lighthouse 实验室结果和真实用户 p75，缺失样本时保留缺项。
+
+**独立运行环境**
+
+- 后台在 `backend` 使用 Python 3.13、隔离虚拟环境和临时 PostgreSQL。按[测试作业](../.github/workflows/backend-test.yml)安装 `requirements-dev.txt` 并执行 `python -m pytest tests/ -q`。用 Linux 验证 Gunicorn 和容器启动。Alembic 迁移先在临时库验证版本路径、旧数据读写与恢复。
+- 同步器在 `data-sync` 使用 Node 24、npm 和 Prisma 7。按[双库作业](../.github/workflows/sync-databases.yml)分别验证 SQLite、PostgreSQL、影子库和裁剪后的镜像。仅对临时库执行迁移。不要把后台的 Alembic 与同步器的 Prisma 迁移混用。
+- 发布器在 `data-publisher` 使用独立 npm 锁文件，按 Node 20、22 矩阵运行 lint 与测试。工作区根目录执行 `node --test deployment/windows/service-env-contract.test.cjs deployment/windows/service-supervisor.test.cjs`。启动服务前核对命令、工作目录、状态文件和互斥锁，避免并行发布。
+
+## 4. PR 与发布顺序
+
+1. 提交源码、回归测试及必要的部署说明。查看 `git diff --check`、待提交清单和生成文件变化。PR 写明复现步骤、影响范围、数据迁移和回退策略。
+2. 以 PR 当前 head SHA 核对实际触发的 Actions、三个 Vercel 预览和每个必需检查。路径过滤、跳过、取消、失败分别记录。缺少预期作业时核对触发条件，不能以空结果通过。追加提交后重新检查。
+3. 通过后锁定已核验的 head 合并，记录新的主线 SHA。检查主线作业和平台部署，确认别名切换后再测公网。若生产巡检早于切换，等目标上线后单独重验读取步骤。
+4. 查明最后失败版本是否已由后续成功版本取代。版本相同但公网故障时，先查平台账户、流量分配和上游健康，避免重复部署遮盖根因。
+
+## 5. 生产逐层验收
+
+| 边界 | 通过条件 | 异常定位 |
+|---|---|---|
+| 域名到页面 | [首页](https://fidesorigin.com/)、四语首页和验证中心可见，资源完整，www 的最终落点正确 | 对比域名与网关直连。HTTP 402 时保留平台错误码，检查团队订阅、预算与未结发票。READY 只表示构建状态 |
+| 业务统计 | [官网统计](https://fidesorigin.com/api/v1/public/stats)与[网关统计](https://fidesorigin-api.vercel.app/v1/public/stats)的总数、生成时间合理。两端同查 `onchain-profiles` | 记录首访和缓存命中耗时。跨缓存窗口先核时间，禁止把异常响应或缺字段转换成 0 |
+| 后台 | [健康](https://fidesorigin-backend.onrender.com/health)为 healthy，[就绪](https://fidesorigin-backend.onrender.com/ready)为 ready，数据库样本时间与同步批次吻合 | 就绪端点实际检查 Redis。结合 Render 日志区分验证页、服务启动、网关超时与数据库故障 |
+| 页面业务 | 四语验证页链接和版本相同，证据 ZIP 可以下载且摘要匹配；公开查询返回预期结果 | 最新网站标签可能没有附件。同步修改[证据版本和摘要](../apps/web/lib/verification-release.mjs)，核对发布说明和实际下载。旧版归档仅代表对应版本 |
+
+Render 若未重新部署，先确认服务根目录及其构建输入。用 `git diff --exit-code <线上提交> <主线提交> -- backend` 比对后台文件，另行核对外部构建设置、环境变更和迁移。业务样本见[运行校验](../data-sync/scripts/verify-daily-runtime.js)。不要仅凭健康接口推断数据库正常。
+
+从 `apps/web` 执行以下只读验收。以下为 POSIX shell 写法。先完成本地构建以提供路由清单。Windows 可在 PowerShell 中用进程级环境变量设置同名选项。
+
+```sh
+GLOBALPING=false MONITOR_ALERT_WEBHOOK='' node scripts/verify-production-health.mjs
+UI_BASE_URL=https://fidesorigin.com UI_TEST_CONTACT=false UI_TEST_LIVE_QUERY=true node scripts/verify-release-ui.mjs
+UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.mjs
+```
+
+本地健康命令不覆盖跨区域网络。检查[线上巡检](../.github/workflows/production-ui-verification.yml)的分区结果、页面截图与告警。联系表单测试会写入真实请求，单独授权后再开启。
+
+## 6. 同步、数据库与数据发布器
+
+1. **确定唯一执行者。** 先核对 GitHub Actions、常驻进程、Kubernetes CronJob 的实际启用情况、网络和锁域。GitHub 的同组互斥只覆盖该工作流。多个实例各自使用本地 Redis 时，不能据此认定跨平台互斥。
+2. **离线验证。** 在隔离的 `data-sync` 环境用 `node scripts/daily-sync.js --dry-run` 验证抓取、合并与建树。手工工作流的 `dry_run` 默认值为字符串 `false`，可能真实写库和写链。不要靠重新运行生产作业生成测试证据。
+3. **自然运行。** 查 `main`、`event=schedule`、首次尝试、实际运行时间、提交是否包含修复。核对测试、同步和日志上传三个步骤。手工成功、重跑成功和计划时间分别列出。工作流延迟时按运行 ID 去重。
+4. **业务核对。** 在当次归档 `logs/sync-*.json` 中核对 `dryRun`、各来源健康位、输入与去重数、下架、`backendDb`、`chainDiff` 和 `runtimeVerification`。入库计数是成功批次的输入条数。另查样本更新时间和风险分，注明抽样范围。附加来源缺缓存时标记覆盖缺口。
+5. **验收条件。** 真实运行时数据库成功，chain 与 public 均有未跳过的通过记录，最终差异和读取错误均为 0。再从官网与网关读取业务数据。若只知道作业成功，写“门禁通过”，不要虚构统计数字。独立读取交易和索引见下节。
+6. **故障恢复。** 先查同批是否已经提交、部分成功或等待最终确认。按交易哈希、事件和最后更新时间定位失败边界。只补缺失环节。数据库回退使用已演练的兼容版本、增量修复或备份恢复，禁止盲目重放已成功的链上批次。
+
+## 7. Sepolia 的三条路径
+
+### A. 核验已有部署
+
+从仓库根目录执行。合约 ABI 由上文的合约构建生成。下列核验不需要签名凭据。
+
+```sh
+node apps/contracts/scripts/verify-onchain-readonly.js
+node scripts/check-sepolia-overlap.cjs
+```
+
+第一项从[地址注册表](../packages/config/deployments.json)读取 Sepolia 的部署，在同一个 finalized 区块查代码、三组代理实现、Merkle 根、角色、Diamond facets 与选择器。只忽略注册表说明字段，实际地址损坏就停止。输出在 `apps/contracts/deployments/sepolia-readonly-latest.json`，请记录区块号与区块哈希，避免沿用上轮报告。
+
+第二项独立核对两份已登记的 DiamondCut 提案。退出码 2 表示维持暂停，1 表示读取或解析失败，0 只说明已知组合未触发拦截。存在重叠时列出双方目标、动作和涉及的选择器，明确保留、取消或重提决定及复核依据。时间锁到期不自动解决冲突，不能用单个脚本成功替代治理批准。
+
+### B. 现有数据同步交易验真
+
+从同步归档取 `chain.results[].hash`，对每个已成功提交的哈希执行下列命令。参数只接受公开的 32 字节交易哈希。下面使用一笔已公开的历史样本，复核其他批次时替换为对应哈希。
+
+```sh
+node scripts/verify-sepolia-batch.cjs 0x0e9dac35fcaea14f0c1f26ec4eab17621b50eaaf8cc3d0effa796efb94781b00
+```
+
+本命令只覆盖当前 RiskRegistry 的 EIP-1559 批量档案更新。它重算交易哈希并从公开签名恢复发送者，核对目标、零转账、成功回执、规范区块、最终确认高度，再逐条比对输入、事件与子图。按 `txHash-logIndex` 区分档案更新和标签事件，不能把整笔交易的索引行数当成更新地址数。历史交易与新广播分开列示。若子图落后，只重查索引。当前链上状态由路径 A 和本次业务抽样补充。
+
+### C. 新部署、升级或业务写入
+
+| 阶段 | 要记录的证据 | 停止条件 |
+|---|---|---|
+| 意图 | 网络 11155111、目标合约、公开签名地址、方法、参数摘要、预期事件、授权范围与 gas 预算 | 网络、目标、角色、预算或授权不匹配 |
+| 预演 | 构建与字节码大小检查、Hardhat 隔离交易、预期状态差、模拟结果、代理存储布局及选择器差异 | 模拟回退、目标代码不同、治理冲突、签名器不可用 |
+| 提交 | 由受保护的签名器按获批内容签名，记录交易哈希和提交时间。遇到超时先查已提交交易 | 无法确认前一笔状态或请求内容变化 |
+| 确认 | 交易进入规范区块，回执成功，目标和事件与预演一致，达到最终确认，再读合约业务状态 | 缺回执、事件缺失、读取失败、最终差异非零 |
+| 对外生效 | 核对注册表、代理与实现、ABI、子图地址和 startBlock、SDK、网关、四语网站及区块浏览器 | 任一消费者仍使用旧地址或索引未追平 |
+
+[Deploy Contracts](../.github/workflows/deploy-contracts.yml) 调用 `deploy-full.js`，用于新部署，不能当成测试旧系统的按钮。确认输入不符时部署步骤会跳过，必须检查该步骤和产物。Etherscan 验证允许单独失败，报告里需单列源码验证结果。部署产物保留期为 7 天。对已有 Diamond、代理或权限做治理变更时单独核对提案、时间锁、当前实现和角色。链上写入没有 Git 式撤销，修正需要另一次获批操作。
+
+## 8. 故障与回退
+
+| 症状 | 先查什么 | 恢复和复测 |
+|---|---|---|
+| 预览成功，线上仍旧版 | 主线 SHA、平台部署状态、域名别名、缓存与路由 | 等待当前部署终态；确需回退时恢复上一份已验证部署并同步回退源代码 |
+| 官网和独立网关均失败 | 团队限制、网关、Render 日志、就绪状态 | 保留首次失败及恢复后样本。确认平台限制解除，再决定是否需要重发 |
+| 首次统计慢或 502 | 冷启动时间、网关超时、重试、缓存、数据库查询 | 对照同一时段的请求与启动日志，分开报告首访和复访。应用回退前确认数据库结构兼容 |
+| 数字不一致 | 响应生成时间、同步归档、样本更新时间、链上差异、子图高度 | 从第一处不一致开始排查，补齐读回后复测，不能手改前端数字 |
+| SDK 或索引错误 | 发布标签、安装结果、子图版本、实体和事件 ID | SDK 切回兼容版本并发布补丁，索引切回已验证版本或重建并等追平 |
+| 新部署有问题 | 是否已发生外部写入、谁仍在消费旧版本 | 管理流量与写入范围，先保护已确认数据，分别验收应用、数据和链上恢复 |
+
+<a id="release-record"></a>
+## 9. 可复制的验收记录
+
+每行使用“通过、失败、未执行、待证据、不适用”之一，写清判定依据。若涉及公网写入或付费动作，记录批准范围和执行结果。未通过项目写明下一次检查条件，不用再次部署替代调查。
+
+| 项目 | 结果与证据 |
+|---|---|
+| 目标、复现输入、影响层、原版本和回退点 | |
+| PR、受测 head、合并 SHA、CI 与跳过原因 | |
+| 三个预览、生产部署、域名、Render 提交或目录哈希 | |
+| 迁移版本、兼容验证、备份与恢复演练 | |
+| 官网、网关、后台健康和就绪、四语、附件摘要、首访与复访 | |
+| 自然同步 ID、时间和时区、成功批次、来源缺口、数据库样本 | |
+| 链 ID、操作类型、授权、模拟、交易哈希、区块、回执、事件与最终差异 | |
+| 子图版本与高度、SDK 发布、独立服务版本 | |
+| 故障、回退结果、未验证项、后续负责人和触发条件 | |
+
+下一轮优化用相同口径比较 PR 到生产耗时、失败发布比例、恢复时间、冷启动与热缓存延迟、真实用户 p75、同步延迟及索引落后区块数。实验室单次成绩与真实流量分开，设计的主观评分另附独立复评样本。
