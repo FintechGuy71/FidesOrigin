@@ -1,6 +1,6 @@
 // Current Sepolia read-only acceptance. Addresses come from the shared registry;
 // the Merkle root is checked for non-zero live state rather than pinned to history.
-require('dotenv').config();
+const { registryAddresses } = require('./lib/registry-addresses.cjs');
 const { ethers } = require('ethers');
 const fs = require('fs');
 const path = require('path');
@@ -23,20 +23,24 @@ const facetArtifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '.
   const network = await provider.getNetwork();
   check('chainId=11155111', network.chainId === 11155111n, String(network.chainId));
 
-  for (const [name, address] of Object.entries(CURRENT)) {
-    const code = await provider.getCode(address);
+  if (network.chainId !== 11155111n) throw new Error('Expected Sepolia');
+  const block = await provider.getBlock('finalized');
+  if (!block?.hash) throw new Error('No finalized Sepolia block');
+  const blockTag = block.number;
+  for (const [name, address] of registryAddresses(CURRENT)) {
+    const code = await provider.getCode(address, blockTag);
     check(`code:${name}`, code.length > 2, `${address} · ${(code.length - 2) / 2} bytes`);
   }
 
   for (const [name, record] of Object.entries(REGISTRY.proxies)) {
-    const raw = await provider.getStorage(record.proxy, ERC1967_IMPL_SLOT);
+    const raw = await provider.getStorage(record.proxy, ERC1967_IMPL_SLOT, blockTag);
     const implementation = ethers.getAddress(ethers.dataSlice(raw, 12));
     check(`impl:${name}`, implementation.toLowerCase() === record.implementation.toLowerCase(), implementation);
   }
 
   const merkle = new ethers.Contract(CURRENT.MerkleRiskRegistry, artifact('MerkleRiskRegistry'), provider);
-  const root = await merkle.merkleRoot();
-  const updatedAt = await merkle.lastOracleRootUpdate();
+  const root = await merkle.merkleRoot({ blockTag });
+  const updatedAt = await merkle.lastOracleRootUpdate({ blockTag });
   check('merkleRoot is current non-zero state', root !== ethers.ZeroHash, root);
   check('lastOracleRootUpdate>0', updatedAt > 0n, new Date(Number(updatedAt) * 1000).toISOString());
 
@@ -66,12 +70,12 @@ const facetArtifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '.
   }
   for (const name of ['RiskRegistry', 'PolicyEngine', 'ComplianceEngine']) {
     const contract = new ethers.Contract(CURRENT[name], accessAbi, provider);
-    check(`${name}.DEFAULT_ADMIN_ROLE→documented testnet admin`, await contract.hasRole(admin, legacyTestnetAdmin), legacyTestnetAdmin);
+    check(`${name}.DEFAULT_ADMIN_ROLE→documented testnet admin`, await contract.hasRole(admin, legacyTestnetAdmin, { blockTag }), legacyTestnetAdmin);
   }
   const risk = new ethers.Contract(CURRENT.RiskRegistry, accessAbi, provider);
-  check('RiskRegistry.ORACLE_ROLE→Diamond', await risk.hasRole(oracle, CURRENT.ComplianceEngine), CURRENT.ComplianceEngine);
+  check('RiskRegistry.ORACLE_ROLE→Diamond', await risk.hasRole(oracle, CURRENT.ComplianceEngine, { blockTag }), CURRENT.ComplianceEngine);
   const policy = new ethers.Contract(CURRENT.PolicyEngine, accessAbi, provider);
-  check('PolicyEngine.COMPLIANCE_ENGINE_ROLE→Diamond', await policy.hasRole(complianceEngine, CURRENT.ComplianceEngine), CURRENT.ComplianceEngine);
+  check('PolicyEngine.COMPLIANCE_ENGINE_ROLE→Diamond', await policy.hasRole(complianceEngine, CURRENT.ComplianceEngine, { blockTag }), CURRENT.ComplianceEngine);
   // [P0 FIX] 静态断言：Diamond 引擎的 OPERATOR_ROLE 必须授予 FidesCompliance。
   // 缺失时 FidesCompliance → engine 的每一次调用都会 revert UnauthorizedCaller
   // （引擎按调用者身份授权：msg.sender == from || hasRole(OPERATOR_ROLE, msg.sender)）。
@@ -79,12 +83,12 @@ const facetArtifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '.
   const diamondEngine = new ethers.Contract(CURRENT.ComplianceEngine, accessAbi, provider);
   check(
     'ComplianceEngine.OPERATOR_ROLE→FidesCompliance',
-    await diamondEngine.hasRole(operatorRole, CURRENT.FidesCompliance),
+    await diamondEngine.hasRole(operatorRole, CURRENT.FidesCompliance, { blockTag }),
     CURRENT.FidesCompliance
   );
 
   const loupe = new ethers.Contract(CURRENT.ComplianceEngine, facetArtifact('DiamondLoupeFacet'), provider);
-  const facets = await loupe.facets();
+  const facets = await loupe.facets({ blockTag });
   const actualFacets = facets.map(facet => facet.facetAddress.toLowerCase()).sort();
   const expectedFacets = Object.values(REGISTRY.diamond.facets).map(address => address.toLowerCase()).sort();
   const selectors = facets.flatMap(facet => [...facet.functionSelectors]);
@@ -92,12 +96,13 @@ const facetArtifact = name => JSON.parse(fs.readFileSync(path.join(__dirname, '.
   check('Diamond selectors are unique and non-empty', selectors.length > 0 && new Set(selectors).size === selectors.length, `${selectors.length} selectors`);
 
   const report = {
-    network: 'sepolia', chainId: 11155111, generatedAt: new Date().toISOString(),
+    network: 'sepolia', chainId: 11155111, blockNumber: blockTag, blockHash: block.hash, generatedAt: new Date().toISOString(),
     registryVersion: REGISTRY.version || require('../../../packages/config/deployments.json').version,
     merkleRoot: root, results,
     summary: { passed: results.filter(item => item.ok).length, failed: results.filter(item => !item.ok).length },
   };
   const target = path.join(__dirname, '..', 'deployments', 'sepolia-readonly-latest.json');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, JSON.stringify(report, null, 2));
   console.log(`REPORT  ${target}`);
   console.log(`SUMMARY  ${JSON.stringify(report.summary)}`);

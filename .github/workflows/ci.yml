@@ -64,6 +64,7 @@ jobs:
       #   会以 MODULE_NOT_FOUND 失败。该用例已加环境守卫，只对这一种缺口 skip，其它错误照旧抛出
       #   （临时用例实测 skip 分支可触发且退出码为 0）。
       - run: node --test scripts/turbo-run.test.cjs scripts/seed-data.test.cjs scripts/archive/archived-paths.test.cjs scripts/ops-libs.test.cjs
+      - run: node --test scripts/verify-sepolia-batch.test.cjs
 
   build:
     runs-on: ubuntu-latest

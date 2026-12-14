@@ -6,6 +6,8 @@
 
 ## 项目结构
 
+开发、部署、验收和回退请从[全栈交付工作流](docs/DELIVERY_WORKFLOW.md)开始。每次发布可复制[验收记录模板](docs/DELIVERY_WORKFLOW.md#release-record)。
+
 ```
 fidesorigin/
 ├── apps/
@@ -13,6 +15,11 @@ fidesorigin/
 │   ├── contracts/        # 智能合约
 │   ├── subgraph/         # The Graph 索引
 │   └── web/              # Next.js 前端
+├── backend/              # Python API 与 Alembic 迁移
+├── data-sync/            # 制裁数据同步、双库兼容与运行核验
+├── data-publisher/       # 独立数据发布器
+├── deployment/windows/   # 本地服务监督器
+├── k8s/                  # Kubernetes 清单
 ├── packages/
 │   ├── config/           # 共享配置
 │   └── sdk/              # 客户端 SDK
@@ -49,9 +56,4 @@ pnpm typecheck
 
 ## CI/CD
 
-- **CI**: GitHub Actions (.github/workflows/ci.yml)
-- **部署**: Vercel (前端) + The Graph Studio (Subgraph)
-- **触发**: main 分支 push 自动触发
-# Deployment trigger
-
-# Deploy timestamp: 2026-08-02 04:52:50 UTC
+合并到 `main` 后，Vercel 发布官网和网关。Render 根据后台目录变更发布服务。The Graph Studio 有独立的路径触发条件。合约部署、SDK 发布和定时同步各有独立入口，见[工作流与变更范围](docs/DELIVERY_WORKFLOW.md#delivery-map)。
