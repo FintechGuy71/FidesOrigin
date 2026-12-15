@@ -54,6 +54,33 @@ test("a mobile menu opened before hydration remains open when scripts arrive", a
   await expect(page.locator(".site-mobile-toggle")).toBeFocused();
 });
 
+test("the mobile dialog accepts Escape on its first DOM commit", async ({ page }) => {
+  await metrics(page);
+  const resume = await pauseBundles(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.locator(".site-mobile-toggle").click();
+  const first = await page.evaluateHandle(() => {
+    const state = { mounted: false, focused: false };
+    const observer = new MutationObserver(() => {
+      const dialog = document.querySelector('#mobile-menu[role="dialog"]');
+      if (!dialog) return;
+      observer.disconnect();
+      state.mounted = true;
+      state.focused = dialog.contains(document.activeElement);
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    observer.observe(document.body, { subtree: true, childList: true });
+    return state;
+  });
+  resume();
+  await expect.poll(() => first.evaluate(s => s.mounted), { timeout: 15_000 }).toBe(true);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await first.evaluate(s => s.focused)).toBe(true);
+  await expect(page.locator(".site-mobile-toggle")).toBeFocused();
+  await expect(page.locator("body")).not.toHaveCSS("overflow", "hidden");
+});
+
 test("resizing to desktop while scripts load does not lock the screen", async ({ page }) => {
   await metrics(page);
   const resume = await pauseBundles(page);
