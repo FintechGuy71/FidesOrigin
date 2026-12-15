@@ -1,16 +1,7 @@
 /* Interface palette and original designer assets */
+import { StudioImage } from "@/components/art/Studio";
 import { siteMetrics } from "@/i18n/metrics.generated";
-
-const SWATCHES = [
-  { name: "Cool Paper", hex: "#f4f7fb", token: "--fio-ink" },
-  { name: "Paper White", hex: "#ffffff", token: "--fio-surface" },
-  { name: "Action Blue", hex: "#225ee5", token: "--action" },
-  { name: "Sky Data", hex: "#deebff", token: "--fio-steel" },
-  { name: "Lavender Data", hex: "#e6eafd", token: "--p-cream" },
-  { name: "Night Ink", hex: "#040916", token: "--p-black" },
-  { name: "Data Green", hex: "#006743", token: "--fio-success" },
-  { name: "Risk Red", hex: "#ba1d27", token: "--fio-danger" },
-];
+import { SWATCHES } from "./brand.palette";
 
 export default function ContentBrandCN() {
   return (
@@ -22,8 +13,7 @@ export default function ContentBrandCN() {
             FidesOrigin <span>品牌资产</span>
           </h1>
           <p className="lead" style={{ maxWidth: "640px", marginTop: "20px" }}>
-            机构级产品视觉体系——深墨界面、冷色阅读表面、蓝色行动点与精确的数据界面。
-            原始设计师 Logo 文件已固定，不得重绘或改色。
+            暖灰底色、石墨色文字与铜色细节，与产品插图中的金属材质呼应。
           </p>
         </div>
       </section>
@@ -58,7 +48,7 @@ export default function ContentBrandCN() {
               <div className="swatch-grid">
                 {SWATCHES.map((s) => (
                   <div className="swatch" key={s.token}>
-                    <div className="chip" style={{ background: s.hex }} />
+                    <div className="chip" style={{ background: "var(" + s.token + ")" }} />
                     <div className="meta">
                       <div className="name">{s.name}</div>
                       <div className="hex">{s.hex}</div>
@@ -93,13 +83,13 @@ export default function ContentBrandCN() {
 
             {/* Motif */}
             <div className="brand-panel">
-              <h2>母题 — 验证网络</h2>
-              <div className="motif-demo" />
+              <h2>交易路径</h2>
+              <div className="brand-study"><StudioImage subject="relay" compact /></div>
               <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginTop: "16px", lineHeight: 1.7 }}>
-                精确规则、功能色区与验证网络——每个图形元素都承载证据，无意义不装饰。
+                铜线串起风险情报、策略引擎、合规引擎与链上执行四个环节。
               </p>
               <div className="brand-download">
-                <a href="/brand/og-image.jpg" download>OG 卡 JPG</a>
+                <a href="/brand/og-image-cn.jpg" download>OG 卡 JPG</a>
               </div>
             </div>
           </div>

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SealArt } from "@/components/art/SectionArt";
+import { StudioImage } from "@/components/art/Studio";
 import type { Dict } from "@/i18n/dictionaries/en";
 import { localize, type Locale } from "@/i18n/locales";
 import { RISK_REGISTRY_ADDRESS, etherscanAddress } from "@/lib/deployment";
@@ -11,17 +11,6 @@ function Arrow() {
     </svg>
   );
 }
-
-/* ================================================================
-   TRUST — 可验证性
-   ================================================================
-   v1：顶部一条浅青色「技术对齐」条 + 左引言右证据卡，整段没有一个
-   可以被记住的图形。
-
-   v2：左栏用一枚缓慢旋转的验证印章领起，引言改用展示衬线；
-   右栏是四项状态读数 + 墨色核验索引。整段的主题是「可独立复核」，
-   印章与 Merkle 证明路径正是这件事的图形化。
-   ================================================================ */
 
 export default function Trust({ d, lang }: { d: Dict["home"]["trust"]; lang: Locale }) {
   const badges = [
@@ -38,7 +27,7 @@ export default function Trust({ d, lang }: { d: Dict["home"]["trust"]; lang: Loc
   ];
 
   return (
-    <section id="security" className="home-section fx-paper trust-section">
+    <section id="security" className="home-section trust-section">
       <div className="trust-coverage">
         <div className="home-shell">
           <p className="fx-eyebrow">{d.coverageCaption}</p>
@@ -53,10 +42,10 @@ export default function Trust({ d, lang }: { d: Dict["home"]["trust"]; lang: Loc
       <div className="home-shell trust-grid">
         <div className="trust-statement">
           <div className="trust-seal">
-            <SealArt id="fio-home-seal" />
+            <StudioImage subject="ledger" compact />
           </div>
           <p className="fx-eyebrow">{d.quoteRole}</p>
-          <blockquote>“{d.quote}”</blockquote>
+          <h2>{d.quote}</h2>
           <p className="trust-attribution">{d.quoteName}</p>
         </div>
 

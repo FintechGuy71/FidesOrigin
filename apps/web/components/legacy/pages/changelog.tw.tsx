@@ -1,8 +1,11 @@
+import { StudioImage } from "@/components/art/Studio";
+
 export default function ContentChangelogTW() {
   return (
     <>
       <section className="cl-hero fio-page-hero">
       <div className="container">
+          <div className="page-study"><StudioImage subject="release" compact priority /></div>
         <div className="reveal">
           <p className="micro">更新日誌</p>
           <h1 className="display">協議的<span>演進</span></h1>

@@ -84,26 +84,26 @@ test("hero remains fully readable with reduced motion on mobile", async ({ page 
 });
 
 
-test("capability artwork renders the instrument plate", async ({ page }) => {
+test("capabilities show three distinct, decoded studio renders", async ({ page }) => {
   await mockMetrics(page);
-  const legacyRequests: string[] = [];
-  page.on("request", request => {
-    const pathname = new URL(request.url()).pathname;
-    if (pathname.startsWith("/art/") || /art-capability/.test(pathname)) legacyRequests.push(pathname);
-  });
   await page.goto("/", { waitUntil: "networkidle" });
   const frames = page.locator(".capability-art-frame");
   await expect(frames).toHaveCount(3);
-  /* 三幅图版是内联 SVG：零网络请求，断言它确实画出了内容而不是空画布。 */
+  const images = new Set<string>();
   for (const frame of await frames.all()) {
     await frame.scrollIntoViewIfNeeded();
-    const plate = frame.locator("svg");
-    await expect(plate).toBeVisible();
-    const box = await plate.boundingBox();
-    expect(box!.width).toBeGreaterThan(200);
-    expect(box!.height).toBeGreaterThan(150);
-    const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
-    expect(shapes).toBeGreaterThan(20);
+    const picture = frame.locator("img");
+    await expect(picture).toBeVisible();
+    await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    const image = await picture.evaluate(async (node: HTMLImageElement) => {
+      await node.decode();
+      const box = node.getBoundingClientRect();
+      return { src: node.currentSrc, width: box.width, height: box.height, natural: node.naturalWidth };
+    });
+    expect(image.width).toBeGreaterThan(200);
+    expect(image.height).toBeGreaterThan(150);
+    expect(image.natural).toBeGreaterThanOrEqual(600);
+    images.add(image.src);
   }
-  expect(legacyRequests).toEqual([]);
+  expect(images.size).toBe(3);
 });

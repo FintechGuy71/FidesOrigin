@@ -107,22 +107,6 @@
      没有语义类名。utilities 层恒输 refinement 层，这里按「main 里的 h3 一律
      不用 600」收口。 */
   main h3.font-semibold { font-weight: 500; }
-  /* 首页的旅程 / 流程 / 客群 / 能力标题：字号在 26–39px，属于小节级，
-     用展示衬线才与全站的排版阶梯一致。 */
-  :is(.journey-track, .workflow-steps, .segment-index) h3,
-  .capability-copy h3 {
-    font-family: var(--font-display);
-    font-weight: 400;
-    letter-spacing: -0.018em;
-  }
-  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"])
-    :is(.journey-track, .workflow-steps, .segment-index) h3,
-  :is([lang="zh-CN"], [lang="zh-TW"], [lang="zh-HK"], [lang="ja"]) .capability-copy h3 {
-    font-family: var(--font-sans);
-    font-weight: 500;
-    letter-spacing: -0.02em;
-  }
-
   /* 残留的三类小标题：文档端点的参数标签、use-case 的注册卡、地址核查面板。
      它们是标签而不是标题，600 过重，统一降到 500。 */
   :is(.docs-endpoint h3, .reg-card h3, .compliance-panel h2) { font-weight: 500; }
@@ -274,8 +258,8 @@
   /* Long reads. Keep the headline, date and illustration together. */
   .article-cover {
     padding: calc(var(--header-h) + clamp(2.5rem,5vw,5.5rem)) 0 clamp(2.5rem,5vw,5.5rem);
-    background: var(--fx-light-top), var(--p-night);
-    color: var(--on-ink);
+    background: var(--studio);
+    color: var(--on-paper);
   }
   .article-cover > .container {
     max-width: var(--site-max);
@@ -284,10 +268,10 @@
     align-items: center;
     gap: clamp(2rem,5vw,6rem);
   }
-  .article-heading .micro { color: var(--accent-ink); font-size: .8rem; }
+  .article-heading .micro { color: var(--accent-paper); font-size: .8rem; }
   .article-heading h1 {
     font: 400 clamp(2.7rem,5vw,5rem)/1.04 var(--font-display);
-    color: var(--on-ink);
+    color: var(--on-paper);
     text-wrap: balance;
     margin: 1.4rem 0;
     letter-spacing: -.025em;
@@ -296,11 +280,11 @@
     font: 550 clamp(2rem,3.3vw,3.75rem)/1.3 var(--font-sans);
     overflow-wrap: anywhere;
   }
-  .article-heading .lead { color: var(--on-ink-muted); font-size: 1.05rem; line-height: 1.7; }
-  .article-heading .blog-meta { display: flex; flex-wrap: wrap; gap: .75rem 1.15rem; margin: 0; font-size: .88rem; color: var(--on-ink-muted); }
+  .article-heading .lead { color: var(--on-paper-muted); font-size: 1.05rem; line-height: 1.7; }
+  .article-heading .blog-meta { display: flex; flex-wrap: wrap; gap: .75rem 1.15rem; margin: 0; font-size: .88rem; color: var(--on-paper-muted); }
   .article-heading .blog-meta .tag { display: none; } /* Topic already present above the title. */
-  .article-cover-frame { position: relative; width: 100%; aspect-ratio: 800 / 470; }
-  .article-cover-frame > .fio-art { position: absolute; inset: 0; }
+  .article-cover-frame { position: relative; width: 100%; }
+
   .blog-article { padding: 0; }
   .blog-article > .container, .article.container, .legal-page > .container, .article-disclaimer.container {
     max-width: 50rem !important;

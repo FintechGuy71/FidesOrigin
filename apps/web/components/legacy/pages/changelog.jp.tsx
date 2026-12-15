@@ -1,8 +1,11 @@
+import { StudioImage } from "@/components/art/Studio";
+
 export default function ContentChangelogJP() {
   return (
     <>
       <section className="cl-hero fio-page-hero">
       <div className="container">
+          <div className="page-study"><StudioImage subject="release" compact priority /></div>
         <div className="reveal">
           <p className="micro">変更履歴</p>
           <h1 className="display">プロトコルの <span>進化</span></h1>

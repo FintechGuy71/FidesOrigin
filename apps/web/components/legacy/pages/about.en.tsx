@@ -5,7 +5,7 @@ export default function ContentAboutEN() {
     <>
       <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
+        <Image className="editorial-hero-art" subject="about-trust" priority />
         <div className="reveal">
           <p className="micro">About</p>
           <h1 className="display">Building trust <span>on-chain</span></h1>

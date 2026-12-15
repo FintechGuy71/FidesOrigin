@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Image from "@/components/ArtImage";
+import type { Subject } from "@/components/art/Studio";
 
 const stats = {
   stablecoin: [["3 paths", "Mint · burn · transfer coverage"], ["Versioned", "Policy and source inputs"], ["Receipted", "Decision and final-state evidence"]],
@@ -11,10 +12,10 @@ function ScenarioStats({ items }: { items: string[][] }) {
   return <div className="case-study-stats">{items.map(([value, label]) => <div className="case-study-stat" key={label}><div className="num" style={{ fontSize: "1.35rem" }}>{value}</div><div className="label">{label}</div></div>)}</div>;
 }
 
-function ScenarioFigure({ slug, alt, caption }: { slug: string; alt: string; caption: string }) {
+function ScenarioFigure({ slug, alt, caption }: { slug: Subject; alt: string; caption: string }) {
   return (
-    <figure className="scenario-figure">
-      <Image src={`/art/${slug}.webp`} className="scenario-art" alt={alt} />
+    <figure className="scenario-figure" aria-label={alt}>
+      <Image subject={slug} className="scenario-art" />
       <figcaption><span>{caption}</span></figcaption>
     </figure>
   );

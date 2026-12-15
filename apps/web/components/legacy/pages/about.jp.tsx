@@ -5,7 +5,7 @@ export default function ContentAboutJP() {
     <>
       <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" src="/art/about-trust.webp" alt="" width={1024} height={900} priority />
+        <Image className="editorial-hero-art" subject="about-trust" priority />
         <div className="reveal">
           <p className="micro">私たちについて</p>
           <h1 className="display">オンチェーンで <span>信頼を構築</span></h1>

@@ -2,16 +2,6 @@ import Link from "next/link";
 import type { Dict } from "@/i18n/dictionaries/en";
 import { localize, type Locale } from "@/i18n/locales";
 
-/* ================================================================
-   CONTACT — 收束
-   ================================================================
-   v1：浅青色底 + 一个 5.25rem 的无衬线大标题，与页脚（墨色）之间
-   是一次生硬的明暗切换。
-
-   v2：整段改为墨色，与页脚连成一片深色收尾；标题用展示衬线，
-   右上角一组刻度线把「行动区」标出来。
-   ================================================================ */
-
 export default function HomeContact({ d, lang }: { d: Dict["home"]["contact"]; lang: Locale }) {
   return (
     <section id="contact" className="home-contact fx-ink">

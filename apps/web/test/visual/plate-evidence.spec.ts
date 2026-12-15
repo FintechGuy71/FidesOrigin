@@ -71,6 +71,12 @@ for (const width of [1440, 390, 320]) {
         await frame.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
         await expect(frame).toBeVisible();
         await expect(frame.locator("svg").first()).toBeVisible();
+        if (name !== "hero") {
+          const picture = frame.locator("img");
+          // WebKit can change currentSrc after a lazy image enters the viewport.
+          await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+          await picture.evaluate((img: HTMLImageElement) => img.decode());
+        }
         const geometry = await frame.evaluate(el => {
           const box = el.getBoundingClientRect();
           const labels = Array.from(el.querySelectorAll("text")).map(node => {

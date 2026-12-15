@@ -14,18 +14,7 @@ const OUT = path.resolve(__dirname, "../out");
 
 /* 预算（gzip 后字节 —— 网络传输口径；Next 构建报告的 First Load JS 同口径）
 
-   HTML 预算的历史：25 KB 是在「17 幅插画都是 public/art/ 下的外部位图」时
-   定下的 —— 页面只带 <img src>，几何全部在图片文件里。
-   2026-12 重绘把全部插画换成代码绘制的 SVG（components/art/*），几何
-   内联进 HTML，于是首页 HTML 天然变大，而首屏图片传输归零：
-   · 之前：HTML ≈ 23 KB + 首屏 hero 位图（预加载，AVIF 约 60–100 KB）
-   · 现在：HTML ≈ 27 KB + 位图 0 KB，且 CSS/JS/字体预算全部未变
-   也就是说，首屏总传输量是下降的，只是这部分体积从图片预算挪到了 HTML 预算。
-
-   图元已做过一轮标记优化（刻度环与网格从 739 个 <line> 合成单条 <path>、
-   坐标精度降到一位小数），首页 HTML 从 34.6 KB 降到 27.0 KB。
-   再往下压只能靠减少刻度数量或加粗网格，会直接牺牲「精密仪器」的观感。
-   因此把 HTML 预算重定基线到 30 KB（约 10% 余量），其余预算一律不动。 */
+   首页画布按视口加载一幅静帧。首屏图片按较大的候选文件计重。 */
 const BUDGETS = {
   html: 30 * 1024,            // 首页 HTML（含内联矢量插画）
   css: 30 * 1024,             // 全部 CSS
@@ -45,9 +34,7 @@ const html = htmlBuf.toString("utf8");
 const refs = new Set();
 for (const m of html.matchAll(/(?:src|href)="(\/?_next\/[^"]+|\/brand\/[^"]+|\/favicon[^"]*)"/g)) refs.add(m[1]);
 for (const m of html.matchAll(/<link[^>]+as="image"[^>]+href="([^"]+)"/g)) refs.add(m[1]);
-if (![...refs].some(ref => ref.startsWith("/art/v2/hero-"))) {
-  for (const m of html.matchAll(/<img[^>]+src="(\/art\/v2\/hero-[^"]+)"/g)) refs.add(m[1]);
-}
+if (html.includes("/studio/engine.avif")) refs.add("/studio/engine.avif");
 
 let cssSize = 0, jsSize = 0, imgSize = 0, fontSize = 0;
 const missing = [];

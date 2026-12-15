@@ -29,5 +29,5 @@ test("standalone admin login renders the original logo and complete form", async
   await expect(page.getByLabel("密码", { exact: true })).toBeVisible();
   const button = page.getByRole("button", { name: "登录", exact: true });
   await expect(button).toBeVisible();
-  expect(await button.evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(53, 197, 220)");
+  expect(await button.evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(255, 177, 147)");
 });

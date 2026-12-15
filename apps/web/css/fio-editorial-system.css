@@ -33,17 +33,8 @@
     --editorial-max: var(--site-max);
     --editorial-gutter: var(--site-inset);
     --editorial-rule: var(--fio-border);
-    /* 图版底色与描边：全站插画已全部改为代码绘制的墨色仪器图版（内联 SVG，
-       自身透明、依赖容器提供墨色底）。这两个令牌原先是位图时代的纸色底，
-       PR #245/#246 把位图换成 SVG 图版后它们成了缺陷来源 ——
-       .blog-card .blog-thumb 与 .scenario-art 命中纸色底，浅灰标注压在浅底上
-       几乎不可读（案例页三幅图版实测底色 rgb(237,243,245)）。
-       这里改为墨面令牌，与 .editorial-hero-art 的 #050c16 底同源。 */
-    --editorial-art-bg: var(--p-night);
-    /* 画框发丝线：--p-night-3（#1b2c38）对 #0a1319 只有 1.307:1，跌破「纯装饰发丝线
-       ≥1.5:1」；--p-night-4（#2a4252）是 1.785:1 / 1.580:1。五类画框必须同色 ——
-       同一角色两种色就是用户明确要求消灭的样式冲突。 */
-    --editorial-art-line: var(--p-night-4);
+    --editorial-art-bg: var(--studio);
+    --editorial-art-line: transparent;
 
     /* 按钮在两种表面上的取值；ink 区块只需覆盖这四个变量即可整体翻转。 */
     --btn-secondary-border: var(--hairline-paper);
@@ -71,19 +62,15 @@
   .fio-page-hero {
     position: relative;
     overflow: clip;
-    padding: calc(var(--header-h) + clamp(3rem, 6vw, 5rem)) 0 clamp(3rem, 5vw, 4.5rem) !important;
-    border-bottom: 1px solid var(--hairline-ink);
-    background: var(--surface-ink);
-    color: var(--on-ink);
+    padding: calc(var(--header-h) + clamp(3rem, 6vw, 5.5rem)) 0 clamp(3rem, 5vw, 5rem) !important;
+    border-bottom: 1px solid var(--hairline-paper);
+    background: var(--studio);
+    color: var(--on-paper);
     text-align: left !important;
-    --btn-secondary-border: var(--hairline-ink);
-    --btn-secondary-fg: var(--on-ink);
-    --btn-secondary-bg-hover: var(--surface-ink-2);
-    --btn-ghost-border: var(--hairline-ink);
-    --btn-ghost-fg: var(--on-ink);
-    --editorial-rule: var(--hairline-ink);
+    --on-ink: var(--on-paper);
+    --on-ink-muted: var(--on-paper-muted);
+    --accent-ink: var(--accent-paper);
   }
-  .fio-page-hero::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--fx-light-top); }
   .fio-page-hero > * { position: relative; z-index: var(--z-content); }
   .fio-page-hero .container { max-width: var(--editorial-max); }
   .fio-page-hero :is(.reveal, .hero-copy) {
@@ -148,8 +135,8 @@
   }
   /* Hero 内的面板 / 统计块统一走 ink-2，避免浅色卡片浮在深色 Hero 上。 */
   .fio-page-hero :is(.audit-stats, .stat-item, .ac-stat-box, .brand-panel, .compliance-panel) {
-    border-color: var(--hairline-ink);
-    background: var(--surface-ink-2);
+    border-color: var(--hairline-paper);
+    background: var(--surface-paper);
     color: var(--on-ink);
   }
   .fio-page-hero :is(.stat-item .label, .stat-item dt, .audit-stat span) { color: var(--on-ink-muted); }
@@ -162,22 +149,6 @@
   /* 插画面板跟着 Hero 的墨色表面走：面板底 = Hero 底 + 一层极淡的青色光，
      线条与色块由 .fio-art 的 ink 令牌绘制，因此比面板底亮一档。
      纸色底（--editorial-art-bg）只留给纸色表面上的 .blog-thumb / .scenario-art。 */
-  .fio-art-hero .editorial-hero-art {
-    width: 100%;
-    height: auto;
-    max-height: none;
-    aspect-ratio: 2048 / 1900;
-    border: 1px solid var(--p-night-4);
-    border-radius: 0;
-    /* 平墨底：原先叠了一层极淡的青色径向光，实测顶部 [12,27,33] 而其余 12 幅是
-       #0a1319 —— 17 幅图版因此落在两种底面上，线条对比度也随之分叉。 */
-    background: var(--p-night);
-    object-fit: cover;
-  }
-  /* 曾在这里把 --art-surface / --art-line-soft 提一档，结果同一幅图版在
-     内页 Hero 与案例页渲染出两套配色（实测 wallet 菱形填充 #1b2c38 / #12202a，
-     stablecoin 表盘环对比度 1.404:1 / 1.184:1）。图形本体现在统一走
-     .fio-art-figure，不再依赖底面提亮，覆写删除。 */
   .fio-art-hero .display { font-size: clamp(2.75rem, 5vw, 4.5rem) !important; }
   .blog-hero + .hr-fade { display: none; }
 
@@ -466,16 +437,7 @@
   .case-studies-hero .container > .reveal > p:last-child { max-width: 65ch; margin-inline: 0 !important; }
   .scenario-figure { margin: var(--space-6) 0 0; }
   .scenario-figure .art-picture { width: 100%; }
-  .scenario-art {
-    display: block;
-    width: 100%;
-    height: auto;
-    aspect-ratio: 1536 / 900;
-    border: 1px solid var(--p-night-4);
-    border-radius: 0;
-    background: var(--editorial-art-bg);
-    object-fit: contain;
-  }
+
   .scenario-figure figcaption {
     display: flex;
     flex-wrap: wrap;

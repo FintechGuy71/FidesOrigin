@@ -125,10 +125,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Brand Assets — FidesOrigin", description: "FidesOrigin brand book: logo, palette, typography, and the Ledger Precision motif. Assets for press, partnerships, and integrations." },
-      cn: { title: "品牌资产 — FidesOrigin", description: "FidesOrigin 品牌手册：标识、色板、字体与账本精密母题。供媒体、合作伙伴与集成方使用。" },
-      tw: { title: "品牌資產 — FidesOrigin", description: "FidesOrigin 品牌手冊：標識、色板、字體與賬本精密母題。供媒體、合作夥伴與整合方使用。" },
-      jp: { title: "ブランドアセット — FidesOrigin", description: "FidesOrigin ブランドブック：ロゴ、パレット、タイポグラフィ、Ledger Precision モチーフ。プレス・パートナー・連携向け。" },
+      en: { title: "Brand Assets — FidesOrigin", description: "FidesOrigin brand book: logo, palette, typography, and the transaction path illustrations. Assets for press, partnerships, and integrations." },
+      cn: { title: "品牌资产 — FidesOrigin", description: "FidesOrigin 品牌手册：标识、色板、字体与交易路径插图。供媒体、合作伙伴与集成方使用。" },
+      tw: { title: "品牌資產 — FidesOrigin", description: "FidesOrigin 品牌手冊：標識、色板、字體與交易路徑插圖。供媒體、合作夥伴與整合方使用。" },
+      jp: { title: "ブランドアセット — FidesOrigin", description: "FidesOrigin ブランドブック：ロゴ、パレット、タイポグラフィ、取引経路の図版。プレス・パートナー・連携向け。" },
       },
     },
     "blog": {
@@ -219,17 +219,17 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Interactive Demo — FidesOrigin | On-Chain Compliance Engine", description: "Try FidesOrigin's on-chain compliance engine live on Sepolia testnet. Screen addresses, check risk scores, and see quarantine in action." },
-      cn: { title: "交互式演示 — FidesOrigin | 链上合规引擎", description: "在 Sepolia 测试网上体验 FidesOrigin 链上合规引擎：筛查地址、查询风险评分、观察隔离机制的实际运作。" },
-      tw: { title: "互動式演示 — FidesOrigin | 鏈上合規引擎", description: "在 Sepolia 測試網上體驗 FidesOrigin 鏈上合規引擎：篩查地址、查詢風險評分、觀察隔離機制的實際運作。" },
-      jp: { title: "インタラクティブデモ — FidesOrigin | オンチェーン・コンプライアンスエンジン", description: "Sepolia テストネットで FidesOrigin のコンプライアンスエンジンを体験：アドレスのスクリーニング、リスクスコアの確認、隔離の動作を確認できます。" },
+      en: { title: "Interactive Demo — FidesOrigin | On-Chain Compliance Engine", description: "Try FidesOrigin's on-chain compliance engine live on Sepolia testnet. Screen an address and inspect the risk score." },
+      cn: { title: "交互式演示 — FidesOrigin | 链上合规引擎", description: "在 Sepolia 测试网上体验 FidesOrigin 链上合规引擎：筛查地址、查询风险评分。" },
+      tw: { title: "互動式演示 — FidesOrigin | 鏈上合規引擎", description: "在 Sepolia 測試網上體驗 FidesOrigin 鏈上合規引擎：篩查地址、查詢風險評分。" },
+      jp: { title: "インタラクティブデモ — FidesOrigin | オンチェーン・コンプライアンスエンジン", description: "Sepolia テストネットで FidesOrigin のコンプライアンスエンジンを体験：アドレスのスクリーニングとリスクスコアの確認ができます。" },
       },
     },
     "docs": {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Documentation — FidesOrigin", description: "FidesOrigin V2.1 documentation. Quick start, core concepts, Guard integration, architecture overview." },
+      en: { title: "Documentation — FidesOrigin", description: "FidesOrigin documentation. Quick start, core concepts, Guard integration, architecture overview." },
       cn: { title: "文档 — FidesOrigin", description: "FidesOrigin 文档。快速开始、核心概念、架构概览。" },
       tw: { title: "文件 — FidesOrigin", description: "FidesOrigin 文件。快速開始、核心概念、架構概覽。" },
       jp: { title: "ドキュメント — FidesOrigin", description: "FidesOrigin ドキュメント。クイックスタート、核心概念、アーキテクチャ概要。" },
@@ -239,7 +239,7 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "API Reference — FidesOrigin", description: "FidesOrigin V2.1 REST API reference. Endpoints for address risk checks, rules, batch screening, and monitoring." },
+      en: { title: "API Reference — FidesOrigin", description: "FidesOrigin REST API reference. Endpoints for address risk checks, rules, batch screening, and monitoring." },
       cn: { title: "API 参考 — FidesOrigin", description: "FidesOrigin REST API 参考。地址风险检查、规则管理和风险评估的端点。" },
       tw: { title: "API 參考 — FidesOrigin", description: "FidesOrigin REST API 參考。地址風險檢查、規則管理和風險評估的端點。" },
       jp: { title: "API リファレンス — FidesOrigin", description: "FidesOrigin REST API リファレンス。アドレスリスクチェック、ルール管理、リスク評価のエンドポイント。" },
@@ -249,7 +249,7 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "SDK — FidesOrigin", description: "FidesOrigin JavaScript SDK V2.1. Install, configure, and integrate on-chain compliance with Guard support." },
+      en: { title: "SDK — FidesOrigin", description: "FidesOrigin JavaScript SDK. Install, configure, and integrate on-chain compliance with Guard support." },
       cn: { title: "SDK — FidesOrigin", description: "FidesOrigin JavaScript SDK。安装、配置并集成链上合规。" },
       tw: { title: "SDK — FidesOrigin", description: "FidesOrigin JavaScript SDK。安裝、配置並集成鏈上合規。" },
       jp: { title: "SDK — FidesOrigin", description: "FidesOrigin JavaScript SDK。インストール、設定、オンチェーン・コンプライアンスの統合。" },

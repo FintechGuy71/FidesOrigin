@@ -5,7 +5,7 @@ export default function ContentSecurityJP() {
     <>
       <section className="sec-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" src="/art/security-review.webp" alt="" width={1024} height={900} priority />
+        <Image className="editorial-hero-art" subject="security-review" priority />
         <div className="reveal">
           <p className="micro">セキュリティ</p>
           <h1 className="display"><span className="security-title-main">レビュー記録、</span><span>公開証拠</span></h1>

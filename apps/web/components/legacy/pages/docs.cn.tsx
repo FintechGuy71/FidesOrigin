@@ -1,4 +1,4 @@
-/* Auto-generated from public/cn/docs/index.html — do not edit by hand. */
+import { StudioImage } from "@/components/art/Studio";
 import Link from "next/link";
 import { siteMetrics } from "@/i18n/metrics.generated";
 
@@ -32,6 +32,7 @@ export default function ContentDocsCN() {
 
     
     <div className="docs-content">
+      <div className="docs-study"><StudioImage subject="manual" compact priority /></div>
       <h1>文档 <span className="docs-version">协议 v3.1.0</span></h1>
       <p className="docs-lead">集成明确的链上风险检查，查阅当前 Sepolia 部署，并理解每项控制的执行边界。</p>
 

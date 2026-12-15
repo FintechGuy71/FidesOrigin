@@ -1,16 +1,7 @@
 /* Interface palette and original designer assets */
+import { StudioImage } from "@/components/art/Studio";
 import { siteMetrics } from "@/i18n/metrics.generated";
-
-const SWATCHES = [
-  { name: "Cool Paper", hex: "#f4f7fb", token: "--fio-ink" },
-  { name: "Paper White", hex: "#ffffff", token: "--fio-surface" },
-  { name: "Action Blue", hex: "#225ee5", token: "--action" },
-  { name: "Sky Data", hex: "#deebff", token: "--fio-steel" },
-  { name: "Lavender Data", hex: "#e6eafd", token: "--p-cream" },
-  { name: "Night Ink", hex: "#040916", token: "--p-black" },
-  { name: "Data Green", hex: "#006743", token: "--fio-success" },
-  { name: "Risk Red", hex: "#ba1d27", token: "--fio-danger" },
-];
+import { SWATCHES } from "./brand.palette";
 
 export default function ContentBrandJP() {
   return (
@@ -22,8 +13,7 @@ export default function ContentBrandJP() {
             FidesOrigin <span>ブランドアセット</span>
           </h1>
           <p className="lead" style={{ maxWidth: "640px", marginTop: "20px" }}>
-            インスティテューショナルなプロダクトアイデンティティ——深いインクの画面、寒色の読書面、ブルーのアクション、精密なデータインターフェース。
-            オリジナルのデザイナーロゴは固定されており、再描画や変色は禁止です。
+            温かみのあるグレーの背景と墨色の文字に、製品図の金属に合わせた銅色を添えています。
           </p>
         </div>
       </section>
@@ -58,7 +48,7 @@ export default function ContentBrandJP() {
               <div className="swatch-grid">
                 {SWATCHES.map((s) => (
                   <div className="swatch" key={s.token}>
-                    <div className="chip" style={{ background: s.hex }} />
+                    <div className="chip" style={{ background: "var(" + s.token + ")" }} />
                     <div className="meta">
                       <div className="name">{s.name}</div>
                       <div className="hex">{s.hex}</div>
@@ -93,13 +83,13 @@ export default function ContentBrandJP() {
 
             {/* Motif */}
             <div className="brand-panel">
-              <h2>モチーフ — 検証ネットワーク</h2>
-              <div className="motif-demo" />
+              <h2>取引経路</h2>
+              <div className="brand-study"><StudioImage subject="relay" compact /></div>
               <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginTop: "16px", lineHeight: 1.7 }}>
-                精密なルール、機能的な色領域、検証ネットワーク——すべてのグラフィック要素が証拠を担います。意味のない装飾はしません。
+                銅線はリスク情報からポリシーエンジン、コンプライアンスエンジンを経て実行へと至る流れを表します。
               </p>
               <div className="brand-download">
-                <a href="/brand/og-image.jpg" download>OG カード JPG</a>
+                <a href="/brand/og-image-jp.jpg" download>OG カード JPG</a>
               </div>
             </div>
           </div>

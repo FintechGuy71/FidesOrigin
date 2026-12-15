@@ -3,19 +3,21 @@
 @layer base {
 
   :root {
-    --p-night: #040916;
-    --p-night-2: #0c162a;
-    --p-night-3: #202d44;
+    --studio: #f0efed;
+    --signal: #d64b21;
+    --p-night: #181b1a;
+    --p-night-2: #242826;
+    --p-night-3: #3c4140;
     --p-on-dark: oklch(97% 0.006 220);
-    --p-on-dark-muted: #afbdd3;
+    --p-on-dark-muted: #c6c7c1;
     --p-black: var(--p-night);
     --p-white: #ffffff;
-    --p-sage: #f4f7fb;
-    --p-sky: #deebff;
-    --p-sun: #91bcff;
-    --p-cyan-dark: #2452b5;
+    --p-sage: #f6f6f3;
+    --p-sky: #e9e7e1;
+    --p-sun: #ffb193;
+    --p-cyan-dark: #983518;
     --p-cream: oklch(94% 0.025 275);
-    --p-muted: #506077;
+    --p-muted: #545954;
     --p-green: oklch(45% 0.11 163);
     --p-red: oklch(51% 0.19 25);
     --p-amber: oklch(48% 0.11 80);
@@ -28,10 +30,10 @@
     --fio-elevated: var(--p-white);
     --fio-ink-scrim: rgba(11, 18, 25, 0.96);
     --fio-panel-shadow: 0 18px 48px rgba(12, 24, 34, 0.08);
-    --fio-border: oklch(87% 0.012 230);
-    --fio-border-light: oklch(87% 0.012 230);
-    --fio-border-subtle: oklch(87% 0.012 230);
-    --fio-border-hairline: oklch(91% 0.01 230);
+    --fio-border: #d4d4ce;
+    --fio-border-light: #d4d4ce;
+    --fio-border-subtle: #d4d4ce;
+    --fio-border-hairline: #e1e1db;
     --fio-border-dark: var(--p-night-3);
     --fio-text: var(--p-night);
     --fio-text-2: var(--p-muted);
@@ -59,9 +61,9 @@
     --font-sans: var(--font-sans-nf, "Helvetica Neue"), "Helvetica Neue", Arial, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
     --font-serif: var(--font-sans);
     --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace;
-    --radius-sm: 6px;
-    --radius-md: 8px;
-    --radius-lg: 14px;
+    --radius-sm: 3px;
+    --radius-md: 4px;
+    --radius-lg: 5px;
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
     --dur-1: 150ms;
     --dur-2: 220ms;
@@ -70,8 +72,8 @@
     --section-py: 4.5rem;
     --section-py-lg: 6.5rem;
     --header-h: 5rem;
-    --action: #225ee5;
-    --action-hover: #1449c8;
+    --action: #202422;
+    --action-hover: #923012;
     --site-max: 90rem;
     --site-inset: clamp(1.25rem, 6.25vw, 6rem);
     --fio-shadow-card: 0 12px 32px rgba(12, 24, 34, 0.07);
@@ -109,8 +111,8 @@
 
     /* ── 统一圆角 / 阴影 / 动效 ─────────────────────────────────── */
     --radius-xs: 4px;
-    --radius-xl: 20px;
-    --radius-2xl: 28px;
+    --radius-xl: 6px;
+    --radius-2xl: 8px;
     --radius-pill: 999px;
     --shadow-1: 0 1px 2px rgba(12, 24, 34, .06);
     --shadow-2: 0 6px 18px rgba(12, 24, 34, .08);
@@ -265,30 +267,6 @@
     .site-footer-grid { grid-template-columns: 2fr repeat(3,1fr); gap: 4rem; padding: 5rem 0; }
     .site-footer-brand { grid-column: auto; }
     .site-footer-bottom { flex-direction: row; align-items: center; justify-content: space-between; }
-  }
-}
-
-@layer legacy {
-  /* Original editorial artwork: decorative, stable-ratio, and independent of the brand mark. */
-  .about-hero .container, .sec-hero .container, .uc-hero .container { display: grid; grid-template-columns: minmax(0,1fr); gap: 2rem; align-items: center; }
-  .about-hero .container > .reveal, .sec-hero .container > .reveal:not(.audit-stats), .uc-hero .container > .reveal { order: 1; min-width: 0; }
-  :is(.about-hero,.sec-hero,.uc-hero) .art-picture { order: 2; min-width: 0; width: 100%; }
-  .blog-card .art-picture { flex: none; width: auto; }
-  .editorial-hero-art { order: 2; display: block; width: 100%; height: auto; aspect-ratio: 2048 / 1900; object-fit: cover; border: 1px solid var(--p-night-3); border-radius: var(--radius-lg); background: #050c16; }
-  :is(.about-hero,.sec-hero,.uc-hero) .display { text-wrap: balance; }
-  .sec-hero .audit-stats { order: 3; }
-  .blog-card > div { min-width: 0; }
-  .blog-card .blog-thumb { object-fit: cover; background: #050c16; }
-  @media (min-width: 64rem) {
-    .about-hero .container, .sec-hero .container, .uc-hero .container { grid-template-columns: minmax(0,1.06fr) minmax(20rem,.94fr); gap: clamp(2.5rem,5vw,5rem); }
-    .sec-hero .audit-stats { grid-column: 1 / -1; }
-    .editorial-hero-art { max-height: 28rem; }
-  }
-  @media (min-width: 37.5625rem) {
-    .blog-card .blog-thumb { width: 15rem; aspect-ratio: 3 / 2; }
-  }
-  @media (max-width: 37.5rem) {
-    .blog-card .art-picture { width: 100%; }
   }
 }
 

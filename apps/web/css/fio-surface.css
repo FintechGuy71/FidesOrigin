@@ -1,7 +1,7 @@
 /* Type, illumination and emphasis on light and dark surfaces. */
 @layer refinement {
   :root {
-    --p-night-4: #364864;
+    --p-night-4: #575d58;
     --p-on-dark: oklch(97.5% 0.006 225);
 
     --p-green: #006743;
@@ -36,8 +36,8 @@
     --step-6: clamp(3.25rem, 2.3rem + 4.75vw, 6.5rem);
 
 
-    --fx-light-top: radial-gradient(80% 110% at 91% 100%, #14397c4d, transparent 78%);
-    --fx-light-soft: radial-gradient(80% 90% at 50% 50%, #132c5c77, transparent 70%);
+    --fx-light-top: linear-gradient(transparent,transparent);
+    --fx-light-soft: linear-gradient(transparent,transparent);
     --fx-hairline-ink: var(--p-night-3);
     --fx-hairline-ink-soft: var(--p-night-4);
     --fx-hairline-paper: var(--fio-border);
