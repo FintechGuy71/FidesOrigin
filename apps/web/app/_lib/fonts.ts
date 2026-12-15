@@ -1,4 +1,5 @@
-import { Inter, Instrument_Serif } from "next/font/google";
+import { Instrument_Serif } from "next/font/google";
+import { inter } from "./sans";
 
 /* Inter keeps the interface and body voice consistent. Data and code use
    the platform's native monospace face, avoiding a second font download.
@@ -8,12 +9,6 @@ import { Inter, Instrument_Serif } from "next/font/google";
    sans stack, so no CJK serif is ever downloaded (the repo ships no CJK
    serif face at all — one ~700 KB download per locale would wreck LCP on
    /cn /tw /jp). */
-export const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-sans-nf",
-  display: "swap",
-});
-
 export const instrumentSerif = Instrument_Serif({
   subsets: ["latin"],
   weight: "400",

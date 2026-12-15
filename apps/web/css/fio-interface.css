@@ -6,13 +6,20 @@
     border-color: #17181526;
   }
   .site-header.nav.scrolled { background: #f8f7f5; }
-  .site-header :is(.site-brand,.site-mobile-toggle,.site-language > button,.site-brand small) { color: var(--p-night); }
+  .site-header :is(.site-brand,.site-mobile-toggle,.site-language > :is(button,summary),.site-brand small) { color: var(--p-night); }
   :is(.origin-hero,.site-header-inner) :focus-visible { outline-color: var(--accent-paper); }
   .site-header-inner :is(.site-nav-menu,.site-language-menu) :focus-visible { outline-color: var(--p-sun); }
   .site-header .site-mobile-toggle { background: none; border: none; }
+  .site-header summary { list-style: none; cursor: pointer; }
+  .site-header summary::-webkit-details-marker { display: none; }
+  .site-header details[open] > summary svg:last-child:not(:only-child) { transform: rotate(180deg); }
+  .site-header details > .site-mobile { top: var(--header-h); min-height: 0; }
+  @media (min-width: 64rem) {
+    .site-header details[data-menu="mobile"] { display: none; }
+  }
   .site-header-inner, .site-footer-inner { max-width: var(--site-max); padding-inline: var(--site-inset); }
   .site-nav { gap: clamp(.95rem,2.1vw,2rem); }
-  .site-nav-link, .site-language > button {
+  .site-nav-link, .site-language > :is(button,summary) {
     font: 470 .9rem/1.4 var(--font-sans);
     color: var(--p-night);
     transition: color .2s;
@@ -20,11 +27,11 @@
   .site-nav-link:hover, .site-nav-link.active, .site-nav-link[aria-expanded="true"] { color: var(--accent-paper); }
   .site-nav-trigger svg { width: .7rem; opacity: .72; }
   .site-actions { gap: 1.25rem; }
-  .site-language > button:hover, .site-language > button[aria-expanded=true] { background: #e2e0db; color: var(--p-night); }
+  .site-language > :is(button,summary):hover, .site-language > :is(button,summary)[aria-expanded=true] { background: #e2e0db; color: var(--p-night); }
   .site-header-inner :is(.wallet-info,.wallet-address) { background: var(--p-white); color: var(--p-night); }
   .site-header-inner .wallet-network-badge { color: var(--on-ink); }
-  .site-language > button .language-globe { width: 1.1rem; height: 1.1rem; }
-  .site-language > button { gap: .42rem; padding-inline: .35rem; font-size: .8125rem; }
+  .site-language > :is(button,summary) .language-globe { width: 1.1rem; height: 1.1rem; }
+  .site-language > :is(button,summary) { gap: .42rem; padding-inline: .35rem; font-size: .8125rem; }
   .site-dashboard, .site-mobile-dashboard {
     gap: .68rem;
     padding-inline: 1.25rem;

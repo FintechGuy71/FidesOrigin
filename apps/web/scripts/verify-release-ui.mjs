@@ -8,11 +8,13 @@ import { checkEvidenceLinks, verifyEvidenceArchive } from './verify-evidence.mjs
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:7100';
+const direct = process.env.UI_DIRECT === 'true';
 const evidence = path.resolve(process.env.UI_EVIDENCE_DIR || path.join(__dirname, '../test-results/release'));
 fs.mkdirSync(evidence, { recursive: true });
 const result = {
   generatedAt: new Date().toISOString(),
   base,
+  requestedConnection: direct ? 'direct' : 'system',
   checks: {},
   consoleErrors: [],
   pageErrors: [],
@@ -86,7 +88,13 @@ async function openHome(browser, name, locale, viewport, expected, image) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
   await observe(page, name);
-  await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  const response = await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  const peer = await response.serverAddr();
+  const edge = (await response.headerValue('cf-ray'))?.split('-').pop();
+  if (direct && new URL(base).hostname === 'fidesorigin.com') {
+    assert.ok(peer && peer.port === 443 && !/^(127\.|::1$|::ffff:127\.)/i.test(peer.ipAddress),
+      `${name} could not verify a direct HTTPS connection (edge ${edge || 'unknown'})`);
+  }
   await page.evaluate(() => document.fonts.ready);
   for (const text of expected) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
@@ -110,14 +118,19 @@ async function openHome(browser, name, locale, viewport, expected, image) {
   assert.ok(anchors.some(item => item.href === '/contact'), `${name} does not expose the real contact form`);
   assert.ok(anchors.some(item => item.href === `https://sepolia.etherscan.io/address/${CONTRACTS.RiskRegistry}`), `${name} has a stale RiskRegistry link`);
   if (image) await screenshot(page, image);
-  result.performance[name] = await page.evaluate(() => {
+  result.performance[name] = await page.evaluate((edge) => {
     const resources = performance.getEntriesByType('resource');
+    const nav = performance.getEntriesByType('navigation')[0];
     return {
       requests: resources.length,
       encodedBytes: resources.reduce((sum, item) => sum + (item.encodedBodySize || 0), 0),
-      domContentLoadedMs: Math.round(performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd || 0),
+      protocol: nav.nextHopProtocol,
+      edge,
+      firstByteMs: Math.round(nav.responseStart),
+      bodyMs: Math.round(nav.responseEnd - nav.responseStart),
+      domContentLoadedMs: Math.round(nav.domContentLoadedEventEnd || 0),
     };
-  });
+  }, edge);
   result.checks[name] = { visibleText: expected, renderedCounts, metrics: result.metrics[page.url()], dimensions, placeholderLinks: 0 };
   await context.close();
 }
@@ -259,7 +272,11 @@ async function verifyContact(browser) {
   await context.close();
 }
 
-const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
+const browser = await chromium.launch({
+  headless: true,
+  ...(direct ? { args: ['--no-proxy-server'] } : {}),
+  ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
+});
 try {
   await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Risk intelligence records', 'On-chain profiles · Sepolia', 'Automated verification cycle'], 'desktop-en.jpg');
   await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['风险情报记录', '链上档案 · Sepolia', '自动验证周期'], 'mobile-cn.jpg');

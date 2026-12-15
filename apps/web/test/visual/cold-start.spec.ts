@@ -1,5 +1,14 @@
 import { test, expect, type Page } from "@playwright/test";
 
+const clientChunks = /\/_next\/static\/chunks\/.*\.js(?:\?.*)?$/;
+
+async function pauseBundles(page: Page) {
+  let resume!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  await page.route(clientChunks, async route => { await held; await route.continue(); });
+  return resume;
+}
+
 async function holdClientJavaScript(page: Page) {
   await page.route("**/_next/static/chunks/*.js", async route => {
     await new Promise(resolve => setTimeout(resolve, 1800));
@@ -30,18 +39,79 @@ test("cold home preserves early input intent until hydration completes", async (
   await expect(input).toHaveValue("cold-start-address");
 });
 
-test("cold navigation keeps native links and enables menu controls after hydration", async ({ page }) => {
+test("a mobile menu opened before hydration remains open when scripts arrive", async ({ page }) => {
   await metrics(page);
-  await holdClientJavaScript(page);
+  const resume = await pauseBundles(page);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".site-header .site-brand")).toHaveAttribute("href", "/");
-  await expect(page.locator(".site-mobile-toggle")).toBeDisabled();
-  await expect(page.locator(".site-mobile-toggle")).toBeEnabled({ timeout: 15_000 });
   await page.locator(".site-mobile-toggle").click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.locator('.site-header a[href="/docs"]:visible')).toBeVisible();
+  resume();
+  await expect(page.getByRole("dialog")).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".site-mobile-toggle")).toBeFocused();
+});
+
+test("resizing to desktop while scripts load does not lock the screen", async ({ page }) => {
+  await metrics(page);
+  const resume = await pauseBundles(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.locator(".site-mobile-toggle").click();
+  await page.setViewportSize({ width: 1366, height: 800 });
+  resume();
+  await expect(page.locator("#hero-address")).toBeEnabled();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveCSS("overflow", "hidden");
+});
+
+test("desktop keyboard focus follows the same link across hydration", async ({ page }) => {
+  await metrics(page);
+  const resume = await pauseBundles(page);
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.locator(".site-nav-trigger").first().click();
+  const link = page.locator('.site-nav a[href="/address-check"]');
+  await link.focus();
+  resume();
+  await expect(page.locator("#hero-address")).toBeEnabled();
+  await expect(link).toBeFocused();
+});
+
+test("navigation and language links work when client bundles never arrive", async ({ page }) => {
+  await page.route(clientChunks, route => route.abort());
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/cn");
+  await page.locator(".site-mobile-toggle").click({ timeout: 3000 });
+  const header = page.locator(".site-header");
+  await header.locator('a[href$="#capabilities"]:visible').click();
+  await expect(page).toHaveURL(/\/cn#capabilities$/);
+  await expect(header.locator('a[href="/cn/docs"]:visible')).toHaveCount(0);
+  await page.locator(".site-mobile-toggle").click();
+  await expect(header.locator('a[href="/jp"]:visible')).toBeVisible();
+  await header.locator('a[href="/cn/docs"]:visible').click();
+  await expect(page).toHaveURL(/\/cn\/docs$/);
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await page.locator(".site-nav-trigger").first().click();
+  await expect(header.locator('a[href="/cn/address-check"]:visible')).toBeVisible();
+  await header.locator(".site-language").click();
+  await header.locator('a[href="/jp/docs"]:visible').click();
+  await expect(page).toHaveURL(/\/jp\/docs$/);
+});
+
+test("CJK landing pages reserve the initial font budget for sans", async ({ page }) => {
+  await metrics(page);
+  const fonts = new Set<string>();
+  await page.route("**/*.woff2", route => {
+    fonts.add(route.request().url());
+    return route.continue();
+  });
+  for (const path of ["/cn", "/tw", "/jp"]) {
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    expect(fonts.size, path).toBe(1);
+  }
 });
 
 test("cold demo controls cannot lose clicks or text before hydration", async ({ page }) => {

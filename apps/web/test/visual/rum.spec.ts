@@ -14,6 +14,12 @@ test("production error listener sends a generic event without the resource URL",
   const browser = await playwright.chromium.launch({ args: ["--host-resolver-rules=MAP fidesorigin.com 127.0.0.1"] });
   try {
     const page = await browser.newPage();
+    // Keep the production hostname in the document but never send fixture traffic to an OS proxy.
+    await page.route("http://fidesorigin.com:8310/**", async route => {
+      const url = new URL(route.request().url());
+      url.hostname = "127.0.0.1";
+      await route.continue({ url: url.href });
+    });
     let payload: { name?: string; props?: { kind: string; path: string } } | undefined;
     await page.route("https://plausible.io/api/event", async route => {
       const body = route.request().postDataJSON();

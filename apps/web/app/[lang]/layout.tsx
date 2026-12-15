@@ -1,10 +1,21 @@
 import type { Metadata } from "next";
+import { Instrument_Serif } from "next/font/google";
 import { notFound } from "next/navigation";
 import WebVitalsRum from "@/components/WebVitalsRum";
 import { htmlLang, isPrefixedLocale, prefixedLocales } from "@/i18n/locales";
-import { fontVariableClassNames } from "../_lib/fonts";
+import { inter } from "../_lib/sans";
 import { jsonLd, localeMetadata } from "../_lib/site";
 import "@/css/style.css";
+
+// CJK headings use the sans stack. Fetch Latin display faces only if used.
+const display = Instrument_Serif({
+  subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+  variable: "--font-display-nf",
+  display: "swap",
+  preload: false,
+});
 
 export async function generateMetadata({ params }: { params: Promise<{ lang: string }> }): Promise<Metadata> {
   const { lang } = await params;
@@ -19,7 +30,7 @@ export default async function LocaleRootLayout({ children, params }: { children:
   const { lang } = await params;
   if (!isPrefixedLocale(lang)) notFound();
   return (
-    <html lang={htmlLang[lang]} className={fontVariableClassNames} suppressHydrationWarning>
+    <html lang={htmlLang[lang]} className={`${inter.variable} ${display.variable}`} suppressHydrationWarning>
       <head>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
         <script dangerouslySetInnerHTML={{ __html: 'document.documentElement.classList.add("js");' }} />

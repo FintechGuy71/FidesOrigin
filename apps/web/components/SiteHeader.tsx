@@ -30,6 +30,10 @@ function CaretIcon() {
   return <svg viewBox="0 0 12 8" fill="none" aria-hidden="true"><path d="m1 2 5 5 5-5" stroke="currentColor" /></svg>;
 }
 
+function MenuIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7h18M3 17h18" stroke="currentColor" strokeWidth="1.5" /></svg>;
+}
+
 /* ================================================================
    信息架构：把原先 6 条平铺链接重组为「产品 / 开发者 / 公司」三组
    下拉 + 「文档 / 定价 / 博客」三条直达链接。
@@ -41,8 +45,7 @@ function CaretIcon() {
      WAI-ARIA Disclosure 模式，只用 aria-expanded + aria-controls。
    · .site-nav 内必须各存在且仅存在一条可访问名恰为 "Docs" / "Pricing"
      的可见链接（core-flows.spec.ts 严格匹配）。
-   · 下拉面板按需渲染，关闭时不在 DOM 中，因此不会产生重复 id，
-     也不会进入 Tab 序列。
+   · 脚本到达前由原生 details 提供导航。接管后按需渲染面板。
    ================================================================ */
 export default function SiteHeader({ lang, pagePath, availableLocales, wallet }: Props) {
   const dict = getDictionary(lang);
@@ -52,6 +55,8 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const ready = useHydrationReady();
+  const headerRef = useRef<HTMLElement>(null);
+  const pendingFocus = useRef<number | null>(null);
   const langRef = useRef<HTMLDivElement>(null);
   const langButtonRef = useRef<HTMLButtonElement>(null);
   const mobileRef = useRef<HTMLDivElement>(null);
@@ -99,6 +104,30 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
   const isActive = (path?: string) =>
     Boolean(path && pagePath && (pagePath === path || (pagePath.startsWith(`${path}/`) && !groupOwned.has(pagePath))));
   const isGroupActive = (group: NavGroup) => group.links.some((link) => isActive(link.path));
+
+  // Carry an early tap across hydration, even if the bundles took seconds to arrive.
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 64rem)").matches;
+    const native = headerRef.current?.querySelector<HTMLDetailsElement>(
+      desktop ? "details[open]:not([data-menu=mobile])" : "details[open][data-menu=mobile]",
+    );
+    if (!native) return;
+    const menu = native.dataset.menu;
+    if (menu === "mobile") return setMobileOpen(true);
+    if (native.contains(document.activeElement)) {
+      pendingFocus.current = Array.from(native.querySelectorAll("a")).findIndex(link => link === document.activeElement);
+    }
+    if (menu === "language") setLangOpen(true);
+    else if (menu) setOpenGroup(menu);
+  }, []);
+
+  useEffect(() => {
+    if (!ready || pendingFocus.current === null) return;
+    const root = langOpen ? langRef.current : groupRefs.current[openGroup ?? ""];
+    const link = root?.querySelectorAll("a")[pendingFocus.current];
+    pendingFocus.current = null;
+    (link ?? root?.querySelector("button"))?.focus({ preventScroll: true });
+  }, [ready, langOpen, openGroup]);
 
   useEffect(() => {
     let ticking = false;
@@ -181,10 +210,30 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
     return <Link key={link.label} href={link.href} prefetch={false} aria-current={active ? "page" : undefined} className={`${className}${active ? " active" : ""}`} onClick={closeAll}>{link.label}</Link>;
   };
 
+  const languageLabel = <>
+    <svg className="language-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" aria-hidden="true"><circle cx="12" cy="12" r="9.3" /><ellipse cx="12" cy="12" rx="4.3" ry="9.3" /><path d="M3 12h18" /></svg>
+    {langShort[lang]}<CaretIcon />
+  </>;
+  const languageLinks = () => locales.map((locale) => (
+    <a key={locale} href={langHref(locale)} role={ready ? "menuitem" : undefined} aria-current={locale === lang ? "true" : undefined} className={locale === lang ? "active" : undefined} onClick={() => setLangOpen(false)}>{langNames[locale]}</a>
+  ));
+  const mobileLinks = () => <>
+    <nav aria-label={dict.nav.mobileNav}>
+      {items.map((item) => item.kind === "link"
+        ? renderLink(item.link, "site-mobile-link")
+        : <div className="site-mobile-group" key={item.group.id}>
+            <p className="site-mobile-group-title">{item.group.label}</p>
+            {item.group.links.map((link) => renderLink(link, "site-mobile-link site-mobile-sublink"))}
+          </div>)}
+    </nav>
+    <Link href="/admin/dashboard" prefetch={false} className="site-mobile-dashboard" onClick={() => setMobileOpen(false)}>{chrome.dashboard}<ArrowIcon /></Link>
+    <div className="site-mobile-languages">{locales.map((locale) => <a key={locale} href={langHref(locale)} aria-current={locale === lang ? "true" : undefined}>{langShort[locale]}</a>)}</div>
+  </>;
+
   return (
-    <header className={`site-header nav${scrolled ? " scrolled" : ""}`}>
+    <header ref={headerRef} className={`site-header nav${scrolled ? " scrolled" : ""}`}>
       <div className="site-header-inner">
-        <Link href={home} className="site-brand">
+        <Link href={home} prefetch={false} className="site-brand">
           <BrandMark />
           <span>FidesOrigin<small>ON-CHAIN COMPLIANCE</small></span>
         </Link>
@@ -193,6 +242,13 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
             if (item.kind === "link") return renderLink(item.link, "site-nav-link");
             const { group } = item;
             const open = openGroup === group.id;
+            const trigger = `site-nav-link site-nav-trigger${isGroupActive(group) ? " active" : ""}`;
+            if (!ready) return (
+              <details key={group.id} name="site-navigation" className="site-nav-group" data-menu={group.id} suppressHydrationWarning>
+                <summary className={trigger}>{group.label}<CaretIcon /></summary>
+                <div className="site-nav-menu">{group.links.map((link) => renderLink(link, "site-nav-menu-link"))}</div>
+              </details>
+            );
             return (
               <div
                 className="site-nav-group"
@@ -204,7 +260,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
                 <button
                   type="button"
                   ref={(el) => { groupButtonRefs.current[group.id] = el; }}
-                  className={`site-nav-link site-nav-trigger${isGroupActive(group) ? " active" : ""}`}
+                  className={trigger}
                   aria-expanded={open}
                   aria-controls={`nav-menu-${group.id}`}
                   onClick={() => { setLangOpen(false); setOpenGroup(open ? null : group.id); }}
@@ -221,11 +277,15 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
           })}
         </nav>
         <div className="site-actions">
-          <div className="site-language" ref={langRef} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setLangOpen(false); }}>
+          {!ready ? (
+            <details name="site-navigation" className="site-language" data-menu="language" suppressHydrationWarning>
+              <summary aria-label={`${dict.nav.language}: ${langShort[lang]}`}>{languageLabel}</summary>
+              <div className="site-language-menu">{languageLinks()}</div>
+            </details>
+          ) : <div className="site-language" ref={langRef} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setLangOpen(false); }}>
             <button
               ref={langButtonRef}
               type="button"
-              disabled={!ready}
               aria-label={`${dict.nav.language}: ${langShort[lang]}`}
               aria-expanded={langOpen}
               aria-haspopup="menu"
@@ -237,36 +297,33 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
                 if (next) requestAnimationFrame(() => langRef.current?.querySelector<HTMLAnchorElement>('a[role="menuitem"]')?.focus());
               }}
             >
-              <svg className="language-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" aria-hidden="true"><circle cx="12" cy="12" r="9.3" /><ellipse cx="12" cy="12" rx="4.3" ry="9.3" /><path d="M3 12h18" /></svg>
-              {langShort[lang]}<CaretIcon />
+              {languageLabel}
             </button>
             {langOpen && <div id="lang-menu" className="site-language-menu" role="menu" aria-label={dict.nav.language}>
-              {locales.map((locale) => <a key={locale} href={langHref(locale)} role="menuitem" aria-current={locale === lang ? "true" : undefined} className={locale === lang ? "active" : undefined} onClick={() => setLangOpen(false)}>{langNames[locale]}</a>)}
+              {languageLinks()}
             </div>}
-          </div>
+          </div>}
           {wallet && <div className="wallet-connect-wrap">
             <button className="wallet-btn" id="wallet-btn" aria-label={dict.nav.connect}>{dict.nav.connect}</button>
             <div className="wallet-connected" id="wallet-connected"><div className="wallet-info"><span className="wallet-address" id="wallet-address" /><span className="wallet-network-badge" id="wallet-network">Sepolia</span></div><button className="wallet-disconnect" id="wallet-disconnect" aria-label={dict.nav.disconnect}>{dict.nav.disconnect}</button></div>
           </div>}
           <Link href="/admin/dashboard" prefetch={false} className="site-dashboard">{chrome.dashboard}<ArrowIcon /></Link>
         </div>
-        <button ref={mobileButtonRef} type="button" disabled={!ready} className="site-mobile-toggle" aria-label={dict.nav.toggleMenu} aria-expanded={mobileOpen} aria-controls="mobile-menu" onClick={() => { setOpenGroup(null); setLangOpen(false); setMobileOpen((open) => !open); }}>
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7h18M3 17h18" stroke="currentColor" strokeWidth="1.5" /></svg>
-        </button>
+        {!ready ? (
+          <details name="site-navigation" data-menu="mobile" suppressHydrationWarning>
+            <summary className="site-mobile-toggle" aria-label={dict.nav.toggleMenu}><MenuIcon /></summary>
+            <div className="site-mobile">{mobileLinks()}</div>
+            {/* A same-page jump keeps the document alive, so close the native sheet before scrolling. */}
+            <script dangerouslySetInnerHTML={{ __html: `document.currentScript.parentElement.addEventListener("click",function(e){if(e.target.closest('a[href*="#"]'))this.open=false})` }} />
+          </details>
+        ) : <button ref={mobileButtonRef} type="button" className="site-mobile-toggle" aria-label={dict.nav.toggleMenu} aria-expanded={mobileOpen} aria-controls="mobile-menu" onClick={() => { setOpenGroup(null); setLangOpen(false); setMobileOpen((open) => !open); }}>
+          <MenuIcon />
+        </button>}
       </div>
 
       {mobileOpen && <div id="mobile-menu" ref={mobileRef} className="site-mobile" role="dialog" aria-modal="true" aria-label={dict.nav.mobileNav}>
         <div className="site-mobile-head"><span>{dict.nav.mainNav}</span><button type="button" className="site-mobile-close" aria-label={dict.nav.closeMenu} onClick={() => { setMobileOpen(false); mobileButtonRef.current?.focus(); }}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19" stroke="currentColor" strokeWidth="1.5" /></svg></button></div>
-        <nav aria-label={dict.nav.mobileNav}>
-          {items.map((item) => item.kind === "link"
-            ? renderLink(item.link, "site-mobile-link")
-            : <div className="site-mobile-group" key={item.group.id}>
-                <p className="site-mobile-group-title">{item.group.label}</p>
-                {item.group.links.map((link) => renderLink(link, "site-mobile-link site-mobile-sublink"))}
-              </div>)}
-        </nav>
-        <Link href="/admin/dashboard" prefetch={false} className="site-mobile-dashboard" onClick={() => setMobileOpen(false)}>{chrome.dashboard}<ArrowIcon /></Link>
-        <div className="site-mobile-languages">{locales.map((locale) => <a key={locale} href={langHref(locale)} aria-current={locale === lang ? "true" : undefined}>{langShort[locale]}</a>)}</div>
+        {mobileLinks()}
         {wallet && <div className="site-mobile-wallet"><div className="mobile-wallet-area" id="mobile-wallet-connected"><span id="mobile-wallet-address" /><button id="mobile-wallet-disconnect" aria-label={dict.nav.disconnect}>{dict.nav.disconnect}</button></div><button className="wallet-btn" id="mobile-wallet-btn" aria-label={dict.nav.connect}>{dict.nav.connect}</button></div>}
       </div>}
       {wallet && <Script src="/wallet-connect.js" strategy="afterInteractive" />}

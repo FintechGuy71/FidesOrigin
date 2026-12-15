@@ -256,9 +256,9 @@
     .site-dashboard { display: inline-flex; min-height: 2.75rem; align-items: center; padding: .5rem 1rem; border: 1px solid var(--p-sun); border-radius: var(--radius-md); background: var(--p-sun); color: var(--p-night); font-size: .8125rem; font-weight: 650; white-space: nowrap; transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out); }
     .site-dashboard:hover { border-color: var(--p-on-dark); background: var(--p-on-dark); }
     .site-language { position: relative; }
-    .site-language > button { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; gap: .4rem; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--p-on-dark-muted); font-family: var(--font-mono); font-size: .75rem; cursor: pointer; }
-    .site-language > button:hover { background: var(--p-night-2); color: var(--p-on-dark); }
-    .site-language > button svg { width: .65rem; height: .5rem; }
+    .site-language > :is(button,summary) { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; gap: .4rem; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--p-on-dark-muted); font-family: var(--font-mono); font-size: .75rem; cursor: pointer; }
+    .site-language > :is(button,summary):hover { background: var(--p-night-2); color: var(--p-on-dark); }
+    .site-language > :is(button,summary) svg { width: .65rem; height: .5rem; }
     .site-language-menu { position: absolute; top: calc(100% + .5rem); right: 0; min-width: 10rem; padding: .5rem; border: 1px solid var(--p-night-3); border-radius: var(--radius-md); background: var(--p-night-2); box-shadow: var(--fio-shadow-pop); }
     .site-language-menu a { display: flex; min-height: 2.75rem; align-items: center; padding: .5rem .75rem; border-radius: var(--radius-sm); color: var(--p-on-dark-muted); font-size: .8125rem; }
     .site-language-menu a:hover, .site-language-menu a.active { background: var(--p-sun); color: var(--p-night); }
