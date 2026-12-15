@@ -25,7 +25,12 @@ body { font-family: "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", s
 .nav-item:hover { background: #333734; color: #f4f8fa; }
 .nav-item.active { border-left: 0; padding-left: 12px; background: #ffb193; color: #171a19; }
 .main { background: #171a19; }
-.header { border-bottom-color: rgba(255,255,255,.14); }
+.main, .header-title, .charts-grid > *, .stats-grid > *, .grid-2 > *, .grid-3 > * { min-width: 0; }
+.header, .header-actions, .card-header, .stat-change { flex-wrap: wrap; }
+.header-actions { max-width: 100%; }
+.wallet-status, .stat-card { overflow-wrap: anywhere; }
+.chart-wrapper canvas { max-width: 100%; }
+.header { gap: 16px; border-bottom-color: rgba(255,255,255,.14); }
 .header-title h2 { font-size: clamp(2rem,4vw,3.5rem); font-weight: 600; letter-spacing: -.04em; }
 .wallet-status, .badge, .tag { border-radius: 4px; }
 .btn { min-height: 44px; border: 1px solid rgba(255,255,255,.18); border-radius: 4px; transition: background-color .18s ease,color .18s ease,transform .15s ease; }

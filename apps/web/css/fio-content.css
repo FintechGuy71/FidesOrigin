@@ -97,6 +97,7 @@
     font-weight: 500;
     letter-spacing: -0.012em;
   }
+  .audit-card-header h3 { min-width: 0; overflow-wrap: anywhere; }
   /* 文档卡与 demo 卡的标题是 h2 而不是 h3，但同属卡片标题声线。 */
   :is(.docs-card, .demo-card) h2 {
     font-family: var(--font-sans);
