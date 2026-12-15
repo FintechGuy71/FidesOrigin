@@ -5,14 +5,9 @@ export default function ContentBlogMicaStablecoinComplianceTW() {
   return (
     <>
       <article className="blog-article">
-        <ArticleCover slug="mica-stablecoin-compliance">
+        <ArticleCover slug="mica-stablecoin-compliance" lang="tw">
           <p className="micro">部落格 · 監管</p>
           <h1>MiCA 穩定幣監管</h1>
-          <div className="blog-meta">
-            <span>2026 年 7 月</span>
-            <span className="tag">監管</span>
-            <span>6 分鐘閱讀</span>
-          </div>
         </ArticleCover>
         <div className="container">
           <div className="blog-content reveal">

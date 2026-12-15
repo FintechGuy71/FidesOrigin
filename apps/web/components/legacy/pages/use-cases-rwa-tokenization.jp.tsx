@@ -6,7 +6,7 @@ export default function ContentUseCasesRwaTokenizationJP() {
     <>
       <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" subject="use-case-rwa" priority />
+        <Image className="editorial-hero-art" subject="use-case-rwa" lang="jp" priority />
         <div className="reveal">
           <p className="micro">ユースケース</p>
           <h1 className="display">RWA <span>移転制御</span></h1>

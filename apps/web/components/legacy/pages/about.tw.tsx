@@ -5,7 +5,7 @@ export default function ContentAboutTW() {
     <>
       <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" subject="about-trust" priority />
+        <Image className="editorial-hero-art" subject="about-trust" lang="tw" priority />
         <div className="reveal">
           <p className="micro">關於我們</p>
           <h1 className="display">在鏈上建立<span>信任</span></h1>

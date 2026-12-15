@@ -5,10 +5,12 @@ import BlogNav from "../BlogNav";
 export default function ContentBlogWhyOnChainComplianceJP() {
   return (
     <>
-      <ArticleCover slug="why-on-chain-compliance">
-        <p className="micro">ブログ — 2026年6月 · アーキテクチャ · 6分</p>
-        <h1>オンチェーン<br /><span>制御の境界</span></h1>
-        <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>オンチェーン実行とオフチェーンサービスは、コンプライアンスシステムの異なる課題を解決します。各層の保証、証拠、障害時の動作を明示する必要があります。</p>
+      <ArticleCover
+        slug="why-on-chain-compliance" lang="jp"
+        lead="オンチェーン実行とオフチェーンサービスは、コンプライアンスシステムの異なる課題を解決します。各層の保証、証拠、障害時の動作を明示する必要があります。"
+      >
+        <p className="micro">ブログ · アーキテクチャ</p>
+        <h1>オンチェーン<wbr /><span>制御の境界</span></h1>
       </ArticleCover>
 
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>
@@ -80,7 +82,7 @@ export default function ContentBlogWhyOnChainComplianceJP() {
 
       <p>対象実行パスは利用可能なチェーン状態を読むことで、コントラクト実行中の HTTP 要求を回避できます。ただし、設定済みレジストリ、上流更新プロセス、RPC・ネットワーク状態、有効なポリシー状態への依存は残り、テストと監視が必要です。</p>
 
-      <h2>レビューチェックリスト</h2>
+      <h2>レビュー<wbr />チェックリスト</h2>
 
       <p>すべての入口と無効状態を棚卸しし、ロール、アップグレード、データ来歴、鮮度、障害時の動作を検証します。実行前後のフック結果を独立にテストし、身元、所有権、調査、報告の保護されたオフチェーン証拠を保持します。デプロイに適した法的・セキュリティレビューを受けてください。</p>
 

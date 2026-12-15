@@ -5,11 +5,31 @@ const routes = [
   { locale: "cn", path: "/cn/blog/why-on-chain-compliance" },
   { locale: "tw", path: "/tw/blog/why-on-chain-compliance" },
   { locale: "jp", path: "/jp/blog/why-on-chain-compliance" },
-];
+] as const;
 const sources = [
   "https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantStableCoin.sol",
   "https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/FidesCompliance.sol",
 ];
+
+test("article dates and reading times share a line below the headline in each language", async ({ page }) => {
+  const readingTime = { en: "6 min read", cn: "6 分钟阅读", tw: "6 分鐘閱讀", jp: "6分で読めます" };
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const { locale, path } of routes) {
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    const cover = page.locator(".article-cover");
+    const date = cover.locator("time");
+    const duration = cover.getByText(readingTime[locale], { exact: true });
+    await expect(date).toHaveAttribute("datetime", "2026-06");
+    await expect(duration).toBeVisible();
+    const title = await cover.getByRole("heading", { level: 1 }).boundingBox();
+    const published = await date.boundingBox();
+    const estimate = await duration.boundingBox();
+    expect(published!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+    expect(Math.abs(published!.y - estimate!.y)).toBeLessThan(2);
+    expect(Math.abs(published!.height - estimate!.height)).toBeLessThan(2);
+  }
+});
 
 for (const { locale, path } of routes) {
   test(`architecture references: ${locale} code and links remain accessible`, async ({ page }) => {

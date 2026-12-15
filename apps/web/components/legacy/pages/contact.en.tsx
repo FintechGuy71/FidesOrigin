@@ -93,7 +93,7 @@ export default function ContentContactEN() {
       </div>
     </section>
 
-    <section className="section" style={{ "paddingTop": "0" }}>
+    <section className="section form-section">
       <div className="container contact-layout">
         <div className="contact-form reveal">
           {/* 真实收单：POST 网关 /contact；mailto 仅作失败时的降级链接。 */}

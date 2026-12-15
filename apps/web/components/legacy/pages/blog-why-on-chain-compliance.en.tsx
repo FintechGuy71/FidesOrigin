@@ -5,10 +5,12 @@ import BlogNav from "../BlogNav";
 export default function ContentBlogWhyOnChainComplianceEN() {
   return (
     <>
-      <ArticleCover slug="why-on-chain-compliance">
-        <p className="micro">Blog — June 2026 · Architecture · 6 min read</p>
+      <ArticleCover
+        slug="why-on-chain-compliance" lang="en"
+        lead="On-chain execution and off-chain services solve different parts of a compliance system. Define the guarantee each layer provides, its evidence, and its failure behavior."
+      >
+        <p className="micro">Blog · Architecture</p>
         <h1>On-Chain <span>Control Boundaries</span></h1>
-        <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>On-chain execution and off-chain services solve different parts of a compliance system. Define the guarantee each layer provides, its evidence, and its failure behavior.</p>
       </ArticleCover>
 
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>

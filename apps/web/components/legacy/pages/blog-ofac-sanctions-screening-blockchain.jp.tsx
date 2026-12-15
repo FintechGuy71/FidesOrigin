@@ -5,14 +5,9 @@ export default function ContentBlogOfacSanctionsScreeningBlockchainJP() {
   return (
     <>
       <article className="blog-article">
-        <ArticleCover slug="ofac-sanctions-screening-blockchain">
+        <ArticleCover slug="ofac-sanctions-screening-blockchain" lang="jp">
           <p className="micro">ブログ · 制裁</p>
-          <h1>OFAC<br />スクリーニング<br />制御</h1>
-          <div className="blog-meta">
-            <span>2026年7月</span>
-            <span className="tag">コンプライアンス</span>
-            <span>6分で読めます</span>
-          </div>
+          <h1>OFAC<br />スクリーニング制御</h1>
         </ArticleCover>
         <div className="container">
           <div className="blog-content reveal">

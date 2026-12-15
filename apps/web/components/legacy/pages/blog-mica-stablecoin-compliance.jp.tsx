@@ -5,14 +5,9 @@ export default function ContentBlogMicaStablecoinComplianceJP() {
   return (
     <>
       <article className="blog-article">
-        <ArticleCover slug="mica-stablecoin-compliance">
+        <ArticleCover slug="mica-stablecoin-compliance" lang="jp">
           <p className="micro">ブログ · 規制</p>
-          <h1>MiCA の<br />ステーブルコイン<br />規制</h1>
-          <div className="blog-meta">
-            <span>2026年7月</span>
-            <span className="tag">規制</span>
-            <span>6分で読めます</span>
-          </div>
+          <h1>MiCA の<br />ステーブルコイン規制</h1>
         </ArticleCover>
         <div className="container">
           <div className="blog-content reveal">

@@ -114,6 +114,7 @@ const jp: Dict = {
     scoreLabel: "リスクスコア",
     tierLabel: "リスク層",
     sourceLabel: "ソース",
+    sourcesLabel: "データソース",
     tagsLabel: "タグ",
     entityLabel: "エンティティ名",
     invalidAddress: "無効なアドレス",

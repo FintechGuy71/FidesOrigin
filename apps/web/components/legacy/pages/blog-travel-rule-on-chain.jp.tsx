@@ -5,14 +5,9 @@ export default function ContentBlogTravelRuleOnChainJP() {
   return (
     <>
       <article className="blog-article">
-        <ArticleCover slug="travel-rule-on-chain">
+        <ArticleCover slug="travel-rule-on-chain" lang="jp">
           <p className="micro">ブログ · 規制</p>
           <h1>トラベルルール<br className="jp-title-mobile-break" />の設計</h1>
-          <div className="blog-meta">
-            <span>2026年8月</span>
-            <span className="tag">規制</span>
-            <span>5分で読めます</span>
-          </div>
         </ArticleCover>
         <div className="container">
           <div className="blog-content reveal">

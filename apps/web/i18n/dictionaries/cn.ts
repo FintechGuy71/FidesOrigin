@@ -114,6 +114,7 @@ const cn: Dict = {
     scoreLabel: "风险分数",
     tierLabel: "风险等级",
     sourceLabel: "来源",
+    sourcesLabel: "数据来源",
     tagsLabel: "标签",
     entityLabel: "实体名称",
     invalidAddress: "无效地址",

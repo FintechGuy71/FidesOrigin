@@ -65,7 +65,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
 
       <section className="section bg-secondary" style={{ paddingTop: "72px" }}>
         <div className="container">
-          <div className="grid gap-10 lg:grid-cols-2 lg:items-start">
+          <div className="verification-panels grid gap-10 lg:grid-cols-2">
             <div className="reveal">
               <h2 className="h2">{d.liveTitle}</h2>
               <p className="mt-4 text-base leading-relaxed" style={{ color: "var(--text-secondary)" }}>{d.liveBody}</p>
@@ -93,7 +93,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
               </div>
             </div>
 
-            <div className="reveal lg:pt-1">
+            <div className="reveal">
               <h2 className="h2">{d.queryTitle}</h2>
               <p className="mt-4 text-base leading-relaxed" style={{ color: "var(--text-secondary)" }}>{d.queryBody}</p>
               <HeroScreen d={hero.screen} lang={lang} />

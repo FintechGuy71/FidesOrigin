@@ -5,10 +5,12 @@ import BlogNav from "../BlogNav";
 export default function ContentBlogWhyOnChainComplianceTW() {
   return (
     <>
-      <ArticleCover slug="why-on-chain-compliance">
-        <p className="micro">部落格 — 2026 年 6 月 · 架構 · 6 分鐘閱讀</p>
-        <h1>鏈上<br /><span>控制邊界</span></h1>
-        <p className="lead" style={{ "maxWidth": "600px", "marginTop": "20px" }}>鏈上執行與鏈下服務解決合規系統的不同問題。需要明確每層提供的保證、證據與失敗行為。</p>
+      <ArticleCover
+        slug="why-on-chain-compliance" lang="tw"
+        lead="鏈上執行與鏈下服務解決合規系統的不同問題。需要明確每層提供的保證、證據與失敗行為。"
+      >
+        <p className="micro">部落格 · 架構</p>
+        <h1>鏈上<span>控制邊界</span></h1>
       </ArticleCover>
 
     <article className="article container" style={{ "maxWidth": "720px", "paddingTop": "60px", "paddingBottom": "60px" }}>

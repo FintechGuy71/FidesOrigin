@@ -48,6 +48,19 @@ test("a repeated failure updates the existing alert instead of creating duplicat
   assert.match(mock.calls[1].url, /\/issues\/41\/comments$/);
 });
 
+test("a scheduled success cannot clear an outstanding release failure", async () => {
+  const failure = mockGitHub([]);
+  await reconcileWorkflowAlert({ ...context, release: true, status: "failure", fetchImpl: failure.fetchImpl });
+  const issue = { number: 17, title: JSON.parse(failure.calls[1].init.body).title };
+  const mock = mockGitHub([issue]);
+  const regular = await reconcileWorkflowAlert({ ...context, status: "success", fetchImpl: mock.fetchImpl });
+  assert.equal(regular.action, "healthy");
+  assert.equal(mock.calls.length, 1);
+  const release = await reconcileWorkflowAlert({ ...context, release: true, status: "success", fetchImpl: mock.fetchImpl });
+  assert.equal(release.action, "closed");
+  assert.equal(release.issueNumber, 17);
+});
+
 test("recovery comments once and closes the matching alert", async () => {
   const mock = mockGitHub([{ number: 41, title }]);
   const result = await reconcileWorkflowAlert({ ...context, status: "success", fetchImpl: mock.fetchImpl });
@@ -81,9 +94,13 @@ test("API failures are explicit and do not expose the token", async () => {
   );
 });
 
-test("production alert reads job.status outside the step condition", async () => {
+test("production alert serializes issue edits and reports only the completed verification result", async () => {
   const { readFileSync } = await import("node:fs");
   const workflow = readFileSync(new URL("../../../.github/workflows/production-ui-verification.yml", import.meta.url), "utf8");
-  assert.match(workflow, /ALERT_STATUS:\s*\$\{\{\s*job\.status\s*\}\}/);
+  assert.match(workflow, /needs: verify/);
+  assert.ok(workflow.includes("ALERT_RELEASE: ${{ github.event_name == 'push' }}"));
+  assert.match(workflow, /group: production-ui-alert\s+cancel-in-progress: false/);
+  assert.match(workflow, /needs\.verify\.result == 'success' \|\| needs\.verify\.result == 'failure'/);
+  assert.match(workflow, /ALERT_STATUS:\s*\$\{\{\s*needs\.verify\.result\s*\}\}/);
   assert.doesNotMatch(workflow, /ALERT_STATUS:.*failure\(\)/);
 });

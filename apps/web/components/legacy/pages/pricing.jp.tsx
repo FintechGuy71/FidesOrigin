@@ -9,7 +9,7 @@ export default function ContentPricingJP() {
           <div className="page-study"><StudioImage subject="plans" compact priority /></div>
         <div className="reveal">
           <p className="micro">料金</p>
-          <h1 className="display">シンプルで透明な<span>料金体系</span></h1>
+          <h1 className="display">シンプルで透明な<wbr /><span>料金体系</span></h1>
           <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>無料で始められ、成長に合わせてスケール。隠れた費用も長期契約もありません。</p>
         </div>
       </div>

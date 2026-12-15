@@ -5,7 +5,7 @@ export default function ContentUseCasesStablecoinComplianceEN() {
     <>
       <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" subject="use-case-stablecoin" priority />
+        <Image className="editorial-hero-art" subject="use-case-stablecoin" lang="en" priority />
         <div className="reveal">
           <p className="micro">Use Case</p>
           <h1 className="display">Stablecoin <span>Execution Controls</span></h1>

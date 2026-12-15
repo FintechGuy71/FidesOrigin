@@ -128,7 +128,7 @@ export default function ContentDocsJP() {
         </div>
       </div>
 
-      <h2>Sepolia テストネットコントラクト</h2>
+      <h2>Sepolia テストネット<wbr />コントラクト</h2>
       <p>Sepolia テストネット（chainId: 11155111）でプロトコルとやり取りできます。</p>
       <p className="docs-note"><strong>レジストリ v3.1.0：</strong>Sepolia はテストネットです。統合前に現在のレジストリとコントラクトインターフェースを確認してください。過去のアドレスは相互に代替できません。</p>
       <div className="docs-table-wrap" tabIndex={0}>

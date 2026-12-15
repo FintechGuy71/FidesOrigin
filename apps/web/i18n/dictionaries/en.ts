@@ -113,6 +113,7 @@ const en = {
     scoreLabel: "Risk Score",
     tierLabel: "Risk Tier",
     sourceLabel: "Source",
+    sourcesLabel: "Data sources",
     tagsLabel: "Tags",
     entityLabel: "Entity Name",
     invalidAddress: "Invalid Address",

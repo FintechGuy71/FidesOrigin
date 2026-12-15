@@ -5,7 +5,7 @@ export default function ContentAboutCN() {
     <>
       <section className="about-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" subject="about-trust" priority />
+        <Image className="editorial-hero-art" subject="about-trust" lang="cn" priority />
         <div className="reveal">
           <p className="micro">关于我们</p>
           <h1 className="display">构建<span>链上</span>信任</h1>

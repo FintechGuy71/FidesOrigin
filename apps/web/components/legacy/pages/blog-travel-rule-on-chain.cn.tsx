@@ -5,14 +5,9 @@ export default function ContentBlogTravelRuleOnChainCN() {
   return (
     <>
       <article className="blog-article">
-        <ArticleCover slug="travel-rule-on-chain">
+        <ArticleCover slug="travel-rule-on-chain" lang="cn">
           <p className="micro">博客 · 监管</p>
           <h1>旅行规则架构</h1>
-          <div className="blog-meta">
-            <span>2026 年 8 月</span>
-            <span className="tag">监管</span>
-            <span>5 分钟阅读</span>
-          </div>
         </ArticleCover>
         <div className="container">
           <div className="blog-content reveal">

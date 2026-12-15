@@ -91,6 +91,24 @@ for (const viewport of viewports) {
   });
 }
 
+test("mobile risk illustration stays legible and clear of the heading", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("https://api.studio.thegraph.com/**", route => route.abort());
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const prefix of ["", "/cn", "/tw", "/jp"]) {
+      await page.goto(prefix + "/address-check");
+      await page.evaluate(() => document.fonts.ready);
+      const image = await page.locator("main img").first().boundingBox();
+      const heading = await page.locator("h1").boundingBox();
+      const label = await page.locator(".micro").first().boundingBox();
+      expect.soft(image!.width, prefix).toBeGreaterThanOrEqual(width / 3);
+      expect.soft(image!.y + image!.height).toBeLessThanOrEqual(heading!.y);
+      expect.soft(label!.x + label!.width).toBeLessThanOrEqual(image!.x);
+    }
+  }
+});
+
 test("art precision: reduced motion keeps an interactive, static poster until requested", async ({ page }) => {
   const video: string[] = [];
   await page.emulateMedia({ reducedMotion: "reduce" });

@@ -145,7 +145,8 @@
   .fio-art-hero .container { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.25rem; align-items: center; }
   .fio-art-hero .container > .reveal { order: 1; min-width: 0; }
   .fio-art-hero .art-picture { order: 2; width: 100%; min-width: 0; }
-  .fio-art-hero .audit-stats { order: 3; }
+  .fio-art-hero .container > .audit-stats { grid-column: 1 / -1; order: 3; margin-top: 0; background: transparent; }
+  .section-intro + .audit-card { margin-top: var(--space-6); }
   /* 插画面板跟着 Hero 的墨色表面走：面板底 = Hero 底 + 一层极淡的青色光，
      线条与色块由 .fio-art 的 ink 令牌绘制，因此比面板底亮一档。
      纸色底（--editorial-art-bg）只留给纸色表面上的 .blog-thumb / .scenario-art。 */
@@ -494,13 +495,10 @@
 
   /* ── 15. 桌面栅格 ──────────────────────────────────────────────── */
   @media (min-width: 64rem) {
+    .fio-page-hero.demo-hero { padding-block: calc(var(--header-h) + 2.5rem) 2.5rem !important; }
     .fio-art-hero .container { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: clamp(2.5rem, 5vw, 5rem); }
-    .fio-art-hero .container > .reveal { grid-column: 1 / 7; }
+    .fio-art-hero .container > .reveal:not(.audit-stats) { grid-column: 1 / 7; }
     .fio-art-hero .art-picture { grid-column: 7 / 13; }
-    /* .audit-stats 同时带 .reveal，而 .fio-art-hero .container > .reveal 的
-       grid-column: 1 / 7 特异性更高，会把统计带压进左半栏、标签折成三行。
-       这里用同样高的特异性把统计带放回整行。 */
-    .fio-art-hero .container > .audit-stats { grid-column: 1 / -1; order: 3; }
     .fio-art-hero.sec-hero .container { row-gap: 1.25rem; }
     /* 1280×800 下栅格行高由文字栏（600px）决定，插画上限不生效；顶部内边距原为
        header-h + 4.8rem，收敛到 header-h + 2.5rem（与 ≤63.99rem 档一致），整体
@@ -570,6 +568,7 @@
     font-style: normal !important;
   }
   [lang="ja"] .verification-title-main, [lang="ja"] .security-title-main { white-space: nowrap; }
+  [lang="ja"] :is(.verification-title-main, .security-title-main) + span { display: inline-block; }
   [lang="ja"] .security-title-main {
     color: inherit !important;
     -webkit-text-fill-color: currentColor !important;

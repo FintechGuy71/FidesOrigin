@@ -14,7 +14,7 @@ export default function Home({ lang }: { lang: Locale }) {
     <>
       <Hero d={dict.home.hero} lang={lang} />
       <Workflows d={dict.home.workflows} />
-      <Features d={dict.home.features} />
+      <Features d={dict.home.features} lang={lang} />
       <Segments d={dict.home.segments} lang={lang} />
       <Trust d={dict.home.trust} lang={lang} />
       <Testimonials d={dict.home.journey} />

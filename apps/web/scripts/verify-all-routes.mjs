@@ -1,8 +1,9 @@
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import screeningTotals from "../test/visual/protocol-stats.json" with { type: "json" };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -47,7 +48,7 @@ async function mockNetwork(page) {
   await page.route("**/api/v1/dashboard/stats", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ stats: dashboardStats }) }));
   await page.route("**/api/v1/dashboard/events", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ events: [] }) }));
   await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ onchain_profiles_total: 1 }) }));
-  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }] } }) }));
+  await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { protocolStats: screeningTotals, riskProfiles: [{ id: `0x${"1".repeat(40)}` }] } }) }));
   // Isolate analytics before page code runs: no third-party preflight, beacon, or
   // keepalive request can stall a real-host navigation or outlive a closed page.
   await page.addInitScript(() => {
@@ -116,6 +117,11 @@ try {
         if (!response || response.status() !== expectedStatus) errors.push(`navigation: ${response?.status() ?? "no response"} (expected ${expectedStatus})`);
         await page.locator("h1:visible").first().waitFor({ state: "visible", timeout: 15_000 });
         await page.evaluate(() => document.fonts.ready);
+        if (route.endsWith("/address-check")) {
+          const totals = page.locator(".ac-summary .num");
+          await expect(totals).toHaveText(["12", "9", "1", "2"]);
+          check.screeningTotals = await totals.allTextContents();
+        }
         check.mainCount = await page.locator('main, [role="main"]').count();
         check.h1Visible = (await page.locator("h1:visible").count()) > 0;
         check.overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.body.scrollWidth - window.innerWidth));
