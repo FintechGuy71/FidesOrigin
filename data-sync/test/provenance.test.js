@@ -612,7 +612,7 @@ test('sync: 重试耗尽 → ok=false 且 failedBatches 计数（让 workflow �
   assert.ok(r.results[0].error.includes('underpriced'));
 });
 
-test('sync: 交易 revert（status!=1）视为失败并重试', async () => {
+test('sync: 已入块的交易 revert（status!=1）视为失败，保留原哈希且不重发', async () => {
   const mk = makeMockContract({}, 0);
   mk.contract.batchUpdateRiskProfiles = Object.assign(
     async () => ({ hash: '0xrev', wait: async () => ({ status: 0, hash: '0xrev', blockNumber: 1, gasUsed: 1n, logs: [] }) }),
@@ -624,6 +624,8 @@ test('sync: 交易 revert（status!=1）视为失败并重试', async () => {
   });
   assert.strictEqual(r.ok, false);
   assert.ok(r.results[0].error.includes('reverted'));
+  assert.equal(r.results[0].attempts, 1);
+  assert.equal(r.results[0].hash, '0xrev');
 });
 
 test('sync: 无变化时零交易（不发无谓写入）', async () => {
