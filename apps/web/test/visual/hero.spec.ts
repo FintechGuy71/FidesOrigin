@@ -33,6 +33,32 @@ test.describe("native hero poster", () => {
   });
 });
 
+test("the transaction is drawn before application scripts arrive", async ({ page }) => {
+  await mockMetrics(page);
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/_next/static/chunks/*.js", async route => {
+    await waiting;
+    await route.continue();
+  });
+  try {
+    await page.goto("/", { waitUntil: "commit" });
+    const canvas = page.locator(".origin-field-canvas");
+    await expect.poll(() => canvas.evaluate((el: HTMLCanvasElement) => {
+      const ctx = el.getContext("2d");
+      if (!ctx) return false;
+      const sample = (x: number) => ctx.getImageData(x, el.height / 2, 1, 1).data;
+      const center = sample(el.width / 2);
+      const edge = sample(10);
+      return center[3] > 0 && edge[3] > 0 && center[0] !== edge[0];
+    })).toBe(true);
+    await expect(page.locator("#hero-address")).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(page.locator("#hero-address")).toBeEnabled({ timeout: 15_000 });
+});
+
 test("hero canvas renders and the page has no runtime or local asset errors", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

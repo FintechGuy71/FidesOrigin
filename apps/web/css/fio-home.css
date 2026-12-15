@@ -33,8 +33,8 @@
   .origin-secondary:hover, .origin-play:hover { color: var(--accent-paper); }
   .origin-visual { min-width: 0; margin-inline: calc(-1 * var(--site-inset)); }
   .origin-field, .origin-stage { position: relative; }
-  .origin-static { display: block; width: 100%; height: auto; aspect-ratio: 14/11; }
-  .origin-field-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .origin-static, .origin-field-canvas { display: block; width: 100%; height: auto; aspect-ratio: 14/11; }
+  .origin-field-canvas[data-fallback] { background: url("/studio/engine.avif") center/contain no-repeat; }
   .origin-key { display: flex; margin: -1.5rem var(--site-inset) 1rem; align-items: center; justify-content: center; gap: 1.5rem; position: relative; }
   .hero-field-art { display: block; width: min(52%, 18rem); }
   .hero-field-art svg { width: 100%; color: var(--p-muted); fill: currentColor; font: 500 16px var(--font-sans); }

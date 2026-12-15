@@ -14,6 +14,22 @@ const poster = "/studio/engine.avif";
 const sizes = "/studio/engine-840.avif 840w, " + poster + " 1344w";
 const slot = "(max-width: 800px) 100vw, (max-width: 1560px) 58vw, 920px";
 
+// Start the static first frame as soon as its image arrives, independently of
+// React hydration. Only the animation controller needs the application bundle.
+const firstFrame = `(() => {
+  const canvas = document.currentScript.previousElementSibling;
+  const image = canvas.querySelector("img");
+  const context = canvas.getContext("2d");
+  if (!context || !image) return;
+  const draw = () => {
+    if (canvas.isConnected && image.naturalWidth) {
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    }
+  };
+  if (image.complete) draw();
+  else image.addEventListener("load", draw, { once: true });
+})();`;
+
 export default function OriginField({ lang }: { lang: Locale }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -28,6 +44,7 @@ export default function OriginField({ lang }: { lang: Locale }) {
     if (!canvas || !film || !still) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
+      canvas.dataset.fallback = '';
       setState("error");
       return;
     }
@@ -102,10 +119,12 @@ export default function OriginField({ lang }: { lang: Locale }) {
   return (
     <div className="origin-field">
       <div className="origin-stage">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img ref={image} className="origin-static" src={poster} srcSet={sizes} sizes={slot}
-          width="1344" height="1056" fetchPriority="high" alt="" />
-        <canvas ref={ref} className="origin-field-canvas" width="1344" height="1056" aria-hidden="true" />
+        <canvas ref={ref} className="origin-field-canvas" width="1344" height="1056" aria-hidden="true">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img ref={image} className="origin-static" src={poster} srcSet={sizes} sizes={slot}
+            width="1344" height="1056" fetchPriority="high" alt="" />
+        </canvas>
+        <script dangerouslySetInnerHTML={{ __html: firstFrame }} />
       </div>
       <video muted playsInline hidden preload="none" ref={playback} aria-hidden="true" />
       <div className="origin-key">
