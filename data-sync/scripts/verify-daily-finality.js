@@ -7,10 +7,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { Interface, Transaction, getAddress, isHexString, keccak256 } = require('ethers');
 const { OWNER, RISK, MERKLE } = require('../src/sepoliaPermissions');
 
-const nodes = [
-  'https://ethereum-sepolia-rpc.publicnode.com',
-  'https://sepolia.gateway.tenderly.co',
-];
+const { readPair, readOnly: rpc } = require('../src/sepoliaRead');
 const methods = new Map([
   ['profiles', '0xff7cc7f6'],
   ['delist', '0x59ccf211'],
@@ -18,28 +15,6 @@ const methods = new Map([
 ]);
 function check(ok, what) {
   if (!ok) throw new Error('Sepolia verification failed: ' + what);
-}
-
-async function rpc(url, method, params) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        redirect: 'error',
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        signal: AbortSignal.timeout(15000),
-      });
-      if (response.ok) {
-        const { result } = await response.json();
-        if (result != null) return result;
-      }
-    } catch {
-      /* read-only endpoint unavailable */
-    }
-    if (attempt < 2) await sleep(2500);
-  }
-  throw new Error('Public node did not return ' + method);
 }
 
 const events = new Interface([
@@ -175,35 +150,33 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
     'journal'
   );
   const deadline = Date.now() + timeout;
-  const results = await Promise.all(
-    nodes.map(async (url) => {
-      check(BigInt(await read(url, 'eth_chainId', [])) === 11155111n, 'chain');
-      let highest = 0;
-      for (const row of rows) {
-        const r = await read(url, 'eth_getTransactionReceipt', [row.hash]);
-        check(
-          r.status === '0x1' && r.transactionHash === row.hash && Number(r.blockNumber) > 0,
-          'receipt'
-        );
-        highest = Math.max(highest, Number(r.blockNumber));
-      }
-      while (true) {
-        const final = await read(url, 'eth_getBlockByNumber', ['finalized', false]);
-        if (Number(final.number) >= highest) break;
-        check(Date.now() < deadline, 'not finalized within the time limit, do not resubmit');
-        await sleep(45000);
-      }
-      const verified = [];
-      for (const row of rows) {
-        const tx = await read(url, 'eth_getTransactionByHash', [row.hash]);
-        const receipt = await read(url, 'eth_getTransactionReceipt', [row.hash]);
-        check(Number(receipt.blockNumber) <= highest, 'receipt moved beyond checked height');
-        const block = await read(url, 'eth_getBlockByNumber', [receipt.blockNumber, false]);
-        verified.push(verifyTransaction(row, tx, receipt, block));
-      }
-      return verified;
-    })
-  );
+  const results = await readPair(async (url) => {
+    check(BigInt(await read(url, 'eth_chainId', [])) === 11155111n, 'chain');
+    let highest = 0;
+    for (const row of rows) {
+      const r = await read(url, 'eth_getTransactionReceipt', [row.hash]);
+      check(
+        r.status === '0x1' && r.transactionHash === row.hash && Number(r.blockNumber) > 0,
+        'receipt'
+      );
+      highest = Math.max(highest, Number(r.blockNumber));
+    }
+    while (true) {
+      const final = await read(url, 'eth_getBlockByNumber', ['finalized', false]);
+      if (Number(final.number) >= highest) break;
+      check(Date.now() < deadline, 'not finalized within the time limit, do not resubmit');
+      await sleep(45000);
+    }
+    const verified = [];
+    for (const row of rows) {
+      const tx = await read(url, 'eth_getTransactionByHash', [row.hash]);
+      const receipt = await read(url, 'eth_getTransactionReceipt', [row.hash]);
+      check(Number(receipt.blockNumber) <= highest, 'receipt moved beyond checked height');
+      const block = await read(url, 'eth_getBlockByNumber', [receipt.blockNumber, false]);
+      verified.push(verifyTransaction(row, tx, receipt, block));
+    }
+    return verified;
+  });
   check(JSON.stringify(results[0]) === JSON.stringify(results[1]), 'public nodes disagree');
   return results[0];
 }
