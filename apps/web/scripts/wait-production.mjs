@@ -41,6 +41,22 @@ export async function waitForRelease(sha, { fetchPage = fetch, sleep = pause, at
   }
 }
 
+// CountUp can still display zero or an intermediate number when the status
+// becomes live. Read the risk metric itself and require the observed API total.
+export async function readRiskCount(page, expected, timeout = 5000) {
+  if (expected !== null && (!Number.isSafeInteger(expected) || expected < 0)) {
+    throw new Error('Invalid live risk address count');
+  }
+  const target = expected === null ? null : expected.toLocaleString('en-US');
+  const handle = await page.waitForFunction((target) => {
+    const metric = document.querySelector('.origin-metrics .origin-metric:first-child .fio-num');
+    const text = metric?.textContent?.trim();
+    if (!metric?.getClientRects().length || !/^\d{1,3}(,\d{3})+$/.test(text)) return false;
+    return target === null || text === target ? text : false;
+  }, target, { timeout });
+  return handle.jsonValue();
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await waitForRelease(process.env.GITHUB_SHA);
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkRelease, waitForRelease } from './wait-production.mjs';
+import { checkRelease, readRiskCount, waitForRelease } from './wait-production.mjs';
 
 const current = 'a'.repeat(40);
 const old = 'b'.repeat(40);
@@ -32,6 +32,31 @@ test('requires the target revision on all four public homepages without cache bu
     return page(current, url);
   });
   assert.deepEqual(seen.sort(), ['https://fidesorigin.com/', 'https://fidesorigin.com/cn', 'https://fidesorigin.com/jp', 'https://fidesorigin.com/tw']);
+});
+
+test('the live address count must finish animating to the total in its own response', async (t) => {
+  const metric = { textContent: '0', getClientRects: () => [1] };
+  const document = { querySelector: selector => selector === '.origin-metrics .origin-metric:first-child .fio-num'
+    ? metric : { textContent: '8,999', getClientRects: () => [1] } };
+  const page = {
+    async waitForFunction(check, target) {
+      assert.equal(target, '5,361');
+      for (const text of ['0', '724', '2,154', '5,348']) {
+        metric.textContent = text;
+        assert.equal(check(target), false);
+      }
+      metric.textContent = target;
+      return { jsonValue: () => check(target) };
+    },
+  };
+  const previous = globalThis.document;
+  globalThis.document = document;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  assert.equal(await readRiskCount(page, 5361), '5,361');
+  await assert.rejects(readRiskCount(page, undefined), /Invalid live/);
 });
 
 test('a stale localized page delays the browser audit, then a fresh set passes', async () => {
