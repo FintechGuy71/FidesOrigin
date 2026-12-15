@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { dailyEvidence, recordEvidence } = require('../src/dailyEvidence');
 
 function complete() {
@@ -47,6 +48,22 @@ test('a skipped database, missing check, or incomplete readback cannot verify a 
     change(input);
     assert.equal(dailyEvidence(input, 'schedule').verified, false);
   }
+});
+
+test('a required manual live run exits nonzero if the actual upsert failed after preflight', () => {
+  const result = complete();
+  result.backendDb.status = 'failed';
+  const child = spawnSync(process.execPath, ['-e', `
+    const { DailySyncService, main } = require('./scripts/daily-sync');
+    DailySyncService.prototype.run = async () => (${JSON.stringify(result)});
+    main();
+  `], {
+    cwd: path.join(__dirname, '..'),
+    env: { GITHUB_EVENT_NAME: 'workflow_dispatch', BACKEND_SYNC_REQUIRED: 'true' },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 1);
+  assert.match(child.stderr, /Daily sync incomplete/);
 });
 
 test('appends evidence to the runner summary and leaves an existing entry intact', t => {

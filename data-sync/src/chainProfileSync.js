@@ -7,7 +7,7 @@
  *      本模块先读链上现状做 diff，只写「状态不一致」的地址；无变化则零交易。
  *   2. 【字段不一致】原实现 `tags = batch.map(() => [])` 恒传空数组，
  *      而本地存储已有 sources 多源归因 —— 链上 tags 与本地不一致。
- *      本模块把规范标签集编码为 bytes32[] 上链，与本地/后端库同源。
+ *      来源标签与本地和后端同源。仍受 OFAC 制裁的档案额外保留链上的 FATF 周标签。
  *   3. 【失败无重试】原实现批次失败只 catch 记 error 就继续，瞬时故障（RPC 抖动、
  *      nonce 竞争、限流）会造成静默数据缺口。本模块加指数退避重试。
  *
@@ -21,7 +21,7 @@
 'use strict';
 
 const { ethers } = require('ethers');
-const { tagsForEntry, checkBytes32Safe, MAX_TAGS_PER_ADDRESS } = require('./riskGrading');
+const { tagsForEntry, checkBytes32Safe, TAG_BY_STRING, MAX_TAGS_PER_ADDRESS } = require('./riskGrading');
 
 /** 合约单批上限（与 RiskRegistry.BATCH_MAX_SIZE 一致） */
 const BATCH_MAX_SIZE = 100;
@@ -66,7 +66,7 @@ function encodeTags(entry) {
   const dropped = [];
   for (const t of raw) {
     if (kept.length >= MAX_TAGS_PER_ADDRESS) { dropped.push(t); continue; }
-    if (!checkBytes32Safe(t).ok) { dropped.push(t); continue; }
+    if (!Object.hasOwn(TAG_BY_STRING, t) || !checkBytes32Safe(t).ok) { dropped.push(t); continue; }
     kept.push(t);
   }
   return { tags: kept, dropped };
@@ -88,6 +88,22 @@ function normalizeOnChain(profile) {
   };
 }
 
+// Only the weekly FATF publisher's descriptive tags can outlive a daily refresh.
+const FATF_TAGS = new Set([
+  'fatf-blacklist', 'fatf-call-for-action', 'fatf-greylist', 'fatf-increased-monitoring',
+]);
+
+function isFatfTag(tag) {
+  if (FATF_TAGS.has(tag) || /^country:[A-Z]{2}$/.test(tag)) return true;
+  if (!tag.startsWith('entity:')) return false;
+  const name = tag.slice('entity:'.length);
+  return name.trim().length > 0 && Buffer.byteLength(name, 'utf8') <= 24 && !/\p{Cc}/u.test(name);
+}
+
+function liveOfac(tag) {
+  return tag === 'OFAC_SDN' || tag === 'OFAC_SDN_ADVANCED';
+}
+
 /**
  * 目标状态 → 可比对的规范形态
  *
@@ -99,18 +115,32 @@ function normalizeOnChain(profile) {
  *   - 仍未给出 → 保持既有默认 true（制裁管道语义，向后兼容）。
  *
  * @param {object} entry
- * @param {object} opts { sanctionedDefault }
+ * @param {object} opts { sanctionedDefault, initialProfiles }
  */
 function normalizeTarget(entry, opts = {}) {
   const { tags } = encodeTags(entry);
+  const previous = opts?.initialProfiles?.get(entry.address.toLowerCase());
   const fallback = opts && opts.sanctionedDefault !== undefined
     ? Boolean(opts.sanctionedDefault)
     : true;
+  const sanctioned = entry.sanctioned !== undefined ? Boolean(entry.sanctioned) : fallback;
+  if (sanctioned && tags.some(liveOfac)
+      && previous?.exists && previous.sanctioned && previous.tags.some(liveOfac)) {
+    tags.push(...previous.tags.filter(isFatfTag));
+  }
+  const unique = new Set(tags);
+  // tagsForEntry caps local tags. A chain plan must never silently lose a source.
+  const sourceDropped = Array.isArray(entry.sources) && entry.sources.some(
+    source => Object.hasOwn(TAG_BY_STRING, source) && !unique.has(source)
+  );
+  if (sourceDropped || unique.size > MAX_TAGS_PER_ADDRESS) {
+    throw new Error(`Daily profile exceeds MAX_TAGS_PER_ADDRESS for ${entry.address}`);
+  }
   return {
     riskScore: Number(entry.riskScore) || 0,
     tier: Number(entry.tier) || 0,
-    sanctioned: entry.sanctioned !== undefined ? Boolean(entry.sanctioned) : fallback,
-    tags: [...tags].sort(),
+    sanctioned,
+    tags: [...unique].sort(),
   };
 }
 
@@ -165,8 +195,8 @@ async function readOnChainProfiles(contract, addresses, opts = {}) {
  *
  * @param {object} contract RiskRegistry 实例
  * @param {Array} entries 目标档案（含 address/riskScore/tier/sources）
- * @param {object} opts { onLog, sanctionedDefault }
- * @returns {{changed: Array, unchanged: number, readErrors: Array, details: Array}}
+ * @param {object} opts { onLog, sanctionedDefault, initialProfiles }
+ * @returns {{changed: Array, unchanged: number, readErrors: Array, details: Array, initialProfiles: Map}}
  */
 async function diffAgainstChain(contract, entries, opts = {}) {
   const log = opts.onLog || (() => {});
@@ -175,17 +205,21 @@ async function diffAgainstChain(contract, entries, opts = {}) {
   log(`   🔎 Reading on-chain state for ${addresses.length} addresses...`);
   const { profiles, errors } = await readOnChainProfiles(contract, addresses, opts);
   if (errors.length) {
-    log(`   ⚠️ ${errors.length} on-chain reads failed (will be treated as needing write)`);
+    log(`   ⚠️ ${errors.length} on-chain reads failed (unknown profile state)`);
   }
 
   const changed = [];
   const details = [];
+  // Reuse the pre-write snapshot. Deriving expected tags from a later read
+  // would make a lost enrichment invisible to verification.
+  const initialProfiles = opts.initialProfiles ?? new Map();
   let unchanged = 0;
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
-    const target = normalizeTarget(entry, opts);
     const onchain = profiles[i] ? normalizeOnChain(profiles[i]) : null;
+    if (!opts.initialProfiles) initialProfiles.set(entry.address.toLowerCase(), onchain);
+    const target = normalizeTarget(entry, { ...opts, initialProfiles });
 
     if (onchain && fingerprint(onchain) === fingerprint(target)) {
       unchanged++;
@@ -203,7 +237,7 @@ async function diffAgainstChain(contract, entries, opts = {}) {
   }
 
   log(`   📊 Diff: ${changed.length} to write, ${unchanged} already in sync, ${errors.length} read errors`);
-  return { changed, unchanged, readErrors: errors, details };
+  return { changed, unchanged, readErrors: errors, details, initialProfiles };
 }
 
 // ==================== 写入（分批 + 重试） ====================
@@ -326,7 +360,7 @@ async function writeBatchWithRetry(contract, batch, opts = {}) {
  *
  * @param {object} contract RiskRegistry
  * @param {Array} entries 目标档案
- * @param {object} opts { dryRun, batchSize, onLog, retry, wallet, maxBatches }
+ * @param {object} opts { dryRun, batchSize, onLog, onPlan, retry, wallet, maxBatches }
  * @returns {{skipped?: boolean, dryRun?: boolean, total: number, toWrite: number,
  *            unchanged: number, batches: number, results: Array, readErrors: Array,
  *            ok: boolean, failedBatches: number}}
@@ -344,8 +378,12 @@ async function syncProfilesToChain(contract, entries, opts = {}) {
     return { skipped: true, ok: true, total: 0, toWrite: 0, unchanged: 0, batches: 0, results: [], readErrors: [], failedBatches: 0 };
   }
 
-  const { changed, unchanged, readErrors } = await diffAgainstChain(contract, entries, { ...opts, onLog: log });
-  if (!dryRun && opts.failClosed && readErrors.length) {
+  const diffOptions = { onLog: log, concurrency: opts.concurrency, sanctionedDefault: opts.sanctionedDefault };
+  const { changed, unchanged, readErrors, initialProfiles } = await diffAgainstChain(contract, entries, diffOptions);
+  const unknownOfac = changed.some(({ previous, target }) =>
+    !previous && target.sanctioned && target.tags.some(liveOfac)
+  );
+  if (!dryRun && (unknownOfac || (opts.failClosed && readErrors.length))) {
     throw new Error('Profile read failed. No automatic rewrite for unknown state.');
   }
 
@@ -358,6 +396,9 @@ async function syncProfilesToChain(contract, entries, opts = {}) {
       unchanged, batches: 0, results: [], readErrors, failedBatches: 0,
     };
   }
+
+  // The same plan also authorizes root publication and delisting on no-op days.
+  await opts.onPlan?.(initialProfiles);
 
   if (changed.length === 0) {
     log('   ✅ All addresses already in sync — no chain write needed (idempotent)');
@@ -404,7 +445,7 @@ async function syncProfilesToChain(contract, entries, opts = {}) {
 
   if (opts.verifyWrite !== false) {
     log('   🔁 Verifying post-write on-chain state...');
-    const verification = await diffAgainstChain(contract, entries, { ...opts, onLog: log });
+    const verification = await diffAgainstChain(contract, entries, { ...diffOptions, initialProfiles });
     postWriteDiffCount = verification.changed.length;
     postWriteReadErrors = verification.readErrors.length;
     postWriteChanged = verification.changed;

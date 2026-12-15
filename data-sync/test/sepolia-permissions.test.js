@@ -130,10 +130,23 @@ function mockOperator(overrides = {}) {
   return { signer, sent, calls, recorded, record };
 }
 
+test('a lost shared lock between simulation and signature stops the run without an intent', async () => {
+  const op = mockOperator();
+  const p = await createDailyRunner(op.signer, env, config, op.record, async () => {
+    assert.equal(op.calls.length, 1);
+    throw Error('lost lock');
+  });
+  p.setPlan(entries, root);
+  await assert.rejects(p.runner.sendTransaction(publish), /lock/);
+  await assert.rejects(p.runner.sendTransaction(publish), /stopped/);
+  assert.deepEqual(op.sent, []);
+  assert.deepEqual(op.recorded, []);
+});
+
 test('the actual ethers contract runner simulates a zero-value plan, records a public hash and refuses replay', async () => {
   const { Contract } = require('ethers');
   const op = mockOperator();
-  const p = await createDailyRunner(op.signer, env, config, op.record);
+  const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
   await assert.rejects(p.runner.sendTransaction(batch), /no plan/);
   p.setPlan(entries, root);
   const contract = new Contract(merkle, abi, p.runner);
@@ -163,7 +176,7 @@ test('wrong network, stale nonce, high fees or failed simulation never reach bro
     },
   ]) {
     const op = mockOperator(bad);
-    const p = await createDailyRunner(op.signer, env, config, op.record);
+    const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
     p.setPlan(entries, root);
     await assert.rejects(p.runner.sendTransaction({ ...batch, gasLimit: 12000000n }));
     assert.equal(op.sent.length, 0);
@@ -176,7 +189,7 @@ test('an uncertain submission stops the run without exposing a transport error o
     op.sent.push(true);
     throw new Error('internal error details');
   };
-  const p = await createDailyRunner(op.signer, env, config, op.record);
+  const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
   p.setPlan(entries, root);
   await assert.rejects(p.runner.sendTransaction(batch), /broadcast outcome unknown/);
   await assert.rejects(p.runner.sendTransaction(publish), /stopped/);
@@ -285,7 +298,7 @@ test('the maximum fee for every operation counts toward the same budget', async 
   const op = mockOperator({
     getFeeData: async () => ({ maxFeePerGas: 1000000000n, maxPriorityFeePerGas: 2n }),
   });
-  const p = await createDailyRunner(op.signer, env, config, op.record);
+  const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
   p.setPlan(targets, root);
   await assert.rejects(p.runner.sendTransaction({ ...publish, gasLimit: 1000001n }), /gas limit/);
   await assert.rejects(p.runner.sendTransaction({ ...batch, gasLimit: 16000001n }), /gas limit/);

@@ -8,6 +8,36 @@
 const { Client } = require('pg');
 const { sharedRiskLevel, tagsForEntry } = require('../src/riskGrading');
 
+function backendClient(url, env = process.env) {
+  const ssl = env.DB_SSL === 'disable'
+    ? false
+    : {
+        rejectUnauthorized: env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
+        ...(env.DB_SSL_CA ? { ca: env.DB_SSL_CA } : {}),
+      };
+  return new Client({ connectionString: url, ssl, connectionTimeoutMillis: 20000 });
+}
+
+// Same role, relation and TLS policy as the live upsert, without mutating a row.
+async function requireBackend(env = process.env, connect = backendClient) {
+  if (!env.BACKEND_DATABASE_URL) throw Error('Backend database must be configured');
+  let client;
+  try {
+    client = connect(env.BACKEND_DATABASE_URL, env);
+    await client.connect();
+    const { rows } = await client.query(`
+      SELECT current_setting('transaction_read_only') = 'off'
+        AND has_table_privilege('address_risks', 'SELECT')
+        AND has_table_privilege('address_risks', 'INSERT')
+        AND has_table_privilege('address_risks', 'UPDATE') AS ready`);
+    if (rows[0]?.ready !== true) throw Error('permissions');
+  } catch {
+    throw Error('Backend database not ready for sync');
+  } finally {
+    await client?.end();
+  }
+}
+
 // [回退 2026-12-09 P2] 下架清零行的 risk_level 保持 'UNKNOWN'。
 //   本轮曾把它改成 sharedRiskLevel(0)（= 'LOW'），依据是 riskGrading.js 的
 //   SHARED_RISK_THRESHOLDS「无 UNKNOWN 档」。该依据【已被证伪】：
@@ -70,13 +100,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
   }
 
   console.log(`\n🗄️ Syncing ${entries.length} profiles to backend DB...`);
-  const ssl = process.env.DB_SSL === 'disable'
-    ? false
-    : {
-        rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
-        ...(process.env.DB_SSL_CA ? { ca: process.env.DB_SSL_CA } : {}),
-      };
-  const client = new Client({ connectionString: url, ssl });
+  const client = backendClient(url);
   await client.connect();
 
   try {
@@ -181,4 +205,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { pushToBackendDb };
+module.exports = { pushToBackendDb, requireBackend };

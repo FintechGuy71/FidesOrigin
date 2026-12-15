@@ -109,19 +109,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    # [K3-Audit Fix] Python-based healthcheck — no curl binary needed
-    healthcheck:
-      test:
-        [
-          'CMD',
-          'python',
-          '-c',
-          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()",
-        ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 30s
+    # Inherit the image's loopback health check and production Host header.
     networks:
       - fidesorigin-network
     deploy:

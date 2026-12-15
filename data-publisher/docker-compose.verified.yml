@@ -1,0 +1,22 @@
+# Third overlay for the isolated Sepolia scheduler. The bring-up overlay supplies
+# dev-only secrets. Explicitly select a reviewed image, never build on startup.
+services:
+  data-publisher:
+    image: ${FIDES_PUBLISHER_IMAGE:?Set FIDES_PUBLISHER_IMAGE to the reviewed image}
+    pull_policy: never
+    environment:
+      PUBLISHER_FATF_ONLY: "true"
+      PUBLISHER_SCHEDULER_ENABLED: "false"
+      BATCH_SYNC_ENABLED: "false"
+      CLUSTER_ENABLED: "false"
+      CHAIN_WRITE_REDIS_URL: "${CHAIN_WRITE_REDIS_URL:-}"
+      FATF_ENABLED: "true"
+      FATF_CRON: "17 3 * * 1"
+      DRY_RUN: "${FIDES_PUBLISHER_DRY_RUN:-true}"
+      FATF_DRY_RUN: "${FIDES_FATF_DRY_RUN:-true}"
+      FATF_GAS_LIMIT: "${FIDES_FATF_GAS_LIMIT:-300000}"
+      MAX_FEE_PER_GAS: "1"
+      MAX_PRIORITY_FEE_PER_GAS: "0.01"
+      CHAIN_ID: "11155111"
+      FATF_RISK_REGISTRY_ADDRESS: "0x953f985f38f94d6159c0600d1f15D543895cE896"
+      DATA_DIR: /app/logs

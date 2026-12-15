@@ -179,7 +179,7 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 | 变量 | 说明 |
 |------|------|
 | `GAS_LIMIT` | 必须 ≥ 21000，默认 `300000` |
-| `FATF_GAS_LIMIT` | 必须 ≥ 21000，默认 `300000`。FATF 使用该值与全局 `GAS_LIMIT` 中较低的上限，逐条只读预演，失败或无法确认时不发送该条 |
+| `FATF_GAS_LIMIT` | 必须是 ≥ 21000 的整数，未配置时取 `300000` 和 `GAS_LIMIT` 的较小值。常规模式还受全局 `GAS_LIMIT` 约束，专用模式允许显式设置独立上限 |
 | `MAX_FEE_PER_GAS` / `MAX_PRIORITY_FEE_PER_GAS` | 设置时必须为正数 |
 | `BATCH_SIZE` | 1–1000，默认 `50` |
 | `TX_INTERVAL_MS` | 必须 ≥ 0，默认 `2000` |
@@ -212,10 +212,39 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 
 | 变量 | 说明 |
 |------|------|
-| `FATF_ENABLED` / `FATF_CRON` | 默认 `true` / `17 3 * * 1` |
-| `FATF_BLACKLIST_URL` / `FATF_GREYLIST_URL` | 名单页面 URL |
-| `FATF_USE_FALLBACK` | 抓取失败时回落到内置名单 |
+| `FATF_ENABLED` / `FATF_CRON` | 默认 `true` / `17 3 * * 1`。Sepolia 常规模式仅允许 FATF 干运行，实发排程会跳过并告警，直接创建实发器也会失败 |
+| `FATF_BLACKLIST_URL` / `FATF_GREYLIST_URL` | 默认共用 [FATF 官方动态名单](https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html)，每轮只请求一次 |
+| `FATF_USE_FALLBACK` | 默认开启。无法在线核验时可以用有日期的本地快照演练。实发须两份名单均通过在线核验。设为 `false` 时连演练也会停止 |
 | `FATF_DRY_RUN` | FATF 流程干运行 |
+| `PUBLISHER_FATF_ONLY` | 默认关闭。开启后只启动 Sepolia 周任务，停用常规调度、批处理、队列消费及集群协调，两个干运行开关默认开启 |
+| `FATF_READ_ONLY` | 默认关闭。只允许在专用模式和两个干运行开关均开启时使用。核对 Sepolia 部署、合并档案、估算 gas 并只读模拟，拒绝签名配置 |
+| `CHAIN_WRITE_REDIS_URL` | 专用周任务实发必填。用 `redis://` 或 `rediss://` 显式指定与每日同步相同的 Redis 实例和逻辑库。缺失或无效时拒绝启动。不会继承 `REDIS_URL`，专用演练不连接 Redis |
+
+#### 名单版本
+
+本地快照依据 FATF 2026 年 10 月 30 日的[高风险公告](https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions/call-for-action-october-2026.html)和[加强监测公告](https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions/increased-monitoring-october-2026.html)，分别含 3 和 18 个司法辖区。仅当汇总页两部分的日期和名单均匹配时，日志才标记 `onlineVerified=true`。遇到 HTTP 403、日期变化或条目不符时，回退日志会标记 `source=local-snapshot`、`onlineVerified=false` 和快照日期。新公告发布后应核对并更新两份快照。
+
+#### 独立无密钥预演
+
+单独使用 `docker-compose.preview.yml`，项目名为 `fidesorigin-publisher-preview`，服务名为 `publisher-preview`。不要叠加其他 Compose 文件。设置 `COMPOSE_DISABLE_ENV_FILE=1` 可以阻止 Compose 自动加载本地环境文件。服务使用 `FIDES_PREVIEW_IMAGE` 指定的本地镜像，默认 `fidesorigin/publisher:sepolia-preview`，固定开启专用、只读和两个干运行开关，不挂载签名文件，不依赖 Redis。默认监听主机 `127.0.0.1:9090`，可通过 `FIDES_PREVIEW_PORT` 变更主机端口。名单下载与 ethers RPC 默认直连。Docker Desktop 如需使用宿主机 HTTPS 代理，可将 `FIDES_PREVIEW_HTTPS_PROXY` 设为 `http://host.docker.internal:7897`。预演容器通过 `NODE_USE_ENV_PROXY=1` 同时启用两条请求路径的代理，本地健康检查保持直连。
+
+启动时只检查服务就绪。每周一 03:17 UTC 执行名单富化后，先验证 Sepolia 合约及实现，再按现有档案合并、检查频率和预算，以批准的公开地址作为 `eth_estimateGas` 与 `eth_call` 的 `from`。未变、已撤销和受更新间隔限制的条目分别计数。只读流程不创建签名器、交易或待处理记录。两个干运行开关均开启的专用模式是唯一允许无签名配置启动的模式。
+
+预演与专用实发默认都限制为每笔 300000 gas、最高费率 1 Gwei、最高优先费 0.01 Gwei。日志记录预计 gas、含 20% 余量的上限和最高费用。超限条目记录所需额度并失败。单独修改 `FIDES_PREVIEW_GAS_LIMIT` 只影响诊断，不改变实发上限。预演汇总及模拟记录中的 `onlineVerified=false` 表示名单缺少在线核验，无法据此放行实发。
+
+#### Sepolia 周任务专用模式
+
+只在一台主机运行一个实例。按顺序叠加 `docker-compose.yml`、`docker-compose.bringup.yml` 和 `docker-compose.verified.yml`，通过 `FIDES_PUBLISHER_IMAGE` 指定本地已核验镜像，启动时使用 `--no-build`。此组合沿用 bring-up 的开发密钥挂载，只适用于 Sepolia。默认每周一 03:17 UTC 排程，启动时不补跑。该组合未开启 `FATF_READ_ONLY`，任一干运行开关为真时只演练输入，不做链上读取、签名或广播。两个独立的覆盖变量 `FIDES_PUBLISHER_DRY_RUN` 和 `FIDES_FATF_DRY_RUN` 必须都显式为 `false` 才允许写入。
+
+实发前确认每日同步也已开启共享锁。周任务读取每个地址的档案前申请 `fides:lock:chain:write`，持锁期间自动续期。每笔模拟通过后重新核对 Sepolia 链、代理代码、实现地址与代码，再在广播前用原令牌原子校验并续期。释放时等待在途续期完成。锁被占用、Redis 不可用、续期或释放未确认都会判定该轮失败，停止后续提交。不会自动重试争用的锁。
+
+周任务只为链上仍标为制裁且有 `OFAC_SDN` 或 `OFAC_SDN_ADVANCED` 来源的当前 OFAC 条目更新 FATF、国家和实体标签。在线核验两份名单后，有效国家代码对应的黑名单或灰名单标签会替换旧分类。确认该国已退出两份名单时仅清除旧 FATF 分类，继续保留 OFAC 制裁状态。缺少有效国家代码时保留原国家和分类，缺少有效名称时保留原实体。其他来源、风险标签和无法解码的标签原样保留，风险分和等级只升不降。未变、已撤销或处于合约更新间隔内的地址跳过。超过 10 个标签、档案不完整或预演失败时该条失败且不发送。
+
+每笔对合并后的参数估算 gas，向上取整预留 20%，再以同一参数预演。覆盖变量 `FIDES_FATF_GAS_LIMIT` 默认 `300000`，余量超过上限时停止该笔。每笔转账金额为 0，含优先费的费率上限为 1 Gwei，单轮按每笔最高费用累计不超过 0.05 Sepolia ETH。发现待处理 nonce 或预算不足即停止后续提交。
+
+广播前在持久卷 `/app/logs/fatf-state/pending.jsonl` 独占记录本次提交，收到交易哈希后追加。只有回执成功、合约事件匹配、回执区块档案核对一致且原令牌释放成功才清除。创建记录后丢锁，即使尚未广播也保留记录，重启仍会阻止后续广播，健康检查报告待核对。先按账户、nonce 和已有哈希核对原交易及档案，经人工确认和授权后归档该文件。禁止直接重放、自动清理或通过切换卷绕过核对。
+
+`published` 只统计 `tx.wait(1)` 返回成功回执、事件与档案读回一致且锁已释放的交易。逐笔记录保留 `txHash`、`receiptBlock` 和 `finalityVerified=false`。最终确认需另用独立节点核对原交易、规范区块哈希及 finalized 高度。核对时不重发交易。
 
 ### 监控
 

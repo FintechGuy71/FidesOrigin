@@ -2,6 +2,8 @@ process.env.RISK_REGISTRY_ADDRESS = '0x0000000000000000000000000000000000000001'
 process.env.FATF_RISK_REGISTRY_ADDRESS = process.env.RISK_REGISTRY_ADDRESS;
 process.env.PUBLISHER_PRIVATE_KEY = '0x' + '11'.repeat(32);
 process.env.FATF_ENABLED = 'true';
+process.env.FATF_DRY_RUN = 'true';
+process.env.CHAIN_ID = '11155111';
 
 const mockStart = jest.fn();
 const mockStop = jest.fn();
@@ -18,6 +20,7 @@ jest.mock('node-cron', () => ({
 }));
 
 const { FATFScheduler } = require('../dist/src/fatf-scheduler');
+const { config } = require('../dist/src/config');
 
 const stubs = () => ({
   fatfCollector: { collectOnline: jest.fn() },
@@ -41,6 +44,17 @@ describe('audit2026: FATF weekly cron must actually be scheduled', () => {
     // 而日志仍会打印 "FATFScheduler: started"（假就绪信号）。
     expect(mockCreateTask).toHaveBeenCalledTimes(1);
     expect(mockStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not schedule live Sepolia FATF jobs in a regular queue publisher', () => {
+    const previous = config.fatf.dryRun;
+    try {
+      config.fatf.dryRun = false;
+      new FATFScheduler(stubs()).start();
+      expect(mockCreateTask).not.toHaveBeenCalled();
+    } finally {
+      config.fatf.dryRun = previous;
+    }
   });
 
   it('stops the very same task instance', async () => {

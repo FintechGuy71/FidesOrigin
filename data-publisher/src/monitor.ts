@@ -29,7 +29,7 @@ export class MonitorServer {
   private server?: ReturnType<typeof express.application.listen>;
   private backgroundTimers: NodeJS.Timeout[] = [];
   private backgroundTaskInFlight = new Map<string, Promise<void>>();
-  private publisher: BlockchainPublisher;
+  private publisher: Pick<BlockchainPublisher, 'getAddress' | 'healthCheck'>;
   private registry: Registry;
   private provider: ethers.JsonRpcProvider;
 
@@ -56,7 +56,7 @@ export class MonitorServer {
   private webhookMaxRetries = 3;
   private webhookBaseDelayMs = 1000;
 
-  constructor(publisher: BlockchainPublisher) {
+  constructor(publisher: Pick<BlockchainPublisher, 'getAddress' | 'healthCheck'>) {
     this.publisher = publisher;
     this.provider = new ethers.JsonRpcProvider(config.publisher.rpcUrl, config.publisher.chainId);
     this.registry = new Registry();
@@ -205,6 +205,9 @@ export class MonitorServer {
           status: health.healthy ? 'healthy' : 'unhealthy',
           timestamp: new Date().toISOString(),
           service: 'fidesorigin-data-publisher',
+          mode: config.fatf.only ? 'fatf-only' : 'standard',
+          dryRun: config.publisher.dryRun || (config.fatf.only && config.fatf.dryRun),
+          readOnly: config.fatf.readOnly,
           version: process.env.npm_package_version || '1.0.0',
           pid: process.pid,
           checks: {

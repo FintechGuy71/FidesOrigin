@@ -2,6 +2,7 @@ import { ethers, Contract, AbstractSigner, JsonRpcProvider } from 'ethers';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createKeyManager } from '../src/kms-key-manager';
+import { config as appConfig } from '../src/config';
 
 // ── RiskRegistry ABI (includes batch method for benchmarking) ─────────
 
@@ -114,6 +115,7 @@ class BenchmarkRunner {
   }
 
   async initialize(): Promise<void> {
+    if (appConfig.fatf.only) throw new Error('Benchmark disabled in FATF-only mode');
     if (this.config.dryRun) {
       console.log('DRY RUN mode: skipping signer initialization');
       return;

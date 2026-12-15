@@ -2,11 +2,17 @@
 FidesOrigin 数据库迁移测试
 测试迁移前向兼容性、回滚和数据完整性
 """
+import asyncio
 import os
+from uuid import uuid4
+
 import pytest
 import pytest_asyncio
-from sqlalchemy import text, inspect, MetaData
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+from sqlalchemy import MetaData, inspect, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from app import database
 
 # 测试数据库配置
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql+asyncpg://fidesorigin:fidesorigin@localhost:5432/fidesorigin_test")
@@ -25,6 +31,33 @@ async def db_connection(migration_engine):
     """获取数据库连接"""
     async with migration_engine.connect() as conn:
         yield conn
+
+
+async def test_workers_can_initialize_an_empty_schema_concurrently(
+    migration_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gunicorn workers may start against the same empty PostgreSQL schema."""
+    if migration_engine.dialect.name != "postgresql":
+        pytest.skip("Requires PostgreSQL schemas")
+    schema = f"startup_{uuid4().hex}"
+    engine = create_async_engine(
+        TEST_DATABASE_URL, connect_args={"server_settings": {"search_path": schema}}
+    )
+    monkeypatch.setattr(database, "get_async_engine", lambda: engine)
+    monkeypatch.setattr(database, "get_async_session_maker", lambda: async_sessionmaker(engine))
+    async with migration_engine.begin() as conn:
+        await conn.execute(CreateSchema(schema))
+    try:
+        async with asyncio.TaskGroup() as workers:
+            for _ in range(4):
+                workers.create_task(database.init_db())
+        async with engine.connect() as conn:
+            names = await conn.scalars(text("SELECT name FROM risk_rules"))
+            assert {"sanctioned_list", "scam_list"} <= set(names)
+    finally:
+        await engine.dispose()
+        async with migration_engine.begin() as conn:
+            await conn.execute(DropSchema(schema, cascade=True))
 
 
 class TestMigrationForwardCompatibility:
