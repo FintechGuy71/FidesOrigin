@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Script from "next/script";
 import BrandMark from "@/components/BrandMark";
@@ -155,7 +155,9 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
     return () => document.removeEventListener("pointerdown", onOutside);
   }, [langOpen, openGroup]);
 
-  useEffect(() => {
+  // During hydration an already-open native menu becomes a dialog. Install the
+  // keyboard handler and move focus before the browser can expose that dialog.
+  useLayoutEffect(() => {
     if (!langOpen && !mobileOpen && !openGroup) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -186,7 +188,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
     return () => document.removeEventListener("keydown", onKey);
   }, [langOpen, mobileOpen, openGroup]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!mobileOpen) return;
     const desktop = window.matchMedia("(min-width: 64rem)");
     const onResize = () => { if (desktop.matches) setMobileOpen(false); };
