@@ -60,7 +60,7 @@ export default function SiteFooter({ lang }: Props) {
       <div className="site-footer-inner">
         <div className="site-footer-grid">
           <div className="site-footer-brand">
-            <Link href={home} className="site-brand"><BrandMark /><span>FidesOrigin<small>PROGRAMMABLE COMPLIANCE</small></span></Link>
+            <Link href={home} prefetch={false} className="site-brand"><BrandMark /><span>FidesOrigin<small>PROGRAMMABLE COMPLIANCE</small></span></Link>
             <p>{d.tagline}</p>
           </div>
           {visibleColumns.map((column) => <nav key={column.title} aria-label={column.title} className="site-footer-column"><h2>{column.title}</h2>{column.links.map((link) => <div key={link.label}>{renderLink(link)}</div>)}</nav>)}

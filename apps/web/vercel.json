@@ -19,6 +19,24 @@
   ],
   "headers": [
     {
+      "source": "/",
+      "headers": [
+        { "key": "Cloudflare-CDN-Cache-Control", "value": "public, max-age=60" }
+      ]
+    },
+    {
+      "source": "/:locale(cn|tw|jp)",
+      "headers": [
+        { "key": "Cloudflare-CDN-Cache-Control", "value": "public, max-age=60" }
+      ]
+    },
+    {
+      "source": "/:directory(studio|brand)/:asset.:ext(avif|webp|jpg|png|svg|mp4|webm)",
+      "headers": [
+        { "key": "Cloudflare-CDN-Cache-Control", "value": "public, max-age=14400" }
+      ]
+    },
+    {
       "source": "/(.*)",
       "headers": [
         {
