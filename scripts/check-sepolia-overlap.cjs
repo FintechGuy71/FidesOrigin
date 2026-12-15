@@ -10,18 +10,8 @@ const abi = new Interface([
   getter,
 ]);
 
-async function rpc(method, params = []) {
-  const res = await fetch('https://ethereum-sepolia-rpc.publicnode.com', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!res.ok) throw new Error(`${method} HTTP ${res.status}`);
-  const payload = await res.json();
-  if (payload.error || payload.result == null) throw new Error(`${method} failed`);
-  return payload.result;
-}
+const { readPair, readOnly } = require('../data-sync/src/sepoliaRead');
+const assert = require('node:assert/strict');
 
 async function inspect({ txHash, hash: expected }, block, read) {
   const [tx, receipt] = await Promise.all([
@@ -59,9 +49,9 @@ function compare(a, b) {
   return { overlap, conflict };
 }
 
-async function check(read = rpc) {
+async function checkAt(read, at) {
   if (Number(await read('eth_chainId')) !== 11155111) throw new Error('Expected Sepolia');
-  const block = await read('eth_blockNumber');
+  const block = at ?? await read('eth_blockNumber');
   const proposals = await Promise.all(recorded.map(entry => inspect(entry, block, read)));
   return {
     block: Number(block),
@@ -69,6 +59,23 @@ async function check(read = rpc) {
     hold: onHold(proposals.map(p => p.state)),
     proposals: proposals.map(({ selectors, ...rest }) => ({ ...rest, count: selectors.size })),
   };
+}
+
+async function check(read) {
+  if (read) return checkAt(read);
+  const tips = await readPair(url => readOnly(url, 'eth_getBlockByNumber', ['finalized', false]));
+  const number = '0x' + Math.min(...tips.map(b => Number(b.number))).toString(16);
+  const [a, b] = await readPair(async url => {
+    const rpc = (method, params) => readOnly(url, method, params);
+    const tip = await rpc('eth_getBlockByNumber', ['finalized', false]);
+    assert.ok(BigInt(tip.number) >= BigInt(number), 'Node not finalized yet');
+    const block = await rpc('eth_getBlockByNumber', [number, false]);
+    assert.equal(BigInt(block.number), BigInt(number));
+    assert.match(block.hash, /^0x[0-9a-f]{64}$/);
+    return { blockHash: block.hash, ...await checkAt(rpc, number) };
+  });
+  assert.deepEqual(a, b, 'Sepolia proposal readers disagree');
+  return a;
 }
 
 if (require.main === module) {

@@ -21,12 +21,7 @@ async function post(url, body) {
   return response.json();
 }
 
-async function rpc(method, params) {
-  const payload = await post('https://ethereum-sepolia-rpc.publicnode.com',
-    { jsonrpc: '2.0', id: 1, method, params });
-  if (payload.error || payload.result == null) throw new Error(`Missing RPC result for ${method}`);
-  return payload.result;
-}
+const { readPair, readOnly } = require('../data-sync/src/sepoliaRead');
 
 async function indexedUpdates(ids) {
   // AddressTagged creates rows in the same entity. Select only RiskProfileUpdated log IDs.
@@ -97,8 +92,7 @@ function verifyIndex(expected, data) {
   for (const row of expected) assert.deepEqual(rows.get(row.id), row, 'Indexed record differs from receipt');
 }
 
-async function verifyBatch(hash, read = rpc, index = indexedUpdates) {
-  assert.match(hash, /^0x[0-9a-f]{64}$/, 'Pass one public transaction hash');
+async function readBatch(hash, read) {
   assert.equal(Number(await read('eth_chainId', [])), 11155111, 'Expected Sepolia RPC');
   const [tx, receipt, finalized] = await Promise.all([
     read('eth_getTransactionByHash', [hash]), read('eth_getTransactionReceipt', [hash]),
@@ -106,9 +100,22 @@ async function verifyBatch(hash, read = rpc, index = indexedUpdates) {
   ]);
   const block = await read('eth_getBlockByNumber', [receipt.blockNumber, false]);
   const rows = verifyReceipt(hash, tx, receipt, block, finalized);
+  return { rows, block, finalized };
+}
+
+async function verifyBatch(hash, read, index = indexedUpdates) {
+  assert.match(hash, /^0x[0-9a-f]{64}$/, 'Pass one public transaction hash');
+  const [first, second] = read
+    ? [await readBatch(hash, read)]
+    : await readPair(url => readBatch(hash, (method, params) => readOnly(url, method, params)));
+  const { rows, block, finalized } = first;
+  if (second) {
+    assert.equal(block.hash, second.block.hash, 'Sepolia block mismatch');
+    assert.deepEqual(rows, second.rows, 'Sepolia batch mismatch');
+  }
   const data = await index(rows.map(row => row.id));
   verifyIndex(rows, data);
-  return { hash, block: Number(block.number), finalized: Number(finalized.number), signatureVerified: true,
+  return { hash, block: Number(block.number), finalized: Math.min(Number(finalized.number), Number(second?.finalized.number ?? finalized.number)), signatureVerified: true,
     updated: rows.length, indexed: data.riskProfileUpdates.length, indexHeight: data._meta.block.number };
 }
 
