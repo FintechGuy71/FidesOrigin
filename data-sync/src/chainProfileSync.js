@@ -235,6 +235,7 @@ async function writeBatchWithRetry(contract, batch, opts = {}) {
 
   let lastError = null;
   for (let attempt = 1; attempt <= cfg.attempts; attempt++) {
+    let submitted;
     try {
       const gasEstimate = await contract.batchUpdateRiskProfiles.estimateGas(
         accounts, riskScores, tiers, sanctioned, tags
@@ -243,8 +244,9 @@ async function writeBatchWithRetry(contract, batch, opts = {}) {
         accounts, riskScores, tiers, sanctioned, tags,
         { gasLimit: (gasEstimate * 12n) / 10n } // +20% buffer
       );
+      submitted = tx.hash;
       log(`      📝 TX: ${tx.hash} (attempt ${attempt})`);
-      const receipt = await tx.wait();
+      const receipt = await tx.wait(1, 180000);
       if (receipt.status !== 1) {
         throw new Error(`tx reverted (status=${receipt.status}) hash=${receipt.hash}`);
       }
@@ -252,6 +254,7 @@ async function writeBatchWithRetry(contract, batch, opts = {}) {
       let skipped = 0;
       let updated = 0;
       let hasCompletionEvent = false;
+      let profileEvents = 0;
       const skippedDetails = [];
       for (const l of receipt.logs || []) {
         try {
@@ -263,11 +266,20 @@ async function writeBatchWithRetry(contract, batch, opts = {}) {
               address: parsed.args[1],
               reason: parsed.args[2],
             });
+          } else if (parsed && parsed.name === 'RiskProfileUpdated') {
+            profileEvents++;
           } else if (parsed && parsed.name === 'BatchUpdateCompleted') {
             hasCompletionEvent = true;
             updated = Number(parsed.args[0]);
           }
         } catch { /* 非本合约日志 */ }
+      }
+      if (opts.failClosed && (!hasCompletionEvent || skipped !== 0 ||
+          updated !== accounts.length || profileEvents !== accounts.length)) {
+        return {
+          ok: false, attempts: attempt, hash: submitted, updated, skipped, skippedDetails,
+          error: 'Incomplete batch events. Verify the original receipt.',
+        };
       }
       // 旧 mock 或不产生完成事件的兼容合约使用保守差额。
       if (!hasCompletionEvent) updated = Math.max(0, accounts.length - skipped);
@@ -283,6 +295,11 @@ async function writeBatchWithRetry(contract, batch, opts = {}) {
         skippedDetails,
       };
     } catch (e) {
+      if (submitted || e.code === 'SEPOLIA_POLICY') {
+        const reverted = e.receipt?.status === 0 || e.message?.startsWith('tx reverted');
+        return { ok: false, attempts: attempt, hash: submitted,
+          error: submitted ? (reverted ? 'Submitted batch reverted' : 'Submitted batch not verified. Check the original receipt.') : e.message };
+      }
       lastError = e;
       const msg = String(e.message || e);
       // nonce/替换类错误重试前需清 nonce，否则会用同一 nonce 反复失败
@@ -328,6 +345,9 @@ async function syncProfilesToChain(contract, entries, opts = {}) {
   }
 
   const { changed, unchanged, readErrors } = await diffAgainstChain(contract, entries, { ...opts, onLog: log });
+  if (!dryRun && opts.failClosed && readErrors.length) {
+    throw new Error('Profile read failed. No automatic rewrite for unknown state.');
+  }
 
   if (dryRun) {
     log(`   [DRY RUN] would write ${changed.length} addresses (${unchanged} already in sync)`);
@@ -370,6 +390,7 @@ async function syncProfilesToChain(contract, entries, opts = {}) {
     } else {
       failedBatches++;
       log(`      ❌ Batch ${i + 1} failed after ${r.attempts} attempts: ${r.error}`);
+      if (opts.failClosed) break;
     }
     if (i < batches.length - 1) await sleep(3000); // 批间延迟防限流
   }

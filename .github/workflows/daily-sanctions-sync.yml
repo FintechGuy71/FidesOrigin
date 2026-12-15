@@ -27,10 +27,10 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: '只拉取+建树，不写链（true/false）'
+        description: '只拉取、建树和预演，不签名或写库'
         required: false
-        default: 'false'
-        type: string
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -47,8 +47,13 @@ concurrency:
 
 jobs:
   sync:
+    # Live jobs use the main revision once. Recovery checks existing hashes.
+    if: >-
+      github.repository == 'FintechGuy71/FidesOrigin' &&
+      github.ref == 'refs/heads/main' &&
+      (github.run_attempt == '1' || inputs.dry_run == true)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     # 链上写锁用的 Redis。daily-sync.js 写死 required: !dryRun —— 真实写入必须持锁，
     # 缺 REDIS_URL 直接失败（2026-12-09 审计加的防撞锁：与 data-publisher 的链上写入撞
     # nonce 会触发合约 1 小时限流静默跳过，导致本地库与链上不一致）。
@@ -69,6 +74,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
@@ -98,7 +105,7 @@ jobs:
       #      产出骤降告警形同虚设；
       #   3. 主源故障后备（loadLocalCache 读 risk-database.json）：拿不到数据即抛错终止。
       # key 用 run_id 保证每轮写入新缓存（actions/cache 的 key 不可覆盖），
-      # restore-keys 前缀匹配取最近一次，实现"滚动基线"。
+      # 演练可以读取正式基线，保存时使用另一前缀，避免覆盖后续正式同步的基线。
       - name: Restore/Save data-sync cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 [pin]
         with:
@@ -111,7 +118,7 @@ jobs:
             data-sync/cache/ofac-crypto-sanctions.json
             data-sync/cache/risk-database.json
             data-sync/cache/chainalysis-sanctions.json
-          key: sanctions-cache-${{ github.run_id }}
+          key: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && 'sanctions-cache' || 'sanctions-preview' }}-${{ github.run_id }}
           restore-keys: |
             sanctions-cache-
 
@@ -125,35 +132,38 @@ jobs:
         run: npm test
 
       - name: Run daily sync
+        id: daily
+        timeout-minutes: 27
         working-directory: data-sync
         env:
-          # [2026-12-12 用户决定] 暂不申请 AWS 账号，走降级路线：明文私钥 + development 姿态
-          # + ALLOW_LOCAL_SIGNER 显式 opt-in。审计把这条守卫刻意设为 fail-closed，降级是有意的
-          # 安全取舍（只跑 Sepolia 测试网，不用于主网）。要恢复 KMS，把下面四行换回
-          # KMS_PROVIDER: aws + AWS_KMS_KEY_ID / AWS_REGION / AWS_ACCESS_KEY_ID /
-          # AWS_SECRET_ACCESS_KEY，并删掉 ALLOW_LOCAL_SIGNER 与 SYNC_PRIVATE_KEY。
-          #
-          # SYNC_PRIVATE_KEY 用仓库里唯一现成的私钥密钥 DEPLOYER_PRIVATE_KEY。
-          # ⚠ 未经验证它持有 ORACLE_ROLE —— 仓库与链上都查不到部署者地址。
-          # 若写链那步 revert，就说明这把钥匙不是当初部署 Sepolia 合约的钱包，需要换。
+          # Only this live step receives the existing signer and backend credentials.
+          CHAIN_ID: '11155111'
           NODE_ENV: development
           RPC_URL: ${{ secrets.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com' }}
           KMS_PROVIDER: local
           ALLOW_LOCAL_SIGNER: 'true'
-          SYNC_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+          SYNC_PRIVATE_KEY: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.DEPLOYER_PRIVATE_KEY || '' }}
           # 见上方 services.redis 的说明：仅锁住并发的 CI 运行，不与 k8s 侧互通。
           REDIS_URL: redis://127.0.0.1:6379
           RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
           # [D-1] Merkle 根上链目标合约（v3.1.0 MerkleRiskRegistry）。引号必须——YAML 会把 0x 开头解析成 int。
           MERKLE_REGISTRY_ADDRESS: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B'
-          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
-          BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
+          DRY_RUN: ${{ github.event_name != 'schedule' && github.event.inputs.dry_run != 'false' }}
+          BACKEND_DATABASE_URL: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.BACKEND_DATABASE_URL || '' }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then
             node scripts/daily-sync.js --dry-run
           else
             node scripts/daily-sync.js
           fi
+
+      - name: Verify Sepolia finality
+        if: >-
+          ${{ !cancelled() && steps.daily.outcome != 'skipped' &&
+          (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') }}
+        timeout-minutes: 30
+        working-directory: data-sync
+        run: node scripts/verify-daily-finality.js
 
       - name: Upload sync logs
         if: always()

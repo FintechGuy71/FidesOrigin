@@ -6,6 +6,7 @@ const axios = require('axios');
 const xml2js = require('xml2js');
 const { scoreToTier } = require('../src/merkleBuilder');
 const { syncProfilesToChain } = require('../src/chainProfileSync');
+const { checkContracts, checkSources, createDailyRunner } = require('../src/sepoliaPermissions');
 const { tagsForEntry } = require('../src/riskGrading');
 // [FIX 2026-12-09 P2] 提取/去重逻辑抽成模块级纯函数并导出，
 //   使 test/csv.test.js 能直接断言产品代码（此前测试在用例内复刻了一份实现，
@@ -302,10 +303,18 @@ class DailySyncService {
       ? new ethers.FallbackProvider(providers, CONFIG.chainId, { quorum: 1 })
       : providers[0];
     
-    this.wallet = await this.resolveSigner();
+    this.wallet = dryRun ? null : await this.resolveSigner();
 
     if (!dryRun && (CONFIG.riskRegistryAddress || CONFIG.merkleRegistryAddress) && !this.wallet) {
       throw new Error('No signing capability configured; refusing to report skipped writes as a successful sync');
+    }
+    if (!dryRun && process.env.GITHUB_ACTIONS === 'true') {
+      const journal = path.join(CONFIG.logDir, 'sepolia-submissions.jsonl');
+      this.permissions = await createDailyRunner(this.wallet, process.env, CONFIG, row => {
+        fs.appendFileSync(journal, JSON.stringify(row) + '\n', { flush: true });
+      });
+      this.wallet = this.permissions.runner;
+      fs.writeFileSync(journal, '', { flag: 'wx' });
     }
     if (this.wallet) {
       const address = await this.wallet.getAddress();
@@ -1012,7 +1021,7 @@ class DailySyncService {
    * tags 由 riskGrading.tagsForEntry 统一推导并编码为 bytes32[]；批次失败指数退避重试。
    */
   async syncToChain(addresses, dryRun = false) {
-    if (!this.contract || !this.wallet) {
+    if (!this.contract || (!dryRun && !this.wallet)) {
       console.log('\n⏭️ Skipping chain sync (no wallet/contract configured)');
       return { skipped: true, ok: true };
     }
@@ -1022,6 +1031,7 @@ class DailySyncService {
     return syncProfilesToChain(this.contract, addresses, {
       dryRun,
       batchSize: CONFIG.batchSize,
+      failClosed: Boolean(this.permissions),
       wallet: this.wallet,
       retry: {
         attempts: CONFIG.retryAttempts,
@@ -1036,7 +1046,7 @@ class DailySyncService {
   // MerkleRiskRegistry.updateMerkleRoot 需 ADMIN_ROLE（deployer 持有）。
   // 幂等：根未变化时跳过写链；失败返回 { error } 由 main() 转成非零退出码。
   async syncMerkleRoot(tree, dryRun = false) {
-    if (!this.merkleContract || !this.wallet) {
+    if (!this.merkleContract || (!dryRun && !this.wallet)) {
       console.log('\n⏭️ Skipping merkle root push (no wallet/merkle contract configured)');
       return { skipped: true };
     }
@@ -1065,7 +1075,7 @@ class DailySyncService {
       });
       console.log(`   📝 TX: ${tx.hash}`);
 
-      const receipt = await tx.wait();
+      const receipt = await tx.wait(1, 180000);
       if (receipt.status !== 1) throw new Error(`Merkle root transaction reverted: ${receipt.hash}`);
       const confirmedRoot = await this.merkleContract.merkleRoot();
       if (confirmedRoot.toLowerCase() !== tree.root.toLowerCase()) {
@@ -1094,7 +1104,7 @@ class DailySyncService {
   // （保留审计轨迹并触发 RiskProfileUpdated 供 subgraph 索引；合约内部自动从 sanctionedAddresses 移除）。
   // 保护：仅在 OFAC 主源成功产出时执行 diff——主源故障走静态后备时，下架集必然是假的。
   async syncDelisted(merged, dryRun = false) {
-    if (!this.contract || !this.wallet) {
+    if (!this.contract || (!dryRun && !this.wallet)) {
       return { skipped: true };
     }
     if (!this.primarySourceOk) {
@@ -1187,14 +1197,16 @@ class DailySyncService {
           rateLimited.push({ address: addr, lastUpdated, retryInSeconds });
           continue;
         }
+        this.permissions?.allowRemoval(addr);
         const tx = await this.contract.updateRiskProfile(addr, 0, 0, [], false);
-        const receipt = await tx.wait();
+        const receipt = await tx.wait(1, 180000);
         if (receipt.status !== 1) throw new Error(`Delist transaction reverted: ${receipt.hash}`);
         console.log(`      ✅ Delisted ${addr} (tx ${receipt.hash})`);
         results.push({ address: addr, hash: receipt.hash, status: receipt.status });
       } catch (e) {
         console.error(`      ❌ Delist failed ${addr}: ${e.message}`);
         results.push({ address: addr, error: e.message });
+        if (this.permissions) break;
       }
     }
 
@@ -1214,7 +1226,9 @@ class DailySyncService {
       // [FIX 2026-12-09 P2] addresses 只含本轮真正对链上发起下架的地址：
       //   push-to-backend-db 用它清零后端库，若把被跳过的地址也传过去，
       //   会出现「链上仍制裁、后端库已清零」的不一致。
-      addresses: delisted.filter(addr => !rateLimitedSet.has(addr)),
+      addresses: verificationError ? [] : results
+        .filter(item => item.status === 1 && !postWriteRemaining.includes(item.address))
+        .map(item => item.address),
       rateLimited,
       results,
       postWriteRemaining,
@@ -1325,9 +1339,23 @@ class DailySyncService {
     const chainWriteLock = new ChainWriteLock({ required: !dryRun });
     try {
       await chainWriteLock.runExclusive(async () => {
+        if (this.permissions) {
+          checkSources(this.lastProvenanceSummary);
+          await checkContracts(this.provider);
+          this.permissions.setPlan(merged, tree.root);
+        }
         chainResult = await this.syncToChain(merged, dryRun);
+        if (this.permissions && (chainResult.ok !== true || chainResult.skipped)) {
+          throw new Error('Risk profiles not confirmed. Stopping before root publication and delisting.');
+        }
         merkleResult = await this.syncMerkleRoot(tree, dryRun);
+        if (this.permissions && !(merkleResult.verified || merkleResult.unchanged)) {
+          throw new Error('Merkle root not confirmed. Stopping before delisting.');
+        }
         delistResult = await this.syncDelisted(merged, dryRun);
+        if (this.permissions && (delistResult.ok === false || delistResult.reason === 'read-failed')) {
+          throw new Error('Delisting not verified. Stopping before database writes.');
+        }
       });
     } catch (lockError) {
       // [FIX 2026-12-09 P2-18] 锁在临界区【完成后】丢失：链上写入已经发生，
@@ -1352,6 +1380,9 @@ class DailySyncService {
       });
       finalStateDiffCount = finalState.changed.length;
       finalStateReadErrors = finalState.readErrors;
+      if (this.permissions && (finalStateDiffCount || finalStateReadErrors.length)) {
+        throw new Error('Final profile verification failed. Stopping before database writes.');
+      }
     }
 
     // 4c. 同步到后端 DB，并显式记录成功、跳过或失败，禁止含糊的“整体成功”。

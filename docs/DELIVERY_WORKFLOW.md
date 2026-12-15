@@ -109,11 +109,27 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 ## 6. 同步、数据库与数据发布器
 
 1. **确定唯一执行者。** 先核对 GitHub Actions、常驻进程、Kubernetes CronJob 的实际启用情况、网络和锁域。GitHub 的同组互斥只覆盖该工作流。多个实例各自使用本地 Redis 时，不能据此认定跨平台互斥。
-2. **离线验证。** 在隔离的 `data-sync` 环境用 `node scripts/daily-sync.js --dry-run` 验证抓取、合并与建树。手工工作流的 `dry_run` 默认值为字符串 `false`，可能真实写库和写链。不要靠重新运行生产作业生成测试证据。
-3. **自然运行。** 查 `main`、`event=schedule`、首次尝试、实际运行时间、提交是否包含修复。核对测试、同步和日志上传三个步骤。手工成功、重跑成功和计划时间分别列出。工作流延迟时按运行 ID 去重。
+2. **演练。** 在隔离的 `data-sync` 环境用 `node scripts/daily-sync.js --dry-run` 验证抓取、合并、建树和链上差异。手工工作流的 `dry_run` 默认为布尔值 `true`。演练不接收签名或后台写库凭据，且与正式运行分开保存缓存。取消勾选会真实写库和写链。
+3. **自然运行。** 查 `main`、`event=schedule`、首次尝试、实际运行时间、提交是否包含修复。核对测试、同步、最终确认和日志上传四个步骤。手工成功、重跑成功和计划时间分别列出。工作流延迟时按运行 ID 去重。
 4. **业务核对。** 在当次归档 `logs/sync-*.json` 中核对 `dryRun`、各来源健康位、输入与去重数、下架、`backendDb`、`chainDiff` 和 `runtimeVerification`。入库计数是成功批次的输入条数。另查样本更新时间和风险分，注明抽样范围。附加来源缺缓存时标记覆盖缺口。
 5. **验收条件。** 真实运行时数据库成功，chain 与 public 均有未跳过的通过记录，最终差异和读取错误均为 0。再从官网与网关读取业务数据。若只知道作业成功，写“门禁通过”，不要虚构统计数字。独立读取交易和索引见下节。
 6. **故障恢复。** 先查同批是否已经提交、部分成功或等待最终确认。按交易哈希、事件和最后更新时间定位失败边界。只补缺失环节。数据库回退使用已演练的兼容版本、增量修复或备份恢复，禁止盲目重放已成功的链上批次。
+
+### 每日同步的自动签名范围
+
+[Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml) 每日 07:17 UTC 调度。仅本仓库 `main` 的首次正式运行使用既有 GitHub Actions 签名配置，核对原地址 `0x5F6Ae278e7a62E64F9F467a91B693f372b84a374`、Sepolia 网络 11155111、合约代码和代理实现。OFAC、HMT、OpenSanctions 均须有有效记录且通过一致性检查。
+
+| 合约 | 放行方法 | 参数约束 |
+|---|---|---|
+| RiskRegistry | `batchUpdateRiskProfiles` | 每批最多 50 个不同地址，评分、等级、标记和标签须与本轮合并结果一致 |
+| MerkleRiskRegistry | `updateMerkleRootFromOracle` | 只发布本轮计算的非零树根，未变化时跳过 |
+| RiskRegistry | `updateRiskProfile` | 仅对链上仍受制裁、已从本轮名单移除且通过下架检查的地址逐个清零 |
+
+[签名检查](../data-sync/src/sepoliaPermissions.js) 拒绝转账、授权、升级和任意调用。每笔金额为 0 ETH，须无待处理交易并通过模拟。最高费率 1 Gwei，批量交易 gas 上限 1600 万，根更新和单笔下架各 100 万。每轮按各笔最高费用累计，最多 0.05 Sepolia ETH。若部署或费用条件变化，先复核再修改。这些限制仅适用于此工作流，不能收回原账户在其他环境中的权限。
+
+签名前把操作类型、参数哈希、nonce 和最高费用写入 `logs/sepolia-submissions.jsonl`，广播返回后追加交易哈希。若只留下意图，按地址和 nonce 查明是否已广播。若已有哈希但等待超时，保留原哈希并停止后续提交。不要重跑正式同步来补验收。
+
+从本轮归档还原 `data-sync/logs/sepolia-submissions.jsonl` 后，在 `data-sync` 目录执行 `node scripts/verify-daily-finality.js` 可单独复查。此步骤只读两个公开节点，核对签名、区块、费用、成功事件和最终确认，输出 `logs/sepolia-finality.json`。空记录代表本轮没有提交交易。缺失日志、意图未配对或两节点不一致时，先查原始记录。
 
 ## 7. Sepolia 的三条路径
 
