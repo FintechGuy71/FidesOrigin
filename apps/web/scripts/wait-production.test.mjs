@@ -39,14 +39,16 @@ test('the live address count must finish animating to the total in its own respo
   const document = { querySelector: selector => selector === '.origin-metrics .origin-metric:first-child .fio-num'
     ? metric : { textContent: '8,999', getClientRects: () => [1] } };
   const page = {
-    async waitForFunction(check, target) {
-      assert.equal(target, '5,361');
+    async waitForFunction(check, state) {
+      assert.equal(state.target, '5,361');
       for (const text of ['0', '724', '2,154', '5,348']) {
         metric.textContent = text;
-        assert.equal(check(target), false);
+        assert.equal(check(state), false);
       }
-      metric.textContent = target;
-      return { jsonValue: () => check(target) };
+      metric.textContent = state.target;
+      assert.equal(check(state), false);
+      state.since -= 201;
+      return { jsonValue: () => check(state) };
     },
   };
   const previous = globalThis.document;
@@ -57,6 +59,31 @@ test('the live address count must finish animating to the total in its own respo
   });
   assert.equal(await readRiskCount(page, 5361), '5,361');
   await assert.rejects(readRiskCount(page, undefined), /Invalid live/);
+  await assert.rejects(readRiskCount(page, null), /Invalid live/);
+});
+
+test('small live counts are valid, but a transient match is not final', async (t) => {
+  const metric = { textContent: '724', getClientRects: () => [1] };
+  const previous = globalThis.document;
+  globalThis.document = { querySelector: () => metric };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  const page = {
+    async waitForFunction(check, state) {
+      assert.equal(state.target, '724');
+      assert.equal(check(state), false);
+      metric.textContent = '725';
+      assert.equal(check(state), false);
+      assert.equal(state.since, null);
+      metric.textContent = state.target;
+      assert.equal(check(state), false);
+      state.since -= 201;
+      return { jsonValue: () => check(state) };
+    },
+  };
+  assert.equal(await readRiskCount(page, 724), '724');
 });
 
 test('a stale localized page delays the browser audit, then a fresh set passes', async () => {

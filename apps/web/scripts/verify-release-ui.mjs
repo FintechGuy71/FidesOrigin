@@ -108,8 +108,8 @@ async function openHome(browser, name, locale, viewport, expected, image) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
   const status = await readMetrics(page);
-  const total = status === 'live' ? ((await stats)?.risk_addresses_total ?? NaN) : null;
-  const renderedCounts = [await readRiskCount(page, total)];
+  assert.equal(status, 'live', `${name} did not obtain live metrics`);
+  const renderedCounts = [await readRiskCount(page, (await stats)?.risk_addresses_total)];
   for (const text of ['<50ms', '6 Networks', '6 条网络', '6 ネットワーク', 'RiskRegistryV2', '0xdA4D86D812b4AdF3e0023a6D4b1FF20139abD3b3']) {
     assert.strictEqual(await page.getByText(text, { exact: false }).count(), 0, `${name} contains retired claim ${text}`);
   }

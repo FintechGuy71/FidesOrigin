@@ -44,16 +44,21 @@ export async function waitForRelease(sha, { fetchPage = fetch, sleep = pause, at
 // CountUp can still display zero or an intermediate number when the status
 // becomes live. Read the risk metric itself and require the observed API total.
 export async function readRiskCount(page, expected, timeout = 5000) {
-  if (expected !== null && (!Number.isSafeInteger(expected) || expected < 0)) {
+  if (!Number.isSafeInteger(expected) || expected < 0) {
     throw new Error('Invalid live risk address count');
   }
-  const target = expected === null ? null : expected.toLocaleString('en-US');
-  const handle = await page.waitForFunction((target) => {
+  const target = expected.toLocaleString('en-US');
+  const handle = await page.waitForFunction(state => {
     const metric = document.querySelector('.origin-metrics .origin-metric:first-child .fio-num');
-    const text = metric?.textContent?.trim();
-    if (!metric?.getClientRects().length || !/^\d{1,3}(,\d{3})+$/.test(text)) return false;
-    return target === null || text === target ? text : false;
-  }, target, { timeout });
+    if (!metric?.getClientRects().length || metric.textContent?.trim() !== state.target) {
+      state.since = null;
+      return false;
+    }
+    // The first paint may have the target before IntersectionObserver starts the animation.
+    const now = performance.now();
+    state.since ??= now;
+    return now - state.since >= 200 ? state.target : false;
+  }, { target, since: null }, { timeout });
   return handle.jsonValue();
 }
 
