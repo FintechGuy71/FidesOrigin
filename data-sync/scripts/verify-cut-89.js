@@ -373,7 +373,7 @@ async function verify(stage, tag = 'latest', minimum = 0) {
   return { height, ...a };
 }
 if (require.main === module)
-  verify(0).catch((e) => {
+  verify(2, 'finalized', 12344402).catch((e) => {
     console.error(e.message.slice(0, 160));
     process.exitCode = 1;
   });

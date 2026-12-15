@@ -48,7 +48,10 @@ OFAC/OpenSanctions/MetaMask 名单
 ## 链上部署 — Sepolia（v3.1.0，2026-08-23）
 
 审计修复后的全新部署（因存储布局变更不可原地升级，旧 v3.0.4 合约弃用）。
-**全部 14 个合约已通过 Etherscan 源码验证**（2026-08-24，含 Diamond 及全部 facets）。
+2026-08-24 初次部署的 14 个合约当时已通过 Etherscan 源码验证。此记录仅适用于当时的部署地址。
+
+**2026-12-15 UTC 更新**　Sepolia 的原 Diamond 在区块 12344314 [取消第一份提案](https://sepolia.etherscan.io/tx/0x20ed5db14d4c812b5638cab114db713c9458b945db0a2a9db5246c04bc4c7058)，在区块 12344402 [执行第二份提案](https://sepolia.etherscan.io/tx/0xbf542604438c2e978661c874fd79adfab91d5b823fc64fe58076b71932d2bae6)。两个区块均已最终确认。5 个实现地址更新，Diamond 和 Loupe 地址不变。当前 6 个 facets 共 80 个选择器。新实现已核对运行字节码，区块浏览器源码验证另计。详见[处置记录](AUDIT_2026-12-07/findings/89-diamondcut-proposal-onchain.md)和[地址注册表](packages/config/deployments.json)。
+
 部署脚本：`apps/contracts/scripts/deploy-full.js`；部署记录：`apps/contracts/deployments/sepolia-latest.json`。
 
 > **[AUDIT 2026-12-07] R3 升级后本表已校正。** 2026-09-20 的 R3 审计升级做了两件事：
