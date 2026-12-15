@@ -32,15 +32,15 @@
         }
       },
       "diamond": {
-        "$comment": "ComplianceEngine 为 Diamond 架构（EIP-2535），实现逻辑分布在 6 个 facets",
+        "$comment": "ComplianceEngine 为 Diamond 架构（EIP-2535）。Sepolia 区块 12344402 更新 5 个实现，保留原 Loupe，共 6 个 facets、80 个选择器。",
         "diamond": "0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E",
         "facets": {
-          "DiamondCutFacet": "0x496A674FACE2722b7dD62b25d58F73BF7D141a99",
+          "DiamondCutFacet": "0xa89d54C1bDB0129E816839E15D24a0424721EFaD",
           "DiamondLoupeFacet": "0x19D3B58E62e6ba8469BA9FB0e02E61b792692621",
-          "ComplianceCoreFacet": "0x96cA1BD56bC5390Bac134Da165318f0C3e3FC20B",
-          "AssetComplianceFacet": "0x21c40C012729891431f8b111190f11fA6F7114eF",
-          "WalletComplianceFacet": "0x012e3074325c324D69119eAeCA5911495fcf9D92",
-          "AdminFacet": "0xdB06c51C26bc3e8fdF541EcC31b3669F4E5cD7A7"
+          "ComplianceCoreFacet": "0xc39C71e3e905274f3935877ECd51A094412b99a9",
+          "AssetComplianceFacet": "0x63B3cebaEDD6a8310ca03e572EF40FBf17A5f793",
+          "WalletComplianceFacet": "0xf8c2A42A7756AE3652E1E453C1D801d2E8c1fADA",
+          "AdminFacet": "0x7225bc3EBCfe851B7F0f2c04308AB91304ebA183"
         }
       },
       "notDeployed": {
