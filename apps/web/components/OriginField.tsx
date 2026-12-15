@@ -16,6 +16,7 @@ const slot = "(max-width: 800px) 100vw, (max-width: 1560px) 58vw, 920px";
 
 export default function OriginField({ lang }: { lang: Locale }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const image = useRef<HTMLImageElement>(null);
   const playback = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<"idle" | "playing" | "paused" | "ended" | "error">("idle");
   const [play, pause, resume, replay, error] = controls[lang];
@@ -23,19 +24,19 @@ export default function OriginField({ lang }: { lang: Locale }) {
   useEffect(() => {
     const canvas = ref.current;
     const film = playback.current;
-    if (!canvas || !film) return;
+    const still = image.current;
+    if (!canvas || !film || !still) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
-      canvas.dataset.fallback = "";
       setState("error");
       return;
     }
-    const still = new Image();
+    let disposed = false;
     let frame = 0;
     const paint = () => {
       if (film.readyState >= 2 && !film.ended && !film.error) {
         ctx.drawImage(film, 0, 0, canvas.width, canvas.height);
-      } else if (still.naturalWidth) {
+      } else if (still.complete && still.naturalWidth) {
         ctx.drawImage(still, 0, 0, canvas.width, canvas.height);
       }
     };
@@ -68,13 +69,16 @@ export default function OriginField({ lang }: { lang: Locale }) {
     film.addEventListener("pause", stop);
     film.addEventListener("ended", stop);
     film.addEventListener("error", fail);
-    still.onload = () => { delete canvas.dataset.fallback; paint(); };
-    still.onerror = () => { canvas.dataset.fallback = ""; };
-    still.sizes = slot;
-    still.srcset = sizes;
-    still.src = poster;
+    // The native poster remains visible while the canvas waits for decoding.
+    const drawPoster = () => {
+      const ready = () => { if (!disposed) paint(); };
+      void still.decode().then(ready, ready);
+    };
+    still.addEventListener("load", drawPoster);
+    if (still.complete && still.naturalWidth) drawPoster();
     return () => {
-      still.onload = still.onerror = null;
+      disposed = true;
+      still.removeEventListener("load", drawPoster);
       cancelAnimationFrame(frame);
       observer?.disconnect();
       document.removeEventListener("visibilitychange", hide);
@@ -97,9 +101,12 @@ export default function OriginField({ lang }: { lang: Locale }) {
 
   return (
     <div className="origin-field">
-      <link rel="preload" as="image" imageSrcSet={sizes} imageSizes={slot} fetchPriority="high" />
-      <noscript><span className="origin-static" /></noscript>
-      <canvas ref={ref} className="origin-field-canvas" width="1344" height="1056" aria-hidden="true" />
+      <div className="origin-stage">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img ref={image} className="origin-static" src={poster} srcSet={sizes} sizes={slot}
+          width="1344" height="1056" fetchPriority="high" alt="" />
+        <canvas ref={ref} className="origin-field-canvas" width="1344" height="1056" aria-hidden="true" />
+      </div>
       <video muted playsInline hidden preload="none" ref={playback} aria-hidden="true" />
       <div className="origin-key">
         <HeroFieldArt lang={lang} />

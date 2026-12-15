@@ -19,6 +19,20 @@ async function mockMetrics(page: Page) {
   }));
 }
 
+test.describe("native hero poster", () => {
+  test.use({ javaScriptEnabled: false });
+  test("the first frame loads without client scripts or video", async ({ page }) => {
+    const requests: string[] = [];
+    page.on("request", request => { if (request.url().includes("/studio/")) requests.push(request.url()); });
+    await page.goto("/", { waitUntil: "load" });
+    const still = page.locator(".origin-field img");
+    await expect(still).toBeVisible();
+    await expect.poll(() => still.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(300);
+    expect(requests.filter(url => url.includes("/engine"))).toHaveLength(1);
+    expect(requests.filter(url => url.includes("/mechanism"))).toEqual([]);
+  });
+});
+
 test("hero canvas renders and the page has no runtime or local asset errors", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -33,7 +47,8 @@ test("hero canvas renders and the page has no runtime or local asset errors", as
   const canvas = page.locator(".origin-field-canvas");
   await expect(canvas).toBeVisible();
   await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) => node.width)).toBeGreaterThan(300);
-  const painted = canvas.evaluate((node: HTMLCanvasElement) => {
+  // Network idle can precede AVIF decoding and the first draw in WebKit.
+  await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) => {
     const context = node.getContext("2d");
     if (!context) return false;
     const pixels = context.getImageData(0, 0, node.width, node.height).data;
@@ -41,8 +56,7 @@ test("hero canvas renders and the page has no runtime or local asset errors", as
       if (pixels[index] > 0) return true;
     }
     return false;
-  });
-  expect(await painted).toBe(true);
+  })).toBe(true);
   expect(errors).toEqual([]);
 });
 
