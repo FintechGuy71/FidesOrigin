@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import screeningTotals from "./protocol-stats.json" with { type: "json" };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "../..", "out");
@@ -62,7 +63,7 @@ createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify({ data: {
       riskProfiles: Array.from({ length: 145 }, (_, index) => ({ id: `0x${index.toString(16).padStart(40, '0')}` })),
-      protocolStats: { totalComplianceChecks: 12, totalBlocked: 1, totalFlagged: 2, totalHeld: 0, totalSanctioned: 3 },
+      protocolStats: screeningTotals,
     } }));
     return;
   }

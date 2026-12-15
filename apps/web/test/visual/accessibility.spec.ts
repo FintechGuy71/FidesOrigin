@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import screeningTotals from "./protocol-stats.json";
 
 const PAGES = [
   "/", "/cn", "/tw", "/jp", "/pricing", "/docs", "/docs/api", "/docs/sdk",
@@ -18,7 +19,7 @@ async function mockData(page: Page) {
   }));
   await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({
     status: 200, contentType: "application/json",
-    body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }], protocolStats: { totalComplianceChecks: 12, totalBlocked: 1, totalFlagged: 2, totalHeld: 0, totalSanctioned: 3 } } }),
+    body: JSON.stringify({ data: { riskProfiles: [{ id: `0x${"1".repeat(40)}` }], protocolStats: screeningTotals } }),
   }));
   await page.route("https://plausible.io/**", route => route.fulfill({ status: 200, contentType: "application/javascript", body: "" }));
 }

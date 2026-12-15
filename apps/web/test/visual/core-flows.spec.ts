@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import screeningTotals from "./protocol-stats.json";
 
 async function observeCopyPayload(page: Page, denyPermission = false) {
   await page.addInitScript(({ deny }) => {
@@ -123,13 +124,14 @@ test("address check rejects invalid input and renders a low-risk API response", 
   let requests = 0;
   await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({
     status: 200, contentType: "application/json",
-    body: JSON.stringify({ data: { protocolStats: { totalComplianceChecks: 12, totalBlocked: 1, totalFlagged: 2, totalHeld: 0, totalSanctioned: 3 } } }),
+    body: JSON.stringify({ data: { protocolStats: screeningTotals } }),
   }));
   await page.route("**/v1/public/risk-check*", route => {
     requests += 1;
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_score: 0, risk_level: "low", tags: [], risk_factors: [] }) });
   });
   await page.goto("/address-check", { waitUntil: "networkidle" });
+  await expect(page.locator(".ac-summary .num")).toHaveText(["12", "9", "1", "2"]);
   const input = page.locator(".ac-search input");
   await input.fill("invalid");
   await page.getByRole("button", { name: "Check Risk Level" }).click();

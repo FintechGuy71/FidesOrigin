@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import screeningTotals from "./protocol-stats.json";
 
 const ADDRESS = `0x${"1".repeat(40)}`;
 
@@ -89,7 +90,7 @@ test("address check uses a labeled Subgraph fallback when the backend fails", as
     const query = route.request().postData() || "";
     const data = query.includes("riskProfile(id:")
       ? { riskProfile: { id: ADDRESS, riskScore: 55, tier: "MEDIUM", isSanctioned: false, tags: ["REVIEW"] } }
-      : { protocolStats: { totalComplianceChecks: 12, totalBlocked: 1, totalFlagged: 2, totalHeld: 0, totalSanctioned: 3 } };
+      : { protocolStats: screeningTotals };
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data }) });
   });
   await page.goto("/address-check", { waitUntil: "networkidle" });
