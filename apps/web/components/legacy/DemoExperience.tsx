@@ -12,20 +12,16 @@ import { PUBLIC_RISK_CHECK_URL } from "@/lib/risk-check";
 const DEMO_CSS = `
 .demo-hero { padding: 140px 0 60px; text-align: center; }
 .demo-hero .display { font-size: clamp(2rem, 4.5vw, 3.2rem); }
-.demo-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 32px;
-  margin-top: 48px;
-}
 .demo-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 32px;
 }
-.demo-card h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 16px; }
+.demo-card label { display: block; font-size: 1.1rem; font-weight: 500; margin-bottom: 8px; }
+.demo-card p { color: var(--text-secondary); font-size: .875rem; margin-bottom: 16px; }
 .demo-input {
+  display: block;
   width: 100%;
   padding: 12px 16px;
   background: var(--bg-elevated);
@@ -34,7 +30,13 @@ const DEMO_CSS = `
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  resize: vertical;
   margin-bottom: 12px;
+}
+@media (max-width: 35rem) {
+  .demo-input { min-height: calc(3em + 26px); padding-inline: 12px; }
 }
 .demo-input:focus { outline: none; border-color: var(--accent); }
 .demo-input:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
@@ -85,8 +87,16 @@ const DEMO_CSS = `
 }
 .demo-tab:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 .demo-tab.active { background: var(--accent-dim); color: var(--accent); border-color: var(--accent); }
-@media (max-width: 900px) {
-  .demo-grid { grid-template-columns: 1fr; }
+@media (min-width: 50rem) {
+  .demo-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 1rem;
+    align-items: start;
+  }
+  .demo-card :is(label, p, .demo-result) { grid-column: 1 / -1; }
+  .demo-card .demo-input { margin-bottom: 0; min-width: 0; }
+  .demo-btn { width: auto; padding-inline: 1.5rem; align-self: stretch; }
 }
 `;
 
@@ -96,6 +106,27 @@ const SAMPLE_ADDRESS = "0x0330070fd38ec3bb94f58fa55d40368271e9e54a"; // OFAC 在
 // 端点定义见 @/lib/risk-check（[AUDIT FIX 2026-09-17 R1-019] 单一真源）
 
 type D = Dict["demo"];
+
+// A single address can wrap visually, while pasted line breaks stay out of the query.
+function DemoAddress({ label, value, onChange }: {
+  label: string;
+  value: string;
+  onChange: (address: string) => void;
+}) {
+  return (
+    <textarea
+      id="demo-address"
+      rows={1}
+      className="demo-input"
+      placeholder="0x..."
+      spellCheck={false}
+      autoCapitalize="none"
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value.replace(/[\r\n]/g, ""))}
+    />
+  );
+}
 
 type RiskApiResponse = {
   risk_score?: number;
@@ -249,8 +280,8 @@ export default function DemoExperience({ dict }: { dict: D }) {
 
       {/* Demo controls stay disabled until React owns their state and handlers. */}
       <fieldset disabled={!ready} aria-busy={!ready} style={{ display: "contents" }}>
-      <section className="section" style={{ paddingTop: "0" }}>
-        <div className="container">
+      <section className="section form-section">
+        <div className="container demo-container">
           <div className="demo-tabs reveal" role="tablist" aria-label={dict.howTitle} onKeyDown={onTabKeyDown}>
             {tabs.map((t) => (
               <button
@@ -269,28 +300,17 @@ export default function DemoExperience({ dict }: { dict: D }) {
             ))}
           </div>
 
-          <div className="demo-grid">
-            {/* Address Screening */}
-            {activeTab === "screen" && (
+          {/* Address Screening */}
+          {activeTab === "screen" && (
             <div
               className="demo-card reveal"
               id="demo-panel-screen"
               role="tabpanel"
               aria-labelledby="demo-tab-screen"
-              style={{ gridColumn: "1 / -1" }}
             >
-              <h2>{dict.screenTitle}</h2>
-              <p style={{ color: "var(--text-secondary)", fontSize: "0.875rem", marginBottom: "16px" }}>
-                {dict.screenDesc}
-              </p>
-              <input
-                type="text"
-                className="demo-input"
-                placeholder="0x..."
-                aria-label={dict.screenAddressLabel}
-                value={screenAddress}
-                onChange={(e) => setScreenAddress(e.target.value)}
-              />
+              <label htmlFor="demo-address">{dict.addressLabel}</label>
+              <p>{dict.screenDesc}</p>
+              <DemoAddress label={dict.screenAddressLabel} value={screenAddress} onChange={setScreenAddress} />
               <button className="demo-btn" onClick={runScreen}>
                 {dict.screenBtn}
               </button>
@@ -310,7 +330,7 @@ export default function DemoExperience({ dict }: { dict: D }) {
                     <>
                       <span style={{ color: "var(--success)" }}>{dict.compliant}</span>
                       <br />
-                      {dict.addressLabel}{colon}{screen.address.slice(0, 20)}...
+                      {dict.addressLabel}{colon}<span style={{ overflowWrap: "anywhere" }}>{screen.address}</span>
                       <br />
                       {dict.riskScoreLabel}{colon}{dict.tierLow} ({screen.score}/100)
                       <br />
@@ -323,7 +343,7 @@ export default function DemoExperience({ dict }: { dict: D }) {
                     <>
                       <span style={{ color: "var(--danger)" }}>{dict.highRiskResult}</span>
                       <br />
-                      {dict.addressLabel}{colon}{screen.address.slice(0, 20)}...
+                      {dict.addressLabel}{colon}<span style={{ overflowWrap: "anywhere" }}>{screen.address}</span>
                       <br />
                       {dict.riskScoreLabel}{colon}{dict.tierHigh} ({screen.score}/100)
                       <br />
@@ -335,29 +355,19 @@ export default function DemoExperience({ dict }: { dict: D }) {
                 </div>
               )}
             </div>
-            )}
+          )}
 
-            {/* Risk Score */}
-            {activeTab === "risk" && (
+          {/* Risk Score */}
+          {activeTab === "risk" && (
             <div
               className="demo-card reveal"
               id="demo-panel-risk"
               role="tabpanel"
               aria-labelledby="demo-tab-risk"
-              style={{ gridColumn: "1 / -1" }}
             >
-              <h2>{dict.riskTitle}</h2>
-              <p style={{ color: "var(--text-secondary)", fontSize: "0.875rem", marginBottom: "16px" }}>
-                {dict.riskDesc}
-              </p>
-              <input
-                type="text"
-                className="demo-input"
-                placeholder="0x..."
-                aria-label={dict.riskAddressLabel}
-                value={riskAddress}
-                onChange={(e) => setRiskAddress(e.target.value)}
-              />
+              <label htmlFor="demo-address">{dict.addressLabel}</label>
+              <p>{dict.riskDesc}</p>
+              <DemoAddress label={dict.riskAddressLabel} value={riskAddress} onChange={setRiskAddress} />
               <button className="demo-btn" onClick={runRisk}>
                 {dict.riskBtn}
               </button>
@@ -408,8 +418,7 @@ export default function DemoExperience({ dict }: { dict: D }) {
                 </div>
               )}
             </div>
-            )}
-          </div>
+          )}
         </div>
       </section>
       </fieldset>

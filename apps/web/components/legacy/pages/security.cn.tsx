@@ -5,7 +5,7 @@ export default function ContentSecurityCN() {
     <>
       <section className="sec-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" subject="security-review" priority />
+        <Image className="editorial-hero-art" subject="security-review" lang="cn" priority />
         <div className="reveal">
           <p className="micro">安全</p>
           <h1 className="display">工程审查，<span>公开证据</span></h1>

@@ -95,6 +95,30 @@ test("demo tabs are keyboard operable and both queries render API results", asyn
   await expect(page.locator("#demo-panel-risk .demo-result")).toHaveAttribute("role", "status");
 });
 
+for (const [verdict, score] of [["COMPLIANT", 5], ["HIGH RISK", 95]] as const) {
+  test(`demo ${verdict} result keeps the entire address readable on phones`, async ({ page }) => {
+    const address = "0x" + "abc123".repeat(6) + "def4";
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/v1/public/risk-check*", route => route.fulfill({
+      json: { risk_score: score, risk_level: score >= 80 ? "HIGH" : "LOW", tags: [] },
+    }));
+    await page.goto("/demo");
+    const panel = page.getByRole("tabpanel");
+    await panel.getByRole("textbox").fill(address);
+    await panel.getByRole("button").click();
+    const result = panel.getByRole("status");
+    await expect(result).toContainText(verdict);
+    await expect(result).toContainText(address);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(() => result.evaluate(node =>
+        node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth
+      )).toBe(true);
+    }
+  });
+}
+
 test("address check rejects invalid input and renders a low-risk API response", async ({ page }) => {
   let requests = 0;
   await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({

@@ -140,6 +140,8 @@
   }
   :root[lang="en"] :is(.section-title) { font-size: clamp(1.95rem,3.55vw,3.5rem); }
   :root[lang="en"] :is(.h2,.about-mission h2,.contact-context h2) { font-size: clamp(1.625rem,2.38vw,2.375rem); }
+  :root:lang(zh) main :is(h1,h2,h3) { text-wrap: balance; }
+  :root:not([lang="en"]) [data-page="/verification"] .h2 { font-size: clamp(1.625rem,2.5vw,2.375rem); }
   :root[lang="en"] :is(.docs-content > h2,.timeline-item h2,.legal-section h2,.case-study-card h2) {
     font-family: var(--font-sans);
     font-weight: 540;
@@ -155,7 +157,24 @@
   }
   .blog-card h2 { font-size: clamp(1.875rem,2.5vw,2.6rem); text-wrap: balance; }
   .blog-article .blog-content h2, .article > h2 { font-size: clamp(1.75rem,2.55vw,2.45rem); }
-  .bg-secondary .origin-screen { margin-top: 2rem; }
+  .verification-panels .origin-screen {
+    margin-top: 2rem;
+    padding: clamp(1rem,2vw,1.75rem);
+    border: 1px solid var(--fio-border);
+    border-radius: var(--radius-md);
+    box-shadow: none;
+    align-content: space-between;
+  }
+  .verification-panels :is(p,.break-words,.origin-screen-result span) { text-wrap: balance; }
+  :root:lang(zh) .verification-panels .break-words { word-break: keep-all; text-wrap: wrap; }
+  @media (min-width: 64rem) {
+    @supports (grid-template-rows: subgrid) {
+      /* Match headings and descriptions, then span both metric rows with the screening form. */
+      .verification-panels { grid-template-rows: auto auto 1fr auto; row-gap: 0; }
+      .verification-panels > .reveal { display: grid; grid-template-rows: subgrid; grid-row: span 4; }
+      .verification-panels .origin-screen { grid-row: span 2; }
+    }
+  }
   [data-page="/verification"] .reveal > .border { border-radius: var(--radius-md); overflow: hidden; }
   [data-page="/verification"] .reveal > .border:has(+ .border) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   [data-page="/verification"] .reveal > .border + .border { border-top-left-radius: 0; border-top-right-radius: 0; }
@@ -179,6 +198,12 @@
   }
   .site-mobile-dashboard:hover, .cta-section .btn-primary:hover:not(:disabled), .pricing-card.featured .pricing-cta:hover {
     background: var(--p-sun); color: var(--p-night);
+  }
+  .form-section { padding-top: clamp(2rem,4vw,3.5rem); }
+  @media (max-width: 22rem) {
+    /* Keep a 42-character address on two lines even with a WebKit scrollbar. */
+    .demo-container .demo-card { padding-inline: 1rem; }
+    .demo-card .demo-input { padding-inline: .625rem; }
   }
   :is(.demo-card,.ac-search,.contact-form,.brand-panel) { border-radius: var(--radius-lg); }
   .demo-tabs .demo-tab { border-radius: var(--radius-md); min-height: 46px; }

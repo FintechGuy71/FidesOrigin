@@ -17,6 +17,34 @@ const routes = [
   ].map(slug => ["/blog/" + slug, slug]),
 ];
 
+test("localized studio captions match the page language and fit narrow plates", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const captions = [
+    ["security", "审查矩阵", "審查矩陣", "レビュー項目"],
+    ["use-cases/rwa-tokenization", "资格审核", "資格審核", "適格性"],
+    ["use-cases/stablecoin-compliance", "发行", "發行", "発行"],
+    ["use-cases/smart-wallet", "钱包", "錢包", "ウォレット"],
+    ["blog/why-on-chain-compliance", "执行", "執行", "実行"],
+  ];
+  for (const [route, ...labels] of captions) {
+    for (const [index, locale] of ["cn", "tw", "jp"].entries()) {
+      const url = `/${locale}/${route}`;
+      await page.goto(url);
+      await page.evaluate(() => document.fonts.ready);
+      const pair = await page.locator(".studio-key text").evaluateAll(nodes => nodes.map(node => {
+        const { left, right } = node.getBoundingClientRect();
+        return { text: node.textContent, left, right };
+      }));
+      expect(pair, url).toHaveLength(2);
+      expect.soft(pair[0].text, url).toBe(labels[index]);
+      expect.soft(pair[1].text, url).toMatch(/[\p{Script=Han}\p{Script=Katakana}]/u);
+      expect.soft(pair[1].left - pair[0].right, url).toBeGreaterThan(8);
+      expect.soft(pair[1].right, url).toBeLessThanOrEqual(320);
+    }
+  }
+});
+
 test("mobile audit evidence can be read and verified outside the SVG in every locale", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await page.emulateMedia({ reducedMotion: "reduce" });

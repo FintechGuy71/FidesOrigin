@@ -19,8 +19,6 @@ const AC_CSS = `
 .ac-hero h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); margin-bottom: 12px; }
 .ac-hero p.lead { color: var(--text-secondary); max-width: 500px; margin: 0 auto; }
 .ac-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
-.ac-sources { margin-top: 16px; text-align: center; font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.2em; color: var(--text-muted); }
-@media (max-width: 600px) { .ac-sources { letter-spacing: 0.06em; font-size: 0.625rem; } }
 @media (max-width: 600px) { .ac-stats { grid-template-columns: repeat(2, 1fr); } }
 .ac-stat-box { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; text-align: center; }
 .ac-stat-box .num { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
@@ -382,7 +380,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
           {/* 强调词取 title 的结尾一段，与 RWA / Smart Wallet 等页「领域 + 能力」的
               重音规则一致。用后缀定位而不是另设 titleMain：拉丁语种需要在强调词
               前保留一个空格、CJK 不需要，而手写的尾随空格太容易在编辑中丢失。 */}
-          <h1 className="display">{dict.title.slice(0, dict.title.length - dict.titleAccent.length)}<span>{dict.titleAccent}</span></h1>
+          <h1 className="display">{dict.title.slice(0, dict.title.length - dict.titleAccent.length)}<wbr /><span>{dict.titleAccent}</span></h1>
           <p className="lead">{dict.lead}</p>
         </div>
       </section>
@@ -391,7 +389,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
         <div className="container" style={{ maxWidth: '800px' }}>
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
           <div className="ac-sources">
-            DATA SOURCES · OFAC · UKSL · OPENSANCTIONS · SCAM SNIFFER
+            {dict.sourcesLabel} · OFAC · UKSL · OpenSanctions · Scam&nbsp;Sniffer
           </div>
 
           <div className="ac-search" aria-busy={!ready}>

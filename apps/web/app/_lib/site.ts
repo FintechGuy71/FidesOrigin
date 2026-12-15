@@ -24,6 +24,9 @@ export const SITE_NAME = "FidesOrigin";
 
 export const siteMetadata: Metadata = {
   metadataBase: new URL("https://fidesorigin.com"),
+  other: process.env.VERCEL_GIT_COMMIT_SHA
+    ? { "fidesorigin-revision": process.env.VERCEL_GIT_COMMIT_SHA }
+    : undefined,
   title: "FidesOrigin — Programmable On-Chain Compliance",
   description:
     "Execution-grade programmable compliance protocol for tokenized assets, stablecoins, and DeFi. Real-time risk control, autonomous policy enforcement, immutable audit trails.",

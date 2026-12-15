@@ -5,7 +5,7 @@ export default function ContentUseCasesStablecoinComplianceTW() {
     <>
       <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" subject="use-case-stablecoin" priority />
+        <Image className="editorial-hero-art" subject="use-case-stablecoin" lang="tw" priority />
         <div className="reveal">
           <p className="micro">應用場景</p>
           <h1 className="display">穩定幣<br /><span>執行控制</span></h1>

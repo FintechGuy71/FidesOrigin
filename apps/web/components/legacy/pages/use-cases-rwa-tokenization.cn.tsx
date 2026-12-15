@@ -6,7 +6,7 @@ export default function ContentUseCasesRwaTokenizationCN() {
     <>
       <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" subject="use-case-rwa" priority />
+        <Image className="editorial-hero-art" subject="use-case-rwa" lang="cn" priority />
         <div className="reveal">
           <p className="micro">应用场景</p>
           <h1 className="display">RWA<br /><span>代币化控制</span></h1>

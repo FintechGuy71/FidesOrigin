@@ -18,16 +18,17 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
-  group: production-ui-verification
-  cancel-in-progress: false
+  # Once a newer revision is deployed the previous exact SHA cannot converge.
+  # Keep manual checks, including optional form submissions, out of that group.
+  group: production-ui-verification-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'release' || 'other' }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
@@ -37,6 +38,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
       - run: pnpm --filter @fidesorigin/web exec playwright install --with-deps chromium
+      - name: Wait for the main revision on all four public homepages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: apps/web
+        run: node scripts/wait-production.mjs
       - name: Verify current production and public-region health
         working-directory: apps/web
         env:
@@ -71,10 +76,29 @@ jobs:
           name: production-ui-verification
           path: apps/web/test-results/release/
           retention-days: 7
+
+  alert:
+    needs: verify
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: production-ui-alert
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/web/scripts
       - name: Reconcile repository-native production alert
-        if: (success() || failure()) && github.ref == 'refs/heads/main'
         working-directory: apps/web
         env:
-          ALERT_STATUS: ${{ job.status }}
+          ALERT_STATUS: ${{ needs.verify.result }}
+          ALERT_RELEASE: ${{ github.event_name == 'push' }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/workflow-alert.mjs

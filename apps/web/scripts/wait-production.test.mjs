@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { checkRelease, waitForRelease } from './wait-production.mjs';
+
+const current = 'a'.repeat(40);
+const old = 'b'.repeat(40);
+
+test('new main pushes may supersede a release wait without cancelling manual checks', () => {
+  const file = new URL('../../../.github/workflows/production-ui-verification.yml', import.meta.url);
+  const workflow = readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+  const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  assert.ok(workflow.includes("group: production-ui-verification-${{ " + mainPush + " && 'release' || 'other' }}"));
+  assert.ok(workflow.includes("cancel-in-progress: ${{ " + mainPush + " }}"));
+  assert.ok(workflow.includes("if: " + mainPush + "\n        working-directory: apps/web\n        run: node scripts/wait-production.mjs"));
+});
+
+function page(revision, url = 'https://fidesorigin.com/') {
+  const { pathname } = new URL(url);
+  const lang = { '/': 'en', '/cn': 'zh-CN', '/tw': 'zh-TW', '/jp': 'ja' }[pathname] || 'en';
+  const canonical = url.replace(/\/$/, '');
+  return new Response('<html lang="' + lang + '"><head><link rel="canonical" href="' + canonical +
+    '"/><meta name="fidesorigin-revision" content="' + revision + '"/></head></html>', {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
+test('requires the target revision on all four public homepages without cache busting', async () => {
+  const seen = [];
+  await checkRelease(current, async (url) => {
+    seen.push(url);
+    return page(current, url);
+  });
+  assert.deepEqual(seen.sort(), ['https://fidesorigin.com/', 'https://fidesorigin.com/cn', 'https://fidesorigin.com/jp', 'https://fidesorigin.com/tw']);
+});
+
+test('a stale localized page delays the browser audit, then a fresh set passes', async () => {
+  let polls = 0;
+  const fetchPage = async (url) => page(url.endsWith('/cn') && !polls ? old : current, url);
+  await waitForRelease(current, { fetchPage, sleep: async () => { polls++; }, attempts: 2 });
+  assert.equal(polls, 1);
+});
+
+test('the current release on another page or in another language does not satisfy the gate', async () => {
+  await assert.rejects(checkRelease(current, () => page(current)), /wrong page/);
+  await assert.rejects(checkRelease(current, () => page(current, 'https://fidesorigin.com/docs')), /wrong page/);
+  await assert.rejects(checkRelease(current, async url => {
+    const html = await page(current, url).text();
+    return new Response(html.replace('lang="zh-CN"', 'lang="en"'), { headers: { 'Content-Type': 'text/html' } });
+  }), /wrong page/);
+});
+
+test('does not pass an error, a partial SHA, a missing revision or a stale cache on timeout', async () => {
+  await assert.rejects(checkRelease('abc', () => page('abc')), /Expected/);
+  for (const mock of [
+    () => new Response('error', { status: 503 }),
+    () => new Response(current, { headers: { 'Content-Type': 'text/html' } }),
+    () => page(old),
+    () => { throw new Error('request timed out'); },
+  ]) {
+    await assert.rejects(waitForRelease(current, { fetchPage: mock, attempts: 1 }), /Production revision/);
+  }
+});

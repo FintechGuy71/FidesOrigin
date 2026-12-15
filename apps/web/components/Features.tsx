@@ -1,6 +1,7 @@
 import { StudioPlate, type Subject } from "@/components/art/Studio";
 import { receiptUrl, receipts, rootUpdate, shortHash } from "@/components/art/auditEvidence";
 import type { Dict } from "@/i18n/dictionaries/en";
+import type { Locale } from "@/i18n/locales";
 
 type Feature = {
   number: string;
@@ -12,7 +13,7 @@ type Feature = {
   evidence?: boolean;
 };
 
-export default function Features({ d }: { d: Dict["home"]["features"] }) {
+export default function Features({ d, lang }: { d: Dict["home"]["features"]; lang: Locale }) {
   const features: Feature[] = [
     { number: "01", subject: "signals", title: d.f1Title, subtitle: d.f1Sub, description: d.f1Desc, tags: ["OFAC", "UKSL", "OpenSanctions", "Scam Sniffer"] },
     { number: "02", subject: "gates", title: d.f2Title, subtitle: d.f2Sub, description: d.f2Desc, tags: ["KYC/AML", "Tx Limits", "Timelock"] },
@@ -62,7 +63,7 @@ export default function Features({ d }: { d: Dict["home"]["features"] }) {
               </div>
               <figure className="capability-visual">
                 <div className="capability-art-frame">
-                  <StudioPlate subject={feature.subject} />
+                  <StudioPlate subject={feature.subject} lang={lang} />
                 </div>
               </figure>
             </article>

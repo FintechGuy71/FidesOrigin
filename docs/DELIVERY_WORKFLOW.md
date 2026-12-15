@@ -96,7 +96,7 @@ pnpm --filter=subgraph build
 
 Render 若未重新部署，先确认服务根目录及其构建输入。用 `git diff --exit-code <线上提交> <主线提交> -- backend` 比对后台文件，另行核对外部构建设置、环境变更和迁移。业务样本见[运行校验](../data-sync/scripts/verify-daily-runtime.js)。不要仅凭健康接口推断数据库正常。
 
-冷启动验收覆盖新库和已有库。以镜像里的非 root 用户启动四个 worker，确认没有控制套接字权限错误和建表冲突。容器内用回环地址和受信任的 Host 检查健康，容器外另测 Render 正式域名的健康、就绪和业务样本。记录部署切换时间、首次响应、后续耗时和错误日志。将平台唤醒耗时和应用启动耗时分开记录。
+冷启动验收覆盖新库和已有库。先读取 Render 的 Docker Command，存在覆盖时把实际参数纳入[启动回归](../backend/tests/test_production_command.py)。分别以非 root 用户启动镜像默认的四个 worker 和 Render 覆盖命令的两个 worker。生产阶段用 `GUNICORN_CMD_ARGS` 禁用控制套接字。核实实际启动日志中没有权限错误和建表冲突，单次健康探针通过仍可能伴随该错误。容器内用回环地址和受信任的 Host 检查健康，容器外另测 Render 正式域名的健康、就绪和业务样本。记录部署切换时间、首次响应、后续耗时和错误日志。将平台唤醒耗时和应用启动耗时分开记录。
 
 从 `apps/web` 执行以下只读验收。以下为 POSIX shell 写法。先完成本地构建以提供路由清单。Windows 可在 PowerShell 中用进程级环境变量设置同名选项。
 
@@ -105,6 +105,8 @@ GLOBALPING=false MONITOR_ALERT_WEBHOOK='' node scripts/verify-production-health.
 UI_BASE_URL=https://fidesorigin.com UI_TEST_CONTACT=false UI_TEST_LIVE_QUERY=true node scripts/verify-release-ui.mjs
 UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.mjs
 ```
+
+主线每次推送后，先在四个正式首页检查构建提交标记、规范链接和语言。使用浏览者实际访问的无参数路径，等待 CDN 切换再做浏览器测试。若超时，分别比对 Vercel 生产别名、源页面及 Cloudflare 的缓存时间，逐个核对页面引用的脚本是否可取。较新的主线推送会取代过时的推送巡检，手工和定时任务分组执行，告警更新串行处理。
 
 本地健康命令不覆盖跨区域网络。检查[线上巡检](../.github/workflows/production-ui-verification.yml)的分区结果、页面截图与告警。联系表单测试会写入真实请求，单独授权后再开启。
 

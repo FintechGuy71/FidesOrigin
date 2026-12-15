@@ -21,13 +21,13 @@ async function api(fetchImpl, url, token, method = "GET", body) {
   return response.json();
 }
 
-export async function reconcileWorkflowAlert({ status, repository, workflow, runId, token, fetchImpl = fetch }) {
+export async function reconcileWorkflowAlert({ status, repository, workflow, runId, token, release = false, fetchImpl = fetch }) {
   if (!["success", "failure"].includes(status)) return { action: "skipped" };
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository || "")) throw new Error("Invalid repository");
   if (!workflow || !/^\d+$/.test(runId || "") || !token) throw new Error("Incomplete workflow alert context");
 
   const base = `https://api.github.com/repos/${repository}`;
-  const title = `${TITLE_PREFIX}${workflow}`;
+  const title = `${TITLE_PREFIX}${workflow}${release ? " · Release" : ""}`;
   const runUrl = `https://github.com/${repository}/actions/runs/${runId}`;
   const issues = await api(fetchImpl, `${base}/issues?state=open&per_page=100`, token);
   if (!Array.isArray(issues)) throw new Error("Unexpected issue list response");
@@ -59,6 +59,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const result = await reconcileWorkflowAlert({
       status: process.env.ALERT_STATUS,
+      release: process.env.ALERT_RELEASE === "true",
       repository: process.env.GITHUB_REPOSITORY,
       workflow: process.env.GITHUB_WORKFLOW,
       runId: process.env.GITHUB_RUN_ID,

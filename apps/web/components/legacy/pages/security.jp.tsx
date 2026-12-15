@@ -5,7 +5,7 @@ export default function ContentSecurityJP() {
     <>
       <section className="sec-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" subject="security-review" priority />
+        <Image className="editorial-hero-art" subject="security-review" lang="jp" priority />
         <div className="reveal">
           <p className="micro">セキュリティ</p>
           <h1 className="display"><span className="security-title-main">レビュー記録、</span><span>公開証拠</span></h1>
@@ -36,7 +36,7 @@ export default function ContentSecurityJP() {
       <div className="container">
         <div className="reveal section-intro">
           <p className="micro">エンジニアリングレビュー記録</p>
-          <h2 className="h2 section-title">範囲を定めたエンジニアリングレビュー</h2>
+          <h2 className="h2 section-title">範囲を定めたエンジニアリング<wbr />レビュー</h2>
         </div>
 
         <div className="audit-card reveal">

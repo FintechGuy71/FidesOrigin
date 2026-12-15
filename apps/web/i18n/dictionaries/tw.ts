@@ -114,6 +114,7 @@ const tw: Dict = {
     scoreLabel: "風險分數",
     tierLabel: "風險等級",
     sourceLabel: "來源",
+    sourcesLabel: "資料來源",
     tagsLabel: "標籤",
     entityLabel: "實體名稱",
     invalidAddress: "無效地址",

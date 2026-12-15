@@ -5,14 +5,9 @@ export default function ContentBlogHongKongStablecoinLicenseTW() {
   return (
     <>
       <article className="blog-article">
-        <ArticleCover slug="hong-kong-stablecoin-license">
+        <ArticleCover slug="hong-kong-stablecoin-license" lang="tw">
           <p className="micro">部落格 · 監管</p>
           <h1>中國香港穩定幣牌照</h1>
-          <div className="blog-meta">
-            <span>2026 年 7 月</span>
-            <span className="tag">監管</span>
-            <span>6 分鐘閱讀</span>
-          </div>
         </ArticleCover>
         <div className="container">
           <div className="blog-content reveal">

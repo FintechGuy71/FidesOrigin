@@ -44,6 +44,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy virtual environment from builder
 COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
+# Render overrides CMD. Keep the control socket off even with its custom worker count.
+ENV GUNICORN_CMD_ARGS="--no-control-socket"
 
 # Create non-root user for security
 RUN groupadd -r appgroup && useradd -r -g appgroup appuser

@@ -5,14 +5,9 @@ export default function ContentBlogMicaStablecoinComplianceEN() {
   return (
     <>
       <article className="blog-article">
-        <ArticleCover slug="mica-stablecoin-compliance">
+        <ArticleCover slug="mica-stablecoin-compliance" lang="en">
           <p className="micro">Blog · Regulation</p>
           <h1>MiCA Stablecoin Controls</h1>
-          <div className="blog-meta">
-            <span>July 2026</span>
-            <span className="tag">Regulation</span>
-            <span>6 min read</span>
-          </div>
         </ArticleCover>
         <div className="container">
           <div className="blog-content reveal">
