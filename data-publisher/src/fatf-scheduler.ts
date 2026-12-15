@@ -2,7 +2,7 @@ import cron, { ScheduledTask } from 'node-cron';
 import { FATFCollector } from './fatf-collector';
 import { OpenSanctionsCollector } from './opensanctions-collector';
 import { AddressEnricher } from './address-enricher';
-import { FATFPublisher } from './fatf-publisher';
+import { FATFPublisher, requiresIsolatedWriter } from './fatf-publisher';
 import { config } from './config';
 import logger from './logger';
 
@@ -16,6 +16,7 @@ import logger from './logger';
  */
 export interface FATFPipelineResult {
   status: 'success' | 'failed' | 'skipped';
+  onlineVerified?: boolean;
   error?: string;
   addressesEnriched: number;
   published: number;
@@ -71,6 +72,10 @@ export class FATFScheduler {
       logger.info('FATFScheduler: disabled via config, skipping');
       return;
     }
+    if (requiresIsolatedWriter()) {
+      logger.warn('FATFScheduler: skipping live Sepolia schedule outside PUBLISHER_FATF_ONLY mode');
+      return;
+    }
     if (this.task) {
       logger.warn('FATFScheduler already running');
       return;
@@ -88,6 +93,7 @@ export class FATFScheduler {
       if (result.status !== 'success') {
         logger.error('FATFScheduler: scheduled pipeline did not complete successfully', {
           status: result.status,
+          onlineVerified: result.onlineVerified,
           error: result.error,
           addressesEnriched: result.addressesEnriched,
           published: result.published,
@@ -228,6 +234,7 @@ export class FATFScheduler {
         this.publisher = publisher;
       }
 
+      const onlineVerified = ethAddresses.every(entry => entry.onlineVerified === true);
       const results = await this.publisher.publish(ethEnrichments);
       const published = results.filter(r => r.status === 'success').length;
       const simulated = results.filter(r => r.status === 'dry-run').length;
@@ -249,6 +256,7 @@ export class FATFScheduler {
         error,
         elapsed: `${elapsed}s`,
         totalAddresses: ethEnrichments.size,
+        onlineVerified,
         published,
         simulated,
         failed,
@@ -262,6 +270,7 @@ export class FATFScheduler {
       return {
         status,
         error,
+        onlineVerified,
         addressesEnriched: enrichments.size,
         published,
         simulated,

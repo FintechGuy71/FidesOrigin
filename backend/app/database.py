@@ -133,9 +133,16 @@ async_session_maker = AsyncSessionLocal
 # [AUDIT FIX 2026-12-08 P0] TestingSessionLocal 改为惰性（见 __getattr__）。
 
 
-async def init_db():
+async def init_db() -> None:
     """初始化数据库（创建所有表 + 幂等 seed 默认规则）"""
     async with get_async_engine().begin() as conn:
+        if conn.dialect.name == "postgresql":
+            # Concurrent workers can both pass create_all's existence checks before
+            # either commits the new enum types. Release the lock on commit or rollback.
+            await conn.exec_driver_sql(
+                "SELECT pg_advisory_xact_lock("
+                "hashtext('fidesorigin.init_db'), hashtext(current_schema()))"
+            )
         await conn.run_sync(Base.metadata.create_all)
     # seed 失败绝不能阻断启动：规则缺失可后续补救，启动崩溃才是灾难（曾导致 Render update_failed）
     try:

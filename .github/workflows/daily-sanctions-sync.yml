@@ -21,8 +21,7 @@ on:
     # 07:17 距 k8s 窗口结束（05:30）留了 1 小时 47 分，限流窗口已过，
     # 也不与整点/半点拥塞重叠。
     #
-    # ⚠ 残留风险：k8s 侧若被手动触发，仍可能与本调度撞窗。
-    # 彻底解决需要两边都能连的共享 Redis（见 PR #290 的说明）。
+    # 外部实发实例接入前需配置同一 CHAIN_WRITE_REDIS_URL 和必需开关。
     - cron: '17 7 * * *'
   workflow_dispatch:
     inputs:
@@ -53,15 +52,10 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.run_attempt == '1' || inputs.dry_run == true)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    # 链上写锁用的 Redis。daily-sync.js 写死 required: !dryRun —— 真实写入必须持锁，
-    # 缺 REDIS_URL 直接失败（2026-12-09 审计加的防撞锁：与 data-publisher 的链上写入撞
-    # nonce 会触发合约 1 小时限流静默跳过，导致本地库与链上不一致）。
-    # 用 Actions 的 service container 起一个本地 Redis，不需要任何外部账号。
-    #
-    # ⚠ 覆盖范围：这个 Redis 只在本次作业内，锁住的是「并发的 CI 同步运行」。
-    # 它【不】与 k8s 集群里 data-publisher 用的 redis.fidesorigin.svc.cluster.local 互通，
-    # 因此不能防跨系统撞写。要完整协调，需要一个两边都能连的共享 Redis（Upstash 等）。
+    # 预检 3 分钟、同步 27 分钟、最终确认 30 分钟，另留 15 分钟安装、测试和上传。
+    timeout-minutes: 75
+    # 真实写入必须持锁，演练不连接 Redis。服务容器仅供本次作业使用。
+    # 跨平台写入须配置共享 Redis 并启用 CHAIN_WRITE_REDIS_REQUIRED，禁止回退至本地实例。
     services:
       redis:
         image: redis:7-alpine
@@ -131,20 +125,31 @@ jobs:
           DATABASE_URL: file:./data/riskdb.sqlite
         run: npm test
 
+      - name: Check live dependencies
+        if: github.event_name == 'schedule' || github.event.inputs.dry_run == 'false'
+        timeout-minutes: 3
+        working-directory: data-sync
+        env:
+          BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
+        run: node scripts/check-live-readiness.js
+
       - name: Run daily sync
         id: daily
         timeout-minutes: 27
         working-directory: data-sync
         env:
-          # Only this live step receives the existing signer and backend credentials.
+          # Only this live step receives the existing signer.
+          BACKEND_SYNC_REQUIRED: 'true'
           CHAIN_ID: '11155111'
           NODE_ENV: development
-          RPC_URL: ${{ secrets.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com' }}
+          RPC_URL: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com' }}
           KMS_PROVIDER: local
           ALLOW_LOCAL_SIGNER: 'true'
           SYNC_PRIVATE_KEY: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.DEPLOYER_PRIVATE_KEY || '' }}
-          # 见上方 services.redis 的说明：仅锁住并发的 CI 运行，不与 k8s 侧互通。
+          # 本地 Redis 仅作单写入者的兜底。演练不注入跨平台锁的凭据。
           REDIS_URL: redis://127.0.0.1:6379
+          CHAIN_WRITE_REDIS_URL: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.CHAIN_WRITE_REDIS_URL || '' }}
+          CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
           RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
           # [D-1] Merkle 根上链目标合约（v3.1.0 MerkleRiskRegistry）。引号必须——YAML 会把 0x 开头解析成 int。
           MERKLE_REGISTRY_ADDRESS: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B'

@@ -64,6 +64,98 @@ function loadConfig(overrides = {}) {
 }
 
 describe('audit2026: data-publisher config, secrets and ops', () => {
+  const preview = {
+    NODE_ENV: 'production', PUBLISHER_FATF_ONLY: 'true', FATF_ENABLED: 'true',
+    DRY_RUN: 'true', FATF_DRY_RUN: 'true', FATF_READ_ONLY: 'true',
+  };
+
+  it('uses the same gas and fee limits by default in preview and the isolated writer', () => {
+    for (const [file, variable] of [
+      ['preview', 'FIDES_PREVIEW_GAS_LIMIT'], ['verified', 'FIDES_FATF_GAS_LIMIT'],
+    ]) {
+      const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.' + file + '.yml'), 'utf8');
+      expect(compose).toContain('FATF_GAS_LIMIT: "${' + variable + ':-300000}"');
+      expect(compose).toContain('MAX_FEE_PER_GAS: "1"');
+      expect(compose).toContain('MAX_PRIORITY_FEE_PER_GAS: "0.01"');
+    }
+  });
+
+  it('allows keyless startup only for an isolated dual dry run', () => {
+    for (const mode of ['false', 'true']) {
+      const { config, error } = loadConfig({ ...preview, FATF_READ_ONLY: mode });
+      expect(error).toBeNull();
+      expect(config.fatf.readOnly).toBe(mode === 'true');
+      expect(config.publisher.kmsProvider).toBeUndefined();
+      expect(config.publisher.privateKey).toBeUndefined();
+    }
+    for (const flag of ['PUBLISHER_FATF_ONLY', 'DRY_RUN', 'FATF_DRY_RUN']) {
+      const { error } = loadConfig({ ...preview, [flag]: 'false', FATF_READ_ONLY: 'false' });
+      expect(error?.message).toContain('no key manager configured');
+    }
+  });
+
+  it('refuses read-only preview outside dual dry run or when a signer is configured', () => {
+    for (const settings of [
+      { FATF_DRY_RUN: 'false' }, { DRY_RUN: 'false' }, { PUBLISHER_FATF_ONLY: 'false' },
+      { KMS_PROVIDER: 'aws', KMS_KEY_ID: 'unusable' }, { PUBLISHER_PRIVATE_KEY_FILE: 'must-not-open' },
+      { FATF_READ_ONLY: 'typo' },
+    ]) {
+      expect(loadConfig({ ...preview, ...settings }).error?.message).toContain('FATF_READ_ONLY');
+    }
+  });
+
+  it('isolates the weekly writer even when every other scheduler is requested', () => {
+    const { config } = loadConfig({
+      PUBLISHER_PRIVATE_KEY: VALID_KEY, PUBLISHER_FATF_ONLY: 'true', FATF_ENABLED: 'true',
+      PUBLISHER_SCHEDULER_ENABLED: 'true', BATCH_SYNC_ENABLED: 'true', CLUSTER_ENABLED: 'true',
+      DRY_RUN: undefined, FATF_DRY_RUN: undefined,
+    });
+    expect(config.fatf.only).toBe(true);
+    expect(config.scheduler.enabled).toBe(false);
+    expect(config.batchSync.enabled).toBe(false);
+    expect(config.cluster.enabled).toBe(false);
+    expect(config.fatf.gasLimit).toBe(300000);
+    expect(config.fatf.dryRun).toBe(true);
+    expect(config.publisher.dryRun).toBe(true);
+  });
+
+  it('requires explicit dry-run flags and valid limits in isolated mode', () => {
+    for (const [name, value] of [['DRY_RUN', 'flase'], ['FATF_DRY_RUN', 'off'], ['FATF_GAS_LIMIT', '500000xyz']]) {
+      const { error } = loadConfig({
+        PUBLISHER_PRIVATE_KEY: VALID_KEY, PUBLISHER_FATF_ONLY: 'true', FATF_ENABLED: 'true', [name]: value,
+      });
+      expect(error?.message).toContain(name);
+    }
+  });
+
+  it('requires a dedicated Redis endpoint only for a live weekly-only writer', () => {
+    const weekly = {
+      PUBLISHER_PRIVATE_KEY: VALID_KEY, PUBLISHER_FATF_ONLY: 'true', FATF_ENABLED: 'true',
+      DRY_RUN: 'false', FATF_DRY_RUN: 'false', REDIS_URL: 'redis://cluster.invalid',
+    };
+    for (const endpoint of [undefined, '  ', 'redis:///0', 'https://private.invalid', 'invalid']) {
+      const { error } = loadConfig({ ...weekly, CHAIN_WRITE_REDIS_URL: endpoint });
+      expect(error?.message).toContain('CHAIN_WRITE_REDIS_URL');
+      expect(error.message).not.toContain('private.invalid');
+    }
+    const endpoint = 'rediss://shared.invalid:6379/1';
+    expect(loadConfig({ ...weekly, CHAIN_WRITE_REDIS_URL: endpoint }).config.fatf.chainWriteRedisUrl)
+      .toBe(endpoint);
+    for (const mode of [{ PUBLISHER_FATF_ONLY: 'false' }, { DRY_RUN: 'true' }, { FATF_DRY_RUN: 'true' }]) {
+      const { config, error } = loadConfig({ ...weekly, ...mode, CHAIN_WRITE_REDIS_URL: 'ignored' });
+      expect(error).toBeNull();
+      expect(config.fatf.chainWriteRedisUrl).toBeUndefined();
+    }
+  });
+
+  it('rejects an invalid weekly-only flag and a disabled weekly-only scheduler', () => {
+    for (const only of ['typo', 'true']) {
+      const { error } = loadConfig({
+        PUBLISHER_PRIVATE_KEY: VALID_KEY, PUBLISHER_FATF_ONLY: only, FATF_ENABLED: 'false',
+      });
+      expect(error?.message).toContain('PUBLISHER_FATF_ONLY');
+    }
+  });
   describe('secret files (Docker/K8s secrets)', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fides-publisher-secret-'));
     const keyFile = path.join(tmpDir, 'publisher_private_key');

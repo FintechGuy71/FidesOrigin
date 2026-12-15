@@ -916,6 +916,7 @@ export async function publishBatches(
   succeededAddresses: string[];
   failedAddresses: string[];
 }> {
+  if (config.fatf.only) throw new Error('Batch writes disabled in FATF-only mode');
   const total = batch.addresses.length;
   if (total === 0) {
     return { success: 0, failed: 0, succeededAddresses: [], failedAddresses: [] };
@@ -1032,6 +1033,7 @@ export async function runBatchSync(options: BatchSyncOptions = {}): Promise<{
   failed: number;
   sources: Record<string, number>;
 }> {
+  if (config.fatf.only) throw new Error('Batch sync disabled in FATF-only mode');
   const { incremental = false, days = 7, dryRun: dryRunOverride, retryFailed = false } = options;
 
   logger.info('=== FidesOrigin Batch Risk Data Sync ===');

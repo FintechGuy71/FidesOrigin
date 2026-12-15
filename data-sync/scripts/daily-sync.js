@@ -8,6 +8,7 @@ const { scoreToTier } = require('../src/merkleBuilder');
 const { syncProfilesToChain } = require('../src/chainProfileSync');
 const { checkContracts, checkSources, createDailyRunner } = require('../src/sepoliaPermissions');
 const { tagsForEntry } = require('../src/riskGrading');
+const { corroborate, withoutChainalysis } = require('../src/chainalysisCache');
 // [FIX 2026-12-09 P2] 提取/去重逻辑抽成模块级纯函数并导出，
 //   使 test/csv.test.js 能直接断言产品代码（此前测试在用例内复刻了一份实现，
 //   产品代码完全坏掉测试也照样绿）。sanctions-sync 无顶层副作用，可安全模块级引入。
@@ -149,21 +150,19 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
  * @title DailySyncService
  * @notice 每日风险数据同步服务
  * @dev 1. 抓取 OFAC SDN_ADVANCED.XML（主源，Feature/VersionDetail 内含链上地址）
- *    2. 合并本地缓存 + Chainalysis 数据
+ *    2. 合并制裁源及本地兜底，使用可选的 Chainalysis 筛查缓存交叉确认
  *    3. 构建 Merkle Tree
  *    4. 更新链上 RiskRegistry
  *
  * 运行: node data-sync/scripts/daily-sync.js [--dry-run]
  * 环境变量:
  *   - OFAC_ADVANCED_URL: OFAC SDN_ADVANCED.XML 主源（fetchOFAC 内读取）
- *   - CHAINALYSIS_API_KEY: Chainalysis API Key
  *   - RPC_URL: 链节点
  *   - PRIVATE_KEY: 部署/更新钱包私钥
  *   - RISK_REGISTRY_ADDRESS: RiskRegistry 合约地址
  */
 
 const CONFIG = {
-  chainalysisApiKey: process.env.CHAINALYSIS_API_KEY,
   rpcUrl: process.env.RPC_URL || 'https://rpc.sepolia.org',
   // [FIX 2026-12-09 P2] chain id 走 env（默认 Sepolia 11155111），init() 会向节点实取并断言。
   chainId: Number(process.env.CHAIN_ID) || 11155111,
@@ -312,7 +311,7 @@ class DailySyncService {
       const journal = path.join(CONFIG.logDir, 'sepolia-submissions.jsonl');
       this.permissions = await createDailyRunner(this.wallet, process.env, CONFIG, row => {
         fs.appendFileSync(journal, JSON.stringify(row) + '\n', { flush: true });
-      });
+      }, () => this.chainWriteLock.assertHeld());
       this.wallet = this.permissions.runner;
       fs.writeFileSync(journal, '', { flag: 'wx' });
     }
@@ -339,27 +338,25 @@ class DailySyncService {
   }
 
   // ========== 1. 加载 OFAC 加密货币制裁地址 ==========
-  /**
-   * @dev OFAC 公开 XML/CSV/TXT 文件只包含实体名称，不含链上地址。
-   *      加密货币制裁地址来自 OFAC 专项公告，变化频率低，静态维护为主。
-   */
+  // Only the current structured feed can establish a fresh OFAC listing.
   async fetchOFAC() {
     console.log('📥 Loading OFAC crypto sanctions...');
+    this.primarySourceOk = false;
     let addresses = [];
 
     // 0. 主源：OFAC 官方 SDN_ADVANCED.XML（每日更新，Feature/VersionDetail 内含链上地址）
     const advUrl = process.env.OFAC_ADVANCED_URL
       || 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
     const rawCache = path.join(CONFIG.cacheDir, 'ofac-sdn-advanced.xml');
-    const parsePrimary = (xml, sourceLabel) => {
+    const parsePrimary = (xml, sourceLabel, source = 'OFAC_SDN_ADVANCED') => {
       const unique = extractEvmAddresses(xml);
       if (unique.length === 0) {
         throw new Error('SDN_ADVANCED structured parse yielded 0 EVM addresses (OFAC format changed?)');
       }
-      this.primarySourceOk = true;
+      this.primarySourceOk = source === 'OFAC_SDN_ADVANCED';
       console.log(`   📥 OFAC SDN_ADVANCED: ${unique.length} EVM addresses (${sourceLabel})`);
       for (const addr of unique) {
-        addresses.push({ address: addr, source: 'OFAC_SDN_ADVANCED', riskScore: 100, reason: 'OFAC Sanctioned' });
+        addresses.push({ address: addr, source, riskScore: 100, reason: 'OFAC Sanctioned' });
       }
     };
     try {
@@ -379,7 +376,8 @@ class DailySyncService {
         const maxAge = Number(process.env.OFAC_CACHE_MAX_AGE_MS) || 24 * 60 * 60 * 1000;
         if (ageMs <= maxAge) {
           try {
-            parsePrimary(fs.readFileSync(rawCache, 'utf8'), `fresh raw cache, age=${Math.round(ageMs / 60000)}m`);
+            parsePrimary(fs.readFileSync(rawCache, 'utf8'),
+              `fresh raw cache, age=${Math.round(ageMs / 60000)}m`, 'OFAC_SDN_ADVANCED_STATIC');
             recovered = true;
           } catch (cacheError) {
             console.log(`   ⚠️ Raw cache parse failed: ${cacheError.message}`);
@@ -388,6 +386,10 @@ class DailySyncService {
       }
       if (!recovered) console.log('   ⚠️ No fresh raw cache; falling back to static sources with delisting protection');
     }
+
+    // Historical files may still contain addresses removed from all live feeds.
+    // Do not reintroduce them into a successful collection or its delisting diff.
+    if (this.primarySourceOk) return addresses;
 
     // 1. 加载本地静态列表（后备来源：ofac-crypto-sanctions.json 或 ofac-eth-source.txt）
     const staticFile = path.join(CONFIG.cacheDir, 'ofac-crypto-sanctions.json');
@@ -398,17 +400,28 @@ class DailySyncService {
         const data = JSON.parse(fs.readFileSync(staticFile, 'utf8'));
         const cached = Array.isArray(data) ? data : data.addresses || [];
         console.log(`   📦 Static cache: ${cached.length} addresses`);
+        const ofacSources = new Set([...getSource('ofac').sourceTags, 'OFAC', 'OFAC_STATIC']);
+        let rejected = 0;
         for (const entry of cached) {
+          // Historical labels do not prove current OFAC coverage. Never turn
+          // an explicitly foreign source into a sanction by relabelling it.
+          const sources = Array.isArray(entry?.sources) && entry.sources.length
+            ? entry.sources : entry?.source ? [entry.source] : [];
+          if (sources.length && !sources.some(source => ofacSources.has(source))) {
+            rejected++;
+            continue;
+          }
           const addr = (entry.address || entry).toLowerCase();
           if (!addresses.find(a => a.address === addr)) {
             addresses.push({
               address: addr,
-              source: entry.source || 'STATIC_CACHE',
+              source: 'STATIC_CACHE',
               riskScore: entry.riskScore ?? 100,
               reason: entry.reason || 'OFAC Sanctioned',
             });
           }
         }
+        if (rejected) console.warn(`   ⚠️ Ignored ${rejected} non-OFAC static records`);
       } catch (e) {
         console.warn('   ⚠️ Failed to load static OFAC cache');
       }
@@ -854,8 +867,7 @@ class DailySyncService {
   }
 
   // ========== 2. 加载本地缓存 ==========
-  loadLocalCache() {
-    const cacheFile = path.join(CONFIG.cacheDir, 'risk-database.json');
+  loadLocalCache(cacheFile = path.join(CONFIG.cacheDir, 'risk-database.json')) {
     if (!fs.existsSync(cacheFile)) {
       this.localCacheOk = false;
       return [];
@@ -874,7 +886,23 @@ class DailySyncService {
         this.localCacheOk = false;
         return [];
       }
-      const data = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      // Keep historical attribution without authorizing an OFAC-only weekly
+      // enrichment from yesterday's merged database.
+      const fallbackSources = new Map([
+        ['OFAC_SDN', 'OFAC_SDN_FALLBACK'],
+        ['OFAC_SDN_ADVANCED', 'OFAC_SDN_ADVANCED_STATIC'],
+        ['HMT_OFSI', 'HMT_OFSI_STATIC'],
+        ['OPEN_SANCTIONS', 'OPEN_SANCTIONS_STATIC'],
+      ]);
+      const data = withoutChainalysis(JSON.parse(fs.readFileSync(cacheFile, 'utf8'))).map(record => {
+        const previous = record.sources?.length ? record.sources : [record.source];
+        const sources = [...new Set(previous.map(source => fallbackSources.get(source) ?? source))];
+        return {
+          address: record.address, riskScore: record.riskScore, sources,
+          reason: record.reason, reasons: record.reasons,
+          provenance: { ...record.provenance, degraded: true },
+        };
+      });
       console.log(`   📦 Local cache: ${data.length} addresses`);
       this.localCacheOk = Array.isArray(data) && data.length > 0;
       return data;
@@ -886,30 +914,16 @@ class DailySyncService {
   }
 
   // ========== 3. 加载 Chainalysis 缓存 ==========
-  loadChainalysisCache() {
-    const cacheFile = path.join(CONFIG.cacheDir, 'chainalysis-sanctions.json');
-    if (!fs.existsSync(cacheFile)) {
-      this.chainalysisOk = false;
-      console.warn('   ⚠️ Chainalysis cache missing — screening coverage reduced');
-      return [];
+  loadChainalysisCache(sanctionSources = [], file) {
+    const { matches, summary } = corroborate(sanctionSources, file);
+    this.chainalysisCache = summary;
+    this.chainalysisOk = matches.length > 0;
+    if (this.chainalysisOk) {
+      console.log(`   🔗 Chainalysis cache: ${summary.matched} matched / ${summary.screened} screened`);
+    } else {
+      console.warn(`   ⚠️ Chainalysis cache ${summary.status} — screening coverage reduced`);
     }
-    
-    try {
-      const data = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-      const entries = Array.isArray(data) ? data : Object.values(data).flat();
-      console.log(`   🔗 Chainalysis cache: ${entries.length} addresses`);
-      this.chainalysisOk = entries.length > 0;
-      return entries.map(e => ({
-        address: (e.address || e).toLowerCase(),
-        source: 'Chainalysis',
-        riskScore: 95,
-        reason: e.category || 'Sanctions',
-      }));
-    } catch (e) {
-      console.warn('   ⚠️ Failed to load Chainalysis cache');
-      this.chainalysisOk = false;
-      return [];
-    }
+    return matches;
   }
 
   // ========== 4. 合并数据 ==========
@@ -971,7 +985,7 @@ class DailySyncService {
     }
     
     // 归因合并后统一重算规范标签集（有序/去重/限量），
-    // 保证【本地存储 tags == 链上 tags == 后端库 tags】三端同源。
+    // 本地和后端仅使用日常来源，链上的 FATF 周标签在写锁内单独处理。
     const result = Array.from(merged.values()).map((e) => ({
       ...e,
       tags: tagsForEntry(e),
@@ -1018,9 +1032,9 @@ class DailySyncService {
    *   2. 字段不一致 —— 本地/后端库存有 sources 多源归因，链上 tags 却是空数组，
    *      「上链字段与本地存储一致」不成立。
    * 现委托 chainProfileSync：先读链上现状做 diff，只写状态不一致的地址；
-   * tags 由 riskGrading.tagsForEntry 统一推导并编码为 bytes32[]；批次失败指数退避重试。
+   * 仍受 OFAC 制裁的档案保留 FATF 周标签。批次失败时按指数退避重试。
    */
-  async syncToChain(addresses, dryRun = false) {
+  async syncToChain(addresses, dryRun = false, onPlan) {
     if (!this.contract || (!dryRun && !this.wallet)) {
       console.log('\n⏭️ Skipping chain sync (no wallet/contract configured)');
       return { skipped: true, ok: true };
@@ -1030,6 +1044,7 @@ class DailySyncService {
 
     return syncProfilesToChain(this.contract, addresses, {
       dryRun,
+      onPlan,
       batchSize: CONFIG.batchSize,
       failClosed: Boolean(this.permissions),
       wallet: this.wallet,
@@ -1264,6 +1279,8 @@ class DailySyncService {
     
     // 重置本轮溯源汇总累加器（多次 run() 复用同一实例时不串轮）
     this.lastProvenanceSummary = {};
+    this.permissions = undefined;
+    this.chainWriteLock = undefined;
     
     await this.init(dryRun);
     
@@ -1302,8 +1319,6 @@ class DailySyncService {
     // [P1-1] 主源健康时昨日快照不参与合并——它就是昨天的合并结果，
     // 并入会让已下架地址自我复活；主源故障时它才作为后备参与。
     const localData = this.primarySourceOk ? [] : this.loadLocalCache();
-    // Chainalysis 付费源：无 API key 时为空数组（凭证就位后自动生效）
-    const chainalysisData = this.loadChainalysisCache();
 
     // 风险源（scam/phishing）不写链、不进 merged，单独走后端库
     const scamSnifferData = fetched.scamSniffer || [];
@@ -1312,7 +1327,9 @@ class DailySyncService {
     //    按注册表 category 动态选取，新增制裁源自动纳入。
     const sanctionSources = SOURCE_REGISTRY
       .filter((s) => s.category === 'sanction' && s.mergeIntoChain)
-      .map((s) => fetched[s.id] || []);
+      .map((s) => withoutChainalysis(fetched[s.id] || []));
+    // Chainalysis 仅补充本轮名单的交叉核验归因，不能单独增加地址或提高分数。
+    const chainalysisData = this.loadChainalysisCache(sanctionSources);
     const merged = this.mergeData([...sanctionSources, localData, chainalysisData]);
     
     if (merged.length === 0) {
@@ -1330,21 +1347,19 @@ class DailySyncService {
     
     // 4. 所有链上写操作与 data-publisher 共用同一把 Redis 所有权锁。
     let chainResult;
+    let initialProfiles;
     let merkleResult;
     let delistResult;
-    // [FIX 2026-12-09 P1] 未配置 REDIS_URL 时 ChainWriteLock.acquire() 返回 false 并照常执行回调，
-    // 与 data-publisher 的链上写入完全没有互斥（nonce 竞争 + 撞合约 1 小时限流 → 静默跳过）。
-    // 真实写入必须强制持锁，缺锁直接失败；dry-run 不发交易，无需锁。
-    const { ChainWriteLock } = require('../src/services/chainWriteLock');
-    const chainWriteLock = new ChainWriteLock({ required: !dryRun });
     try {
-      await chainWriteLock.runExclusive(async () => {
+      const synchronize = async () => {
         if (this.permissions) {
           checkSources(this.lastProvenanceSummary);
           await checkContracts(this.provider);
-          this.permissions.setPlan(merged, tree.root);
         }
-        chainResult = await this.syncToChain(merged, dryRun);
+        chainResult = await this.syncToChain(merged, dryRun, (profiles) => {
+          initialProfiles = profiles;
+          this.permissions?.setPlan(merged, tree.root, profiles);
+        });
         if (this.permissions && (chainResult.ok !== true || chainResult.skipped)) {
           throw new Error('Risk profiles not confirmed. Stopping before root publication and delisting.');
         }
@@ -1356,7 +1371,14 @@ class DailySyncService {
         if (this.permissions && (delistResult.ok === false || delistResult.reason === 'read-failed')) {
           throw new Error('Delisting not verified. Stopping before database writes.');
         }
-      });
+      };
+      if (dryRun) {
+        await synchronize();
+      } else {
+        const { ChainWriteLock } = require('../src/services/chainWriteLock');
+        this.chainWriteLock = new ChainWriteLock({ required: true });
+        await this.chainWriteLock.runExclusive(synchronize);
+      }
     } catch (lockError) {
       // [FIX 2026-12-09 P2-18] 锁在临界区【完成后】丢失：链上写入已经发生，
       // 绝不能当成「写入失败」自动重跑（第二次提交会被合约 1 小时限流跳过，
@@ -1376,6 +1398,7 @@ class DailySyncService {
     if (!dryRun && this.contract) {
       const { diffAgainstChain } = require('../src/chainProfileSync');
       const finalState = await diffAgainstChain(this.contract, merged, {
+        initialProfiles,
         onLog: message => console.log(`   [Final verification] ${message}`),
       });
       finalStateDiffCount = finalState.changed.length;
@@ -1396,11 +1419,23 @@ class DailySyncService {
       console.log(`   🗄️  Backend DB URL source: ${backendUrlSource}`);
       const { pushToBackendDb } = require('./push-to-backend-db');
       try {
-        backendDbResults.push(await pushToBackendDb(merged, delistResult.addresses || []));
-        backendDbResults.push(await pushToBackendDb(scamSnifferData));
-      } catch (e) {
-        backendDbError = e.message;
-        console.error('   ⚠️ Backend DB sync failed (chain 已是事实源，明日重试):', e.message);
+        for (const [batch, removed] of [[merged, delistResult.addresses || []], [scamSnifferData, []]]) {
+          const receipt = await pushToBackendDb(batch, removed);
+          backendDbResults.push(receipt);
+          if (!receipt || (!receipt.skipped &&
+              (receipt.upserted !== batch.length || receipt.delisted !== removed.length))) {
+            throw new Error('Missing or incomplete database write receipt');
+          }
+        }
+        if (backendDbResults.some(row => !row.skipped) &&
+            backendDbResults.some(row => row.skipped && row.reason !== 'empty')) {
+          throw new Error('Only part of the database sync completed');
+        }
+      } catch {
+        // AggregateError may have an empty message. Never derive success from
+        // error text or copy connection details to the public run summary.
+        backendDbError = 'Backend write failed or could not be verified';
+        console.error('   ⚠️ Backend DB sync incomplete. Reconcile existing transactions before recovery.');
       }
     }
 
@@ -1424,6 +1459,7 @@ class DailySyncService {
         unique: merged.length,
       },
       sources: perSourceStats,
+      chainalysisCache: this.chainalysisCache,
       merkle: {
         root: tree.root,
         leaves: tree.count,
@@ -1508,7 +1544,7 @@ class DailySyncService {
       };
     } else {
       const { verifyDailyRuntime } = require('./verify-daily-runtime');
-      summary.runtimeVerification = await verifyDailyRuntime(summary);
+      summary.runtimeVerification = await verifyDailyRuntime(summary, { initialProfiles });
       if (!summary.runtimeVerification.pass) {
         await sendAlert('Daily runtime verification failed; inspect runtimeVerification.checks in the sync log');
       }
@@ -1581,9 +1617,10 @@ async function main() {
       process.exit(1);
     }
 
-    // The scheduled run must verify both destinations. Local runs keep their
-    // existing optional database policy and manual dry runs never qualify.
-    if (!dryRun && process.env.GITHUB_EVENT_NAME === 'schedule' && !verified) {
+    // Preflight cannot guarantee that the subsequent database writes succeeded.
+    const requireVerification = process.env.BACKEND_SYNC_REQUIRED === 'true'
+      || ['schedule', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME);
+    if (!dryRun && requireVerification && !verified) {
       console.error('Daily sync incomplete. See database, chain and public checks in the run summary.');
       process.exit(1);
     }
@@ -1619,6 +1656,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  main,
   DailySyncService,
   // [FIX 2026-12-09 P2] 导出纯提取函数，供 test/csv.test.js 断言产品代码
   extractOpenSanctionsAddresses,

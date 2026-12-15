@@ -37,8 +37,27 @@ class ChainWriteLockLostError extends Error {
 /** Redis ownership lock shared with data-publisher's chain writer. */
 class ChainWriteLock {
   constructor(options = {}) {
-    this.url = options.url || process.env.REDIS_URL || '';
-    this.required = options.required ?? process.env.CHAIN_WRITE_LOCK_REQUIRED === 'true';
+    const env = options.env || process.env;
+    this.required = options.required ?? env.CHAIN_WRITE_LOCK_REQUIRED === 'true';
+    const shared = env.CHAIN_WRITE_REDIS_URL?.trim();
+    if (this.required && ![undefined, 'true', 'false'].includes(env.CHAIN_WRITE_REDIS_REQUIRED)) {
+      throw new Error('CHAIN_WRITE_REDIS_REQUIRED must be true or false');
+    }
+    if (this.required && env.CHAIN_WRITE_REDIS_REQUIRED === 'true' && !shared) {
+      throw new Error('CHAIN_WRITE_REDIS_URL is required when another writer is enabled');
+    }
+    // node-redis accepts a missing host and then connects to localhost.
+    // In Actions that would lock the job service instead of the other writer.
+    if (shared) {
+      try {
+        const url = new URL(shared);
+        if (!['redis:', 'rediss:'].includes(url.protocol) || !url.hostname || url.port === '0' ||
+            url.search || url.hash || !/^\/?\d*$/.test(url.pathname)) throw new Error();
+      } catch {
+        throw new Error('Invalid CHAIN_WRITE_REDIS_URL for the shared chain lock');
+      }
+    }
+    this.url = options.url || shared || env.REDIS_URL || '';
     this.key = options.key || DEFAULT_KEY;
     this.ttlMs = options.ttlMs ?? 15 * 60 * 1000;
     this.waitMs = options.waitMs ?? 120000;
@@ -54,7 +73,7 @@ class ChainWriteLock {
 
   async connect() {
     if (this.client?.isOpen) return this.client;
-    const client = createClient({ url: this.url });
+    const client = createClient({ url: this.url, socket: { reconnectStrategy: false, connectTimeout: 10000 } });
     client.on('error', () => { /* surfaced by acquire/release and watchdog state */ });
     try {
       await client.connect();
@@ -65,6 +84,22 @@ class ChainWriteLock {
       this.client = null;
       throw error;
     }
+  }
+
+  // Recheck at the signing boundary, even when the watchdog has not fired yet.
+  async assertHeld() {
+    if (this.renewal) await this.renewal;
+    if (this.ownsLock && this.client?.isOpen && this.token) {
+      try {
+        const extended = await this.client.eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end',
+          { keys: [this.key], arguments: [this.token, String(this.ttlMs)] }
+        );
+        if (Number(extended) === 1 && this.ownsLock) return;
+      } catch { /* unknown ownership is a hard stop */ }
+    }
+    this.ownsLock = false;
+    throw new Error('Shared chain write lock lost before signature');
   }
 
   scheduleWatchdog(client, token) {
@@ -82,7 +117,11 @@ class ChainWriteLock {
             return;
           }
         } catch (error) {
-          // Keep trying before the bounded TTL; never extend another owner's lock.
+          // A required lease cannot recover from an unconfirmed renewal.
+          if (this.required) {
+            this.ownsLock = false;
+            this.watchdog = null;
+          }
           // [FIX 2026-12-09 P3-13] 改用项目 logger 并脱敏（Redis 错误可能带连接串）。
           secureLog.error(`[ChainWriteLock] renewal failed: ${redactSensitive(error && error.message)}`);
         }
@@ -152,19 +191,20 @@ class ChainWriteLock {
       clearTimeout(this.watchdog);
       this.watchdog = null;
     }
-    this.ownsLock = false;
-    if (this.renewal) await this.renewal;
     const client = this.client;
     const token = this.token;
+    // Stop an in-flight renewal from scheduling another timer, then use its verdict.
     this.token = null;
-    if (!client || !token) return;
+    if (this.renewal) await this.renewal;
+    const held = this.ownsLock;
+    this.ownsLock = false;
     try {
-      if (client.isOpen) {
-        await client.eval(
-          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
-          { keys: [this.key], arguments: [token] }
-        );
-      }
+      if (!client?.isOpen || !token) return false;
+      const deleted = await client.eval(
+        'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+        { keys: [this.key], arguments: [token] }
+      );
+      return held && Number(deleted) === 1;
     } finally {
       await this.closeClient();
     }
@@ -173,23 +213,25 @@ class ChainWriteLock {
   async runExclusive(fn) {
     if (typeof fn !== 'function') throw new Error('runExclusive requires a function');
     const acquired = await this.acquire();
+    if (!acquired) return fn();
+    let result;
+    let released;
     try {
-      const result = await fn();
-      if (acquired && !this.ownsLock) {
-        // [FIX 2026-12-09 P2-18] fn() 已经执行完毕（链上写入已发生）之后才发现锁丢失。
-        // 仍然抛错（现有回归测试 test/loop-lock.test.js 断言必须 reject），
-        // 但改用专用错误类并显式标注 writeCompleted，调用方据此【禁止自动重试】。
-        throw new ChainWriteLockLostError(
-          'Shared chain write lock was lost during the exclusive operation. ' +
-          'The critical section already completed successfully (writeCompleted=true) — ' +
-          'DO NOT retry automatically: a second submission would be skipped by the ' +
-          'on-chain update-rate limit and leave the local DB out of sync.'
-        );
-      }
-      return result;
+      result = await fn();
     } finally {
-      if (acquired) await this.release();
+      // Only a completed callback can be reported as writeCompleted. Preserve
+      // its original exception if Redis also fails while cleaning up.
+      released = await this.release().catch(() => false);
     }
+    if (!released) {
+      throw new ChainWriteLockLostError(
+        'Shared chain write lock was lost during the exclusive operation. ' +
+        'The critical section already completed successfully (writeCompleted=true) — ' +
+        'DO NOT retry automatically: a second submission would be skipped by the ' +
+        'on-chain update-rate limit and leave the local DB out of sync.'
+      );
+    }
+    return result;
   }
 }
 

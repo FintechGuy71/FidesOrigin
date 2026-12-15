@@ -4,6 +4,10 @@ import { isProductionLikeEnv } from './plaintext-signer-guard';
 
 /** FATF-specific configuration */
 export interface FATFConfig {
+  only: boolean;
+  readOnly: boolean;
+  chainWriteRedisUrl?: string;
+  stateDir: string;
   enabled: boolean;
   cron: string;
   blacklistUrl: string;
@@ -37,7 +41,8 @@ const envCandidates = [
   path.resolve(getDirname(), '../../.env'),
   path.resolve(process.cwd(), '.env'),
 ];
-const envPath = envCandidates.find((candidate) => fs.existsSync(candidate));
+// The standalone preview must not implicitly load a local signer's environment.
+const envPath = getEnvBool('FATF_READ_ONLY') ? undefined : envCandidates.find((candidate) => fs.existsSync(candidate));
 if (envPath) dotenv.config({ path: envPath });
 
 // ── Startup preflight support ─────────────────────────────────────────
@@ -141,6 +146,32 @@ function looksLikePrivateKey(value: string): boolean {
  */
 function legacyPrivateKeyAliasesAllowed(): boolean {
   return (process.env.ALLOW_LEGACY_PRIVATE_KEY_ALIASES ?? '').trim().toLowerCase() === 'true';
+}
+
+const FATF_LISTS_URL = 'https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html';
+const fatfOnly = getEnvBool('PUBLISHER_FATF_ONLY');
+const fatfReadOnly = getEnvBool('FATF_READ_ONLY');
+for (const key of ['PUBLISHER_FATF_ONLY', 'FATF_READ_ONLY', ...(fatfOnly ? ['DRY_RUN', 'FATF_DRY_RUN'] : [])]) {
+  if (!/^(true|false|1|0)$/i.test(rawEnv(key) ?? 'false')) {
+    throw new Error(`Invalid ${key} flag`);
+  }
+}
+const publisherDryRun = getEnvBool('DRY_RUN', fatfOnly);
+const fatfDryRun = getEnvBool('FATF_DRY_RUN', fatfOnly);
+const isolatedDryRun = fatfOnly && publisherDryRun && fatfDryRun;
+const isolatedWriter = fatfOnly && !publisherDryRun && !fatfDryRun;
+if (fatfReadOnly) {
+  if (!isolatedDryRun) {
+    throw new Error('FATF_READ_ONLY requires PUBLISHER_FATF_ONLY, DRY_RUN and FATF_DRY_RUN');
+  }
+  // Check names before getSecret() can open a mounted signing file.
+  const signingSettings = [
+    'PUBLISHER_PRIVATE_KEY', 'ORACLE_PRIVATE_KEY', 'FATF_ORACLE_PRIVATE_KEY', 'PRIVATE_KEY', 'SYNC_PRIVATE_KEY',
+    'KMS_PROVIDER', 'KMS_KEY_ID', 'AWS_KMS_KEY_ID', 'AZURE_KEY_VAULT_NAME', 'VAULT_ADDR', 'VAULT_TOKEN',
+  ];
+  if (signingSettings.some(key => key in process.env || `${key}_FILE` in process.env)) {
+    throw new Error('FATF_READ_ONLY refuses signing credentials and key manager settings');
+  }
 }
 
 export const config: AppConfig & {
@@ -284,7 +315,7 @@ export const config: AppConfig & {
     maxPriorityFeePerGas: process.env.MAX_PRIORITY_FEE_PER_GAS,
     batchSize: getEnvInt('BATCH_SIZE', 50),
     txInterval: getEnvInt('TX_INTERVAL_MS', 2000),
-    dryRun: getEnvBool('DRY_RUN', false),
+    dryRun: publisherDryRun,
 
     // HashiCorp Vault configuration — support both naming conventions
     vault: process.env.VAULT_ADDR
@@ -316,17 +347,17 @@ export const config: AppConfig & {
 
   scheduler: {
     // Queue-driven publishing remains active when scheduled collection is disabled.
-    enabled: getEnvBool('PUBLISHER_SCHEDULER_ENABLED', true),
+    enabled: !fatfOnly && getEnvBool('PUBLISHER_SCHEDULER_ENABLED', true),
     fullSync: getEnv('FULL_SYNC_CRON', '0 2 * * *'),
     incrementalSync: getEnv('INCREMENTAL_SYNC_CRON', '0 */4 * * *'),
   },
 
   batchSync: {
-    enabled: getEnvBool('BATCH_SYNC_ENABLED', true),
+    enabled: !fatfOnly && getEnvBool('BATCH_SYNC_ENABLED', true),
   },
 
   cluster: {
-    enabled: getEnvBool('CLUSTER_ENABLED', false),
+    enabled: !fatfOnly && getEnvBool('CLUSTER_ENABLED', false),
     redisUrl: getEnv('REDIS_URL', 'redis://localhost:6379'),
     lockPrefix: getEnv('CLUSTER_LOCK_PREFIX', 'fidesorigin:lock'),
     lockTtl: getEnvInt('CLUSTER_LOCK_TTL', 60000),
@@ -343,26 +374,21 @@ export const config: AppConfig & {
   },
 
   fatf: {
+    only: fatfOnly,
+    readOnly: fatfReadOnly,
+    chainWriteRedisUrl: isolatedWriter ? rawEnv('CHAIN_WRITE_REDIS_URL') : undefined,
+    stateDir: path.join(getEnv('DATA_DIR', path.resolve(process.cwd(), 'logs')), 'fatf-state'),
     enabled: getEnvBool('FATF_ENABLED', true),
     cron: getEnv('FATF_CRON', '17 3 * * 1'),
-    blacklistUrl: getEnv(
-      'FATF_BLACKLIST_URL',
-      'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/Call-for-action-february-2026.html'
-    ),
-    greylistUrl: getEnv(
-      'FATF_GREYLIST_URL',
-      // [Audit 2026-12-07 #08 P2] 内置灰名单来自 2026 年 6 月全会，
-      // 默认 URL 之前指向 2026 年 2 月页面。
-      'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/increased-monitoring-june-2026.html'
-    ),
+    blacklistUrl: getEnv('FATF_BLACKLIST_URL', FATF_LISTS_URL),
+    greylistUrl: getEnv('FATF_GREYLIST_URL', FATF_LISTS_URL),
     useFallback: getEnvBool('FATF_USE_FALLBACK', true),
     ofacTimeout: getEnvInt('OFAC_FETCH_TIMEOUT', 120000),
     riskRegistryAddress: getEnv('FATF_RISK_REGISTRY_ADDRESS'),
     // [Audit 2026-12-08 P1] FATF_ORACLE_PRIVATE_KEY_FILE is honoured as well.
     oraclePrivateKey: getSecret('FATF_ORACLE_PRIVATE_KEY'),
-    gasLimit: getEnvInt('FATF_GAS_LIMIT', 300000),
-    // D1-AUDIT1-095 fix: default to false (production-safe)
-    dryRun: getEnvBool('FATF_DRY_RUN', false),
+    gasLimit: getEnvInt('FATF_GAS_LIMIT', Math.min(300000, getEnvInt('GAS_LIMIT', 300000))),
+    dryRun: fatfDryRun,
   },
 };
 
@@ -381,6 +407,22 @@ const hasPlainKey = Boolean(config.publisher.privateKey);
 // pod restart.
 const startupProblems: string[] = [];
 
+if (fatfOnly && !config.fatf.enabled) {
+  startupProblems.push('  - PUBLISHER_FATF_ONLY requires FATF_ENABLED');
+}
+
+if (isolatedWriter) {
+  try {
+    const url = new URL(config.fatf.chainWriteRedisUrl ?? '');
+    if (!['redis:', 'rediss:'].includes(url.protocol) || !url.hostname || url.port === '0' ||
+        url.search || url.hash || !/^\/?\d*$/.test(url.pathname)) {
+      throw new Error('Invalid Redis endpoint');
+    }
+  } catch {
+    startupProblems.push('  - CHAIN_WRITE_REDIS_URL must explicitly select the Redis shared with daily sync');
+  }
+}
+
 for (const key of missingRequiredEnv) {
   startupProblems.push(`  - ${key}: not set (required, no default)`);
 }
@@ -392,7 +434,7 @@ for (const key of REQUIRED_ENV_VARS) {
   }
 }
 
-if (!hasPlainKey && !hasKMS && !hasVault) {
+if (!isolatedDryRun && !hasPlainKey && !hasKMS && !hasVault) {
   startupProblems.push(
     '  - KMS_PROVIDER / KMS_KEY_ID: no key manager configured. Set one of:\n' +
       '      * KMS_PROVIDER=aws + KMS_KEY_ID (real AWS KMS key id or ARN)\n' +
@@ -445,7 +487,8 @@ if (config.publisher.gasLimit < 21000) {
     `  - GAS_LIMIT: must be >= 21000 (got ${config.publisher.gasLimit})`
   );
 }
-if (config.fatf.gasLimit < 21000) {
+if (!/^\d+$/.test(rawEnv('FATF_GAS_LIMIT') ?? '300000') ||
+    !Number.isSafeInteger(config.fatf.gasLimit) || config.fatf.gasLimit < 21000) {
   startupProblems.push(
     `  - FATF_GAS_LIMIT: must be >= 21000 (got ${config.fatf.gasLimit})`
   );

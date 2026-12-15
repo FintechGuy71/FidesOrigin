@@ -101,16 +101,21 @@ export class DistributedLockManager {
   private readonly watchdogInterval: number = 10;
   private watchdogTimers: Map<string, NodeJS.Timeout> = new Map();
   private watchdogTokens: Map<string, string> = new Map();
+  private readonly watchdogRenewals = new Map<string, Promise<void>>();
 
-  constructor(private redisUrl: string) {}
+  constructor(private redisUrl: string, private readonly failFast = false) {}
 
   private async getRedis(): Promise<RedisClientType> {
     if (this.redis) return this.redis;
     if (!this.redisConnection) {
       const connection = (async (): Promise<RedisClientType> => {
-        const client = createClient({ url: this.redisUrl }) as RedisClientType;
+        // A dedicated live run cannot replay queued commands after a disconnect.
+        const client = createClient({
+          url: this.redisUrl,
+          ...(this.failFast ? { disableOfflineQueue: true, socket: { reconnectStrategy: false as const } } : {}),
+        }) as RedisClientType;
         client.on('error', (err) =>
-          logger.error('Lock manager Redis error', { error: err.message })
+          logger.error('Lock manager Redis error', this.failFast ? {} : { error: err.message })
         );
         try {
           await client.connect();
@@ -180,6 +185,14 @@ export class DistributedLockManager {
     const lockKey = this.lockKey(resource);
 
     // 只有当前 token 的持有者才能停止对应 watchdog。
+    if (this.watchdogTokens.get(resource) === token) {
+      // Stop new ticks without discarding ownership. An outstanding EVAL may
+      // still invalidate this token, even if the subsequent DEL would succeed.
+      this.cancelWatchdogTimer(resource);
+      const renewal = this.watchdogRenewals.get(token);
+      if (renewal) await renewal;
+    }
+    const leaseIntact = !this.failFast || this.watchdogTokens.get(resource) === token;
     this.stopWatchdog(resource, token);
 
     // 使用 Lua 脚本安全释放锁
@@ -196,17 +209,17 @@ export class DistributedLockManager {
         keys: [lockKey],
         arguments: [token],
       });
-      const released = result === 1;
+      const released = result === 1 && leaseIntact;
 
       if (released) {
         logger.info('Lock released', { resource, lockKey });
       } else {
-        logger.warning('Lock release failed or expired', { resource, lockKey });
+        logger.warn('Lock release failed or expired', { resource, lockKey });
       }
 
       return released;
     } catch (error) {
-      logger.error('Lock release error', { resource, lockKey, error: (error as Error).message });
+      logger.error('Lock release error', { resource, lockKey, error: this.failFast ? undefined : (error as Error).message });
       return false;
     }
   }
@@ -244,9 +257,10 @@ export class DistributedLockManager {
         keys: [lockKey],
         arguments: [token, String(additionalTtl)],
       });
-      return result === 1;
+      // A prior watchdog loss remains terminal even if Redis later returns a stale token.
+      return result === 1 && (!this.failFast || this.watchdogTokens.get(resource) === token);
     } catch (error) {
-      logger.error('Lock extend error', { resource, error: (error as Error).message });
+      logger.error('Lock extend error', { resource, error: this.failFast ? undefined : (error as Error).message });
       return false;
     }
   }
@@ -271,40 +285,57 @@ export class DistributedLockManager {
           { keys: [lockKey], arguments: [token, String(ttl)] }
         );
         if (Number(extended) !== 1) {
-          logger.warning('Watchdog lock ownership lost', { resource, lockKey });
+          logger.warn('Watchdog lock ownership lost', { resource, lockKey });
           this.stopWatchdog(resource, token);
           return;
         }
         logger.debug('Watchdog lock extended', { resource, lockKey });
       } catch (error) {
+        if (this.failFast) {
+          this.stopWatchdog(resource, token);
+          logger.error('Watchdog renewal unconfirmed', { resource, lockKey });
+          return;
+        }
         logger.error('Watchdog renewal error; retrying before TTL expiry', {
           resource,
           error: (error as Error).message,
         });
       }
-      if (this.watchdogTokens.get(resource) === token) {
-        const timer = setTimeout(renew, intervalMs);
-        timer.unref();
-        this.watchdogTimers.set(resource, timer);
-      }
+      if (this.watchdogTokens.get(resource) === token && this.watchdogTimers.has(resource)) schedule();
     };
 
-    const timer = setTimeout(renew, intervalMs);
-    timer.unref();
-    this.watchdogTimers.set(resource, timer);
+    const schedule = (): void => {
+      const timer = setTimeout(async () => {
+        const renewal = renew();
+        this.watchdogRenewals.set(token, renewal);
+        try {
+          await renewal;
+        } finally {
+          this.watchdogRenewals.delete(token);
+        }
+      }, intervalMs);
+      timer.unref();
+      this.watchdogTimers.set(resource, timer);
+    };
+    schedule();
+  }
+
+  private cancelWatchdogTimer(resource: string): void {
+    const timer = this.watchdogTimers.get(resource);
+    if (timer) clearTimeout(timer);
+    this.watchdogTimers.delete(resource);
   }
 
   private stopWatchdog(resource: string, expectedToken?: string): void {
     if (expectedToken && this.watchdogTokens.get(resource) !== expectedToken) return;
-    const timer = this.watchdogTimers.get(resource);
-    if (timer) clearTimeout(timer);
-    this.watchdogTimers.delete(resource);
+    this.cancelWatchdogTimer(resource);
     this.watchdogTokens.delete(resource);
   }
 
   async close(): Promise<void> {
     for (const resource of [...this.watchdogTimers.keys()]) this.stopWatchdog(resource);
     this.watchdogTokens.clear();
+    await Promise.allSettled(this.watchdogRenewals.values());
     if (this.redisConnection) await this.redisConnection.catch(() => null);
     if (this.redis) {
       if (this.redis.isOpen) {
@@ -376,6 +407,7 @@ export class BlockchainPublisher {
    * Initialize the publisher (connect signer, verify role, start message queue)
    */
   async initialize(): Promise<void> {
+    if (config.fatf.only) throw new Error('Queue publisher disabled in FATF-only mode');
     if (this.isReady) return;
     if (!this.initializationPromise) {
       this.initializationPromise = (async () => {
@@ -967,6 +999,7 @@ export class BlockchainPublisher {
    * [Audit Fix #10] Added idempotency check: skips if on-chain data is already up to date.
    */
   private async publishSingle(profile: PublishableProfile): Promise<TxResult> {
+    if (config.fatf.only) throw new Error('Regular writes disabled in FATF-only mode');
     // Final write-boundary guard: every caller, including queue subscribers, is dry-run safe.
     if (config.publisher.dryRun) {
       logger.info(`[DRY RUN] Would publish ${profile.address}`);

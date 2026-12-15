@@ -1,4 +1,5 @@
 import logger from './logger';
+import { config } from './config';
 // [Audit 2026-12-07 #08 P2] 抓取走 SSRF 守卫（响应体上限 + 逐跳重定向复检）。
 import { safeAxiosGet } from './safe-http';
 // [Audit 2026-12-07 #08 P2] 国名 → ISO2 映射统一到 ./countries。
@@ -14,11 +15,13 @@ export interface FATFCountry {
   riskTier: 'CRITICAL' | 'HIGH';
   reason: string;
   listType: 'blacklist' | 'greylist';
+  /** Both sections and the publication dates matched in this collection. */
+  onlineVerified?: boolean;
 }
 
 /**
  * Hardcoded FATF blacklist (Call for Action).
- * Source: FATF Plenary, February 2026.
+ * Source: https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions/call-for-action-october-2026.html
  * These jurisdictions are subject to countermeasures or enhanced due diligence.
  */
 const FATF_BLACKLIST: FATFCountry[] = [
@@ -29,26 +32,20 @@ const FATF_BLACKLIST: FATFCountry[] = [
 
 /**
  * Hardcoded FATF greylist (Increased Monitoring).
- * Source: FATF Plenary, June 2026.
+ * Source: https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions/increased-monitoring-october-2026.html
  * These jurisdictions are actively working with FATF on strategic deficiencies.
  */
 const FATF_GREYLIST: FATFCountry[] = [
-  { country: 'Algeria', iso2: 'DZ', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Angola', iso2: 'AO', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Bolivia', iso2: 'BO', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Bosnia and Herzegovina', iso2: 'BA', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
-  { country: 'Bulgaria', iso2: 'BG', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Cameroon', iso2: 'CM', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
-  { country: 'Côte d\'Ivoire', iso2: 'CI', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
-  { country: 'DR Congo', iso2: 'CD', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Haiti', iso2: 'HT', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Iraq', iso2: 'IQ', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Kenya', iso2: 'KE', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Kuwait', iso2: 'KW', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Lao PDR', iso2: 'LA', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Lebanon', iso2: 'LB', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
-  { country: 'Monaco', iso2: 'MC', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
-  { country: 'Namibia', iso2: 'NA', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Nepal', iso2: 'NP', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'Papua New Guinea', iso2: 'PG', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
   { country: 'South Sudan', iso2: 'SS', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
@@ -59,21 +56,11 @@ const FATF_GREYLIST: FATFCountry[] = [
   { country: 'Yemen', iso2: 'YE', riskTier: 'HIGH', reason: 'FATF Increased Monitoring', listType: 'greylist' },
 ];
 
-/** Vintages of the two built-in lists.
- * [Audit 2026-12-07 #08 P2] 之前只有一个 HARDCODED_AS_OF='2026-06-25'，
- * 而黑名单来自 2026 年 2 月全会、灰名单来自 2026 年 6 月全会，
- * 单一日期无法描述两份数据（默认的灰名单 URL 也指向了 2026 年 2 月页面）。
- * 现在每个名单各自记录版本，HARDCODED_AS_OF 取两者中较新的一个。
- */
-const BLACKLIST_AS_OF = '2026-02-25';
-const GREYLIST_AS_OF = '2026-06-25';
-
-/** Last hardcoded revision date (the newer of the two list vintages).
- * [Audit-Fix #20] FATF updates its lists 3× per year (Feb / Jun / Oct plenaries).
- * This hardcoded list should be updated within 30 days of each FATF plenary.
- * Source: https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions.html
- */
-const HARDCODED_AS_OF = GREYLIST_AS_OF;
+// Both statements were issued on this date. Do not derive it from the clock.
+const SNAPSHOT_AS_OF = '2026-10-30';
+const PUBLICATION_DATE = new Date(SNAPSHOT_AS_OF).toLocaleDateString('en-GB', {
+  day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+}).toLowerCase();
 
 /** Strip HTML tags and collapse whitespace. */
 export function stripHtml(html: string): string {
@@ -81,7 +68,9 @@ export function stripHtml(html: string): string {
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&apos;|&#39;|&#x27;|&#8217;|&rsquo;|’/gi, "'")
+    .replace(/&ndash;|&mdash;|&#8211;|[–—]/gi, '-')
     .replace(/&amp;/gi, '&')
     .replace(/\s+/g, ' ')
     .toLowerCase();
@@ -129,31 +118,29 @@ export function verifyList(
   html: string,
   expected: FATFCountry[],
 ): string[] {
-  const problems: string[] = [];
-  const text = stripHtml(html);
-  const expectedIso2 = new Set(expected.map((c) => c.iso2.toUpperCase()));
+  // Only inspect the named section of FATF's current index. Dated articles
+  // also mention removed jurisdictions and cannot establish current status.
+  const title = label === 'blacklist'
+    ? 'high-risk jurisdictions subject to a call for action'
+    : 'jurisdictions under increased monitoring';
+  const sections = String(html || '')
+    .replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .split(/<h2\b[^>]*>/i).slice(1);
+  const section = sections.find(part => stripHtml(part.split(/<\/h2>/i)[0]).trim().startsWith(title));
+  if (!section) return [`${label}: missing current-list section`];
 
-  // (a) every jurisdiction we ship must still be mentioned on the page
-  for (const country of expected) {
-    const iso2 = country.iso2.toUpperCase();
-    const aliases = Object.keys(COUNTRY_NAME_TO_ISO2).filter((n) => COUNTRY_NAME_TO_ISO2[n] === iso2);
-    const mentioned =
-      aliases.some((alias) => text.includes(alias)) ||
-      text.includes(iso2) ||
-      text.includes(country.country.toLowerCase());
-    if (!mentioned) {
-      problems.push(`${label}: ${country.country} (${iso2}) is no longer listed`);
-    }
+  const entries = [...section.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)]
+    .map(match => stripHtml(match[1]).trim()).filter(Boolean);
+  const statement = `${title} - ${PUBLICATION_DATE}`;
+  if (!entries.includes(statement)) return [`${label}: statement date differs from ${SNAPSHOT_AS_OF}`];
+
+  const listed = entries.filter(entry => entry !== statement).map(lookupIso2);
+  const expectedCodes = new Set(expected.map(country => country.iso2));
+  if (listed.length !== expectedCodes.size || new Set(listed).size !== expectedCodes.size ||
+      listed.some(code => !code || !expectedCodes.has(code))) {
+    return [`${label}: published jurisdictions differ from the dated snapshot`];
   }
-
-  // (b) a jurisdiction the page lists but the built-in list does not know about
-  for (const iso2 of new Set(extractStructuralJurisdictions(html))) {
-    if (!expectedIso2.has(iso2)) {
-      problems.push(`${label}: ${iso2} is listed online but not in the built-in list`);
-    }
-  }
-
-  return problems;
+  return [];
 }
 
 /**
@@ -168,11 +155,9 @@ export class FATFCollector {
   private useFallback: boolean;
 
   constructor(opts?: { blacklistUrl?: string; greylistUrl?: string; useFallback?: boolean }) {
-    this.blacklistUrl = opts?.blacklistUrl ?? 'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/Call-for-action-february-2026.html';
-    // [Audit 2026-12-07 #08 P2] 内置灰名单来自 2026 年 6 月全会，
-    // 默认 URL 却指向 2026 年 2 月页面 —— 现在指向同一份数据对应的页面。
-    this.greylistUrl = opts?.greylistUrl ?? 'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/increased-monitoring-june-2026.html';
-    this.useFallback = opts?.useFallback ?? true;
+    this.blacklistUrl = opts?.blacklistUrl ?? config.fatf.blacklistUrl;
+    this.greylistUrl = opts?.greylistUrl ?? config.fatf.greylistUrl;
+    this.useFallback = opts?.useFallback ?? config.fatf.useFallback;
   }
 
   /**
@@ -180,28 +165,32 @@ export class FATFCollector {
    * This is the primary method — FATF only changes 3× per year.
    */
   collect(): FATFCountry[] {
-    logger.info('FATFCollector: returning hardcoded lists', {
-      asOf: HARDCODED_AS_OF,
-      blacklistAsOf: BLACKLIST_AS_OF,
-      greylistAsOf: GREYLIST_AS_OF,
+    return this.snapshot(false);
+  }
+
+  private snapshot(onlineVerified: boolean): FATFCountry[] {
+    logger.info('FATFCollector: using dated snapshot', {
+      source: onlineVerified ? 'verified-snapshot' : 'local-snapshot',
+      onlineVerified,
+      asOf: SNAPSHOT_AS_OF,
       blacklist: FATF_BLACKLIST.length,
       greylist: FATF_GREYLIST.length,
     });
-    return [...FATF_BLACKLIST, ...FATF_GREYLIST];
+    return [...FATF_BLACKLIST, ...FATF_GREYLIST].map(row => ({ ...row, onlineVerified }));
   }
 
   /**
    * Return only the blacklist (Call for Action).
    */
   collectBlacklist(): FATFCountry[] {
-    return [...FATF_BLACKLIST];
+    return FATF_BLACKLIST.map(row => ({ ...row }));
   }
 
   /**
    * Return only the greylist (Increased Monitoring).
    */
   collectGreylist(): FATFCountry[] {
-    return [...FATF_GREYLIST];
+    return FATF_GREYLIST.map(row => ({ ...row }));
   }
 
   /**
@@ -224,10 +213,9 @@ export class FATFCollector {
 
     try {
       logger.info('FATFCollector: verifying lists online...');
-      [blackHtml, greyHtml] = await Promise.all([
-        safeAxiosGet<string>(this.blacklistUrl, { timeout: 15000, responseType: 'text' }),
-        safeAxiosGet<string>(this.greylistUrl, { timeout: 15000, responseType: 'text' }),
-      ]);
+      const fetch = (url: string) => safeAxiosGet<string>(url, { timeout: 15000, responseType: 'text' });
+      blackHtml = await fetch(this.blacklistUrl);
+      greyHtml = this.greylistUrl === this.blacklistUrl ? blackHtml : await fetch(this.greylistUrl);
     } catch (err) {
       logger.warn('FATFCollector: failed to fetch one or both FATF pages', { error: (err as Error).message });
       if (!this.useFallback) {
@@ -243,13 +231,7 @@ export class FATFCollector {
       ...verifyList('greylist', greyHtml, FATF_GREYLIST),
     ];
 
-    if (problems.length === 0) {
-      logger.info('FATFCollector: online verification passed, hardcoded list is current', {
-        blacklistAsOf: BLACKLIST_AS_OF,
-        greylistAsOf: GREYLIST_AS_OF,
-      });
-      return this.collect();
-    }
+    if (problems.length === 0) return this.snapshot(true);
 
     logger.warn('FATFCollector: online content mismatch — FATF lists may have changed.', { problems });
 

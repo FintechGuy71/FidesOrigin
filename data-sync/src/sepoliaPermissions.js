@@ -10,6 +10,7 @@ const {
   VoidSigner,
 } = require('ethers');
 const { normalizeTarget, tagToBytes32 } = require('./chainProfileSync');
+const { SOURCE_AUTHORITY, TAG_BY_STRING } = require('./riskGrading');
 
 const REPO = 'FintechGuy71/FidesOrigin';
 const MAIN = 'refs/heads/main';
@@ -60,13 +61,26 @@ function checkSources(sources) {
 }
 
 // Rebuild the entire payload from the normalized input, not just a selector.
-function makePlan(entries, root) {
+function makePlan(entries, root, initialProfiles) {
   requirePolicy(
     entries.length > 0 && isHexString(root, 32) && root.toLowerCase() !== ZeroHash,
     'empty plan'
   );
   const profiles = new Map(
-    entries.map((entry) => [getAddress(entry.address), normalizeTarget(entry)])
+    entries.map((entry) => {
+      const sources =
+        Array.isArray(entry.sources) && entry.sources.length ? entry.sources : [entry.source];
+      requirePolicy(
+        sources.every(
+          (source) =>
+            typeof source === 'string' &&
+            Object.hasOwn(SOURCE_AUTHORITY, source) &&
+            TAG_BY_STRING[source]?.category === 'sanction'
+        ),
+        'unknown sanction source'
+      );
+      return [getAddress(entry.address), normalizeTarget(entry, { initialProfiles })];
+    })
   );
   requirePolicy(
     !profiles.has(ZeroAddress) && profiles.size === entries.length,
@@ -147,8 +161,9 @@ const BUDGET = 50000000n * GWEI; // 0.05 Sepolia ETH across all maximum fees in 
 
 // Only the runner is passed to ethers.Contract. No raw signing interface or
 // user-provided calldata is exposed by the workflow.
-async function createDailyRunner(signer, env, config, record) {
+async function createDailyRunner(signer, env, config, record, assertHeld) {
   checkContext(env, config, await signer.getAddress());
+  requirePolicy(typeof assertHeld === 'function', 'missing chain write lock');
   const provider = signer.provider;
   const runner = new VoidSigner(OWNER, provider);
   const reserved = new Set();
@@ -188,6 +203,12 @@ async function createDailyRunner(signer, env, config, record) {
       const maximum = tx.gasLimit * tx.maxFeePerGas;
       requirePolicy(maximum <= remaining, 'run fee budget');
       await provider.call({ from: OWNER, to, data, value: 0n, gasLimit: tx.gasLimit });
+      try {
+        await assertHeld();
+      } catch {
+        stopped = true;
+        requirePolicy(false, 'chain write lock lost');
+      }
       // The journal must survive a lost RPC response. Never persist signed bytes.
       const intent = {
         kind,
@@ -217,9 +238,9 @@ async function createDailyRunner(signer, env, config, record) {
   };
   return {
     runner,
-    setPlan(entries, root) {
+    setPlan(entries, root, initialProfiles) {
       requirePolicy(!plan, 'plan already set');
-      plan = makePlan(entries, root);
+      plan = makePlan(entries, root, initialProfiles);
     },
     allowRemoval(address) {
       plan.allowRemoval(address);

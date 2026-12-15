@@ -26,7 +26,7 @@ async function fetchJson(url, timeoutMs = 60000) {
   return body;
 }
 
-async function checkChain(summary) {
+async function checkChain(summary, initialProfiles) {
   const rpcUrl = process.env.RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com';
   // 先用不带 network 的探针向节点实取 chainId，不符立即抛错（该检查项记为失败）。
   // 错误信息刻意不含 RPC URL —— URL 可能带 API key。
@@ -51,7 +51,7 @@ async function checkChain(summary) {
   ], provider);
   const merkle = new ethers.Contract(merkleAddress, ['function merkleRoot() view returns (bytes32)'], provider);
   const targets = JSON.parse(fs.readFileSync(path.join(APP, 'cache', 'risk-database.json'), 'utf8'));
-  const diff = await diffAgainstChain(risk, targets, { onLog: () => {} });
+  const diff = await diffAgainstChain(risk, targets, { initialProfiles });
   const [root, totalProfiles, sanctioned] = await Promise.all([
     merkle.merkleRoot(), risk.totalProfiles(), risk.getSanctionedAddresses(),
   ]);
@@ -119,7 +119,7 @@ async function checkLocal() {
 async function verifyDailyRuntime(summary, dependencies = {}) {
   const localEnabled = process.env.VERIFY_LOCAL_RUNTIME === 'true';
   const implementations = {
-    chain: dependencies.chain || checkChain,
+    chain: dependencies.chain || ((report) => checkChain(report, dependencies.initialProfiles)),
     public: dependencies.public || checkPublic,
     local: dependencies.local || checkLocal,
   };

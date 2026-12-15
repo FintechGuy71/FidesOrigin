@@ -1,7 +1,7 @@
 import { FATFCountry } from './fatf-collector';
 import { OpenSanctionsEntry } from './opensanctions-collector';
 // [Audit 2026-12-07 #08 P2] 国名 → ISO2 映射统一到 ./countries。
-import { countryNameToIso2 } from './countries';
+import { countryNameToIso2, isAssignedIso2 } from './countries';
 import logger from './logger';
 
 /**
@@ -37,6 +37,8 @@ export interface AddressJurisdiction {
   entityName?: string;
   /** FATF list level for the associated country. */
   fatfLevel?: 'blacklist' | 'greylist' | 'none';
+  /** Also required for a verified absence from both lists. */
+  onlineVerified: boolean;
   /** Final boosted risk tier after FATF cross-check. */
   boostedTier?: 'CRITICAL' | 'HIGH' | 'MEDIUM';
 }
@@ -62,6 +64,7 @@ export class AddressEnricher {
   ): Map<string, AddressJurisdiction> {
     // Build FATF lookup: iso2 → FATFCountry
     const fatfMap = new Map<string, FATFCountry>();
+    const onlineVerified = fatfCountries.length > 0 && fatfCountries.every(fc => fc.onlineVerified === true);
     for (const fc of fatfCountries) {
       fatfMap.set(fc.iso2.toUpperCase(), fc);
     }
@@ -105,6 +108,7 @@ export class AddressEnricher {
           source: entry.dataSource,
           entityName: entry.name,
           fatfLevel,
+          onlineVerified,
           boostedTier,
         });
       }
@@ -145,7 +149,7 @@ export class AddressEnricher {
       const iso2 = /^[A-Za-z]{2}$/.test(trimmed)
         ? trimmed.toUpperCase()
         : countryNameToIso2(trimmed);
-      if (iso2) candidates.push(iso2);
+      if (isAssignedIso2(iso2)) candidates.push(iso2);
     }
     if (candidates.length === 0) return undefined;
 

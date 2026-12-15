@@ -63,9 +63,9 @@ USER appuser
 # Expose the application port
 EXPOSE 8000
 
-# Health check — Python-based, no external curl binary needed
+# Keep the probe on loopback and supply a Host allowed by TrustedHostMiddleware.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()" || exit 1
+    CMD python -c "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.1', 8000, timeout=5); c.request('GET', '/health', headers={'Host': 'api.fidesorigin.com'}); raise SystemExit(c.getresponse().status != 200)"
 
 # Run with Gunicorn + Uvicorn workers for production
 # Using 2*CPU+1 workers as recommended
@@ -78,7 +78,9 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 # 客户端发 1001 Server shutting down）。默认 30s 不够 close_all 并发关闭最多
 # 400 条连接（CLOSE_TIMEOUT_SECONDS=5/条）。
 # 注意：--max-requests 会周期性断开长连 WebSocket，客户端必须能自动重连。
+# The container doesn't use gunicornc, and appuser has no writable home.
 CMD ["gunicorn", \
+     "--no-control-socket", \
      "-k", "uvicorn.workers.UvicornWorker", \
      "-w", "4", \
      "--bind", "0.0.0.0:8000", \

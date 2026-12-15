@@ -4,6 +4,7 @@ import { BlockchainPublisher } from './publisher';
 import { JobScheduler } from './scheduler';
 import { MonitorServer } from './monitor';
 import { ClusterCoordinator } from './cluster-coordinator';
+import { FATFPublisher } from './fatf-publisher';
 import { FATFScheduler } from './fatf-scheduler';
 import { BatchScheduler } from './batch-scheduler';
 import { config } from './config';
@@ -36,36 +37,37 @@ async function main(): Promise<void> {
     // Initialize components
     logger.info('Initializing components...');
 
-    const collector = new DataCollector(config.dataSources);
-    const processor = new DataProcessor();
-    const publisher = new BlockchainPublisher(config.publisher);
-
-    // Initialize publisher (connect wallet, verify role)
-    await publisher.initialize();
-
-    const monitor = new MonitorServer(publisher);
-    // [Audit 2026-12-07 #12 P2] The scheduler needs the monitor reference:
-    // without it the sync/publish counters, the pending-update gauge and the
-    // "consecutive sync failures" alert were dead code.
-    const scheduler = new JobScheduler(collector, processor, publisher, cluster, monitor);
-
-    // Start monitoring server
-    monitor.start();
-
-    // Start RiskOracle deferred count monitoring
-    publisher.startDeferredCountReporting(monitor);
-
-    // data-sync owns scheduled sanctions/Merkle writes when this is disabled.
-    // Queue-driven risk updates remain active in either mode.
-    if (config.scheduler.enabled) scheduler.start();
+    let publisher: BlockchainPublisher | undefined;
+    let scheduler: JobScheduler | undefined;
+    let weekly: FATFPublisher | undefined;
+    let monitor: MonitorServer;
+    if (config.fatf.only) {
+      // Ordinary initialize() also starts the queue subscriber, even if both
+      // regular schedulers are disabled. Do not construct it in this mode.
+      weekly = new FATFPublisher();
+      await weekly.initialize();
+      monitor = new MonitorServer(weekly);
+      logger.info('FATF-only mode. Regular, queue and batch writes disabled.');
+    } else {
+      publisher = new BlockchainPublisher(config.publisher);
+      await publisher.initialize();
+      monitor = new MonitorServer(publisher);
+      publisher.startDeferredCountReporting(monitor);
+      if (config.scheduler.enabled) {
+        scheduler = new JobScheduler(
+          new DataCollector(config.dataSources), new DataProcessor(), publisher, cluster, monitor
+        );
+        scheduler.start();
+      }
+    }
 
     // Start FATF pipeline (weekly)
     let fatfScheduler: FATFScheduler | undefined;
     if (config.fatf.enabled) {
-      fatfScheduler = new FATFScheduler();
+      fatfScheduler = new FATFScheduler({ publisher: weekly });
       fatfScheduler.start();
 
-      if (config.fatf.dryRun) {
+      if (config.fatf.dryRun && !config.fatf.only) {
         logger.info('Running FATF pipeline in dry-run mode for initial verification...');
         // [Audit 2026-12-07 #08 P3] runPipeline() 已改为返回 FATFPipelineResult 且
         // 不再吞掉错误，原来的 .catch() 因此永远不会触发、结果也被丢弃。
@@ -112,13 +114,14 @@ async function main(): Promise<void> {
       batchScheduler.start();
     }
 
+    monitor.start();
     let shuttingDown = false;
     const shutdown = async (signal: string, exitCode: number = 0) => {
       if (shuttingDown) return;
       shuttingDown = true;
       logger.info(`Received ${signal}, shutting down gracefully...`);
       const stops = [
-        scheduler.stop(),
+        scheduler?.stop(),
         batchScheduler?.stop(),
         fatfScheduler?.stop(),
       ].filter((task): task is Promise<void> => Boolean(task));
@@ -131,7 +134,7 @@ async function main(): Promise<void> {
       await monitor.stop().catch(err => {
         logger.error('Monitor cleanup failed', { error: (err as Error).message });
       });
-      await publisher.close().catch(err => {
+      await publisher?.close().catch(err => {
         logger.error('Publisher cleanup failed', { error: (err as Error).message });
       });
       if (cluster) {
@@ -158,7 +161,7 @@ async function main(): Promise<void> {
     logger.info('Data publisher ready and running');
 
     // If DRY_RUN, run a test sync immediately when scheduled collection is enabled.
-    if (config.publisher.dryRun && config.scheduler.enabled) {
+    if (config.publisher.dryRun && scheduler) {
       logger.info('Running test sync in dry-run mode...');
       await scheduler.runFullSync();
     }

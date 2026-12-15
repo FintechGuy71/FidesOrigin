@@ -65,7 +65,7 @@ const SOURCE_REGISTRY = Object.freeze([
     primary: true,
     // [FIX 2026-12-08] 补入适配器实际产出的来源标识（OFAC_SDN / OFAC_SDN_FALLBACK），
     // 否则这些记录会被判为「归属错配」并持续告警。
-    sourceTags: ['OFAC_SDN_ADVANCED', 'STATIC_CACHE', 'STATIC_SNAPSHOT', 'OFAC_SDN', 'OFAC_SDN_FALLBACK'],
+    sourceTags: ['OFAC_SDN_ADVANCED', 'OFAC_SDN_ADVANCED_STATIC', 'STATIC_CACHE', 'STATIC_SNAPSHOT', 'OFAC_SDN', 'OFAC_SDN_FALLBACK'],
   },
   {
     id: 'hmt',
