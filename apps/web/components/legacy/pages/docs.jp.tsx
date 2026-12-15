@@ -1,4 +1,4 @@
-/* Auto-generated from public/jp/docs/index.html — do not edit by hand. */
+import { StudioImage } from "@/components/art/Studio";
 import Link from "next/link";
 import { siteMetrics } from "@/i18n/metrics.generated";
 
@@ -29,6 +29,7 @@ export default function ContentDocsJP() {
 
 
     <div className="docs-content">
+      <div className="docs-study"><StudioImage subject="manual" compact priority /></div>
       <h1>ドキュメント <span className="docs-version">プロトコル v3.1.0</span></h1>
       <p className="docs-lead">明示的なオンチェーンリスクチェックの統合、現在の Sepolia デプロイの確認、各制御の実行境界の理解に必要な情報をまとめています。</p>
 

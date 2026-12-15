@@ -49,3 +49,8 @@
   .admin-login-error { margin: 1rem 0 0; color: var(--fio-danger); font-size: .8125rem; }
   .admin-login-card .fio-btn { width: 100%; margin-top: 1.5rem; }
 }
+
+@layer refinement {
+  .admin-login .admin-login-card .fio-btn { background: var(--p-sun); color: var(--p-night); }
+  .admin-login .admin-login-card .fio-btn:hover:not(:disabled) { background: var(--p-white); color: var(--p-night); }
+}

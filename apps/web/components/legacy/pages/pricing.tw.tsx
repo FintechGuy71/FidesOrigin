@@ -1,3 +1,4 @@
+import { StudioImage } from "@/components/art/Studio";
 import Link from "next/link";
 
 export default function ContentPricingTW() {
@@ -5,6 +6,7 @@ export default function ContentPricingTW() {
     <>
       <section className="pricing-hero fio-page-hero">
       <div className="container">
+          <div className="page-study"><StudioImage subject="plans" compact priority /></div>
         <div className="reveal">
           <p className="micro">定價</p>
           <h1 className="display">簡單透明的<span>定價</span></h1>

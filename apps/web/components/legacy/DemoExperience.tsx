@@ -1,16 +1,13 @@
 "use client";
 
+import { StudioImage } from "@/components/art/Studio";
 import { useState } from "react";
 import { useHydrationReady } from "@/lib/useHydrationReady";
 import type { Dict } from "@/i18n/dictionaries/en";
 // [AUDIT FIX 2026-09-17 R1-019] 端点配置收口到共享模块（原三处口径不一）
 import { PUBLIC_RISK_CHECK_URL } from "@/lib/risk-check";
 
-/* ================================================================
-   DEMO EXPERIENCE — interactive demo page content (all locales).
-   Faithful port of the legacy demo.html behavior: cosmetic tabs and
-   simulated screening / risk-score results.
-   ================================================================ */
+// Both demo tabs query the same public risk endpoint for Sepolia.
 
 const DEMO_CSS = `
 .demo-hero { padding: 140px 0 60px; text-align: center; }
@@ -237,6 +234,7 @@ export default function DemoExperience({ dict }: { dict: D }) {
       {/* Hero */}
       <section className="demo-hero fio-page-hero">
         <div className="container">
+          <div className="page-study"><StudioImage subject="testnet" compact priority /></div>
           <div className="reveal">
             <p className="micro">{dict.micro}</p>
             <h1 className="display">

@@ -1,319 +1,87 @@
-/* ═══════════════════════════════════════════════════════════════════
-   FidesOrigin — 代码绘制插画系统（art）
-   ═══════════════════════════════════════════════════════════════════
-   16 幅站内插画最终仍是本文件描述的代码绘制 SVG（v3 曾改用 public/illustrations/
-   的位图，v4 因「AI 味」过重改回图版，该目录已删除）；首页 hero 的仪器层与背景
-   网格、流程节点、客群徽记与验证印章同样走这里。
-   每一幅都是「精密仪器」语言：发丝线、同心刻度环、虚线轨道、节点星座、
-   沿路径行进的数据包、等宽标注。同一套类在 ink / paper 两种表面上自适应
-   （--art-* 变量在容器上按 tone 覆盖）。
-
-   为什么用 class 而不是 presentation attribute：
-   SVG presentation attribute 的优先级低于任何 CSS 规则，且不支持 var()。
-   用 class 驱动才能让同一份 JSX 在深浅两种表面上换色。
-
-   硬约束（_verify.py / _crosscheck.py）：
-   ① z-index 一律走 var(--z-*)；② 不产生页面内联 <style>；
-   ③ `@keyframes` 跨文件唯一，统一 fio-art-* 前缀。
-   ═══════════════════════════════════════════════════════════════════ */
-
+/* Studio photography shares its background with the physical sweep in Blender. */
 @layer refinement {
-  /* ── 容器与令牌 ───────────────────────────────────────────────── */
-  .fio-art {
-    /* 图版自己的底面：节点护圈用它把底下的线遮掉，护圈因此不可见。 */
-    --art-plate-bg: var(--p-night);
-    --art-line: var(--p-night-4);
-    --art-line-soft: var(--p-night-3);
-    --art-accent: var(--p-sun);
-    --art-accent-2: var(--p-sky);
-    --art-node: var(--p-on-dark);
-    --art-text: var(--p-on-dark-muted);
-    --art-surface: var(--p-night-2);
-    --art-ok: var(--fx-ok-ink);
-    --art-warn: var(--fx-warn-ink);
-    --art-risk: var(--fx-risk-ink);
-    position: relative;
-    display: block;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    color: var(--art-node);
+  .page-study .studio-image, .fio-art-hero .studio-image, .article-cover .studio-image {
+    mask-image: linear-gradient(transparent, black 6%, black 90%, transparent);
   }
-  /* 能力面板的底面是 --p-night-2，比内页图版的 --p-night 亮一级。若不覆写，
-     .fio-art-figure-surface 的填充（--art-surface = --p-night-2）正好等于面板底色 ——
-     同一个类在两处渲染成「有底面的方框」与「空心框」两种样子，就是一处样式冲突。
-     面板内把 --art-surface 抬到 --p-night-3，两处都回到「比底色亮一级」。 */
-  .capability-visual .fio-art { --art-surface: var(--p-night-3); --art-plate-bg: var(--p-night-2); }
-  .fio-art[data-tone="paper"] {
-    --art-line: var(--fio-border);
-    --art-line-soft: var(--fio-border-hairline);
-    --art-accent: var(--p-cyan-dark);
-    --art-accent-2: var(--p-sky);
-    --art-node: var(--p-night);
-    --art-text: var(--p-muted);
-    --art-surface: var(--p-white);
-    --art-ok: var(--fx-ok-paper);
-    --art-warn: var(--fx-warn-paper);
-    --art-risk: var(--fx-risk-paper);
+  .page-study { position: absolute; inset: -1.75rem var(--site-inset) auto auto; width: clamp(5rem,17%,10rem); }
+  .fio-page-hero .container:has(.page-study) { position: relative; }
+  .fio-page-hero .container:has(.page-study) .display { width: 78%; }
+  .docs-study { float: right; width: min(20%,10rem); margin: 0 0 1rem 2rem; mix-blend-mode: multiply; }
+  .brand-study { max-width: 24rem; margin: 1rem auto; mix-blend-mode: multiply; }
+  @media (min-width: 55rem) {
+    .fio-page-hero:not(.fio-art-hero) .container:has(.page-study) {
+      display: grid; grid-template-columns: 2.4fr 1fr; gap: 0 8%; align-items: start; grid-template-rows: 1fr auto 1fr;
+    }
+    .fio-page-hero:not(.fio-art-hero) .container:has(.page-study) > .reveal { display: contents; }
+    .fio-page-hero:not(.fio-art-hero) .container:has(.page-study) :is(.micro,.display,.lead) { grid-column: 1; grid-row: auto; padding-left: 0; width: auto; }
+    .fio-page-hero:not(.fio-art-hero) .container:has(.page-study) .micro { align-self: end; }
+    .fio-page-hero:not(.fio-art-hero) .container:has(.page-study) .lead { align-self: start; }
+    .fio-page-hero .page-study { position: static; width: 100%; max-width: 21rem; justify-self: end; grid-column: 2; grid-row: 1 / 4; align-self: center; }
   }
-  .fio-art > svg { display: block; width: 100%; height: 100%; }
-
-  /* ── 线条 ─────────────────────────────────────────────────────── */
-  .fio-art-grid { fill: none; stroke: var(--art-line-soft); stroke-width: .5; opacity: .5; }
-  .fio-art-line { fill: none; stroke: var(--art-line); stroke-width: 1; }
-  .fio-art-line-soft { fill: none; stroke: var(--art-line-soft); stroke-width: 1; opacity: .7; }
-  /* 主导形体专用：图版声明的图形本体必须是画面里最明确的结构。实测
-     .fio-art-line 只有 1.59:1、.fio-art-line-soft 只有 1.21–1.25:1 —— 用它们
-     画主导形体会让整幅读成「几根看不清的线 + 几个方框」。--art-node 压到 .5
-     透明度约 5:1，仍是发丝线但明确可读。 */
-  .fio-art-figure { fill: none; stroke: var(--art-node); stroke-width: 1; opacity: .5; }
-  /* 带底面的图形本体（方框、菱形）：描边走 figure，填充仍是极淡的墨面。 */
-  .fio-art-figure-surface { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-node); stroke-width: 1; stroke-opacity: .5; }
-  /* 连接件：账本行线、闸门穿过的流程线、流水线、报文往返、表盘轨道 —— 这些线
-     承载语义，不是装饰。评审实测 .fio-art-line-soft 只有 1.09–1.18:1，缩略图里
-     1.06:1，等于把五幅图版的语义画在看不见的线上。--art-node 压到 .4 约 3.6:1：
-     仍是发丝线，但读得出来，且明确暗于主导形体（figure 约 5:1），层级不倒置。 */
-  .fio-art-link { fill: none; stroke: var(--art-node); stroke-width: 1; opacity: .4; }
-  /* 命中态的带底图形：强调色描边 + 墨面填充。fio-art-accent 是 fill:none，
-     直接拿来画方框会得到空心框 —— 命中项反而比三个未命中项轻。 */
-  .fio-art-accent-surface { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-accent); stroke-width: 1.5; }
-  /* 图版线条一律按 CSS px 渲染：1 单位描边在 0.30–1.44 倍缩放下会落在半像素上，
-     覆盖率被摊薄，同一幅图里同一条线实测相差 39%。线宽因此只有两档：
-     发丝线 1px、强调色 1.5px。 */
-  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link, .fio-art-accent, .fio-art-accent-surface) { vector-effect: non-scaling-stroke; }
-  /* vector-effect 不是可继承属性：Rings / Ticks 把 class 挂在 <g> 上，<circle>
-     子元素拿不到 non-scaling-stroke。实测后果是同一批圆在三种上下文渲染出
-     0.27px（缩略图，CR 1.38–1.45:1）/ 1.45px（内页）/ 2.0px（路径）。
-     stroke 与 stroke-width 可继承，所以只需补 vector-effect。 */
-  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link, .fio-art-accent, .fio-art-accent-surface) * { vector-effect: non-scaling-stroke; }
-  /* hero 仪器场与图版同一套线级，同样按 CSS px 渲染 —— 1000 单位渲染到约 638px
-     （0.64 倍）时，1 单位描边只有 0.64px，落在亚像素区间。 */
-  /* 线宽 2px 而不是 1.5px，是因为 1.5px 在 DPR1（1× 屏）上保证不了满覆盖：
-     1.5px 宽的线若中心正好落在像素边界上，两侧各只覆盖 75%，实测 link 掉到
-     2.604:1（能力面板底色 #12202a）—— 评审第一轮与第二轮都是被这个数卡住的。
-     2px 宽的带状区域无论相位如何都至少完整覆盖一个像素（像素中心到直线距离
-     恒 ≤0.5 < 半宽 1），因此实测值恒等于满覆盖的 3.63:1 / 3.57:1。
-     线宽仍只有两档：图形与连接件 2px、强调色 2.5px。 */
-  .fio-plate :is(.fio-art-figure, .fio-art-figure-surface, .fio-art-link) { stroke-width: 1.35; }
-  .fio-plate :is(.fio-art-accent, .fio-art-accent-surface) { stroke-width: 1.8; }
-  .fio-art-dash { fill: none; stroke: var(--art-line); stroke-width: 1; stroke-dasharray: 2 7; }
-  .fio-art-dash-fine { fill: none; stroke: var(--art-line); stroke-width: .75; stroke-dasharray: 1 5; }
-  .fio-art-accent { fill: none; stroke: var(--art-accent); stroke-width: 1.25; }
-  .fio-art-accent-soft { fill: none; stroke: var(--art-accent); stroke-width: 1; opacity: .5; }
-  .fio-art-accent-2 { fill: none; stroke: var(--art-accent-2); stroke-width: 1; opacity: .75; }
-  /* 粗线变体：徽记与流程节点缩到 112–176px 后，1.25 单位的线宽读不出重量。 */
-  .fio-art-line-bold { fill: none; stroke: var(--art-line); stroke-width: 1.75; }
-  .fio-art-accent-bold { fill: none; stroke: var(--art-accent); stroke-width: 1.75; }
-  .fio-art-warn-bold { fill: none; stroke: var(--art-warn); stroke-width: 1.75; }
-  .fio-art-surface-bold { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-line); stroke-width: 1.5; }
-  /* 墨色印记：徽记与印章从发丝线改成实心圆盘，主体是亮色几何记号。
-     浅色纸面上它们是整栏的视觉锚点，而不是一圈细线。 */
-  .fio-art-disc { fill: var(--p-night); }
-  .fio-art-on-disc { fill: none; stroke: var(--p-on-dark); stroke-width: 1.75; }
-  .fio-art-on-disc-soft { fill: none; stroke: var(--p-night-4); stroke-width: 1; }
-  .fio-art-on-disc-accent { fill: none; stroke: var(--p-sun); stroke-width: 2; }
-  .fio-art-on-disc-accent-soft { fill: none; stroke: var(--p-sun); stroke-width: 1; opacity: .55; }
-  .fio-art-on-disc-warn { fill: none; stroke: var(--p-amber); stroke-width: 1.75; }
-  .fio-art-on-disc-soft-fill { fill: var(--p-on-dark-muted); }
-  .fio-art-on-disc-accent-fill { fill: var(--p-sun); }
-  .fio-art-on-disc-warn-fill { fill: var(--p-amber); }
-  .fio-art-on-disc-text { fill: var(--p-on-dark-muted); font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
-  .fio-art-ok { fill: none; stroke: var(--art-ok); stroke-width: 1.25; }
-  .fio-art-warn { fill: none; stroke: var(--art-warn); stroke-width: 1.25; }
-  .fio-art-risk { fill: none; stroke: var(--art-risk); stroke-width: 1.25; }
-
-  /* ── 面 ───────────────────────────────────────────────────────── */
-  .fio-art-surface { fill: var(--plate-reflection, var(--art-surface)); }
-  .fio-art-surface-line { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-line); stroke-width: 1; }
-  .fio-art-wash { fill: var(--art-accent); opacity: .07; }
-  .fio-art-wash-2 { fill: var(--art-accent); opacity: .13; }
-  .fio-art-wash-warn { fill: var(--art-warn); opacity: .12; }
-  .fio-art-wash-ok { fill: var(--art-ok); opacity: .12; }
-  .fio-art-wash-risk { fill: var(--art-risk); opacity: .12; }
-
-  /* ── 节点 ─────────────────────────────────────────────────────── */
-  /* 节点画成空心环：实心节点压在图形线上时，两层同色叠加出 14.73:1（节点 .72 ×
-     图形 .5 × 连接件 .4 三重处），比强调色 10.445:1 还亮 —— 17 幅里 8 幅的「画面
-     最亮元素」都不是强调色。改成「墨面填充 + 描边环」后，节点把线**遮住**而不是
-     叠亮，环本身 9.717:1，低于强调色而高于图形本体 5.071:1。
-     强调节点（.fio-art-node-accent）保持实心，是画面里唯一的实心点。 */
-  .fio-art-node { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-node); stroke-width: 2; stroke-opacity: .72; }
-  .fio-plate .fio-art-node,
-  .fio-plate .fio-art-node-guard,
-  .hero-field-art .fio-art-node-guard { vector-effect: non-scaling-stroke; }
-  /* 护圈：4px 宽的图版底色描边，盖住 r−2px…r+2px；节点描边（2px，r±1px）画在它上面。 */
-  .fio-art-node-guard { fill: none; stroke: var(--art-plate-bg); stroke-width: 4; }
-  /* 半透明节点中心也要遮住底层连线。 */
-  .fio-art-node-guard:has(+ .fio-art-node-dim) { fill: var(--art-plate-bg); }
-  .fio-art-node-dim { fill: var(--art-node); opacity: .35; }
-
-  .fio-art-node-line { fill: var(--plate-reflection, var(--art-surface)); stroke: var(--art-node); stroke-width: 1; }
-  .fio-art-node-accent { fill: var(--art-accent); }
-  .fio-art-node-ok { fill: var(--art-ok); }
-  .fio-art-node-warn { fill: var(--art-warn); }
-  .fio-art-node-risk { fill: var(--art-risk); }
-  .fio-art-halo { fill: var(--art-accent); opacity: .16; }
-  .fio-art-halo-warn { fill: var(--art-warn); opacity: .18; }
-  .fio-art-halo-ok { fill: var(--art-ok); opacity: .18; }
-  .fio-art-halo-risk { fill: var(--art-risk); opacity: .18; }
-
-  /* ── 标注文字 ─────────────────────────────────────────────────── */
-  /* 字号写在 viewBox 用户单位里，实际渲染字号 = 字号 × 场景渲染缩放。
-     缩放随容器宽度变化（实测 0.30–1.05），因此基准字号按最常见的桌面
-     缩放（能力面板 0.90–1.05）定，下面再按场景逐一补偿。 */
-  .fio-art-text,
-  .fio-art-text-accent,
-  .fio-art-text-lg,
-  .fio-art-text-dim,
-  .fio-art-text-ok,
-  .fio-art-text-warn,
-  .fio-art-text-risk {
-    font-family: var(--font-mono);
-    text-transform: uppercase;
-    font-variant-numeric: tabular-nums;
+  @media (max-width: 40rem) {
+    .docs-study { width: 4.65rem; margin-left: .5rem; }
+    .fio-page-hero .container:has(.page-study) .display { width: 100%; margin-top: 2rem !important; }
+    .page-study { top: -1.5rem; }
   }
-  .fio-art-text { fill: var(--art-text); font-size: 11px; letter-spacing: .12em; }
-  /* opacity .78 时，dim 文字印在实心方框（--art-surface #1b2c38）上只有 4.608:1，
-     离 4.5:1 的门槛只剩 2.4% —— 任何字号或底色微调都会跌穿。提到 .85 后是 6.27:1。 */
-  .fio-art-text-dim { fill: var(--art-text); font-size: 10px; letter-spacing: .14em; opacity: .85; }
-  .fio-art-text-accent { fill: var(--art-accent); font-size: 11px; letter-spacing: .12em; }
-  /* .72 时是 9.348:1，比眉标 .fio-art-text 的 9.375:1 还暗 —— 中心标注的层级低于
-     眉标。.76 是 10.301:1，与强调色 10.445:1 只差 1.4%，顶端两级几乎不可分辨。
-     .74 是 9.831:1：高于眉标 4.9%、低于强调色 5.9%，两级都留出可辨的差。 */
-  .fio-art-text-lg { fill: var(--art-node); font-size: 13px; letter-spacing: .08em; opacity: .74; }
-  /* 这三个原本只设了 fill，没设 font-size，于是回落到 SVG 默认的 16px ——
-     比同一场景里的其他标注大一倍（EXECUTE / QUARANTINE / 2 FLAGGED
-     / CLEARED / REJECTED）。现在与 .fio-art-text 对齐。 */
-  .fio-art-text-ok { fill: var(--art-ok); font-size: 11px; letter-spacing: .12em; }
-  .fio-art-text-warn { fill: var(--art-warn); font-size: 11px; letter-spacing: .12em; }
-  .fio-art-text-risk { fill: var(--art-risk); font-size: 11px; letter-spacing: .12em; }
-  /* 链上地址按原样显示。上面这一组文本类统一带 text-transform: uppercase，
-     会把地址的 0x 前缀一起大写成 0X —— 而站点其它位置（首页与验证中心的输入
-     占位符、演示页预填地址）一律是小写 0x…。地址是数据不是标签，不参与大写。 */
-  .fio-art-hash { text-transform: none; }
-
-  /* 五类画框（内页 Hero / 案例插画 / 文章封面 / 博客缩略图 / 能力面板）统一到
-     --p-night-4 与零圆角。legacy 层给 .editorial-hero-art 的是 --p-night-3（1.307:1）
-     与 14px 圆角，与另外四类不同 —— 同一角色两种规格。 */
-  .editorial-hero-art,
-  .blog-card .blog-thumb { border-color: var(--p-night-4); border-radius: 0; }
-
-  /* ── ArtImage 的外层容器 ───────────────────────────────────────
-     插画是代码绘制的 SVG（见 components/art/），ArtImage 不再输出 <img>，
-     下面两条 img 规则只为历史调用点兜底。
-     尺寸与圆角由各调用点的类在 legacy / editorial 层决定
-     （.editorial-hero-art / .blog-thumb / .scenario-art），本层（refinement）
-     不能再设宽高 —— 层叠层晚于 legacy，会压掉它们的固有尺寸。
-     fill 变体（DeferredArtwork 的绝对定位容器）才由这里铺满。 */
-  .art-picture > img { display: block; }
-  .art-picture-fill > img { display: block; width: 100%; height: 100%; object-fit: cover; }
-
-  /* ── 场景缩放补偿 ───────────────────────────────────────────────
-     目标：桌面端标注落在 10–12px。缩放取自各场景的实测渲染宽度。 */
-  /* Hero 角度环：1000 单位 / 638px → 0.64 */
-
-  /* 验证印章：240 单位 / 208px → 0.87 */
-  .seal-art :is(.fio-art-text, .fio-art-text-dim) { font-size: 12px; }
-  /* Common plate labels. Preserve enough room for the narrowest gate. */
-  .fio-plate :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 15px; letter-spacing: .08em; }
-  .fio-plate .fio-art-text-dim { font-size: 14px; letter-spacing: .09em; }
-  .capability-art.fio-plate .fio-art-text-lg { font-size: 20px; font-weight: 600; }
-  .fio-plate > svg > text:first-child { fill: var(--art-node); font-weight: 600; }
-  /* 内页 Hero 与案例插画：800 单位 / 591–603px → 0.74–0.75 */
-  :is(.editorial-hero-art, .scenario-art) > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 17px; letter-spacing: .07em; }
-  :is(.editorial-hero-art, .scenario-art) > .fio-art .fio-art-text-dim { font-size: 16px; letter-spacing: .08em; }
-  /* 博客缩略图：800 单位 / 238px → 0.30。标注会缩到 3px 变成噪点，
-     缩略图只靠几何结构传达，语义由卡片标题承担。 */
-  .blog-thumb > .fio-art text { display: none; }
-  /* 眉标隐藏后顶部 106 单位变成死区，图形重心实测落在画幅 59.6–62.1%（应 50%）。
-     整幅上移 7%：图形底边最远只到 85%，上移后 78%，不会被 overflow 裁掉。 */
-  .blog-thumb > .fio-art > svg { transform: translateY(-11%); }
-  /* 800 单位渲染到 240px（0.30 倍）后，.fio-art-line 的 1 单位描边只剩 0.3px、
-     .fio-art-grid 的 .5 单位只剩 0.15px —— 全部落在亚像素区间，缩略图读起来
-     是「空面板」。non-scaling-stroke 让描边按 CSS px 渲染、与缩放无关，
-     再按缩略图的视觉密度把线宽整体收一档。 */
-
-  /* ── 动效 ─────────────────────────────────────────────────────── */
-  /* 绕「视口中心」旋转：transform-box: view-box 让 50% 50% 解析为 viewBox 中心，
-     与该组自身的包围盒无关 —— 扫描弧、轨道这类只占局部的图形必须用它，
-     否则会以包围盒中心为轴乱转。 */
-  .fio-art-orbit { transform-box: view-box; transform-origin: 50% 50%; animation: fio-art-spin 90s linear infinite; }
-  .fio-art-orbit-rev { transform-box: view-box; transform-origin: 50% 50%; animation: fio-art-spin 140s linear infinite reverse; }
-  .fio-art-orbit-fast { transform-box: view-box; transform-origin: 50% 50%; animation: fio-art-spin 34s linear infinite; }
-  .fio-art-orbit-sweep { transform-box: view-box; transform-origin: 50% 50%; animation: fio-art-spin 9s linear infinite; }
-  .fio-art-spin { transform-box: fill-box; transform-origin: center; animation: fio-art-spin 120s linear infinite; }
-  .fio-art-spin-rev { transform-box: fill-box; transform-origin: center; animation: fio-art-spin 180s linear infinite reverse; }
-  .fio-art-spin-fast { transform-box: fill-box; transform-origin: center; animation: fio-art-spin 34s linear infinite; }
-  .fio-art-sweep { transform-box: fill-box; transform-origin: center; animation: fio-art-spin 7s linear infinite; }
-  .fio-art-packet { stroke-dasharray: 16 300; animation: fio-art-dash 5.6s linear infinite; }
-  .fio-art-packet-slow { stroke-dasharray: 12 340; animation: fio-art-dash 9s linear infinite; }
-  .fio-art-packet-fast { stroke-dasharray: 22 240; animation: fio-art-dash 3.6s linear infinite; }
-  .fio-art-packet-delay { animation-delay: -2.6s; }
-  .fio-art-packet-delay-2 { animation-delay: -5.1s; }
-  .fio-art-pulse { transform-box: fill-box; transform-origin: center; animation: fio-art-pulse 3.4s ease-in-out infinite; }
-  .fio-art-pulse-delay { animation-delay: -1.7s; }
-  .fio-art-pulse-slow { transform-box: fill-box; transform-origin: center; animation: fio-art-pulse 6s ease-in-out infinite; }
-  .fio-art-breathe { animation: fio-art-breathe 7s ease-in-out infinite; }
-  .fio-art-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: fio-art-draw 2.4s var(--ease-emphasized) forwards; }
-
-  @keyframes fio-art-spin { to { transform: rotate(360deg); } }
-  @keyframes fio-art-dash { from { stroke-dashoffset: 316; } to { stroke-dashoffset: 0; } }
-  @keyframes fio-art-pulse {
-    0%, 100% { opacity: .35; transform: scale(1); }
-    50% { opacity: 1; transform: scale(1.35); }
+  .art-picture, .fio-plate, .blog-card > div { min-width: 0; }
+  .fio-plate, .segment-emblem, .studio-image { width: 100%; background: var(--studio); }
+  .studio-image { display: block; height: auto; aspect-ratio: 4/3; object-fit: contain; }
+  .blog-card > svg { width: 1.4rem; height: 1.4rem; }
+  .studio-key { display: block; width: 91%; margin-inline: auto; padding-bottom: 3%; color: #505550; }
+  .studio-key text { fill: currentColor; font: 500 19px var(--font-mono); letter-spacing: .016em; }
+  .studio-key path { stroke: #b4b5ac; stroke-width: 2px; }
+  .fio-page-hero .studio-key, .article-cover .studio-key { width: 100%; }
+  .fio-art-hero .editorial-hero-art, .scenario-figure .scenario-art, .blog-card .blog-thumb {
+    display: block; height: auto; width: 100%; max-height: none; overflow: hidden;
+    border: 0; border-radius: 0; aspect-ratio: auto; background: var(--studio);
   }
-  @keyframes fio-art-breathe {
-    0%, 100% { opacity: .5; }
-    50% { opacity: 1; }
+  .scenario-figure { margin: 2rem 0; }
+  .scenario-figure figcaption { color: var(--p-muted); }
+  .blog-card { display: grid; grid-template-columns: minmax(0,1fr); align-items: center; }
+  .segment-emblem .studio-image, .blog-card .studio-image { transition: transform .7s var(--ease-out); }
+  .blog-card:is(:hover,:focus-visible) .studio-image,
+  .segment-index article:is(:hover,:focus-within) .studio-image { transform: scale(1.045); }
+  :root[lang="en"] .fio-page-hero .display {
+    font-family: var(--font-display);
+    font-size: clamp(3.5rem,5.65vw,5.8rem) !important;
+    line-height: 1.015 !important;
+    letter-spacing: -.028em !important;
+    font-weight: 400;
   }
-  @keyframes fio-art-draw { to { stroke-dashoffset: 0; } }
-
-  /* Use wider, brighter letterforms on compact frames. Keep example,
-     provenance and direction labels alongside their marks. */
-  @media (max-width: 47.99rem) {
-    .fio-art:where(:not(.hero-field-art)) text { display: none; }
-    .fio-plate text { display: block; font-weight: 600; }
-    .fio-plate :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 20px; letter-spacing: .02em; }
-    .fio-plate .fio-art-text { fill: var(--art-node); }
-    .fio-plate .fio-art-text-dim { font-size: 19px; letter-spacing: .02em; fill: var(--art-node); opacity: .88; }
-    .fio-plate .capability-secondary { display: none; }
-    .fio-plate .proof-node { transform: translateY(2.5px); }
-    .editorial-hero-art > .fio-art text { display: block; }
-    .editorial-hero-art > .fio-art :is(.fio-art-text, .fio-art-text-accent, .fio-art-text-lg, .fio-art-text-ok, .fio-art-text-warn, .fio-art-text-risk) { font-size: 24px; letter-spacing: .03em; }
-    .editorial-hero-art > .fio-art .fio-art-text-dim { font-size: 21px; letter-spacing: .03em; }
+  :root[lang="en"] .fio-page-hero .display span:not(.verification-title-main) { font-style: italic; }
+  .fio-page-hero .display span { color: inherit; -webkit-text-fill-color: currentColor; }
+  .fio-page-hero .micro, .article-heading .micro {
+    display: inline-flex; align-items: center; gap: .7rem;
+    color: var(--on-paper); font-size: .85rem; text-transform: none; letter-spacing: 0;
   }
-
-  /* ── ArtImage 的 SVG 分支 ───────────────────────────────────────
-     外层 div 承担原 <img> 的尺寸、圆角与背景（legacy CSS 仍按
-     .art-picture / .editorial-hero-art / .blog-thumb / .scenario-art 命中），
-     内层 .fio-art 绝对定位铺满。 */
-  .art-picture > div,
-  .art-picture-fill > div { position: relative; overflow: hidden; }
-  .art-picture-fill > div { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .art-picture > div > .fio-art,
-  .art-picture-fill > div > .fio-art { position: absolute; inset: 0; }
-
-  /* 重绘位图的固有比例：内页 Hero 与案例插画是 1072×992（≈800/740），
-     博客缩略图是 1328×784（≈800/470）。
-     案例插画原先沿用 800/470 的横向框 —— 那是旧位图的比例；重绘位图是
-     1072×992，contain 之后两侧各留约 110px 空白（实测 605×355 的框里
-     只渲染出 386px 宽）。legacy 层里按旧位图写的 aspect-ratio
-     （2048/1900、3/2、1536/900）在这里被覆盖。 */
-  .editorial-hero-art,
-  .scenario-art { aspect-ratio: 800 / 740; }
-  .blog-card .blog-thumb { aspect-ratio: 800 / 470; }
-
-  /* ── 场景容器 ─────────────────────────────────────────────────── */
-  .art-stage {
-    position: relative;
-    overflow: hidden;
-    isolation: isolate;
-    background: var(--p-night);
-    color: var(--p-on-dark);
+  .fio-page-hero .micro::before, .article-heading .micro::before { display: block; content: ""; width: 1.65rem; height: 2px; background: var(--signal); }
+  .fio-page-hero .lead, .article-heading .lead { color: var(--p-muted); }
+  :root[lang=en] .legal-page h1, :root[lang=en] .docs-content > h1 {
+    font: 400 clamp(2.9rem,5.2vw,4.8rem)/1.08 var(--font-display); letter-spacing: -.025em;
   }
-  .art-stage[data-tone="paper"] {
-    background: var(--p-sage);
-    color: var(--p-night);
+  .legal-page .legal-section { padding-block: 2rem 1rem; border-top: 1px solid var(--hairline-paper); }
+  .legal-page .legal-section p { line-height: 1.85; }
+  .docs-content .docs-version { vertical-align: middle; font: 500 .75rem/1.6 var(--font-sans); }
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      .capability-visual, .segment-emblem, .workflow-ledger > .studio-image {
+        animation: fio-studio-reveal linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 50%;
+      }
+    }
   }
-  .art-stage > .fio-art { position: absolute; inset: 0; }
+  @keyframes fio-studio-reveal {
+    from { opacity: .72; transform: translateY(1.4rem); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @media (min-width: 42rem) {
+    .blog-card { grid-template-columns: 31% minmax(0,1fr) auto; gap: clamp(2rem,5vw,5rem); }
+  }
+  @media (max-width: 42rem) {
+    :root[lang=en] .fio-page-hero .display { font-size: clamp(2.68rem,11vw,4rem) !important; }
+    .blog-card .art-picture { width: 100%; }
+    .blog-card > svg { display: none; }
+    .studio-key text { font-size: 25px; letter-spacing: 0; }
+  }
 }

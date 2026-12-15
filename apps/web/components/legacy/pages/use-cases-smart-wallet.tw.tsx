@@ -5,7 +5,7 @@ export default function ContentUseCasesSmartWalletTW() {
     <>
       <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" src="/art/use-case-smart-wallet.webp" alt="" width={1024} height={900} priority />
+        <Image className="editorial-hero-art" subject="use-case-smart-wallet" priority />
         <div className="reveal">
           <p className="micro">應用場景</p>
           <h1 className="display">智能錢包<br /><span>執行控制</span></h1>

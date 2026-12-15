@@ -1,5 +1,6 @@
 "use client";
 
+import { StudioImage } from "@/components/art/Studio";
 import HeroScreen from "@/components/HeroScreen";
 import type { Dict } from "@/i18n/dictionaries/en";
 import type { Locale } from "@/i18n/locales";
@@ -48,6 +49,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
     <>
       <section className="section fio-page-hero verification-hero" style={{ paddingTop: "140px", paddingBottom: "64px" }}>
         <div className="container">
+          <div className="page-study"><StudioImage subject="record" compact priority /></div>
           <div className="reveal mx-auto max-w-4xl text-center">
             <p className="micro">{d.micro}</p>
             <h1 className="display" style={{ fontSize: "clamp(2.2rem, 5vw, 4rem)" }}>

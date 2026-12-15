@@ -1,19 +1,17 @@
 import Link from "next/link";
 import { localize, type Locale } from "@/i18n/locales";
-import { AgentEmblem, RwaEmblem, StablecoinEmblem } from "@/components/art/SectionArt";
+import { StudioImage } from "@/components/art/Studio";
 import type { Dict } from "@/i18n/dictionaries/en";
-
-
 
 export default function Segments({ d, lang }: { lang: Locale; d: Dict["home"]["segments"] }) {
   const segments = [
-    { path: "/use-cases/stablecoin-compliance", title: d.s1Title, description: d.s1Desc, points: d.s1Points, emblem: <StablecoinEmblem /> },
-    { path: "/use-cases/rwa-tokenization", title: d.s2Title, description: d.s2Desc, points: d.s2Points, emblem: <RwaEmblem /> },
-    { path: "/use-cases/smart-wallet", title: d.s3Title, description: d.s3Desc, points: d.s3Points, emblem: <AgentEmblem /> },
+    { path: "/use-cases/stablecoin-compliance", title: d.s1Title, description: d.s1Desc, points: d.s1Points, emblem: <StudioImage subject="use-case-stablecoin" compact /> },
+    { path: "/use-cases/rwa-tokenization", title: d.s2Title, description: d.s2Desc, points: d.s2Points, emblem: <StudioImage subject="use-case-rwa" compact /> },
+    { path: "/use-cases/smart-wallet", title: d.s3Title, description: d.s3Desc, points: d.s3Points, emblem: <StudioImage subject="use-case-smart-wallet" compact /> },
   ];
 
   return (
-    <section id="segments" className="home-section fx-paper fx-paper-2 segments-section">
+    <section id="segments" className="home-section segments-section">
       <div className="home-shell">
         <header className="home-head">
           <p className="fx-eyebrow">{d.caption}</p>

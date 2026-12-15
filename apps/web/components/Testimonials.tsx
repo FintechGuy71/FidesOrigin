@@ -1,16 +1,5 @@
 import type { Dict } from "@/i18n/dictionaries/en";
 
-/* ================================================================
-   JOURNEY — 四步接入路径
-   ================================================================
-   v1：四张卡片在移动端横向滚动（tabindex=0 以便键盘滚动），
-   桌面端四列等宽，卡片之间没有任何关联。
-
-   v2：一条贯穿的时间轴，四枚节点落在轴上，节点下挂内容；
-   引言面板改用墨色 + 展示衬线，作为整段的收束。
-   保留 tabindex=0 —— core-flows.spec.ts 断言这个滚动区可聚焦。
-   ================================================================ */
-
 /* detail 里的「·」是分隔符，断行只允许落在它的**后面**：
    · 项内空格换成 U+00A0 —— 否则第 02 列（可用宽 264px，首尾列 297px，整串
      46 字符放不下）会把 Scam / Sniffer 从中间劈开；
@@ -32,7 +21,7 @@ export default function Testimonials({ d }: { d: Dict["home"]["journey"] }) {
   ];
 
   return (
-    <section className="home-section fx-paper fx-paper-2 journey-section">
+    <section className="home-section journey-section">
       <div className="home-shell">
         <header className="home-head">
           <p className="fx-eyebrow">{d.caption}</p>
@@ -50,14 +39,6 @@ export default function Testimonials({ d }: { d: Dict["home"]["journey"] }) {
             </li>
           ))}
         </ol>
-
-        <figure className="journey-quote">
-          <blockquote>“{d.quote}”</blockquote>
-          <figcaption>
-            <strong>{d.quoteName}</strong>
-            <span>{d.quoteRole}</span>
-          </figcaption>
-        </figure>
       </div>
     </section>
   );

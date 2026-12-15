@@ -1,8 +1,11 @@
+import { StudioImage } from "@/components/art/Studio";
+
 export default function ContentChangelogEN() {
   return (
     <>
       <section className="cl-hero fio-page-hero">
       <div className="container">
+          <div className="page-study"><StudioImage subject="release" compact priority /></div>
         <div className="reveal">
           <p className="micro">Changelog</p>
           <h1 className="display">Protocol <span>evolution</span></h1>

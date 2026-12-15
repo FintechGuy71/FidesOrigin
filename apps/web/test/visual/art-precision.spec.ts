@@ -1,15 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-/* ================================================================
-   ART PRECISION — 代码绘制图版
-   ================================================================
-   v1 断言的是 public/art/v2/ 下的 17 幅位图：协商格式、固有宽度、像素密度。
-   v2 全部插画改为代码绘制的 SVG（components/art/*），没有位图请求。
-   v3 插画曾重绘为 public/illustrations/art-<slug>.jpg 位图（该目录已删除）。
-   v4 改回代码绘制图版，断言回到图版上：
-   ① 每条路由仍然带插画；② 每幅插画都加载完成并铺满自己的容器；
-   ③ 页面不再请求任何 /art/ 旧位图；④ 没有横向溢出与 4xx。
-   ================================================================ */
+// Measure real decoded render sizes at each supported density and orientation.
 
 const routes = ["/", "/use-cases/stablecoin-compliance", "/use-cases/rwa-tokenization", "/use-cases/smart-wallet", "/blog", "/case-studies", "/about", "/security"];
 const viewports = [
@@ -32,7 +23,7 @@ async function revealArtwork(page: import("@playwright/test").Page) {
 }
 
 for (const viewport of viewports) {
-  test("art precision: " + viewport.name + " renders vector artwork without layout overflow", async ({ browser }) => {
+  test("art precision: " + viewport.name + " renders studio artwork without layout overflow", async ({ browser }) => {
     test.setTimeout(120_000);
     const context = await browser.newContext({ baseURL: "http://127.0.0.1:8310", viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: viewport.dpr, reducedMotion: "reduce" });
     const page = await context.newPage();
@@ -73,26 +64,26 @@ for (const viewport of viewports) {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, route + " horizontal overflow").toBeLessThanOrEqual(1);
 
-        /* 全站插画现在都是内联 SVG 图版：首页三层防护在 .capability-art-frame，
-           内页 Hero / 案例 / 博客缩略图在 .art-picture，文章封面带在
-           .article-cover-frame —— 每一幅都必须真的画出了内容。 */
-        const plates = page.locator(".capability-art-frame svg, .art-picture svg, .article-cover-frame svg");
+        const plates = page.locator(".capability-art-frame img, .art-picture img, .article-cover-frame img");
         expect(await plates.count(), route + " must retain its artwork").toBeGreaterThan(0);
         for (const plate of await plates.all()) {
           await plate.scrollIntoViewIfNeeded();
-          await expect(plate, route + " plate must be visible").toBeVisible();
-          const box = await plate.boundingBox();
-          expect(box!.width, route + " plate must fill its frame").toBeGreaterThan(120);
-          const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
-          /* 门槛从 20 降到 6：v5 的图版带数据表，一幅几十个 <text>，20 是照那个密度定的。
-             v6 按用户指定的 Linear / Adyen「几乎无装饰」重做，13 幅各只有一个主导形体，
-             数据表整体去掉 —— 实测 21 幅里 10 幅 ≤20，最少的是 RESERVE VAULT 的 9。
-             这个断言的用途是「画出了内容而不是空画布」，6 仍然拦得住空图版与渲染失败，
-             同时不再把 v5 的装饰密度当成 v6 的硬约束。 */
-          expect(shapes, route + " plate must render content").toBeGreaterThan(6);
+          await expect(plate).toBeVisible();
+          await expect.poll(() => plate.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+          const result = await plate.evaluate(async (image: HTMLImageElement) => {
+            await image.decode();
+            const box = image.getBoundingClientRect();
+            const parent = image.parentElement!.getBoundingClientRect();
+            return { w: box.width, h: box.height, frame: parent.width, url: image.currentSrc, natural: image.naturalWidth };
+          });
+          expect(result.w).toBeGreaterThan(120);
+          expect(Math.abs(result.w - result.frame)).toBeLessThan(1);
+          expect(result.w / result.h).toBeCloseTo(4 / 3, 2);
+          expect(result.url).toContain("/studio/");
+          expect(result.natural).toBeGreaterThan(0);
         }
       }
-      expect(bitmapRequests, "no bitmap artwork may be requested").toEqual([]);
+      expect(bitmapRequests, "retired artwork must not be requested").toEqual([]);
       expect(errors).toEqual([]);
     } finally {
       await context.close();
@@ -100,34 +91,18 @@ for (const viewport of viewports) {
   });
 }
 
-test("art precision: capability artwork renders the instrument plate", async ({ page }) => {
-  const legacyRequests: string[] = [];
-  page.on("request", request => {
-    const pathname = new URL(request.url()).pathname;
-    if (pathname.startsWith("/art/") || /art-capability/.test(pathname)) legacyRequests.push(pathname);
-  });
+test("art precision: reduced motion keeps an interactive, static poster until requested", async ({ page }) => {
+  const video: string[] = [];
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  page.on("request", request => { if (/mechanism\.(webm|mp4)/.test(request.url())) video.push(request.url()); });
   await page.goto("/", { waitUntil: "networkidle" });
-  const dim = page.locator(".hero-field-art .fio-art-node-dim");
-  expect(await dim.count()).toBeGreaterThan(0);
-  for (const node of await dim.all()) {
-    const masked = await node.evaluate(dot => {
-      const guard = dot.previousElementSibling;
-      if (!guard?.classList.contains("fio-art-node-guard")) return false;
-      const style = getComputedStyle(guard);
-      return style.vectorEffect === "non-scaling-stroke" && style.fill === style.stroke
-        && style.fill !== "none" && ["cx", "cy", "r"].every(k => guard.getAttribute(k) === dot.getAttribute(k));
-    });
-    expect(masked, "dim hero nodes must mask the line beneath them").toBe(true);
-  }
-  const frames = page.locator(".capability-art-frame");
-  await expect(frames).toHaveCount(3);
-  for (const frame of await frames.all()) {
-    /* 图版是内联 SVG：零网络请求，断言它确实画出了内容而不是空画布。 */
-    await frame.scrollIntoViewIfNeeded();
-    const plate = frame.locator("svg");
-    await expect(plate).toBeVisible();
-    const shapes = await plate.evaluate((node: SVGElement) => node.querySelectorAll("path, circle, rect, text, line").length);
-    expect(shapes).toBeGreaterThan(6);
-  }
-  expect(legacyRequests, "the retired /art/ bitmaps must not be requested").toEqual([]);
+  const play = page.getByRole("button", { name: "Play assembly" });
+  await expect(play).toBeVisible();
+  expect(video).toEqual([]);
+  await play.click();
+  await expect.poll(() => video.length).toBeGreaterThan(0);
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await expect(pause).toBeVisible();
+  await pause.click();
+  await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
 });

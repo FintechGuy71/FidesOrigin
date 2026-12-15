@@ -1,4 +1,4 @@
-/* Auto-generated from public/docs/index.html — do not edit by hand. */
+import { StudioImage } from "@/components/art/Studio";
 import Link from "next/link";
 import { siteMetrics } from "@/i18n/metrics.generated";
 
@@ -32,6 +32,7 @@ export default function ContentDocsEN() {
 
     
     <div className="docs-content">
+      <div className="docs-study"><StudioImage subject="manual" compact priority /></div>
       <h1>Documentation <span className="docs-version">Protocol v3.1.0</span></h1>
       <p className="docs-lead">Integrate explicit on-chain risk checks, inspect current Sepolia deployments, and understand each control’s execution boundary.</p>
 

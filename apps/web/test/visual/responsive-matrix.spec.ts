@@ -141,3 +141,18 @@ test("blog navigation is singular and preserves each active locale", async ({ pa
     expect(widths.row).toBeGreaterThanOrEqual(widths.available * 0.85);
   }
 });
+
+test("console charts and audit titles reflow after viewport changes", async ({ page }) => {
+  await mockExternalData(page);
+  await page.route("**/api/v1/auth/me", route => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
+  for (const route of ["/admin/", "/jp/security"]) {
+    await page.goto(route, { waitUntil: "networkidle" });
+    await expect(page.locator(route === "/admin/" ? "#dashboard" : ".audit-card-header").first()).toBeVisible();
+    for (const width of [390, 280, 320, 768, 820, 1024, 1280, 360]) {
+      await page.setViewportSize({ width, height: 820 });
+      await expect.poll(() => page.evaluate(() =>
+        document.documentElement.scrollWidth - document.documentElement.clientWidth
+      ), { message: route + " at " + width + "px" }).toBeLessThanOrEqual(1);
+    }
+  }
+});

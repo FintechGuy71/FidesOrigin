@@ -13,27 +13,27 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
 
   return (
     <>
-      <section className="origin-hero fx-ink" aria-labelledby="origin-hero-title">
+      <section className="origin-hero" aria-labelledby="origin-hero-title">
         <div className="origin-hero-grid">
           <div className="origin-copy">
-            <p className="fx-eyebrow origin-kicker fx-rise">
-              <span className="fx-live" aria-hidden="true" />
+            <p className="origin-kicker">
+              <span aria-hidden="true" />
               {d.badge}
             </p>
-            <h1 id="origin-hero-title" className="origin-title fx-rise fx-rise-1">
+            <h1 id="origin-hero-title" className="origin-title">
               <span>{d.titlePre}</span>
               {lang === "en" && " "}
               <em>{d.titleEm}</em>
             </h1>
-            <p className="fx-lead origin-lead fx-rise fx-rise-2">{d.sub}</p>
-            <div className="origin-actions fx-rise fx-rise-3">
+            <p className="origin-lead">{d.sub}</p>
+            <div className="origin-actions">
               <Link href="/contact" prefetch={false} className="fio-btn fio-btn-primary">
                 {d.ctaPrimary}
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M4 10h11M11 5l5 5-5 5" stroke="currentColor" strokeWidth="1.5" />
                 </svg>
               </Link>
-              <Link href="/admin/dashboard" prefetch={false} className="fio-btn fio-btn-ghost">
+              <Link href="/admin/dashboard" prefetch={false} className="origin-secondary">
                 {d.ctaGhost}
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M5 15 15 5M5 5h10v10" stroke="currentColor" strokeWidth="1.5" />

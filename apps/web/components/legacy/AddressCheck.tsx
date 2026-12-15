@@ -1,5 +1,6 @@
 'use client';
 
+import { StudioImage } from "@/components/art/Studio";
 import { useEffect, useState, useRef } from 'react';
 import { useHydrationReady } from '@/lib/useHydrationReady';
 import type { Dict } from '@/i18n/dictionaries/en';
@@ -376,6 +377,7 @@ export default function AddressCheck({ dict }: { dict: D }) {
       />
       <section className="ac-hero fio-page-hero">
         <div className="container">
+          <div className="page-study"><StudioImage subject="check" compact priority /></div>
           <p className="micro">{dict.micro}</p>
           {/* 强调词取 title 的结尾一段，与 RWA / Smart Wallet 等页「领域 + 能力」的
               重音规则一致。用后缀定位而不是另设 titleMain：拉丁语种需要在强调词

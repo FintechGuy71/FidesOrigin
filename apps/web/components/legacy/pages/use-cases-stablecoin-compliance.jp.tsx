@@ -5,7 +5,7 @@ export default function ContentUseCasesStablecoinComplianceJP() {
     <>
       <section className="uc-hero fio-page-hero fio-art-hero">
       <div className="container">
-        <Image className="editorial-hero-art" src="/art/use-case-stablecoin.webp" alt="" width={1024} height={900} priority />
+        <Image className="editorial-hero-art" subject="use-case-stablecoin" priority />
         <div className="reveal">
           <p className="micro">ユースケース</p>
           <h1 className="display">ステーブルコイン<br /><span>実行制御</span></h1>
