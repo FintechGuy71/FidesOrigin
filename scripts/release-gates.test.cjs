@@ -73,3 +73,34 @@ test('both future signed releases install the exact published tarball in a clean
     assert.ok(step > yaml.indexOf('npm publish --access restricted'));
   }
 });
+
+test('a lost broadcast response still archives public hashes and retries reads only', () => {
+  const yaml = workflow('deploy-pilot-sepolia');
+  const archive = yaml.indexOf('name: Preserve only the public creation journal');
+  assert.ok(archive > yaml.indexOf('--submit') && archive < yaml.indexOf('--recover'));
+  const tail = yaml.slice(archive);
+  assert.ok(tail.includes("if: always() && inputs.confirm == 'CREATE_FROZEN_PILOT'"));
+  assert.ok(tail.includes('sepolia.drpc.org'));
+  assert.ok(tail.includes('ethereum-sepolia-rpc.publicnode.com'));
+  assert.doesNotMatch(tail, /--submit|PRIVATE_KEY|secrets\./);
+});
+
+test('independent observers reject differing receipt blocks, fees and incomplete evidence', () => {
+  const { compareFinality } = require('./verify-pilot-dispatch.cjs');
+  const data = {
+    chainId: 11155111, status: 'verified-frozen', finality: 'finalized', paidWei: '4321',
+    frozen: true, payerBalance: '1000', remaining: '120', transfers: 0,
+    denials: { expired: 'Inactive', unsigned: 'Inactive' },
+    contracts: ['a', 'b'].map(id => ({
+      name: id === 'a' ? 'PilotEligibility' : 'PilotAsset',
+      signatureVerified: true,
+      hash: '0x' + id.repeat(64), address: '0x' + id.repeat(40), block: '0x123',
+      blockHash: '0x' + 'e'.repeat(64), codeHash: '0x' + id.repeat(64),
+    })),
+  };
+  assert.doesNotThrow(() => compareFinality(data, structuredClone(data)));
+  for (const change of [
+    { frozen: false }, { transfers: 1 }, { paidWei: '0' }, { paidWei: '10000000000000001' }, { status: 'incomplete' },
+    { contracts: data.contracts.map(c => ({ ...c, blockHash: '0x' + 'f'.repeat(64) })) },
+  ]) assert.throws(() => compareFinality(data, { ...data, ...change }));
+});

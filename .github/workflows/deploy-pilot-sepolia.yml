@@ -68,6 +68,23 @@ jobs:
           pnpm --dir apps/contracts build
           pnpm --dir apps/contracts exec hardhat test mocha test/PilotAsset.test.js test/PilotSepolia.test.js --network hardhat
           (cd apps/contracts && node scripts/rehearse-pilot.js > "$RUNNER_TEMP/local-pilot.json")
+      - name: Confirm both unsigned estimates from a public state simulation
+        working-directory: apps/contracts
+        env:
+          SEPOLIA_RPC: https://ethereum-sepolia-rpc.publicnode.com
+        run: |
+          set -euo pipefail
+          node scripts/deploy-pilot-sepolia.js --plan | tee "$RUNNER_TEMP/pilot-plan.json"
+          jq -e '.status == "planned" and .deferred == [] and .maximumWei == "8750000000000000"' "$RUNNER_TEMP/pilot-plan.json"
+          node -e "const {policy,checkChain,checkNonce} = require('./scripts/lib/pilot-sepolia.cjs');
+            const rpc=async(method,params) => {
+              const r=await fetch('https://sepolia.drpc.org',{method:'POST',redirect:'error',
+                headers:{'content-type':'application/json'},signal:AbortSignal.timeout(15000),
+                body:JSON.stringify({method,params,id:1,jsonrpc:'2.0'})});
+              const b=await r.json();if(!r.ok || b.error || b.id!==1 || b.result == null) throw Error('RPC failed');
+              return b.result;
+            };
+            checkChain(rpc).then(()=>checkNonce(policy(process.env),0,rpc));"
       - name: Verify the fixed chain, deployment templates, balance and nonce
         working-directory: apps/contracts
         env:
@@ -91,22 +108,6 @@ jobs:
           CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
           CHAIN_WRITE_REDIS_URL: ${{ secrets.CHAIN_WRITE_REDIS_URL }}
         run: node scripts/deploy-pilot-sepolia.js --submit
-      - name: Confirm original receipts on an independent endpoint
-        if: inputs.confirm == 'CREATE_FROZEN_PILOT'
-        timeout-minutes: 23
-        working-directory: apps/contracts
-        env:
-          SEPOLIA_RPC: https://ethereum-sepolia-rpc.publicnode.com
-          PILOT_REQUIRE_FINALIZED: 'true'
-        run: |
-          set -euo pipefail
-          for attempt in {1..40}; do
-            rc=0
-            node scripts/deploy-pilot-sepolia.js --recover && exit 0 || rc=$?
-            [[ "$rc" == 2 ]] || exit "$rc"
-            sleep 30
-          done
-          exit 2
       - name: Preserve only the public creation journal
         if: always() && inputs.confirm == 'CREATE_FROZEN_PILOT'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -114,6 +115,42 @@ jobs:
           name: frozen-pilot-${{ github.run_id }}
           path: apps/contracts/cache/pilot-sepolia/*.json
           if-no-files-found: warn
+          retention-days: 90
+      - name: Verify the original receipts from two public nodes without signing
+        if: always() && inputs.confirm == 'CREATE_FROZEN_PILOT' && hashFiles('apps/contracts/cache/pilot-sepolia/tx-*.json') != ''
+        timeout-minutes: 23
+        working-directory: apps/contracts
+        env:
+          PILOT_REQUIRE_FINALIZED: 'true'
+        run: |
+          set -euo pipefail
+          for attempt in {1..40}; do
+            for host in ethereum-sepolia-rpc.publicnode.com sepolia.drpc.org; do
+              target="$PILOT_JOURNAL_DIR/finalized-$host.json"
+              [[ -e "$target" ]] && continue
+              rc=0
+              SEPOLIA_RPC="https://$host" node scripts/deploy-pilot-sepolia.js --recover > "$target.tmp" || rc=$?
+              if [[ "$rc" == 0 ]]; then
+                mv "$target.tmp" "$target"
+              elif [[ "$rc" != 2 ]]; then
+                cat "$target.tmp"
+                exit "$rc"
+              fi
+            done
+            files=("$PILOT_JOURNAL_DIR"/finalized-*.json)
+            if [[ "${#files[@]}" == 2 ]]; then
+              node ../../scripts/verify-pilot-dispatch.cjs --compare "${files[@]}"
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 2
+      - name: Retain independent finality records
+        if: always() && inputs.confirm == 'CREATE_FROZEN_PILOT' && hashFiles('apps/contracts/cache/pilot-sepolia/finalized-*.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: frozen-pilot-finality-${{ github.run_id }}
+          path: apps/contracts/cache/pilot-sepolia/finalized-*.json
           retention-days: 90
     services:
       redis:

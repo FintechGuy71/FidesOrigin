@@ -31,8 +31,37 @@ async function firstSubmission(env, request = fetch) {
   return true;
 }
 
-module.exports = { firstSubmission };
-if (require.main === module) {
+function compareFinality(left, right) {
+  for (const observed of [left, right]) {
+    assert.equal(observed.chainId, 11155111);
+    assert.equal(observed.finality, 'finalized');
+    assert.equal(observed.status, 'verified-frozen');
+    assert.equal(observed.frozen, true);
+    assert.equal(observed.transfers, 0);
+    assert.equal(observed.payerBalance, '1000');
+    assert.equal(observed.remaining, '120');
+    assert.deepEqual(observed.denials, { expired: 'Inactive', unsigned: 'Inactive' });
+    assert.ok(BigInt(observed.paidWei) > 0n && BigInt(observed.paidWei) <= 8750000000000000n);
+    assert.deepEqual(observed.contracts.map(c => c.name), ['PilotEligibility', 'PilotAsset']);
+    for (const row of observed.contracts) {
+      assert.equal(row.signatureVerified, true);
+      assert.match(row.address, /^0x[0-9a-f]{40}$/i);
+      assert.ok(BigInt(row.block) > 0n);
+      for (const key of ['hash', 'blockHash', 'codeHash']) assert.match(row[key], /^0x[0-9a-f]{64}$/i);
+    }
+  }
+  // Observer heads can be different. Both must contain identical finalized receipts.
+  assert.deepEqual(left.contracts, right.contracts);
+  assert.equal(left.paidWei, right.paidWei);
+}
+
+module.exports = { firstSubmission, compareFinality };
+if (require.main === module && process.argv[2] === '--compare') {
+  const { readFileSync } = require('node:fs');
+  const load = path => JSON.parse(readFileSync(path, 'utf8'));
+  compareFinality(load(process.argv[3]), load(process.argv[4]));
+  console.log('Finalized pilot identities, receipts and paid amounts agree.');
+} else if (require.main === module) {
   firstSubmission(process.env).catch(() => {
     console.error('Cannot establish unused pilot deployment authorization. Check original receipts.');
     process.exitCode = 1;
