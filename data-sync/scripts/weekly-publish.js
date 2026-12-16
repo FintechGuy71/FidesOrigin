@@ -9,6 +9,7 @@ const { OWNER } = require('../src/sepoliaPermissions');
 const { ChainWriteLock } = require('../src/services/chainWriteLock');
 const { authorizeCalls, sha } = require('../src/weeklyRelease');
 const { authorize } = require('../src/weeklySchedule');
+const { Unavailable } = require('../src/sepoliaRead');
 const { checkStage, nextState, inclusion } = require('./weekly-state');
 const { loadSnapshot, requireCheckpoint } = require('./weekly-checkpoint');
 
@@ -38,8 +39,17 @@ async function runBatches(snapshot, approval, io) {
     io.write('signed', signed);
     await io.held();
     assert.deepEqual(authorized()[i].tx, tx);
-    await io.post(raw, hash);
-    const confirmed = await io.inclusion(signed);
+    let confirmed;
+    try {
+      await io.post(raw, hash);
+      confirmed = await io.inclusion(signed);
+    } catch (error) {
+      // Only a missing final response can hand off to the mandatory read-only
+      // check. Never continue signing, swallow a mismatch or retry a POST.
+      if (!(error instanceof Unavailable) || i + 1 !== calls.length) throw error;
+      await io.held();
+      return { pending: hash, mined };
+    }
     assert.equal(confirmed.hash, hash);
     io.write('mined', confirmed);
     expected = nextState(expected, rows, confirmed.timestamp);
@@ -51,24 +61,29 @@ async function runBatches(snapshot, approval, io) {
 
 // The only write RPC. Never retry a send, even when the response is lost.
 async function post(raw, hash) {
-  const response = await fetch('https://ethereum-sepolia-rpc.publicnode.com', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    redirect: 'error',
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'eth_sendRawTransaction',
-      params: [raw],
-    }),
-    signal: AbortSignal.timeout(20_000),
-  });
-  assert(response.ok);
-  const payload = await response.json();
+  let payload;
+  try {
+    const response = await fetch('https://ethereum-sepolia-rpc.publicnode.com', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'eth_sendRawTransaction',
+        params: [raw],
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) throw new Error();
+    payload = await response.json();
+  } catch {
+    throw new Unavailable('Missing submission reply');
+  }
   assert(payload.id === 1 && !payload.error && payload.result === hash);
 }
 
-async function main() {
+async function main(progress) {
   const env = process.env;
   const snapshot = loadSnapshot(env.RUNNER_TEMP);
   requireCheckpoint(snapshot, env);
@@ -102,6 +117,7 @@ async function main() {
         console.log(name, row.nonce ?? row.block, row.hash ?? row.dataHash);
       },
       async sign(tx) {
+        progress.attempted = true;
         const raw = await wallet.signTransaction(tx);
         const signed = Transaction.from(raw);
         assert.equal(signed.from, OWNER);
@@ -109,6 +125,10 @@ async function main() {
         return { raw, hash: signed.hash };
       },
     });
+    if (outcome.pending) {
+      console.log('Awaiting independent reconciliation of the final hash', outcome.pending);
+      return;
+    }
     console.log(
       'Checked all profiles at',
       outcome.head.block,
@@ -119,12 +139,17 @@ async function main() {
   });
 }
 
-if (require.main === module)
-  main().catch(() => {
+if (require.main === module) {
+  const progress = { attempted: false };
+  main(progress).catch(() => {
+    if (!progress.attempted && process.env.GITHUB_OUTPUT) {
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, 'unsigned=true\n');
+    }
     console.error(
       'Stopped the weekly release. Reconcile only the recorded hashes. Do not resubmit.'
     );
     process.exitCode = 1;
   });
+}
 
 module.exports = { runBatches };

@@ -151,3 +151,17 @@ test('ambiguous creation order cannot hide an unsettled run behind a successful 
   });
   await assert.rejects(previous(permit, read), /ambiguous/i);
 });
+
+test('a pre-signing failure is safe only with explicit evidence and no reconciliation attempt', async () => {
+  const row = job(last, 'failure', 'skipped', 'skipped');
+  const read = history([current, last, first], { 2: [row], 1: [job(first)] });
+  await assert.rejects(previous(permit, read), /unreconciled/i);
+  row.steps.push({
+    name: 'Confirm no weekly signature was attempted',
+    status: 'completed',
+    conclusion: 'success',
+  });
+  assert.equal((await previous(permit, read)).runId, '1');
+  row.steps[1].conclusion = 'failure';
+  await assert.rejects(previous(permit, read), /unreconciled/i);
+});

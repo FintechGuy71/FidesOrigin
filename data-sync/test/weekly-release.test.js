@@ -372,3 +372,28 @@ test('bind the previous scheduled checkpoint, proof of continuity and plan to th
     checkpoint(snapshot, location, null, { ...schedule, WEEKLY_LOCATOR_HASH: sha(linked) }, now)
   );
 });
+
+test('a missing last reply defers only that hash to finality without another send', async () => {
+  const { Unavailable } = require('../src/sepoliaRead');
+  for (const stage of ['post', 'inclusion']) {
+    const { snapshot, approval, io, journal, submitted } = simulation(1);
+    if (stage === 'post')
+      io.post = async (raw, hash) => {
+        submitted.push(hash);
+        throw new Unavailable('reply');
+      };
+    else
+      io.inclusion = async () => {
+        throw new Unavailable('receipt');
+      };
+    const outcome = await runBatches(snapshot, approval, io);
+    assert.deepEqual(submitted, [outcome.pending]);
+    assert.equal(journal[1][1].hash, outcome.pending);
+    assert.equal(outcome.mined.length, 0);
+  }
+  const { snapshot, approval, io } = simulation(1);
+  io.post = async () => {
+    throw Error('invalid hash');
+  };
+  await assert.rejects(runBatches(snapshot, approval, io), /invalid hash/);
+});

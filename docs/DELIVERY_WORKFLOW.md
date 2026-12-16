@@ -144,6 +144,8 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 4. `weekly-submission-*` 保存审批摘要和逐笔记录。`weekly-finality-*` 保存独立验收，要求两个节点确认交易终局、签名、费用、事件、规范区块和全部档案，逐笔匹配子图索引。只有 `complete=true`、`remaining=0`、已索引条数等于变更数且工作流成功才算实发通过。个别哈希验收失败时继续查其余哈希，余额和档案只核算从第一笔开始连续确认的批次。工件排除原始签名交易、凭据、姓名及完整地址清单。
 5. 当周首次定时运行零增量或完整通过后，归档 `weekly-checkpoint-*`，保存已接受的名单版本、来源、运行标识与计划摘要 90 天。下周只检查历次定时运行的首次尝试，验证上次工件摘要和名单连续性。每次签名前重新核对运行唯一性和主线版本。历史不全、前次签发尚未对账、名单缺期或工件失效均停签。仅在首版有效期内且此前无未决签发记录时允许首次建立基线。修改任务名、签发、验收和归档步骤名时须同步更新 `weeklyHistory.js` 并兼容已有记录。
 
+若首次签名前遇到临时故障，只有发布端明确记录尚未签名且独立检查未发现意图、签名和收录记录，下周才可从前一份已确认记录继续。末笔发送应答或收录查询超时时，交由只读验收从原哈希补查。全部原始交易、费用、档案和索引核对一致才可归档。失锁、部分成功、记录缺失或交易状态不明时，先用 `weekly-submission-*` 核对原哈希，禁止重跑补发、删记录或跳过未决周次。
+
 #### 2026-12-16 的 Sepolia 单次补充
 
 [本次执行](https://github.com/FintechGuy71/FidesOrigin/actions/runs/49825477916)使用 [FATF 公告索引](https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html)的 2026-10-30 版与 OpenSanctions 的 OFAC SDN 导出 `20261216141856-ntk`。四笔均由同一地址向 [RiskRegistry](https://sepolia.etherscan.io/address/0x953f985f38f94d6159c0600d1f15D543895cE896) 调用 `batchUpdateRiskProfiles`，转账金额均为 0 ETH。一次性入口已移除，该周额度已使用。

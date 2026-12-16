@@ -15,6 +15,13 @@ function confirmed(steps) {
   const signed = outcome(publish);
   const archived = outcome(archive) === 'success';
   if (signed === 'skipped') return archived;
+  if (
+    signed === 'failure' &&
+    !archived &&
+    outcome(reconcile) === 'skipped' &&
+    outcome('Confirm no weekly signature was attempted') === 'success'
+  )
+    return false;
   assert(
     signed === 'success' && outcome(reconcile) === 'success' && archived,
     'Unreconciled weekly submission'

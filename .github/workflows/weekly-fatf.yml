@@ -177,6 +177,13 @@ jobs:
           CHAIN_WRITE_REDIS_URL: ${{ secrets.CHAIN_WRITE_REDIS_URL }}
           SEPOLIA_SIGNER: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
         run: node scripts/weekly-publish.js
+      - name: Confirm no weekly signature was attempted
+        if: failure() && steps.publish.outcome == 'failure' && steps.publish.outputs.unsigned == 'true'
+        working-directory: data-sync
+        run: |
+          test ! -e logs/weekly-intent.jsonl
+          test ! -e logs/weekly-signed.jsonl
+          test ! -e logs/weekly-mined.jsonl
       - name: Preserve submission evidence before awaiting finality
         if: always() && github.event_name == 'schedule' && steps.publish.outcome != 'skipped' && hashFiles('data-sync/logs/weekly-approval.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

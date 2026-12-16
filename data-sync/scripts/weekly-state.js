@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { toQuantity } = require('ethers');
-const { readOnly, readPair } = require('../src/sepoliaRead');
+const { readOnly, readPair, Unavailable } = require('../src/sepoliaRead');
 const { OWNER, RISK } = require('../src/sepoliaPermissions');
 const { plan, abi, checkInput } = require('../src/weeklyFatf');
 const { account, authority, simulate } = require('./weekly-fatf');
@@ -153,7 +153,7 @@ async function inclusion(record) {
   const [a, b] = await readPair(async (url) => {
     let receipt;
     do {
-      assert(Date.now() < deadline, 'inclusion timeout');
+      if (Date.now() >= deadline) throw new Unavailable('inclusion timeout');
       receipt = await readOnly(url, 'eth_getTransactionReceipt', [record.hash], {
         pendingReceipt: true,
       });
