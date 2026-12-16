@@ -1212,6 +1212,7 @@ class DailySyncService {
       writeJsonAtomic(path.join(CONFIG.logDir, 'daily-preview.json'), {
         status: 'preview', dryRun: true, timestamp: summary.timestamp,
         stats: summary.stats, sourceHealth: summary.sourceHealth, merkle: summary.merkle,
+        review_candidates: summary.reviewCandidates,
         candidates: summary.chainDiff.candidateCount, readErrors: summary.chainDiff.readErrors,
       });
     }
@@ -1301,6 +1302,22 @@ class DailySyncService {
       throw new Error('No sanction addresses collected from any source — aborting (suspected data source outage)');
     }
     
+    // Preview the same membership policy when live inputs and public reads
+    // are available. A degraded preview is not an executable publication.
+    let reviewCandidates = null;
+    if (dryRun && this.contract && this.primarySourceOk && this.hmtSourceOk && this.openSanctionsOk) {
+      let onchain;
+      try {
+        onchain = await this.contract.getSanctionedAddresses();
+      } catch {
+        console.warn('Preview membership check unavailable');
+      }
+      if (onchain) {
+        const partition = partitionListings(merged, onchain);
+        merged = partition.listings;
+        reviewCandidates = partition.review.length;
+      }
+    }
     // 3. 构建 Merkle Tree
     let tree = this.permissions ? null : this.buildMerkleTree(merged, dryRun);
     
@@ -1429,6 +1446,7 @@ class DailySyncService {
     const summary = {
       timestamp: new Date().toISOString(),
       dryRun,
+      ...(dryRun ? { reviewCandidates } : {}),
       stats: {
         ...perSourceStats,
         local: localData.length,

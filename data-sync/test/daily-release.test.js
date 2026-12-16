@@ -141,3 +141,8 @@ test('validated document hashes and observation times must cover each source mem
   assert.throws(() => plan(entries, { documents: {}, facts, observed }), /evidence/);
   assert.throws(() => plan(entries, { documents, facts, observed: { ...observed, hmt: '2099-01-01' } }), /evidence/);
 });
+
+test('an active version still guards against source collapse without a runner cache', () => {
+  const previous = plan([row(a, ofac), row(b, ofac), row(c, hmt, open)]);
+  assert.throws(() => plan([row(a, ofac), row(c, hmt, open)], { previous }), /drop.*ofac/);
+});

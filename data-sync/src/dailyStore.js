@@ -16,11 +16,19 @@ async function writeRows(client, count, operation, sql, params) {
 async function readHistory(client) {
   const { rows: [schema] } = await client.query(`
     SELECT to_regclass('daily_sync_releases') IS NOT NULL AS releases,
-           to_regclass('daily_sync_outbox') IS NOT NULL AS outbox`);
+           to_regclass('daily_sync_outbox') IS NOT NULL AS outbox,
+           has_table_privilege(to_regclass('daily_sync_releases'), 'SELECT')
+             AND has_table_privilege(to_regclass('daily_sync_releases'), 'INSERT')
+             AND has_table_privilege(to_regclass('daily_sync_releases'), 'UPDATE')
+             AND has_table_privilege(to_regclass('daily_sync_outbox'), 'INSERT')
+             AND has_table_privilege(to_regclass('address_risks'), 'SELECT')
+             AND has_table_privilege(to_regclass('address_risks'), 'INSERT')
+             AND has_table_privilege(to_regclass('address_risks'), 'UPDATE') AS writable`);
   if (schema?.releases === false && schema.outbox === false) {
     return { storage: 'compatibility', previous: null, prepared: [] };
   }
   requireState(schema?.releases === true && schema.outbox === true, 'incomplete journal schema');
+  requireState(schema.writable === true, 'missing publication or journal privileges');
   const { rows } = await client.query(`
     SELECT version, status, manifest, journal FROM daily_sync_releases
     WHERE chain = 'sepolia' AND status IN ('active', 'prepared') ORDER BY version`);
@@ -63,8 +71,9 @@ function recoveryRef(row) {
 }
 
 // Called on the same connection and transaction as all address_risks writes.
-async function activate(client, release, journal, snapshot) {
+async function activate(client, release, journal, proof, database) {
   checkRelease(release);
+  const { snapshot } = proof;
   const { version, manifest: m } = release;
   const { rows } = await client.query(`
     SELECT version, status, manifest, journal FROM daily_sync_releases
@@ -89,9 +98,9 @@ async function activate(client, release, journal, snapshot) {
   }
   await writeRows(client, 1, 'activate', `
     UPDATE daily_sync_releases SET status = 'active', activated_at = clock_timestamp(),
-      block_number = $2, block_hash = $3
+      block_number = $2, block_hash = $3, journal = journal || $4::jsonb
     WHERE chain = 'sepolia' AND version = $1 AND status = 'prepared'`,
-  [version, snapshot.block_number, snapshot.block_hash]);
+  [version, snapshot.block_number, snapshot.block_hash, JSON.stringify([{ phase: 'activated', proof, database }])]);
   await writeRows(client, 1, 'outbox', `
     INSERT INTO daily_sync_outbox (chain, version) VALUES ('sepolia', $1)`, [version]);
 }

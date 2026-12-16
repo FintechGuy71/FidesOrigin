@@ -234,7 +234,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
       const { release, journal, proof } = publication;
       validateFinality(release, journal, proof);
       if (release.storage === 'postgres') {
-        await activate(client, release, journal, proof.snapshot);
+        await activate(client, release, journal, proof, { upserted, delisted });
       } else if ((await readHistory(client)).storage !== 'compatibility') {
         throw Error('Journal schema changed during publication');
       }
