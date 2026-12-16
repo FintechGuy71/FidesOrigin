@@ -388,4 +388,24 @@ describe('Read-only governance inventory', function () {
     expect(rows.find((r) => r.id === oracle).eventAgreement).to.equal(false);
     expect(rows.find((r) => r.id === oracle).status).to.equal('blocked');
   });
+
+  it('matches TestUSD delegated role administrators and leaves an unverified non-timelock owner unknown', async function () {
+    const report = await inspect({ policy: { historyStartBlock: policy.historyStartBlock } });
+    const roles = report.contracts.find((c) => c.name === 'TestUSD').roles;
+    for (const role of roles.filter((r) => ['OPERATOR_ROLE', 'VIEWER_ROLE'].includes(r.role))) {
+      expect(role.admin).to.equal(ethers.id('ADMIN_ROLE'));
+      expect(role.status, role.role).to.equal('unknown');
+    }
+    expect(report.checks.find((c) => c.name === 'diamond:owner').status).to.equal('unknown');
+    expect(report.status).to.equal('blocked');
+  });
+
+  it('separates direct ownership from a timelock-only mandate and never approves an unverified Safe', async function () {
+    const strict = await inspect({ policy: { diamondOwnerPolicy: 'timelock-only' } });
+    expect(strict.diamond.ownerIsTimelock).to.equal(false);
+    expect(strict.checks.find((c) => c.name === 'diamond:owner').status).to.equal('blocked');
+    const claimed = await inspect({ policy: { safe: pilot.governor.address } });
+    expect(claimed.checks.find((c) => c.name === 'diamond:owner').status).to.equal('blocked');
+    expect(claimed.writeAuthorized).to.equal(false);
+  });
 });

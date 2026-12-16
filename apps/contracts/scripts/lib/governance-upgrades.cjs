@@ -139,15 +139,28 @@ async function readDiamond(reader, deployment, report, check) {
   } catch {
     // Old Diamond builds may have neither a getter nor a compatible storage slot.
   }
-  const allowed = [report.expectedSafe, address(deployment.current.FidesOriginTimelock)];
-  check(
-    'diamond:owner',
-    !diamond.owner
-      ? 'unknown'
-      : !allowed.includes(diamond.owner) || report.legacyAdminsChecked.includes(diamond.owner)
-        ? 'blocked'
-        : 'pass'
-  );
+  let ownerStatus = 'unknown';
+  diamond.ownerIsTimelock =
+    diamond.owner === null
+      ? null
+      : diamond.owner === address(deployment.current.FidesOriginTimelock);
+  if (diamond.owner) {
+    if (report.legacyAdminsChecked.includes(diamond.owner)) ownerStatus = 'blocked';
+    else if (diamond.ownerIsTimelock) ownerStatus = 'pass';
+    else if (report.diamondOwnerPolicy === 'timelock-only') ownerStatus = 'blocked';
+    else if (report.expectedSafe) {
+      const checks = report.checks.filter((item) => item.name.startsWith('safe:'));
+      if (
+        diamond.owner !== report.expectedSafe ||
+        checks.some((item) => item.status === 'blocked')
+      ) {
+        ownerStatus = 'blocked';
+      } else if (checks.length === 3 && checks.every((item) => item.status === 'pass')) {
+        ownerStatus = 'pass';
+      }
+    }
+  }
+  check('diamond:owner', ownerStatus);
   try {
     const delay = await reader.call(target, 'DIAMONDCUT_DELAY() view returns (uint256)');
     diamond.delaySeconds = Number(delay);

@@ -75,9 +75,10 @@ async function readRole(reader, inventory, role, report, events, allowlist, curr
   )
     ? roleId('ADMIN_ROLE')
     : null;
-  // FidesCompliance self-administers ADMIN_ROLE and manages OPERATOR_ROLE via ADMIN_ROLE.
+  // These two contracts assign explicit role administrators at initialization.
   const requiredAdmin =
-    inventory.name === 'FidesCompliance' && role !== 'DEFAULT_ADMIN_ROLE'
+    (inventory.name === 'FidesCompliance' && role !== 'DEFAULT_ADMIN_ROLE') ||
+    (inventory.name === 'TestUSD' && ['OPERATOR_ROLE', 'VIEWER_ROLE'].includes(role))
       ? roleId('ADMIN_ROLE')
       : ethers.ZeroHash;
   const grantAuthorities =
@@ -99,6 +100,10 @@ async function readRole(reader, inventory, role, report, events, allowlist, curr
     role,
     id,
     admin,
+    requiredAdmin,
+    missingDependencies: mandatory
+      .filter((account) => !members.includes(account))
+      .map((account) => Object.keys(current).find((name) => current[name] === account)),
     additionalAdmin,
     grantAuthorities,
     safeHasRole,
@@ -221,6 +226,9 @@ function checkPins(report, policy, check) {
 }
 
 async function auditGovernance({ send, deployment, policy = {} }) {
+  const ownerPolicy = policy.diamondOwnerPolicy ?? 'safe-or-timelock';
+  if (!['timelock-only', 'safe-or-timelock'].includes(ownerPolicy))
+    throw new Error('Invalid Diamond owner policy');
   if (policy.threshold !== undefined && !Number.isSafeInteger(policy.threshold))
     throw new Error('Invalid threshold');
   const reader = await finalizedReader(send, deployment.chainId);
@@ -230,6 +238,7 @@ async function auditGovernance({ send, deployment, policy = {} }) {
     network: deployment.chainId === 31337 ? 'hardhat' : 'sepolia',
     chainId: deployment.chainId,
     block: reader.block,
+    diamondOwnerPolicy: ownerPolicy,
     readOnly: true,
     transactionSubmitted: false,
     writeAuthorized: false,
@@ -303,9 +312,9 @@ async function auditGovernance({ send, deployment, policy = {} }) {
     }
   }
   await readProxies(reader, deployment, report, check);
+  await inspectSafe(reader, report, check);
   await readDiamond(reader, deployment, report, check);
   await readControls(reader, deployment, report, check);
-  await inspectSafe(reader, report, check);
   checkSeparation(report, current, check);
   checkPins(report, policy, check);
   await reader.confirm();
