@@ -5,6 +5,7 @@ API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 import os
 import time
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
@@ -35,6 +36,7 @@ from app.schemas import (
     RiskEventResponse,
 )
 from app.services.risk_engine_service import RiskEngineService
+from app.services.screening import validate_asset
 from app.validators import validate_address
 
 # [AUDIT FIX 2026-12-09 P1] 举报端点每用户每分钟上限（端点级，叠加在全局限流之上）
@@ -178,7 +180,9 @@ async def batch_check_addresses(
 )
 async def get_address_risk(
     address: str,
-    chain: str = Query(default="ethereum", description="链类型"),
+    chain: str | None = Query(default=None, description="链类型，缺省查询 ethereum"),
+    asset: str | None = Query(default=None, description="合约地址或 native"),
+    operation: Literal["screen", "transfer"] = Query(default="screen"),
     force_refresh: bool = Query(default=False, description="强制刷新风险数据"),
     db: AsyncSession = Depends(get_db),
     engine: RiskEngineService = Depends(get_risk_engine),
@@ -192,12 +196,16 @@ async def get_address_risk(
     - **force_refresh**: 是否强制刷新缓存数据
     """
     address = validate_address(address)
+    asset = validate_asset(chain, operation, asset)
+    if chain is None:
+        chain = "ethereum"
     if chain not in _CHAIN_ID_TO_NAME.values():
         raise ValidationException(f"Unsupported chain: {chain}")
 
     # 计算风险评分
-    risk_score, risk_level, risk_factors = await engine.calculate_address_risk(
-        address, chain, force_refresh=force_refresh
+    risk_score, risk_level, risk_factors, screening = await engine.screen_address(
+        address, chain, force_refresh=force_refresh, asset=asset,
+        operation=operation, principal=_current_user,
     )
 
     # 获取风险记录（刚创建/更新的）
@@ -231,6 +239,7 @@ async def get_address_risk(
         last_updated_at=address_risk.last_updated_at,
         created_at=address_risk.created_at,
         transactions_count=tx_count,
+        screening=screening,
         recent_events=[
             RiskEventResponse.model_validate(e) for e in recent_events
         ]

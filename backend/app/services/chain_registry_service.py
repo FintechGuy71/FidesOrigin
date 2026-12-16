@@ -19,6 +19,7 @@ import logging
 import re
 import time
 from contextlib import suppress
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import httpx
@@ -59,7 +60,7 @@ class ChainRegistryService:
     MAX_CONCURRENT_RPC = 5
 
     def __init__(self) -> None:
-        self._cache: dict[str, tuple[float, bool]] = {}
+        self._cache: dict[tuple[str, str, str, str | None], tuple[float, bool, datetime]] = {}
         self._cache_ttl = 60
         self._client: httpx.AsyncClient | None = None
         self._client_loop: asyncio.AbstractEventLoop | None = None
@@ -156,20 +157,26 @@ class ChainRegistryService:
         semaphore = self._semaphore
         if semaphore is None:
             raise RuntimeError("RPC client has been closed")
-        async with semaphore:
-            response = await asyncio.wait_for(
-                client.post(rpc_url, json=payload), timeout=timeout
-            )
+        async with asyncio.timeout(timeout), semaphore:
+            response = await client.post(rpc_url, json=payload)
         response.raise_for_status()
         body = response.json()
         if "error" in body:
             raise RuntimeError(str(body["error"]))
         result = body.get("result")
-        if not isinstance(result, str) or not result.startswith("0x"):
+        if not isinstance(result, str) or not re.fullmatch(r"0x0{0,63}[01]", result):
             raise RuntimeError("Invalid eth_call result")
         return bool(int(result, 16))
 
-    async def is_sanctioned(self, address: str, chain: str) -> bool | None:
+    async def is_sanctioned(
+        self, address: str, chain: str, *, block_hash: str | None = None,
+    ) -> bool | None:
+        value, _ = await self.observe(address, chain, block_hash=block_hash)
+        return value
+
+    async def observe(
+        self, address: str, chain: str, *, block_hash: str | None = None, refresh: bool = False,
+    ) -> tuple[bool | None, datetime | None]:
         """读取 Sepolia RiskRegistry 的 isSanctioned(address)。
 
         返回 True/False 表示链上事实可得；返回 None 表示链读未启用/不适用。
@@ -177,25 +184,28 @@ class ChainRegistryService:
         ChainRegistryUnavailableError——调用方必须降级处理，不得让风险接口 500。
         """
         if chain.lower() != "sepolia" or not settings.CHAIN_READ_FALLBACK_ENABLED:
-            return None
+            return None, None
         if not re.fullmatch(r"0x[a-fA-F0-9]{40}", address):
             raise ValueError("Invalid EVM address")
 
-        key = address.lower()
+        if block_hash is not None and not re.fullmatch(r"0x[a-fA-F0-9]{64}", block_hash):
+            raise ValueError("Invalid block hash")
+        key = (chain.lower(), settings.RISK_REGISTRY_ADDRESS.lower(), address.lower(), block_hash)
         cached = self._cache.get(key)
-        if cached and time.monotonic() - cached[0] < self._cache_ttl:
-            return cached[1]
+        if not refresh and cached and time.monotonic() - cached[0] < self._cache_ttl:
+            return cached[1], cached[2]
 
-        calldata = self._IS_SANCTIONED_SELECTOR + key[2:].rjust(64, "0")
+        calldata = self._IS_SANCTIONED_SELECTOR + address.lower()[2:].rjust(64, "0")
+        block = {"blockHash": block_hash, "requireCanonical": True} if block_hash else "latest"
         payload = {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "eth_call",
-            "params": [{"to": settings.RISK_REGISTRY_ADDRESS, "data": calldata}, "latest"],
+            "params": [{"to": settings.RISK_REGISTRY_ADDRESS, "data": calldata}, block],
         }
 
         # 请求级 deadline：单次链读的总时间预算（跨所有 RPC 端点共享）
-        deadline = time.monotonic() + max(1.0, float(settings.CHAIN_READ_TIMEOUT))
+        deadline = time.monotonic() + min(6.0, max(1.0, float(settings.CHAIN_READ_TIMEOUT)))
 
         try:
             self._allow_request()
@@ -225,8 +235,9 @@ class ChainRegistryService:
                 self._record_success()
                 if len(self._cache) >= 10000:
                     self._cache.clear()
-                self._cache[key] = (time.monotonic(), value)
-                return value
+                observed_at = datetime.now(UTC)
+                self._cache[key] = (time.monotonic(), value, observed_at)
+                return value, observed_at
         finally:
             # 无论成功/失败，半开探针标记都必须复位，否则熔断器会永久锁死。
             self._half_open_probe_active = False
