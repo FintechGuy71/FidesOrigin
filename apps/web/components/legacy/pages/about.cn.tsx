@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentAboutCN() {
@@ -9,7 +10,7 @@ export default function ContentAboutCN() {
         <div className="reveal">
           <p className="micro">关于我们</p>
           <h1 className="display">构建<span>链上</span>信任</h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>我们相信，合规应当可编程、确定性且透明，而非由第三方 API 控制的黑箱。</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>FidesOrigin 提供链下地址筛查，并支持团队在 Sepolia 测试网上验证链上规则。</p>
         </div>
       </div>
     </section>
@@ -18,25 +19,25 @@ export default function ContentAboutCN() {
       <div className="container">
         <div className="about-mission reveal">
           <h2>我们的使命</h2>
-          <p>让链上合规成为 Web3 的基础能力，正如 SSL 之于互联网。每笔交易都应经过筛查，每项策略都应确定性执行，每条规则都应可审计——且不牺牲去中心化。</p>
+          <p>开发者应当能追溯一次筛查用到了哪些数据、执行了哪条规则。我们公开合约地址、测试记录和<Link href="/cn/security" prefetch={false}>内部工程审查范围</Link>。</p>
         </div>
 
         <div className="stats-grid reveal">
           <div className="stat-item">
             <div className="num">3</div>
-            <div className="label">安全审计轮次</div>
+            <div className="label">2026 年 7 月内部审查</div>
           </div>
           <div className="stat-item">
-            <div className="num">300+</div>
-            <div className="label">发现问题已解决</div>
+            <div className="num">1</div>
+            <div className="label">公开测试网</div>
           </div>
           <div className="stat-item">
             <div className="num">4</div>
-            <div className="label">产品语言</div>
+            <div className="label">网站语言</div>
           </div>
           <div className="stat-item">
-            <div className="num">0</div>
-            <div className="label">严重依赖问题</div>
+            <div className="num">4</div>
+            <div className="label">上图所示合约</div>
           </div>
         </div>
       </div>
@@ -50,16 +51,16 @@ export default function ContentAboutCN() {
         </div>
         <div className="values-grid">
           <div className="value-card reveal">
-            <h3>确定性优先于信任</h3>
-            <p>合规规则应对每笔交易以相同方式执行，没有隐藏逻辑，也没有人工例外。</p>
+            <h3>可复现的检查</h3>
+            <p>输入、合约状态和策略版本相同时，同一条规则应给出相同结果。</p>
           </div>
           <div className="value-card reveal">
-            <h3>透明优先于黑箱</h3>
-            <p>所有策略、风险画像与筛查决策均上链且可公开审计。监管方可验证，用户可信赖。</p>
+            <h3>可追溯的证据</h3>
+            <p>筛查 API 会读取链下记录。对于已发布到 Sepolia 的档案，任何人都可以通过注册表核对。</p>
           </div>
           <div className="value-card reveal">
-            <h3>去中心化优先于管控</h3>
-            <p>我们不托管用户私钥。策略通过明确的协议角色与可验证的链上规则执行。</p>
+            <h3>私钥由用户保管</h3>
+            <p>用户自行保管私钥，合约中的角色权限决定谁可以更新策略。</p>
           </div>
         </div>
       </div>

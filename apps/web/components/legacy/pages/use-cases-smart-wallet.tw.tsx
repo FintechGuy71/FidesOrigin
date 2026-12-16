@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentUseCasesSmartWalletTW() {
@@ -20,7 +21,7 @@ export default function ContentUseCasesSmartWalletTW() {
           <div className="reveal">
             <h2 className="h2">挑戰</h2>
             <p className="body-sm" style={{ "marginTop": "16px" }}>智能錢包可提供擁有者直接呼叫、簽章中繼執行與批次操作。每個已實作的入口都需要明確的策略路徑與失敗行為。</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>儲存庫中的範例錢包並非 ERC-4337 帳戶驗證實作。EntryPoint 轉接器、Session Key 與委派權限需要獨立原始碼、安全審查與測試。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>儲存庫中的範例錢包並非 ERC-4337 帳戶驗證實作。EntryPoint 轉接器、Session Key 與委派權限需要獨立原始碼、安全審查與測試。 此範例錢包在目前的 Sepolia 部署清單中沒有合約地址。</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>解決方案</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
@@ -84,7 +85,7 @@ export default function ContentUseCasesSmartWalletTW() {
           <p>檢視範例原始碼，並測試部署所需的執行路徑、角色、開關與證據。</p>
           <div className="cta-buttons">
             <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantSmartWalletBase.sol" target="_blank" rel="noreferrer" className="btn btn-primary">檢視合約原始碼</a>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">聯繫技術團隊</a>
+            <Link href="/tw/contact" className="btn btn-secondary" prefetch={false}>聯繫技術團隊</Link>
           </div>
         </div>
       </div>

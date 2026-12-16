@@ -88,16 +88,7 @@ export function canonicalUrl(path: string, locale: Locale): string {
   return `${SITE}${p === "" ? "/" : p}`;
 }
 
-/**
- * hreflang alternates for a path.
- *
- * [AUDIT FIX R2-021] EN-only 页（contact / case-studies）此前把 cn/tw/jp 的
- * hreflang 回退指向各语言首页，而首页的 hreflang 组只包含首页自身——
- * 形成非对称 hreflang 组（Google 会忽略整个组，等于白声明）。
- * 改为：页面不存在的语言【直接不声明】，组内只保留真实存在的对应版本
- * （EN-only 页输出 en + x-default）。hreflang 的原则是"组内互相指认"，
- * 少声明优于错声明。语言切换器的首页回退（UI 行为）不受影响。
- */
+/** Only advertise real translations of the same page. */
 export function hreflangAlternates(
   path: string,
   available: readonly Locale[] = locales

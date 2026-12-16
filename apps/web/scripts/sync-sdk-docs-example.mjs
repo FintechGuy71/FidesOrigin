@@ -7,7 +7,7 @@ const repoRoot = path.resolve(webRoot, '../..');
 const sourcePath = path.join(repoRoot, 'packages/sdk/examples/website-react.tsx');
 const targetPath = path.join(webRoot, 'components/legacy/pages/docs-sdk-react-example.ts');
 const source = fs.readFileSync(sourcePath, 'utf8').replace(/\r\n/g, '\n').trim()
-  .replace("../src/react", "@fintechguy71/fidesorigin-sdk/react");
+  .replace("../src/react/index", "@fintechguy71/fidesorigin-sdk/react");
 const generated = `/* Generated from packages/sdk/examples/website-react.tsx. Run scripts/sync-sdk-docs-example.mjs after editing the source. */\nexport const WEBSITE_REACT_EXAMPLE = ${JSON.stringify(source)};\n`;
 
 if (process.argv.includes('--check')) {

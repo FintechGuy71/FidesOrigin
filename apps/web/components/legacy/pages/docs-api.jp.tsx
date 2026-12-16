@@ -1,4 +1,4 @@
-/* Auto-generated from public/jp/docs/api.html — do not edit by hand. */
+import { DocsEndpoints } from "./docs-endpoints";
 import Link from "next/link";
 
 export default function ContentDocsApiJP() {
@@ -21,14 +21,14 @@ export default function ContentDocsApiJP() {
       <ul className="docs-nav-tree">
         <li><Link href="/jp/blog" prefetch={false}>ブログ</Link></li>
         <li><a href="https://github.com/FintechGuy71/FidesOrigin" target="_blank" rel="noopener">GitHub</a></li>
-        <li><Link href="/admin/dashboard" prefetch={false}>ダッシュボード</Link></li>
+        <li><Link href="/jp/verification" prefetch={false}>公開検証</Link></li>
       </ul>
     </aside>
 
 
     <div className="docs-content">
       <h1>API リファレンス <span className="docs-version">REST API v1</span></h1>
-      <p className="docs-lead">オンチェーン・コンプライアンスとリスク評価の REST API。</p>
+      <p className="docs-lead">アドレス照会、オフチェーンの記録と Sepolia の索引データの比較、リスクルールの管理に使用します。</p>
 
       <h2>ベース URL</h2>
       <div className="docs-base-url">
@@ -36,7 +36,7 @@ export default function ContentDocsApiJP() {
       </div>
 
       <h2>認証</h2>
-      <p>認証が必要なエンドポイントでは、<code>Authorization</code> Bearer トークンまたは <code>X-API-Key</code> ヘッダーで API キーを送信できます。</p>
+      <p>認証が必要な照会には読み取り用キーを申請してください。ルールの変更には別途書き込み用キーが必要です。次のいずれかのヘッダーをサーバー側で設定し、ブラウザーのコードにはキーを含めないでください。 <Link href="/jp/contact" prefetch={false}>アクセス申請</Link></p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>Header（Bearer）</span>
@@ -52,253 +52,7 @@ export default function ContentDocsApiJP() {
         <pre tabIndex={0}><code>X-API-Key: YOUR_API_KEY</code></pre>
       </div>
 
-      <h2>エンドポイント</h2>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
-          <code className="docs-endpoint-path">/rules</code>
-        </div>
-        <p>すべてのアクティブなコンプライアンスルールを一覧表示します。</p>
-        <h3>クエリパラメータ</h3>
-        <ul>
-          <li><code>status</code>（任意）— ステータスで絞り込み：<code>active</code>、<code>inactive</code>、<code>draft</code>。</li>
-          <li><code>limit</code>（任意）— 1 ページあたりの件数、最大 100、デフォルト 50。</li>
-          <li><code>offset</code>（任意）— ページネーションのオフセット、デフォルト 0。</li>
-        </ul>
-        <h3>レスポンス</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"rules": [
-{"\n    "}&#123;
-{"\n      "}"id": "rule_1",
-{"\n      "}"name": "Block Critical Risk Addresses",
-{"\n      "}"description": "Automatically block transactions to addresses with critical risk score",
-{"\n      "}"status": "active",
-{"\n      "}"priority": 100,
-{"\n      "}"conditions": [&#123; "field": "risk.score", "operator": "greater_than", "value": 90 &#125;],
-{"\n      "}"actions": [&#123; "type": "block", "params": &#123; "reason": "Critical risk score exceeded" &#125; &#125;],
-{"\n      "}"createdAt": "2026-08-01T10:00:00Z",
-{"\n      "}"updatedAt": "2026-08-01T10:00:00Z"
-{"\n    "}&#125;
-{"\n  "}],
-{"\n  "}"total": 3,
-{"\n  "}"page": 1,
-{"\n  "}"limit": 50
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
-          <code className="docs-endpoint-path">/address/&#123;address&#125;/risk</code>
-        </div>
-        <p>指定した Ethereum アドレスの最新リスクプロファイルを取得します。</p>
-        <h3>クエリパラメータ</h3>
-        <ul>
-          <li><code>chainId</code>（オプション）— チェーン ID。デフォルトは 1（Ethereum）。<code>sepolia</code>（11155111）、<code>base</code>（8453）などをサポートします。</li>
-          <li><code>amount</code>（オプション）— 予約フィールド：前方互換のため受け付けますが、現在は評価に使用されません。</li>
-        </ul>
-        <h3>レスポンス</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
-{"\n  "}"chain": "ethereum",
-{"\n  "}"risk_score": 12,
-{"\n  "}"risk_level": "low",
-{"\n  "}"scores": [
-{"\n    "}&#123; "score": 12, "level": "low", "confidence": 0.85, "category": "overall" &#125;
-{"\n  "}],
-{"\n  "}"risk_factors": [
-{"\n    "}&#123; "name": "Behavioral Risk Pattern", "category": "Behavior", "severity": "low" &#125;
-{"\n  "}],
-{"\n  "}"addressType": "wallet",
-{"\n  "}"timestamp": "2026-08-07T15:23:00Z",
-{"\n  "}"relatedEntities": [],
-{"\n  "}"transactionStats": &#123;
-{"\n    "}"totalTransactions": 3421,
-{"\n    "}"totalVolume": 892000
-{"\n  "}&#125;
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
-          <code className="docs-endpoint-path">/risk/check</code>
-        </div>
-        <p>アドレスのリスクチェック用プロキシエンドポイント。Python バックエンドのリスクエンジンにプロキシします。</p>
-        <h3>クエリパラメータ</h3>
-        <ul>
-          <li><code>address</code>（必須）— チェックする Ethereum アドレス。</li>
-          <li><code>chainId</code>（オプション）— チェーン ID。デフォルトは 1。</li>
-        </ul>
-        <h3>レスポンス</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
-{"\n  "}"chain": "ethereum",
-{"\n  "}"overallScore": 12,
-{"\n  "}"overallLevel": "low",
-{"\n  "}"scores": [&#123; "score": 12, "level": "low", "confidence": 0.85 &#125;],
-{"\n  "}"flags": [],
-{"\n  "}"addressType": "wallet",
-{"\n  "}"timestamp": "2026-08-07T15:23:00Z"
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method post">POST</span>
-          <code className="docs-endpoint-path">/address/search</code>
-        </div>
-        <p>1 回のリクエストで複数アドレスのリスクを一括チェックします。</p>
-        <h3>リクエスト本文</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"chainId": 1,
-{"\n  "}"addresses": [
-{"\n    "}"0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee",
-{"\n    "}"0xdAC17F958D2ee523a2206206994597C13D831ec7"
-{"\n  "}],
-{"\n  "}"amount": "1000000000000000000"
-{"\n"}&#125;</code></pre>
-        </div>
-        <h3>レスポンス</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"results": [
-{"\n    "}&#123;
-{"\n      "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
-{"\n      "}"chain": "ethereum",
-{"\n      "}"type": "wallet",
-{"\n      "}"risk": &#123; "score": 12, "level": "low", "confidence": 0.85 &#125;,
-{"\n      "}"flags": [],
-{"\n      "}"assessedAt": "2026-08-07T15:23:00Z"
-{"\n    "}&#125;
-{"\n  "}],
-{"\n  "}"summary": &#123;
-{"\n    "}"total": 2,
-{"\n    "}"highRisk": 0,
-{"\n    "}"mediumRisk": 0,
-{"\n    "}"lowRisk": 2
-{"\n  "}&#125;
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method post">POST</span>
-          <code className="docs-endpoint-path">/rules</code>
-        </div>
-        <p>新しいコンプライアンスルールを作成します。</p>
-        <h3>リクエスト本文</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"name": "Flag High Risk Mixer",
-{"\n  "}"description": "Flag transactions involving known mixer addresses",
-{"\n  "}"conditions": [
-{"\n    "}&#123; "field": "address.tags", "operator": "contains", "value": "mixer" &#125;
-{"\n  "}],
-{"\n  "}"actions": [
-{"\n    "}&#123; "type": "flag", "params": &#123; "reason": "Mixer interaction detected" &#125; &#125;
-{"\n  "}],
-{"\n  "}"priority": 75
-{"\n"}&#125;</code></pre>
-        </div>
-        <h3>レスポンス</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"id": "rule_4",
-{"\n  "}"name": "Flag High Risk Mixer",
-{"\n  "}"description": "Flag transactions involving known mixer addresses",
-{"\n  "}"status": "active",
-{"\n  "}"priority": 75,
-{"\n  "}"conditions": [...],
-{"\n  "}"actions": [...],
-{"\n  "}"createdAt": "2026-08-07T15:23:00Z",
-{"\n  "}"updatedAt": "2026-08-07T15:23:00Z"
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method patch">PATCH</span>
-          <code className="docs-endpoint-path">/rules/&#123;id&#125;</code>
-        </div>
-        <p>既存のコンプライアンスルールを更新します。</p>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method delete">DELETE</span>
-          <code className="docs-endpoint-path">/rules/&#123;id&#125;</code>
-        </div>
-        <p>コンプライアンスルールを削除します。</p>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
-          <code className="docs-endpoint-path">/monitor/stats</code>
-        </div>
-        <p>ダッシュボード統計（評価済みアドレス総数、リスク分布、コンプライアンス指標）を取得します。</p>
-        <h3>レスポンス</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="コードをコピー">コピー</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"totalAddresses": 20483,
-{"\n  "}"highRiskCount": 142,
-{"\n  "}"mediumRiskCount": 891,
-{"\n  "}"lowRiskCount": 19450,
-{"\n  "}"lastUpdated": "2026-08-07T15:23:00Z"
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method">STATUS</span>
-          <code className="docs-endpoint-path">/monitor/stream</code>
-        </div>
-        <p>現在の Serverless 公開環境では WebSocket ストリーミングを提供していません。上記の認証済み REST エンドポイントを使用してください。ストリーミング URL は、エンドツーエンドで検証後にのみ公開します。</p>
-      </div>
+      <DocsEndpoints lang="jp" />
 
       <h2>Guard 連携（オンチェーン）</h2>
       <p><strong>PreTransactionGuard</strong> は REST エンドポイントではなく、コントラクト呼び出しによる読み取り専用のアドレスおよびトランザクションインテント評価を提供します。対応するクエリには<Link href="/jp/docs/sdk#guard" prefetch={false}>オンチェーン SDK</Link> を使用します。読み取り専用の結果は送金を実行せず、未統合パスを保護するものでもありません。トランザクション内部で呼び出す場合、実行コストと認可は呼び出しコンテキストに依存します。</p>
@@ -347,7 +101,7 @@ export default function ContentDocsApiJP() {
             <tr><td><code>401</code></td><td>Unauthorized</td><td>API キーがないか無効</td></tr>
             <tr><td><code>403</code></td><td>Forbidden</td><td>状態変更リクエストの CSRF オリジンが許可されていません</td></tr>
             <tr><td><code>404</code></td><td>Not Found</td><td>アドレスまたはリソースが見つからない</td></tr>
-            <tr><td><code>429</code></td><td>Rate Limited</td><td>リクエストが多すぎます（IP ごとに毎分 60 回）</td></tr>
+            <tr><td><code>429</code></td><td>Rate Limited</td><td>全体または個別のリクエスト上限に達しました</td></tr>
             <tr><td><code>500</code></td><td>Server Error</td><td>内部サーバーエラー</td></tr>
             <tr><td><code>502</code></td><td>Bad Gateway</td><td>バックエンドプロキシが利用不可</td></tr>
           </tbody>
@@ -355,7 +109,12 @@ export default function ContentDocsApiJP() {
       </div>
 
       <h2>レート制限</h2>
-      <p>API リクエストは<strong>IP アドレスごとに 1 分間 60 リクエスト</strong>に制限されています。WebSocket ストリームはこの制限にカウントされません。</p>
+      <p>ゲートウェイ全体の既定の上限は IP アドレスごとに毎分 60 件です。次の公開 API には個別の上限もあり、各 API につき IP アドレスごとに毎分 20 件です。</p>
+      <ul>
+        <li><code>/public/stats</code></li>
+        <li><code>/public/onchain-profiles</code></li>
+        <li><code>/public/risk-check</code></li>
+      </ul>
     </div>
   </div>
     </>

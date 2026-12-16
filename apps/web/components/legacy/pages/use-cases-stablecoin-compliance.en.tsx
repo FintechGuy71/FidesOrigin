@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentUseCasesStablecoinComplianceEN() {
@@ -90,7 +91,7 @@ export default function ContentUseCasesStablecoinComplianceEN() {
           <p>Review the token source, enabled policy switches, data sources, and off-chain evidence required for your issuance model.</p>
           <div className="cta-buttons">
             <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantStableCoin.sol" target="_blank" rel="noreferrer" className="btn btn-primary">Review contract source</a>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">Contact engineering</a>
+            <Link href="/contact" className="btn btn-secondary" prefetch={false}>Contact engineering</Link>
           </div>
         </div>
       </div>

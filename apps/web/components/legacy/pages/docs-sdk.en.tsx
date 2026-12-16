@@ -1,4 +1,4 @@
-/* Auto-generated from public/docs/sdk.html — do not edit by hand. */
+import deployments from "../../../../../packages/config/deployments.json";
 import Link from "next/link";
 import { WEBSITE_REACT_EXAMPLE } from "./docs-sdk-react-example";
 
@@ -24,7 +24,7 @@ export default function ContentDocsSdkEN() {
       <ul className="docs-nav-tree">
         <li><Link href="/blog" prefetch={false}>Blog</Link></li>
         <li><a href="https://github.com/FintechGuy71/FidesOrigin" target="_blank" rel="noopener">GitHub</a></li>
-        <li><Link href="/admin/dashboard" prefetch={false}>Dashboard</Link></li>
+        <li><Link href="/verification" prefetch={false}>Verification</Link></li>
       </ul>
     </aside>
 
@@ -59,6 +59,15 @@ export default function ContentDocsSdkEN() {
       </div>
 
       <h2 id="rest-sdk">REST SDK Installation</h2>
+      <p className="docs-note"><a href="https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry" target="_blank" rel="noreferrer">GitHub Packages</a> · Set GH_PACKAGES_TOKEN to a classic personal access token with read:packages and access to both packages. Add the lines below to your user .npmrc, then install with npm. Keep the token out of source control.</p>
+      <div className="docs-code-block">
+        <div className="docs-code-header">
+          <span>~/.npmrc</span>
+          <button className="docs-code-copy" aria-label="Copy code">Copy</button>
+        </div>
+        <pre tabIndex={0}><code>@fintechguy71:registry=https://npm.pkg.github.com
+{"\n"}//npm.pkg.github.com/:_authToken=$&#123;GH_PACKAGES_TOKEN&#125;</code></pre>
+      </div>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>npm</span>
@@ -66,18 +75,10 @@ export default function ContentDocsSdkEN() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
-      <div className="docs-code-block">
-        <div className="docs-code-header">
-          <span>yarn</span>
-          <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-        </div>
-        <pre tabIndex={0}><code>yarn add @fintechguy71/fidesorigin-sdk</code></pre>
-      </div>
-      <p className="docs-note"><strong>Package source:</strong> the SDK is published to <strong>GitHub Packages</strong>. To install, add <code>@fintechguy71:registry=https://npm.pkg.github.com</code> to your <code>.npmrc</code> and authenticate with a GitHub token (the command above then works). A public npmjs.org mirror is planned next.</p>
 
       <h2>Quick Start</h2>
 
-      <h3>Initialize Client</h3>
+      <h3>Initialize on your server</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
@@ -85,13 +86,15 @@ export default function ContentDocsSdkEN() {
         </div>
         <pre tabIndex={0}><code>import &#123; FidesOriginClient &#125; from '@fintechguy71/fidesorigin-sdk';
 {"\n"}
+{"\n"}const apiKey = process.env.FIDESORIGIN_API_KEY;
+{"\n"}if (!apiKey) throw new Error("Missing FIDESORIGIN_API_KEY");
 {"\n"}const fides = new FidesOriginClient(&#123;
 {"\n  "}baseUrl: 'https://fidesorigin.com',
-{"\n  "}apiKey: 'YOUR_API_KEY',
-{"\n  "}timeout: 30000
+{"\n  "}apiKey,
+{"\n  "}timeoutMs: 30000
 {"\n"}&#125;);</code></pre>
       </div>
-      <p className="docs-note"><strong>Note:</strong> In browser environments, only public API keys (prefix <code>pk_</code>) are allowed. Secret keys are strictly blocked for security.</p>
+      <p className="docs-note">Use a FidesOrigin read key for screening. It is separate from the GitHub token used for installation. The SDK rejects API keys in browsers. <Link href="/docs/api" prefetch={false}>REST API</Link></p>
 
       <h3>Check Address Risk</h3>
       <div className="docs-code-block">
@@ -100,11 +103,11 @@ export default function ContentDocsSdkEN() {
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
         <pre tabIndex={0}><code>const result = await fides.checkRisk(&#123;
-{"\n  "}address: '0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee',
-{"\n  "}chainId: 1  // or 'ethereum', 'sepolia', 11155111
+{"\n  "}address: '0x0000000000000000000000000000000000000001',
+{"\n  "}chainId: 11155111
 {"\n"}&#125;);
 {"\n"}
-{"\n"}console.log(result.risk_level);   // 'low' | 'medium' | 'high' | 'critical'
+{"\n"}console.log(result.risk_level); // UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL
 {"\n"}console.log(result.risk_score);   // 0-100
 {"\n"}console.log(result.risk_factors); // Array of risk flags</code></pre>
       </div>
@@ -117,13 +120,13 @@ export default function ContentDocsSdkEN() {
         </div>
         <pre tabIndex={0}><code>const batch = await fides.batchCheckRisk(&#123;
 {"\n  "}addresses: [
-{"\n    "}'0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee',
-{"\n    "}'0xdAC17F958D2ee523a2206206994597C13D831ec7'
+{"\n    "}'0x0000000000000000000000000000000000000001',
+{"\n    "}'0x0000000000000000000000000000000000000002'
 {"\n  "}],
-{"\n  "}chainId: 1
+{"\n  "}chainId: 11155111
 {"\n"}&#125;);
 {"\n"}
-{"\n"}console.log(batch.summary); // &#123; total, highRisk, mediumRisk, lowRisk &#125;</code></pre>
+{"\n"}console.log(batch.summary, batch.failed);</code></pre>
       </div>
 
       <h3>WebSocket Streaming</h3>
@@ -133,22 +136,19 @@ export default function ContentDocsSdkEN() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>const ws = fides.createWebSocket(&#123;
-{"\n  "}url: 'wss://your-verified-backend/api/v1/monitor/stream',
-{"\n  "}autoReconnect: true,
-{"\n  "}reconnectInterval: 3000
+        <pre tabIndex={0}><code>const streamKey = process.env.SELF_HOSTED_API_KEY;
+{"\n"}if (!streamKey) throw new Error("Missing SELF_HOSTED_API_KEY");
+{"\n"}const backend = new FidesOriginClient(&#123;
+{"\n  "}baseUrl: 'https://your-backend.example',
+{"\n  "}apiKey: streamKey
 {"\n"}&#125;);
-{"\n"}
-{"\n"}await ws.connect();
-{"\n"}ws.subscribe(['risk.update', 'alert.new', 'rule.match']);
-{"\n"}
-{"\n"}ws.on('risk.update', (msg) =&gt; &#123;
-{"\n  "}console.log('Risk updated:', msg.data.address, msg.data.risk);
+{"\n"}const ws = backend.createWebSocket(&#123;
+{"\n  "}addresses: ['0x0000000000000000000000000000000000000001'],
+{"\n  "}subscriptions: ['risk_alert', 'compliance_alert']
 {"\n"}&#125;);
-{"\n"}
-{"\n"}ws.on('alert.new', (msg) =&gt; &#123;
-{"\n  "}console.log('New alert:', msg.data);
-{"\n"}&#125;);</code></pre>
+{"\n"}ws.on('risk_alert', event =&gt; console.log(event));
+{"\n"}ws.on('compliance_alert', event =&gt; console.log(event));
+{"\n"}await ws.connect();</code></pre>
       </div>
 
       <h2>Core API</h2>
@@ -177,11 +177,7 @@ export default function ContentDocsSdkEN() {
               <td>Promise&lt;AddressRisk&gt;</td>
               <td>Latest risk snapshot for an address</td>
             </tr>
-            <tr>
-              <td><code>getDashboardStats()</code></td>
-              <td>Promise&lt;DashboardStats&gt;</td>
-              <td>Global compliance statistics</td>
-            </tr>
+
             <tr>
               <td><code>listRules(options?)</code></td>
               <td>Promise&lt;RuleListResponse&gt;</td>
@@ -220,7 +216,7 @@ export default function ContentDocsSdkEN() {
           <span>npm</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk ethers@6</code></pre>
       </div>
 
       <h3>Initialize On-Chain SDK</h3>
@@ -246,7 +242,7 @@ export default function ContentDocsSdkEN() {
 
       <h3 id="guard">Transfer Validation and Guard Boundary</h3>
       <p><code>validateTransfer</code> queries the contract configured as <code>complianceEngine</code>. It does not deploy or enable <strong>PreTransactionGuard</strong> automatically. Guard participates only when the selected target routes through <strong>GuardedComplianceEngine</strong> or another compatible integration.</p>
-      <p className="docs-note">A read-only decision does not execute a transfer or prove that a later transaction will succeed. The target may authorize the caller even for a view function. Verify caller context, fallback behavior, and the enforcement path; measure gas in the actual integration.</p>
+      <p className="docs-note">With a provider alone, use <code>precheckTransfer</code>. The SDK reads profiles and limits, skips PolicyEngine hooks, and defaults to BLOCK when either profile is missing. This check does not execute a transfer. On Sepolia, <code>validateTransfer</code> and <code>wouldTransferSucceed</code> require the sender or a caller with <code>OPERATOR_ROLE</code>.</p>
 
       <div className="docs-code-block">
         <div className="docs-code-header">
@@ -255,22 +251,18 @@ export default function ContentDocsSdkEN() {
         </div>
         <pre tabIndex={0}><code>import &#123; Decision &#125; from '@fintechguy71/on-chain-sdk';
 {"\n"}
-{"\n"}// Replace example accounts and confirm the target's caller authorization.
+{"\n"}// Replace both example accounts with the addresses to check.
 {"\n"}const sender = '0x0000000000000000000000000000000000000001';
 {"\n"}const recipient = '0x0000000000000000000000000000000000000002';
-{"\n"}const asset = '0x34c76eE51f3A063365279f510dA9503dF809D374';
-{"\n"}const amount = 1_000_000n; // Base units; use the asset's decimals.
+{"\n"}const asset = '{deployments.networks.sepolia.current.CompliantStableCoin}';
+{"\n"}const amount = 1_000_000n; // 1 fUSD (Sepolia, 6 decimals)
 {"\n"}
-{"\n"}const validation = await sdk.validateTransfer(sender, recipient, amount, asset);
-{"\n"}
-{"\n"}if (validation.decision === Decision.BLOCK) &#123;
-{"\n  "}console.warn('BLOCK decision:', validation.reason);
-{"\n"}&#125; else if (validation.decision === Decision.FLAG) &#123;
-{"\n  "}console.warn('FLAG decision:', validation.reason);
-{"\n"}&#125;
+{"\n"}const precheck = await sdk.precheckTransfer(sender, recipient, amount, asset);
+{"\n"}console.log(Decision[precheck.decision], precheck.reason);
+{"\n"}console.log(precheck.unknownProfile, precheck.policyHooksEvaluated);
 {"\n"}
 {"\n"}// True only for ALLOW or FLAG; this is not a transaction simulation.
-{"\n"}const allowedOrFlagged = await sdk.wouldTransferSucceed(sender, recipient, amount, asset);
+{"\n"}const allowedOrFlagged = precheck.decision === Decision.ALLOW || precheck.decision === Decision.FLAG;
 {"\n"}console.log('ALLOW or FLAG assessment:', allowedOrFlagged);</code></pre>
       </div>
 
@@ -289,26 +281,24 @@ export default function ContentDocsSdkEN() {
       </div>
 
       <h3>Event Listeners</h3>
-      <p className="docs-note">Read-only queries do not emit events. Confirm that the target deployment emits the compatible event signatures through an integrated state-changing path before relying on these listeners.</p>
+      <p className="docs-note">The Sepolia engine emits <code>TransferRecorded</code> from its post-transfer hook. <code>success</code> reports only the underlying transfer outcome. It carries no compliance decision. The SDK derives sanctions notifications from profile updates. Call <code>stopListening()</code> when finished.</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>// Listen for transfer validation events
-{"\n"}const unsubscribe = sdk.onTransferValidated((asset, from, to, amount, decision, reason) =&gt; &#123;
-{"\n  "}console.log(`Transfer $&#123;decision === Decision.ALLOW ? 'allowed' : 'blocked'&#125;: $&#123;reason&#125;`);
+        <pre tabIndex={0}><code>const unsubscribe = sdk.onTransferRecorded((asset, from, to, amount, success) =&gt; &#123;
+{"\n  "}console.log(&#123; asset, from, to, amount, success &#125;);
 {"\n"}&#125;);
 {"\n"}
-{"\n"}// Listen for sanction additions
 {"\n"}const unsubSanction = sdk.onSanctionAdded((account, reason) =&gt; &#123;
-{"\n  "}console.log('Sanction added:', account, reason);
+{"\n  "}console.log(&#123; account, reason &#125;);
 {"\n"}&#125;);
 {"\n"}
-{"\n"}// Cleanup
-{"\n"}unsubscribe();
-{"\n"}unsubSanction();
-{"\n"}sdk.removeAllListeners();</code></pre>
+{"\n"}function stopListening() &#123;
+{"\n  "}unsubscribe();
+{"\n  "}unsubSanction();
+{"\n"}&#125;</code></pre>
       </div>
 
       <h2>Solidity Integration</h2>
@@ -337,54 +327,9 @@ export default function ContentDocsSdkEN() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>interface RiskCheckResult &#123;
-{"\n  "}address: string;
-{"\n  "}chain: string;
-{"\n  "}risk_score: number;
-{"\n  "}risk_level: 'low' | 'medium' | 'high' | 'critical';
-{"\n  "}risk_factors: RiskFactor[];
-{"\n  "}scores?: RiskScore[];
-{"\n  "}addressType?: 'wallet' | 'contract' | 'exchange' | 'mixer' | 'unknown';
-{"\n  "}timestamp?: string;
-{"\n  "}relatedEntities?: Entity[];
-{"\n  "}transactionStats?: TransactionStats;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface RiskFactor &#123;
-{"\n  "}name: string;
-{"\n  "}category: string;
-{"\n  "}severity: string;
-{"\n  "}description?: string;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface RiskScore &#123;
-{"\n  "}score: number;
-{"\n  "}level: string;
-{"\n  "}confidence: number;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface Rule &#123;
-{"\n  "}id: string;
-{"\n  "}name: string;
-{"\n  "}description?: string;
-{"\n  "}status: 'active' | 'inactive' | 'draft';
-{"\n  "}priority: number;
-{"\n  "}conditions: RuleCondition[];
-{"\n  "}actions: RuleAction[];
-{"\n  "}createdAt: string;
-{"\n  "}updatedAt: string;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface RuleCondition &#123;
-{"\n  "}field: string;
-{"\n  "}operator: 'equals' | 'not_equals' | 'greater_than' | 'less_than' | 'contains' | 'in';
-{"\n  "}value: unknown;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface RuleAction &#123;
-{"\n  "}type: 'flag' | 'block' | 'review' | 'allow';
-{"\n  "}params?: Record&lt;string, unknown&gt;;
-{"\n"}&#125;
+        <pre tabIndex={0}><code>import type &#123; FidesOriginClient, Rule &#125; from '@fintechguy71/fidesorigin-sdk';
+{"\n"}type RiskCheckResult = Awaited&lt;ReturnType&lt;FidesOriginClient['checkRisk']&gt;&gt;;
+{"\n"}type RiskFactor = RiskCheckResult['risk_factors'][number];
 {"\n"}
 {"\n"}// On-Chain SDK types
 {"\n"}enum Decision &#123; ALLOW = 0, BLOCK = 1, FLAG = 2, HOLD = 3 &#125;
@@ -397,6 +342,7 @@ export default function ContentDocsSdkEN() {
       </div>
 
       <h2>React Hook</h2>
+      <p className="docs-note">Replace the example origin with your own backend. Authenticate the visitor, validate the address, and forward only GET /api/v1/address/&#123;address&#125;/risk with the requested chain. Add the read key on the server.</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>React</span>

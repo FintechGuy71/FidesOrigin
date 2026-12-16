@@ -39,11 +39,17 @@ import p_brand_cn from "@/components/legacy/pages/brand.cn";
 import p_brand_tw from "@/components/legacy/pages/brand.tw";
 import p_brand_jp from "@/components/legacy/pages/brand.jp";
 import p_case_studies_en from "@/components/legacy/pages/case-studies.en";
+import p_case_studies_cn from "@/components/legacy/pages/case-studies.cn";
+import p_case_studies_tw from "@/components/legacy/pages/case-studies.tw";
+import p_case_studies_jp from "@/components/legacy/pages/case-studies.jp";
 import p_changelog_en from "@/components/legacy/pages/changelog.en";
 import p_changelog_cn from "@/components/legacy/pages/changelog.cn";
 import p_changelog_tw from "@/components/legacy/pages/changelog.tw";
 import p_changelog_jp from "@/components/legacy/pages/changelog.jp";
 import p_contact_en from "@/components/legacy/pages/contact.en";
+import p_contact_cn from "@/components/legacy/pages/contact.cn";
+import p_contact_tw from "@/components/legacy/pages/contact.tw";
+import p_contact_jp from "@/components/legacy/pages/contact.jp";
 import p_demo_en from "@/components/legacy/pages/demo.en";
 import p_demo_cn from "@/components/legacy/pages/demo.cn";
 import p_demo_tw from "@/components/legacy/pages/demo.tw";
@@ -192,37 +198,43 @@ export const pageDefs: Record<string, PageDef> = {
       },
     },
     "case-studies": {
-      available: ["en"] as const,
+      available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Compliance Scenarios — FidesOrigin | Integration Patterns", description: "Explore anonymized composite scenarios for stablecoin, RWA, and smart-wallet integrations, with explicit evaluation criteria rather than customer performance claims." },
+      en: { title: "Integration Scenarios — FidesOrigin", description: "Explore design examples for stablecoin, tokenized real estate, and smart-wallet integrations. See which controls require additional implementation and testing." },
+      cn: { title: "集成场景 — FidesOrigin", description: "了解稳定币、房产代币和智能钱包的集成设计示例，区分已实现的功能、拟议方案与部署前需要核验的事项。" },
+      tw: { title: "整合情境 — FidesOrigin", description: "瞭解穩定幣、不動產代幣與智慧錢包的整合設計範例，區分已實作的功能、規劃中的方案與部署前的查核項目。" },
+      jp: { title: "連携シナリオ — FidesOrigin", description: "ステーブルコイン、不動産トークン、スマートウォレットの設計例から、実装済みの機能と追加の開発や検証が必要な項目を確認できます。" },
       },
     },
     "changelog": {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Changelog — FidesOrigin | Protocol Updates", description: "Track FidesOrigin protocol updates, security audits, and feature releases. From v1.0 to the latest." },
-      cn: { title: "更新日志 — FidesOrigin | 协议动态", description: "追踪 FidesOrigin 的协议更新、安全审计与功能发布。从 v1.0 到最新版本。" },
-      tw: { title: "更新日誌 — FidesOrigin | 協議動態", description: "追蹤 FidesOrigin 的協議更新、安全審計與功能發布。從 v1.0 到最新版本。" },
-      jp: { title: "変更履歴 — FidesOrigin | プロトコル更新", description: "FidesOrigin のプロトコル更新、セキュリティ監査、機能リリースを追跡します。v1.0 から最新まで。" },
+      en: { title: "Changelog — FidesOrigin | Protocol Updates", description: "Follow protocol changes, engineering reviews, and product releases for FidesOrigin." },
+      cn: { title: "更新日志 — FidesOrigin | 协议动态", description: "查看 FidesOrigin 的协议更新、工程审查和产品发布记录。" },
+      tw: { title: "更新日誌 — FidesOrigin | 協議動態", description: "查看 FidesOrigin 的協議更新、工程審查與產品發布紀錄。" },
+      jp: { title: "変更履歴 — FidesOrigin | プロトコル更新", description: "FidesOrigin のプロトコル更新、技術レビュー、製品リリースの記録をご覧いただけます。" },
       },
     },
     "contact": {
-      available: ["en"] as const,
+      available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Contact — FidesOrigin | Get Started with On-Chain Compliance", description: "Get in touch with the FidesOrigin team. Request a demo, discuss your compliance needs, or explore partnership opportunities." },
+      en: { title: "Contact — FidesOrigin | Request a Demo", description: "Get in touch with the FidesOrigin team. Request a demo, discuss your compliance needs, or explore partnership opportunities." },
+      cn: { title: "联系我们 — FidesOrigin | 预约演示", description: "联系 FidesOrigin 团队，预约产品演示，讨论资产类型、接入需求、部署环境或合作机会。" },
+      tw: { title: "聯絡我們 — FidesOrigin | 預約示範", description: "聯絡 FidesOrigin 團隊，預約產品示範，討論資產類型、整合需求、部署環境或合作機會。" },
+      jp: { title: "お問い合わせ — FidesOrigin | デモのご依頼", description: "FidesOrigin のデモのご依頼、対象資産や連携方法、導入環境、提携に関するご相談を承ります。" },
       },
     },
     "demo": {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Interactive Demo — FidesOrigin | On-Chain Compliance Engine", description: "Try FidesOrigin's on-chain compliance engine live on Sepolia testnet. Screen an address and inspect the risk score." },
-      cn: { title: "交互式演示 — FidesOrigin | 链上合规引擎", description: "在 Sepolia 测试网上体验 FidesOrigin 链上合规引擎：筛查地址、查询风险评分。" },
-      tw: { title: "互動式演示 — FidesOrigin | 鏈上合規引擎", description: "在 Sepolia 測試網上體驗 FidesOrigin 鏈上合規引擎：篩查地址、查詢風險評分。" },
-      jp: { title: "インタラクティブデモ — FidesOrigin | オンチェーン・コンプライアンスエンジン", description: "Sepolia テストネットで FidesOrigin のコンプライアンスエンジンを体験：アドレスのスクリーニングとリスクスコアの確認ができます。" },
+      en: { title: "Address Screening Demo — FidesOrigin", description: "Look up an Ethereum address through the public risk API and inspect the available records, risk score, and contributing factors." },
+      cn: { title: "地址筛查演示 — FidesOrigin", description: "通过公开风险接口查询以太坊地址，查看匹配记录、风险评分和风险因素。" },
+      tw: { title: "地址篩查示範 — FidesOrigin", description: "透過公開風險介面查詢以太坊地址，查看符合的紀錄、風險評分與影響因素。" },
+      jp: { title: "アドレス照合デモ — FidesOrigin", description: "公開リスク API でイーサリアムアドレスを照合し、該当する記録やリスクスコア、判定要因を確認できます。" },
       },
     },
     "docs": {
@@ -259,10 +271,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Pricing — FidesOrigin | On-Chain Compliance Infrastructure", description: "Transparent pricing for on-chain compliance infrastructure. Start free, scale as you grow. Built for stablecoin issuers, RWA platforms, and DeFi protocols." },
-      cn: { title: "定价 — FidesOrigin | 链上合规基础设施", description: "链上合规基础设施的透明定价。免费开始，随业务增长而扩展。为稳定币发行方、RWA平台和DeFi协议打造。" },
-      tw: { title: "定價 — FidesOrigin | 鏈上合規基礎設施", description: "鏈上合規基礎設施的透明定價。免費開始，隨業務成長而擴展。為穩定幣發行方、RWA 平台與 DeFi 協議打造。" },
-      jp: { title: "料金プラン — FidesOrigin | オンチェーン・コンプライアンス基盤", description: "オンチェーン・コンプライアンス基盤の透明な料金。無料で始め、成長に合わせて拡張。ステーブルコイン発行者、RWA プラットフォーム、DeFi プロトコル向け。" },
+      en: { title: "Pricing — FidesOrigin | Sepolia Evaluation Plans", description: "Compare Sepolia testnet evaluation options, indicative pricing, and the scope of integration support." },
+      cn: { title: "定价 — FidesOrigin | Sepolia 评估方案", description: "比较 Sepolia 测试网评估方案、预估报价和技术接入支持范围。" },
+      tw: { title: "定價 — FidesOrigin | Sepolia 評估方案", description: "比較 Sepolia 測試網評估方案、預估報價與技術整合支援範圍。" },
+      jp: { title: "料金 — FidesOrigin | Sepolia 評価プラン", description: "Sepolia テストネットでの評価プラン、参考料金、技術連携サポートの範囲を比較できます。" },
       },
     },
     "privacy": {
@@ -279,10 +291,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: false,
       meta: {
-      en: { title: "Security & Engineering Audits — FidesOrigin", description: "Review three documented engineering audit rounds, 300+ addressed findings, their scope, and FidesOrigin's current security posture." },
-      cn: { title: "安全与工程审计 — FidesOrigin", description: "查看三轮有记录的工程审计、300+ 项已处理发现、审计范围与当前安全态势。" },
-      tw: { title: "安全與工程審計 — FidesOrigin", description: "查看三輪有記錄的工程審計、超過 300 項已處理發現、審計範圍與目前安全態勢。" },
-      jp: { title: "セキュリティと工程監査 — FidesOrigin", description: "記録された3ラウンドの工程監査、300件超の対応済み指摘、対象範囲と現在のセキュリティ体制をご覧ください。" },
+      en: { title: "Security & Internal Engineering Reviews — FidesOrigin", description: "Review the scope of internal engineering checks, security controls, and supporting evidence for the FidesOrigin protocol." },
+      cn: { title: "安全与内部工程审查 — FidesOrigin", description: "查看 FidesOrigin 协议的内部工程审查范围、安全控制措施和相关证据。" },
+      tw: { title: "安全與內部工程審查 — FidesOrigin", description: "查看 FidesOrigin 協議的內部工程審查範圍、安全控制措施與相關佐證。" },
+      jp: { title: "セキュリティと社内技術レビュー — FidesOrigin", description: "FidesOrigin プロトコルの社内技術レビューの範囲、セキュリティ対策と関連資料を確認できます。" },
       },
     },
     "terms": {
@@ -347,9 +359,9 @@ export const pageContent: Record<string, Partial<Record<Locale, ComponentType>>>
     "blog/ofac-sanctions-screening-blockchain": { en: p_blog_ofac_sanctions_screening_blockchain_en, cn: p_blog_ofac_sanctions_screening_blockchain_cn, tw: p_blog_ofac_sanctions_screening_blockchain_tw, jp: p_blog_ofac_sanctions_screening_blockchain_jp },
     "blog/travel-rule-on-chain": { en: p_blog_travel_rule_on_chain_en, cn: p_blog_travel_rule_on_chain_cn, tw: p_blog_travel_rule_on_chain_tw, jp: p_blog_travel_rule_on_chain_jp },
     "blog/why-on-chain-compliance": { en: p_blog_why_on_chain_compliance_en, cn: p_blog_why_on_chain_compliance_cn, tw: p_blog_why_on_chain_compliance_tw, jp: p_blog_why_on_chain_compliance_jp },
-    "case-studies": { en: p_case_studies_en },
+    "case-studies": { en: p_case_studies_en, cn: p_case_studies_cn, tw: p_case_studies_tw, jp: p_case_studies_jp },
     "changelog": { en: p_changelog_en, cn: p_changelog_cn, tw: p_changelog_tw, jp: p_changelog_jp },
-    "contact": { en: p_contact_en },
+    "contact": { en: p_contact_en, cn: p_contact_cn, tw: p_contact_tw, jp: p_contact_jp },
     "demo": { en: p_demo_en, cn: p_demo_cn, tw: p_demo_tw, jp: p_demo_jp },
     "docs": { en: p_docs_en, cn: p_docs_cn, tw: p_docs_tw, jp: p_docs_jp },
     "docs/api": { en: p_docs_api_en, cn: p_docs_api_cn, tw: p_docs_api_tw, jp: p_docs_api_jp },

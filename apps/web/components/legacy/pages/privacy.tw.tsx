@@ -4,19 +4,20 @@ export default function ContentPrivacyTW() {
       <div className="legal-page">
     <div className="container">
       <h1>隱私政策</h1>
-      <p className="last-updated">最後更新：2026年11月</p>
+      <p className="last-updated">更新於 2026 年 12 月 16 日</p>
 
       <section className="legal-section">
         <h2>1. 概述</h2>
-        <p>FidesOrigin 是一個鏈上合規協議。根據設計，我們最小化數據收集。本政策解釋我們處理的有限數據以及如何保護這些數據。</p>
+        <p>FidesOrigin 提供網站、鏈下地址篩查服務及 Sepolia 測試網智慧合約。本政策說明各項服務如何處理資料。</p>
       </section>
 
       <section className="legal-section">
         <h2>2. 我們收集的信息</h2>
-        <p><strong>鏈上數據：</strong>所有風險評估和合規檢查都在鏈上進行。交易數據根據區塊鏈技術的本質是公開的，不由我們收集。</p>
-        <p><strong>網站分析：</strong>我們使用最低限度的分析來了解網站使用情況。這可能包括 IP 地址（匿名化）、瀏覽器類型和訪問的頁面。</p>
-        <p><strong>Web Vitals 與可靠性：</strong>我們透過 Plausible 收集性能指標名稱、數值、評級、頁面路徑和導航類型。通用用戶端錯誤事件僅包含錯誤類別和規範化頁面路徑，不發送錢包地址、表單內容、查詢字符串、錯誤消息或堆疊、失敗資源 URL、持久用戶標識或性能條目詳情。</p>
-        <p><strong>錢包連接：</strong>當您連接錢包時，我們只讀取您的公開地址。我們從不請求交易簽名或訪問私鑰。</p>
+        <p><strong>地址篩查</strong> 您送出公開查詢時，瀏覽器會透過 /api/v1/public/risk-check 的請求網址傳送地址與網路。後端可讀取公開的鏈上資料，在鏈下建立或更新該網路的地址紀錄，並快取風險評分、等級與因素。服務日誌可能包含請求資訊。查詢不會發起鏈上交易。</p>
+        <p><strong>聯絡表單</strong> 為了回覆您的問題，我們會儲存透過 /api/v1/contact 提交的姓名、工作信箱、留言，以及您選填的公司與使用情境。紀錄另含提交時間和伺服器可見的 IP 位址。</p>
+        <p><strong>帳號與存取控制</strong> 我們在管理員登入時處理使用者名稱和密碼，並處理工作階段權杖、受限介面的 API 金鑰與登入嘗試紀錄。我們依據請求的 IP 位址控制存取頻率，防止濫用。</p>
+        <p><strong>錢包與網路</strong> 連接錢包後，網站會讀取公開地址與網路，以查詢合約，必要時會提示您切換至 Sepolia。查詢無需交易簽章或私鑰。公開的區塊鏈紀錄獨立於本服務，仍可在鏈上查閱。</p>
+        <p><strong>Web Vitals 與可靠性</strong> Plausible 接收效能指標名稱、數值、評級、頁面路徑和導覽類型。用戶端錯誤事件記錄錯誤類別與頁面路徑。這些分析事件不包含待查地址、表單內容、查詢字串、錯誤訊息、堆疊、失敗資源網址、永久使用者識別碼或效能項目詳情。</p>
       </section>
 
       <section className="legal-section">
@@ -31,23 +32,22 @@ export default function ContentPrivacyTW() {
 
       <section className="legal-section">
         <h2>4. Cookie</h2>
-        <p>我們使用必要的 Cookie 來實現網站功能。我們不使用跟踪 Cookie 進行廣告目的。您可以在瀏覽器設置中禁用 Cookie。</p>
+        <p>我們使用必要的 Cookie 維持管理員的登入狀態並驗證請求。工作階段權杖使用 HttpOnly Cookie。停用 Cookie 可能影響登入。瀏覽器還會在本次工作階段中快取上次驗證的公開統計值。我們不使用廣告追蹤 Cookie。</p>
       </section>
 
       <section className="legal-section">
         <h2>5. 第三方服務</h2>
-        <p>我們使用以下第三方服務：</p>
         <ul>
-          <li><strong>Vercel：</strong>網站託管</li>
-          <li><strong>Plausible：</strong>最低限度的網站與 Web Vitals 分析</li>
-          <li><strong>The Graph：</strong>區塊鏈數據索引</li>
-          <li><strong>RPC 提供商：</strong>區塊鏈節點訪問</li>
+          <li>Vercel 託管網站與 API 閘道，Render 託管後端服務。</li>
+          <li>Plausible 處理效能和可靠性事件。</li>
+          <li>The Graph 索引鏈上資料，RPC 服務商處理鏈上讀取請求。在地址查詢頁，若公開 API 無法傳回可用結果，瀏覽器可能直接將該地址傳送給 The Graph，查詢公開的 Sepolia 檔案。</li>
+          <li>啟用後，Resend 和 Webhook 服務可發送諮詢通知，內容可能包括聯絡資訊、留言和 IP 位址。風險警示也可能包含待查地址及風險指標。</li>
         </ul>
       </section>
 
       <section className="legal-section">
         <h2>6. 數據安全</h2>
-        <p>我們實施行業標準的安全措施。但是，沒有任何系統是完全安全的。用戶有責任保護自己的錢包私鑰。</p>
+        <p>我們透過存取控制保護已儲存的諮詢紀錄和受限服務。請勿在公開查詢或聯絡表單中提交私鑰或 API 金鑰。</p>
       </section>
 
       <section className="legal-section">

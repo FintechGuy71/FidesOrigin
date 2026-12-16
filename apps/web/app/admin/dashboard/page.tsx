@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 import LiveTransactionStream, { Transaction } from '@/components/LiveTransactionStream';
@@ -398,7 +399,7 @@ function LiveIndicator({
   if (!wsConfigured) {
     return (
       <span className="rounded-full bg-[var(--fio-surface-2)] px-2 py-0.5 text-sm font-medium text-[var(--fio-text-3)]">
-        实时流未配置
+        每 {DASHBOARD_REFRESH_INTERVAL / 1000} 秒刷新
       </span>
     );
   }
@@ -710,8 +711,6 @@ export default function DashboardPage() {
         role="main"
         className="admin-shell admin-login flex min-h-screen items-center justify-center bg-[var(--fio-ink)] px-4"
       >
-        /* 登录卡片双语：控制台内部 UI 是中文，但这个入口挂在四语公开页的页头「Dashboard」上，
-           英文站访客点进来看到纯中文表单会读不出这是什么。中英并列，不改控制台本体语言。 */
         <form onSubmit={tryLogin} className="admin-login-card" aria-label="管理员登录 / Administrator sign-in">
           <p className="admin-login-kicker">FIDESORIGIN / OPERATIONS</p>
           <h1>管理员登录 · Administrator sign-in</h1>
@@ -942,28 +941,24 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Live Transaction Stream */}
-        {/* [M-15 FIX] 不再使用模拟交易流：WS 未配置时显示空状态而非编造交易 */}
-        <LiveTransactionStream
-          maxItems={30}
-          autoScroll={true}
-          showHeader={true}
-          onTransactionClick={handleTransactionClick}
-          wsUrl={WS_URL || undefined}
-          useMockData={false}
-          className="mb-8"
-        />
+        {WS_URL && (
+          <LiveTransactionStream
+            maxItems={30}
+            autoScroll
+            showHeader
+            onTransactionClick={handleTransactionClick}
+            wsUrl={WS_URL}
+            useMockData={false}
+            className="mb-8"
+          />
+        )}
 
         {/* Recent Events Table */}
         <div className="mb-8 overflow-hidden rounded-[var(--radius-lg)] border border-[var(--fio-border)] bg-[var(--fio-surface)]">
           <div className="border-b border-[var(--fio-border)] p-6">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">最近风险事件</h2>
-              {/* [AUDIT FIX R2-058] "查看全部"此前是无 onClick/href 的死按钮（虚假可供性）。
-                  事件列表页尚未实现，降级为不可交互的占位文本。 */}
-              <span className="text-sm text-[var(--fio-text-3)]" aria-disabled="true">
-                查看全部 →（即将上线）
-              </span>
+              <span className="text-sm text-[var(--fio-text-2)]">最近 {events.length} 条</span>
             </div>
           </div>
           <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="最近风险事件列表">
@@ -1051,32 +1046,11 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Quick Actions */}
-        {/* [AUDIT FIX R2-058] 此前 4 个 <button> 均无 onClick/href，可聚焦、有 hover 态，
-            但点击零反馈——虚假可供性。对应后端功能尚未实现，改为非交互占位卡
-            （div + aria-disabled + "即将上线"标记），不再用 button 语义误导用户。 */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            { title: '生成报告', desc: '导出今日风险分析' },
-            { title: '配置规则', desc: '更新风控策略' },
-            { title: '地址查询', desc: '查询风险地址' },
-            { title: '系统设置', desc: '管理通知与阈值' },
-          ].map((action, index) => (
-            <div
-              key={index}
-              aria-disabled="true"
-              className="rounded-[var(--radius-lg)] border border-[var(--fio-border)] bg-[var(--fio-surface)] p-4 text-left opacity-70"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="font-medium text-white">{action.title}</h3>
-                <span className="rounded bg-[var(--fio-surface-2)] px-1.5 py-0.5 text-[0.625rem] text-[var(--fio-text-3)]">
-                  即将上线
-                </span>
-              </div>
-              <p className="mt-1 text-sm text-[var(--fio-text-2)]">{action.desc}</p>
-            </div>
-          ))}
-        </div>
+        <nav aria-label="运营工具" className="flex flex-wrap gap-6 text-sm text-white">
+          <Link className="py-3 underline" href="/cn/address-check">地址查询</Link>
+          <Link className="py-3 underline" href="/cn/verification">验证中心</Link>
+          <a className="py-3 underline" href="/admin/" target="_blank" rel="noopener noreferrer">合约管理控制台</a>
+        </nav>
       </div>
 
       {/* 交易详情弹窗 */}

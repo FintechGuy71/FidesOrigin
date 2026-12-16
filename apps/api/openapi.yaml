@@ -9,18 +9,13 @@ info:
     limiting, scoped API-key / admin-JWT authentication, input validation and HMAC
     request signing, then forward to the FastAPI backend.
 
-    Every response schema below is therefore derived from the backend Pydantic
-    models (backend/app/schemas.py) and controllers
-    (backend/app/controllers/*.py), not from the gateway. The gateway returns the
-    backend body verbatim, with exactly two exceptions: GET /v1/rules reshapes the
-    upstream PaginatedResponse into {rules,total,page,limit}, and
-    POST /v1/risk/batch-check merges its own errors / failed arrays into the
-    upstream body.
+    Response schemas follow the backend models and controllers. GET /v1/rules
+    reshapes pagination, POST /v1/risk/batch-check combines error lists, and
+    GET /v1/public/risk-check translates built-in risk factor descriptions.
 
     Base URL note: the serverless functions live under /api/**, and
     apps/api/vercel.json additionally rewrites /v1/:path* to /api/v1/:path*.
-    https://fidesorigin.com/api/v1/risk/check and
-    https://fidesorigin.com/v1/risk/check therefore reach the same handler.
+    Use https://fidesorigin.com/api/v1/risk/check from the website.
   version: 1.1.0
   contact:
     name: FidesOrigin Team
@@ -136,13 +131,21 @@ paths:
         GET-only, strict rate limiting (global 60/min/IP + endpoint 20/min/IP),
         CORS-whitelisted origins.
 
-        Returns exactly the same body as GET /v1/risk/check - both proxy to the same
-        backend endpoint.
+        Uses the same risk assessment as GET /v1/risk/check. The optional lang parameter
+        localizes built-in factor descriptions. Custom evidence, scores, tags and rule names
+        are returned as supplied by the backend.
       operationId: publicRiskCheck
       tags:
         - Risk Assessment
       security: []
       parameters:
+        - in: query
+          name: lang
+          description: Display language for built-in risk evidence.
+          schema:
+            type: string
+            enum: [en, cn, tw, jp]
+            default: en
         - $ref: '#/components/parameters/AddressQuery'
         - $ref: '#/components/parameters/ChainNameQuery'
         - $ref: '#/components/parameters/ChainIdQuery'
@@ -1115,9 +1118,9 @@ components:
     AddressRiskDetail:
       type: object
       description: |
-        Backend AddressRiskDetailResponse. Returned verbatim by GET /v1/risk/check,
-        GET /v1/risk/address/{address} and GET /v1/public/risk-check - all three proxy
-        to the same backend endpoint GET /api/v1/address/{address}/risk.
+        GET /v1/risk/check, GET /v1/risk/address/{address} and GET /v1/public/risk-check
+        use the same AddressRiskDetailResponse from GET /api/v1/address/{address}/risk.
+        The public gateway localizes descriptions of built-in factors.
       required:
         - id
         - address

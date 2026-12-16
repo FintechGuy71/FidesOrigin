@@ -6,6 +6,7 @@
 //             Redis 后端跨实例一致，IP 提取走 TRUST_PROXY 语义）
 //           + 强制 GET-only + 参数严格校验。
 // 只读代理到后端 /api/v1/address/{address}/risk，不接受任何写操作。
+const { localizeEvidence } = require('./risk-descriptions');
 const { proxyToBackend } = require('../../api/_lib/proxy');
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
 const {
@@ -28,7 +29,10 @@ async function handler(req, res) {
   // 端点级更严限流（Redis 后端；跨 serverless 实例一致）
   if (!(await checkRateLimit(req, res, PUBLIC_LIMIT))) return;
 
-  const { address, chain, chainId } = req.query || {};
+  const { address, chain, chainId, lang = 'en' } = req.query || {};
+  if (!['en', 'cn', 'tw', 'jp'].includes(lang)) {
+    return sendError(res, 400, 'BAD_REQUEST', 'lang must be en, cn, tw or jp');
+  }
 
   if (!address) {
     return sendError(res, 400, 'BAD_REQUEST', 'Missing required query parameter: address');
@@ -53,7 +57,7 @@ async function handler(req, res) {
     const data = await response.json().catch(() => null);
     // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
     if (!response.ok) return sendUpstreamError(res, response, data, 'RISK_CHECK_FAILED', 'Risk check failed');
-    return res.status(response.status).json(data);
+    return res.status(response.status).json(localizeEvidence(data, lang));
   } catch (error) {
     console.error('[public/risk-check] Proxy error:', error.message);
     return sendError(res, 502, 'PROXY_ERROR', 'Backend unavailable');

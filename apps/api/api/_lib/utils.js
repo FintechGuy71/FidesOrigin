@@ -368,7 +368,7 @@ function issueCsrfToken(req, res) {
 }
 
 /** 校验双提交令牌：cookie 与请求头必须一致（常数时间比较） */
-function verifyCsrfToken(req, res) {
+function verifyCsrfToken(req, _res) {
   const cookieToken = _readCsrfCookie(req);
   const headerToken = req.headers?.[CSRF_HEADER] || req.headers?.['X-CSRF-Token'];
   if (!cookieToken || !headerToken) return false;

@@ -52,10 +52,10 @@ export default function Features({ d, lang }: { d: Dict["home"]["features"]; lan
                         </a>
                       ))}
                     </dd>
-                    <dt>{d.f3RootSource} <time dateTime="2026-12-10">2026-12-10</time></dt>
+                    <dt>{d.f3RootSource} {shortHash(rootUpdate.root)} · <time dateTime="2026-12-10">2026-12-10</time></dt>
                     <dd>
                       <a href={receiptUrl(rootUpdate.tx)}>
-                        <span>#{rootUpdate.block}</span> {shortHash(rootUpdate.root)} <span aria-hidden="true">↗</span>
+                        <span>#{rootUpdate.block}</span> {shortHash(rootUpdate.tx)} <span aria-hidden="true">↗</span>
                       </a>
                     </dd>
                   </dl>

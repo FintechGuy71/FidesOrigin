@@ -1,6 +1,5 @@
 import { StudioImage } from "@/components/art/Studio";
 import Link from "next/link";
-import { siteMetrics } from "@/i18n/metrics.generated";
 
 export default function ContentDocsEN() {
   return (
@@ -24,7 +23,7 @@ export default function ContentDocsEN() {
       <ul className="docs-nav-tree">
         <li><Link href="/blog" prefetch={false}>Blog</Link></li>
         <li><a href="https://github.com/FintechGuy71/FidesOrigin" target="_blank" rel="noopener">GitHub</a></li>
-        <li><Link href="/admin/dashboard" prefetch={false}>Dashboard</Link></li>
+        <li><Link href="/verification" prefetch={false}>Verification</Link></li>
       </ul>
     </aside>
 
@@ -33,7 +32,7 @@ export default function ContentDocsEN() {
     
     <div className="docs-content">
       <div className="docs-study"><StudioImage subject="manual" compact priority /></div>
-      <h1>Documentation <span className="docs-version">Protocol v3.1.0</span></h1>
+      <h1>Documentation <span className="docs-version">Sepolia deployments v3.1.0</span></h1>
       <p className="docs-lead">Integrate explicit on-chain risk checks, inspect current Sepolia deployments, and understand each control’s execution boundary.</p>
 
       <div className="docs-cards">
@@ -42,7 +41,7 @@ export default function ContentDocsEN() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
           </div>
           <h2>API Reference</h2>
-          <p>REST API endpoints for address risk checks, rules management, batch screening, and real-time monitoring.</p>
+          <p>REST endpoints for individual and batch risk checks, public metrics, and rule management.</p>
         </Link>
         <Link href="/docs/sdk" className="docs-card" prefetch={false}>
           <div className="docs-card-icon">
@@ -56,7 +55,7 @@ export default function ContentDocsEN() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           </div>
           <h2>Demo</h2>
-          <p>Interactive demo on Sepolia testnet. Screen addresses, check risk scores, and see Guard in action.</p>
+          <p>Screen an address through the public API and review its risk score and evidence.</p>
         </Link>
         <a href="https://github.com/FintechGuy71/FidesOrigin" className="docs-card" target="_blank" rel="noopener">
           <div className="docs-card-icon">
@@ -70,6 +69,7 @@ export default function ContentDocsEN() {
       <h2>Quick Start</h2>
 
       <h3>1. Check an Address</h3>
+      <p className="docs-note">Use a full address and a server-side read key. To try a lookup without a key, use the <Link href="/docs/api#public" prefetch={false}>public API</Link>.</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>cURL</span>
@@ -80,6 +80,7 @@ export default function ContentDocsEN() {
       </div>
 
       <h3>2. Install SDK</h3>
+      <p className="docs-note">The SDK is distributed through GitHub Packages. Configure the registry and access token in the <Link href="/docs/sdk#rest-sdk" prefetch={false}>SDK installation guide</Link> before running this command.</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>Shell</span>
@@ -87,7 +88,6 @@ export default function ContentDocsEN() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
-      <p className="docs-note">The SDK is distributed through GitHub Packages. Configure the registry and access token in the <Link href="/docs/sdk#rest-sdk" prefetch={false}>SDK installation guide</Link> before running this command.</p>
 
       <h3>3. Integrate in Solidity</h3>
       <div className="docs-code-block">
@@ -127,7 +127,7 @@ export default function ContentDocsEN() {
         </div>
         <div className="docs-concept">
           <h3>Compliance Rules</h3>
-          <p>Create, update, and manage programmable compliance rules via REST API. Priority-based evaluation with condition-action logic.</p>
+          <p>An authorized operator can configure registered risk strategies through the REST API. On-chain transfer policies are configured separately.</p>
         </div>
       </div>
 
@@ -184,7 +184,7 @@ export default function ContentDocsEN() {
           <div className="docs-arch-icon"><svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg></div>
           <div>
             <h3>RiskRegistry</h3>
-            <p>On-chain storage for {siteMetrics.riskAddresses} risk profiles, sanctions lists, and entity tags. UUPS upgradeable proxy at <code>0x953f...E896</code>.</p>
+            <p>The Sepolia subgraph counts indexed RiskRegistry profiles in <code>onchain_profiles_total</code>. The API reports off-chain database records separately in <code>risk_addresses_total</code>. <Link href="/verification" prefetch={false}>Verification</Link></p>
           </div>
         </div>
         <div className="docs-arch-item">

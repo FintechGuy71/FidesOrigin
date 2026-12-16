@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentUseCasesSmartWalletEN() {
@@ -20,7 +21,7 @@ export default function ContentUseCasesSmartWalletEN() {
           <div className="reveal">
             <h2 className="h2">The Challenge</h2>
             <p className="body-sm" style={{ "marginTop": "16px" }}>A smart wallet can expose direct owner calls, signature-relayed execution, and batch operations. Each implemented entry point needs an explicit policy path and defined failure behavior.</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>The repository's example wallet is not an ERC-4337 account validation implementation. EntryPoint adapters, session keys, and delegated permissions require separate source, security review, and tests.</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>The repository's example wallet is not an ERC-4337 account validation implementation. EntryPoint adapters, session keys, and delegated permissions require separate source, security review, and tests. This wallet example has no address in the current Sepolia deployment registry.</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>The Solution</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
@@ -84,7 +85,7 @@ export default function ContentUseCasesSmartWalletEN() {
           <p>Review the example source and test the execution paths, roles, switches, and evidence required for your deployment.</p>
           <div className="cta-buttons">
             <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantSmartWalletBase.sol" target="_blank" rel="noreferrer" className="btn btn-primary">Review contract source</a>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">Contact engineering</a>
+            <Link href="/contact" className="btn btn-secondary" prefetch={false}>Contact engineering</Link>
           </div>
         </div>
       </div>

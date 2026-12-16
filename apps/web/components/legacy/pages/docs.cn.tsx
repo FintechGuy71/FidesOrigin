@@ -1,6 +1,5 @@
 import { StudioImage } from "@/components/art/Studio";
 import Link from "next/link";
-import { siteMetrics } from "@/i18n/metrics.generated";
 
 export default function ContentDocsCN() {
   return (
@@ -24,7 +23,7 @@ export default function ContentDocsCN() {
       <ul className="docs-nav-tree">
         <li><Link href="/cn/blog" prefetch={false}>博客</Link></li>
         <li><a href="https://github.com/FintechGuy71/FidesOrigin" target="_blank" rel="noopener">GitHub</a></li>
-        <li><Link href="/admin/dashboard" prefetch={false}>控制台</Link></li>
+        <li><Link href="/cn/verification" prefetch={false}>公开验证</Link></li>
       </ul>
     </aside>
 
@@ -33,7 +32,7 @@ export default function ContentDocsCN() {
     
     <div className="docs-content">
       <div className="docs-study"><StudioImage subject="manual" compact priority /></div>
-      <h1>文档 <span className="docs-version">协议 v3.1.0</span></h1>
+      <h1>文档 <span className="docs-version">Sepolia 部署 v3.1.0</span></h1>
       <p className="docs-lead">集成明确的链上风险检查，查阅当前 Sepolia 部署，并理解每项控制的执行边界。</p>
 
       <div className="docs-cards">
@@ -42,7 +41,7 @@ export default function ContentDocsCN() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
           </div>
           <h2>API 参考</h2>
-          <p>地址风险检查、规则管理、批量筛查和实时监测的 REST API 端点。</p>
+          <p>通过 REST 接口查询单个或批量地址风险、读取公开统计并管理规则。</p>
         </Link>
         <Link href="/cn/docs/sdk" className="docs-card" prefetch={false}>
           <div className="docs-card-icon">
@@ -56,7 +55,7 @@ export default function ContentDocsCN() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           </div>
           <h2>Demo</h2>
-          <p>Sepolia 测试网上的交互式演示。筛查地址、查看风险分数，并体验 Guard 的实际效果。</p>
+          <p>通过公开 API 筛查地址，查看风险分数和依据。</p>
         </Link>
         <a href="https://github.com/FintechGuy71/FidesOrigin" className="docs-card" target="_blank" rel="noopener">
           <div className="docs-card-icon">
@@ -70,6 +69,7 @@ export default function ContentDocsCN() {
       <h2>快速开始</h2>
 
       <h3>1. 检查地址</h3>
+      <p className="docs-note">请在服务端填写完整地址和只读密钥。无密钥时可试用<Link href="/cn/docs/api#public" prefetch={false}>公开接口</Link>。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>cURL</span>
@@ -80,6 +80,7 @@ export default function ContentDocsCN() {
       </div>
 
       <h3>2. 安装 SDK</h3>
+      <p className="docs-note">SDK 通过 GitHub Packages 分发。运行安装命令前，请在 <Link href="/cn/docs/sdk#rest-sdk" prefetch={false}>SDK 安装指南</Link>中配置注册表与访问令牌。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>Shell</span>
@@ -87,7 +88,6 @@ export default function ContentDocsCN() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
-      <p className="docs-note">SDK 通过 GitHub Packages 分发。运行安装命令前，请在 <Link href="/cn/docs/sdk#rest-sdk" prefetch={false}>SDK 安装指南</Link>中配置注册表与访问令牌。</p>
 
       <h3>3. Solidity 集成</h3>
       <div className="docs-code-block">
@@ -127,7 +127,7 @@ export default function ContentDocsCN() {
         </div>
         <div className="docs-concept">
           <h3>合规规则</h3>
-          <p>通过 REST API 创建、更新和管理可编程合规规则。基于优先级的评估，支持条件-动作逻辑。</p>
+          <p>授权人员可通过 REST API 配置已注册的风险策略。链上转账策略需另行配置。</p>
         </div>
       </div>
 
@@ -184,7 +184,7 @@ export default function ContentDocsCN() {
           <div className="docs-arch-icon"><svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg></div>
           <div>
             <h3>RiskRegistry</h3>
-            <p>链上存储 {siteMetrics.riskAddresses} 风险档案、制裁名单和实体标签。UUPS 可升级代理位于 <code>0x953f...E896</code>。</p>
+            <p>Sepolia 子图用 <code>onchain_profiles_total</code> 统计已索引的链上风险档案。<code>risk_addresses_total</code> 单独统计链下数据库中的地址记录。 <Link href="/cn/verification" prefetch={false}>公开验证</Link></p>
           </div>
         </div>
         <div className="docs-arch-item">

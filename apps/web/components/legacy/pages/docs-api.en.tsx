@@ -1,4 +1,4 @@
-/* Auto-generated from public/docs/api.html — do not edit by hand. */
+import { DocsEndpoints } from "./docs-endpoints";
 import Link from "next/link";
 
 export default function ContentDocsApiEN() {
@@ -23,7 +23,7 @@ export default function ContentDocsApiEN() {
       <ul className="docs-nav-tree">
         <li><Link href="/blog" prefetch={false}>Blog</Link></li>
         <li><a href="https://github.com/FintechGuy71/FidesOrigin" target="_blank" rel="noopener">GitHub</a></li>
-        <li><Link href="/admin/dashboard" prefetch={false}>Dashboard</Link></li>
+        <li><Link href="/verification" prefetch={false}>Verification</Link></li>
       </ul>
     </aside>
 
@@ -32,7 +32,7 @@ export default function ContentDocsApiEN() {
     
     <div className="docs-content">
       <h1>API Reference <span className="docs-version">REST API v1</span></h1>
-      <p className="docs-lead">REST API for on-chain compliance, risk assessment, and rule management.</p>
+      <p className="docs-lead">Screen addresses, compare off-chain records with indexed Sepolia profiles, and manage risk rules.</p>
 
       <h2>Base URL</h2>
       <div className="docs-base-url">
@@ -40,7 +40,7 @@ export default function ContentDocsApiEN() {
       </div>
 
       <h2>Authentication</h2>
-      <p>For endpoints that require authentication, send an API key using either an <code>Authorization</code> Bearer token or the <code>X-API-Key</code> header.</p>
+      <p>Request a read key from the team for authenticated screening. Rule changes require a separate write key. Configure one of the following headers on your server. Keep all API keys out of browser code. <Link href="/contact" prefetch={false}>Request access</Link></p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>Header (Bearer)</span>
@@ -56,253 +56,7 @@ export default function ContentDocsApiEN() {
         <pre tabIndex={0}><code>X-API-Key: YOUR_API_KEY</code></pre>
       </div>
 
-      <h2>Endpoints</h2>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
-          <code className="docs-endpoint-path">/address/&#123;address&#125;/risk</code>
-        </div>
-        <p>Get the latest risk profile for a specific Ethereum address.</p>
-        <h3>Query Parameters</h3>
-        <ul>
-          <li><code>chainId</code> (optional) — Chain ID, defaults to 1 (Ethereum). Supports <code>sepolia</code> (11155111), <code>base</code> (8453), etc.</li>
-          <li><code>amount</code> (optional) — Reserved field; accepted for forward compatibility but not currently used in the assessment.</li>
-        </ul>
-        <h3>Response</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
-{"\n  "}"chain": "ethereum",
-{"\n  "}"risk_score": 12,
-{"\n  "}"risk_level": "low",
-{"\n  "}"scores": [
-{"\n    "}&#123; "score": 12, "level": "low", "confidence": 0.85, "category": "overall" &#125;
-{"\n  "}],
-{"\n  "}"risk_factors": [
-{"\n    "}&#123; "name": "Behavioral Risk Pattern", "category": "Behavior", "severity": "low" &#125;
-{"\n  "}],
-{"\n  "}"addressType": "wallet",
-{"\n  "}"timestamp": "2026-08-07T15:23:00Z",
-{"\n  "}"relatedEntities": [],
-{"\n  "}"transactionStats": &#123;
-{"\n    "}"totalTransactions": 3421,
-{"\n    "}"totalVolume": 892000
-{"\n  "}&#125;
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
-          <code className="docs-endpoint-path">/risk/check</code>
-        </div>
-        <p>Proxy endpoint for address risk checks. Proxies to the Python backend risk engine.</p>
-        <h3>Query Parameters</h3>
-        <ul>
-          <li><code>address</code> (required) — Ethereum address to check.</li>
-          <li><code>chainId</code> (optional) — Chain ID, defaults to 1.</li>
-        </ul>
-        <h3>Response</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
-{"\n  "}"chain": "ethereum",
-{"\n  "}"overallScore": 12,
-{"\n  "}"overallLevel": "low",
-{"\n  "}"scores": [&#123; "score": 12, "level": "low", "confidence": 0.85 &#125;],
-{"\n  "}"flags": [],
-{"\n  "}"addressType": "wallet",
-{"\n  "}"timestamp": "2026-08-07T15:23:00Z"
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method post">POST</span>
-          <code className="docs-endpoint-path">/address/search</code>
-        </div>
-        <p>Batch risk check for multiple addresses in a single request.</p>
-        <h3>Request Body</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"chainId": 1,
-{"\n  "}"addresses": [
-{"\n    "}"0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee",
-{"\n    "}"0xdAC17F958D2ee523a2206206994597C13D831ec7"
-{"\n  "}],
-{"\n  "}"amount": "1000000000000000000"
-{"\n"}&#125;</code></pre>
-        </div>
-        <h3>Response</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"results": [
-{"\n    "}&#123;
-{"\n      "}"address": "0x742d35cc6634c0532925a3b844bc9e7595f8deee",
-{"\n      "}"chain": "ethereum",
-{"\n      "}"type": "wallet",
-{"\n      "}"risk": &#123; "score": 12, "level": "low", "confidence": 0.85 &#125;,
-{"\n      "}"flags": [],
-{"\n      "}"assessedAt": "2026-08-07T15:23:00Z"
-{"\n    "}&#125;
-{"\n  "}],
-{"\n  "}"summary": &#123;
-{"\n    "}"total": 2,
-{"\n    "}"highRisk": 0,
-{"\n    "}"mediumRisk": 0,
-{"\n    "}"lowRisk": 2
-{"\n  "}&#125;
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
-          <code className="docs-endpoint-path">/rules</code>
-        </div>
-        <p>List compliance rules with pagination.</p>
-        <h3>Query Parameters</h3>
-        <ul>
-          <li><code>status</code> (optional) — Filter by status: <code>active</code>, <code>inactive</code>, <code>draft</code>.</li>
-          <li><code>limit</code> (optional) — Items per page, max 100, default 50.</li>
-          <li><code>offset</code> (optional) — Pagination offset, default 0.</li>
-        </ul>
-        <h3>Response</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"rules": [
-{"\n    "}&#123;
-{"\n      "}"id": "rule_1",
-{"\n      "}"name": "Block Critical Risk Addresses",
-{"\n      "}"description": "Automatically block transactions to addresses with critical risk score",
-{"\n      "}"status": "active",
-{"\n      "}"priority": 100,
-{"\n      "}"conditions": [&#123; "field": "risk.score", "operator": "greater_than", "value": 90 &#125;],
-{"\n      "}"actions": [&#123; "type": "block", "params": &#123; "reason": "Critical risk score exceeded" &#125; &#125;],
-{"\n      "}"createdAt": "2026-08-01T10:00:00Z",
-{"\n      "}"updatedAt": "2026-08-01T10:00:00Z"
-{"\n    "}&#125;
-{"\n  "}],
-{"\n  "}"total": 3,
-{"\n  "}"page": 1,
-{"\n  "}"limit": 50
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method post">POST</span>
-          <code className="docs-endpoint-path">/rules</code>
-        </div>
-        <p>Create a new compliance rule.</p>
-        <h3>Request Body</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"name": "Flag High Risk Mixer",
-{"\n  "}"description": "Flag transactions involving known mixer addresses",
-{"\n  "}"conditions": [
-{"\n    "}&#123; "field": "address.tags", "operator": "contains", "value": "mixer" &#125;
-{"\n  "}],
-{"\n  "}"actions": [
-{"\n    "}&#123; "type": "flag", "params": &#123; "reason": "Mixer interaction detected" &#125; &#125;
-{"\n  "}],
-{"\n  "}"priority": 75
-{"\n"}&#125;</code></pre>
-        </div>
-        <h3>Response</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"id": "rule_4",
-{"\n  "}"name": "Flag High Risk Mixer",
-{"\n  "}"description": "Flag transactions involving known mixer addresses",
-{"\n  "}"status": "active",
-{"\n  "}"priority": 75,
-{"\n  "}"conditions": [...],
-{"\n  "}"actions": [...],
-{"\n  "}"createdAt": "2026-08-07T15:23:00Z",
-{"\n  "}"updatedAt": "2026-08-07T15:23:00Z"
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method patch">PATCH</span>
-          <code className="docs-endpoint-path">/rules/&#123;id&#125;</code>
-        </div>
-        <p>Update an existing compliance rule.</p>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method delete">DELETE</span>
-          <code className="docs-endpoint-path">/rules/&#123;id&#125;</code>
-        </div>
-        <p>Delete a compliance rule.</p>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method get">GET</span>
-          <code className="docs-endpoint-path">/monitor/stats</code>
-        </div>
-        <p>Get dashboard statistics — total addresses assessed, risk distribution, and compliance metrics.</p>
-        <h3>Response</h3>
-        <div className="docs-code-block">
-          <div className="docs-code-header">
-            <span>JSON</span>
-            <button className="docs-code-copy" aria-label="Copy code">Copy</button>
-          </div>
-          <pre tabIndex={0}><code>&#123;
-{"\n  "}"totalAddresses": 20483,
-{"\n  "}"highRiskCount": 142,
-{"\n  "}"mediumRiskCount": 891,
-{"\n  "}"lowRiskCount": 19450,
-{"\n  "}"lastUpdated": "2026-08-07T15:23:00Z"
-{"\n"}&#125;</code></pre>
-        </div>
-      </div>
-
-      <div className="docs-endpoint">
-        <div className="docs-endpoint-header">
-          <span className="docs-method">STATUS</span>
-          <code className="docs-endpoint-path">/monitor/stream</code>
-        </div>
-        <p>Public WebSocket streaming is not enabled on the current serverless deployment. Use the authenticated REST endpoints above. A streaming URL will be published only after it is verified end to end.</p>
-      </div>
+      <DocsEndpoints lang="en" />
 
       <h2>Guard Integration (On-Chain)</h2>
       <p><strong>PreTransactionGuard</strong> exposes read-only address and transaction-intent assessments through contract calls, not REST endpoints. Use the <Link href="/docs/sdk#guard" prefetch={false}>On-Chain SDK</Link> for supported queries. Read-only results do not execute a transfer or protect an unintegrated path. When called inside a transaction, execution costs and authorization depend on the calling context.</p>
@@ -374,7 +128,7 @@ export default function ContentDocsApiEN() {
             <tr>
               <td><code>429</code></td>
               <td>Rate Limited</td>
-              <td>Too many requests (60 per minute per IP)</td>
+              <td>Global or per-endpoint rate limit reached</td>
             </tr>
             <tr>
               <td><code>500</code></td>
@@ -391,7 +145,12 @@ export default function ContentDocsApiEN() {
       </div>
 
       <h2>Rate Limits</h2>
-      <p>API requests are rate-limited to <strong>60 requests per minute per IP address</strong>. The WebSocket stream does not count against this limit.</p>
+      <p>The gateway defaults to 60 requests per IP per minute across endpoints. Each public endpoint also has a separate limit of 20 requests per IP per minute.</p>
+      <ul>
+        <li><code>/public/stats</code></li>
+        <li><code>/public/onchain-profiles</code></li>
+        <li><code>/public/risk-check</code></li>
+      </ul>
     </div>
   </div>
     </>

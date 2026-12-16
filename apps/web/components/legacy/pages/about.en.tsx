@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentAboutEN() {
@@ -9,7 +10,7 @@ export default function ContentAboutEN() {
         <div className="reveal">
           <p className="micro">About</p>
           <h1 className="display">Building trust <span>on-chain</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>We believe compliance should be programmable, deterministic, and transparent — not a black box controlled by third-party APIs.</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>FidesOrigin helps teams screen addresses against off-chain intelligence and test on-chain rules on Sepolia.</p>
         </div>
       </div>
     </section>
@@ -18,25 +19,25 @@ export default function ContentAboutEN() {
       <div className="container">
         <div className="about-mission reveal">
           <h2>Our Mission</h2>
-          <p>To make on-chain compliance as fundamental to Web3 as SSL is to the internet. Every transaction should be screened, every policy should be deterministic, and every rule should be auditable — without sacrificing decentralization.</p>
+          <p>Developers should be able to trace a result back to the data and rule behind it. We publish contract references, test records and the scope of our <Link href="/security" prefetch={false}>internal engineering reviews</Link>.</p>
         </div>
 
         <div className="stats-grid reveal">
           <div className="stat-item">
             <div className="num">3</div>
-            <div className="label">Security Audit Rounds</div>
+            <div className="label">July 2026 reviews</div>
           </div>
           <div className="stat-item">
-            <div className="num">300+</div>
-            <div className="label">Findings Resolved</div>
+            <div className="num">1</div>
+            <div className="label">Public testnet</div>
           </div>
           <div className="stat-item">
             <div className="num">4</div>
-            <div className="label">Product Languages</div>
+            <div className="label">Site languages</div>
           </div>
           <div className="stat-item">
-            <div className="num">0</div>
-            <div className="label">Critical Dependency Findings</div>
+            <div className="num">4</div>
+            <div className="label">Contracts shown above</div>
           </div>
         </div>
       </div>
@@ -50,16 +51,16 @@ export default function ContentAboutEN() {
         </div>
         <div className="values-grid">
           <div className="value-card reveal">
-            <h3>Determinism Over Trust</h3>
-            <p>Compliance rules should execute the same way every time, for every transaction. No hidden logic, no manual exceptions.</p>
+            <h3>Reproducible checks</h3>
+            <p>A rule should give the same result for the same inputs, contract state and policy version.</p>
           </div>
           <div className="value-card reveal">
-            <h3>Transparency Over Opacity</h3>
-            <p>All policies, risk profiles, and screening decisions are on-chain and publicly auditable. Regulators can verify; users can trust.</p>
+            <h3>Traceable evidence</h3>
+            <p>The screening API reads off-chain records. Anyone can check the profiles published on Sepolia against the registry.</p>
           </div>
           <div className="value-card reveal">
-            <h3>Decentralization Over Control</h3>
-            <p>We do not take custody of user keys. Policies execute through explicit protocol roles and verifiable on-chain rules.</p>
+            <h3>Control of keys</h3>
+            <p>Users keep their private keys. Defined contract roles govern who can update policies.</p>
           </div>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentUseCasesSmartWalletJP() {
@@ -20,7 +21,7 @@ export default function ContentUseCasesSmartWalletJP() {
           <div className="reveal">
             <h2 className="h2">課題</h2>
             <p className="body-sm" style={{ "marginTop": "16px" }}>スマートウォレットは、所有者の直接呼び出し、署名リレー実行、バッチ操作を提供できます。実装された各入口に、明示的なポリシーパスと障害時の動作が必要です。</p>
-            <p className="body-sm" style={{ "marginTop": "16px" }}>リポジトリの例示ウォレットは ERC-4337 アカウント検証の実装ではありません。EntryPoint アダプター、セッションキー、委任権限には、別個のソース、セキュリティレビュー、テストが必要です。</p>
+            <p className="body-sm" style={{ "marginTop": "16px" }}>リポジトリの例示ウォレットは ERC-4337 アカウント検証の実装ではありません。EntryPoint アダプター、セッションキー、委任権限には、別個のソース、セキュリティレビュー、テストが必要です。 現在の Sepolia デプロイ一覧に、このサンプルウォレットのアドレスはありません。</p>
 
             <h2 className="h2" style={{ "marginTop": "48px" }}>ソリューション</h2>
             <ul className="uc-checklist" style={{ "marginTop": "16px" }}>
@@ -84,7 +85,7 @@ export default function ContentUseCasesSmartWalletJP() {
           <p>例示ソースを確認し、デプロイに必要な実行パス、ロール、スイッチ、証拠をテストしてください。</p>
           <div className="cta-buttons">
             <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantSmartWalletBase.sol" target="_blank" rel="noreferrer" className="btn btn-primary">コントラクトソースを確認</a>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">技術チームに相談</a>
+            <Link href="/jp/contact" className="btn btn-secondary" prefetch={false}>技術チームに相談</Link>
           </div>
         </div>
       </div>

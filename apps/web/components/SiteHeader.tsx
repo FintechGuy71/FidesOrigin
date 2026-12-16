@@ -7,7 +7,6 @@ import BrandMark from "@/components/BrandMark";
 import { getDictionary } from "@/i18n/dictionaries";
 import { useHydrationReady } from "@/lib/useHydrationReady";
 import { langNames, langPrefix, langShort, locales, localize, type Locale } from "@/i18n/locales";
-import { isPathAvailable } from "@/i18n/route-availability";
 
 type Props = {
   lang: Locale;
@@ -67,32 +66,29 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
   const langHref = (locale: Locale) => pagePath && available.includes(locale) ? localize(pagePath, locale) : homeHref(locale);
   const home = homeHref(lang);
 
-  /* 仅英文存在的路由（case-studies / contact）在非英文站不渲染，避免 404 坏链。 */
-  const visibleLinks = <T extends { path?: string }>(links: T[]) => links.filter((link) => !link.path || isPathAvailable(link.path, lang));
-
   const items: NavItem[] = [
-    { kind: "group", group: { id: "product", label: chrome.navProduct, links: visibleLinks([
+    { kind: "group", group: { id: "product", label: chrome.navProduct, links: [
       { href: `${home}#capabilities`, label: chrome.capabilities },
       { href: localize("/address-check", lang), label: chrome.addressCheck, path: "/address-check" },
       { href: localize("/verification", lang), label: chrome.verification, path: "/verification" },
       { href: localize("/demo", lang), label: chrome.demo, path: "/demo" },
-    ]) } },
-    { kind: "group", group: { id: "developers", label: chrome.navDevelopers, links: visibleLinks([
+    ] } },
+    { kind: "group", group: { id: "developers", label: chrome.navDevelopers, links: [
       { href: localize("/docs/api", lang), label: chrome.apiReference, path: "/docs/api" },
       { href: localize("/docs/sdk", lang), label: chrome.sdk, path: "/docs/sdk" },
       { href: localize("/changelog", lang), label: chrome.changelog, path: "/changelog" },
       { href: "https://github.com/FintechGuy71/FidesOrigin", label: chrome.github, external: true },
-    ]) } },
+    ] } },
     { kind: "link", link: { href: localize("/docs", lang), label: chrome.docs, path: "/docs" } },
     { kind: "link", link: { href: localize("/pricing", lang), label: chrome.pricing, path: "/pricing" } },
     { kind: "link", link: { href: localize("/blog", lang), label: chrome.blog, path: "/blog" } },
-    { kind: "group", group: { id: "company", label: chrome.navCompany, links: visibleLinks([
+    { kind: "group", group: { id: "company", label: chrome.navCompany, links: [
       { href: localize("/about", lang), label: chrome.about, path: "/about" },
       { href: localize("/security", lang), label: chrome.security, path: "/security" },
       { href: localize("/case-studies", lang), label: chrome.caseStudies, path: "/case-studies" },
       { href: localize("/brand", lang), label: chrome.brand, path: "/brand" },
       { href: localize("/contact", lang), label: chrome.contact, path: "/contact" },
-    ]) } },
+    ] } },
   ];
 
   /* 顶层链接的前缀匹配不能抢走分组已经精确认领的路径：/docs/api 与 /docs/sdk 同时
@@ -228,7 +224,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
             {item.group.links.map((link) => renderLink(link, "site-mobile-link site-mobile-sublink"))}
           </div>)}
     </nav>
-    <Link href="/admin/dashboard" prefetch={false} className="site-mobile-dashboard" onClick={() => setMobileOpen(false)}>{chrome.dashboard}<ArrowIcon /></Link>
+    <Link href={localize("/verification", lang)} prefetch={false} className="site-mobile-dashboard" onClick={() => setMobileOpen(false)}>{chrome.verification}<ArrowIcon /></Link>
     <div className="site-mobile-languages">{locales.map((locale) => <a key={locale} href={langHref(locale)} aria-current={locale === lang ? "true" : undefined}>{langShort[locale]}</a>)}</div>
   </>;
 
@@ -309,7 +305,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
             <button className="wallet-btn" id="wallet-btn" aria-label={dict.nav.connect}>{dict.nav.connect}</button>
             <div className="wallet-connected" id="wallet-connected"><div className="wallet-info"><span className="wallet-address" id="wallet-address" /><span className="wallet-network-badge" id="wallet-network">Sepolia</span></div><button className="wallet-disconnect" id="wallet-disconnect" aria-label={dict.nav.disconnect}>{dict.nav.disconnect}</button></div>
           </div>}
-          <Link href="/admin/dashboard" prefetch={false} className="site-dashboard">{chrome.dashboard}<ArrowIcon /></Link>
+          <Link href={localize("/verification", lang)} prefetch={false} className="site-dashboard">{chrome.verification}<ArrowIcon /></Link>
         </div>
         {!ready ? (
           <details name="site-navigation" data-menu="mobile" suppressHydrationWarning>

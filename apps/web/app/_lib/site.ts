@@ -180,16 +180,5 @@ export const jsonLd = {
          全站不存在搜索功能，?q= 无消费者——虚假结构化数据可被 Google
          判为 spammy markup。 */
     },
-    {
-      "@type": "SoftwareApplication",
-      name: "FidesOrigin Protocol",
-      applicationCategory: "FinanceApplication",
-      operatingSystem: "Web3",
-      offers: {
-        "@type": "Offer",
-        price: "0",
-        priceCurrency: "USD",
-      },
-    },
   ],
 };

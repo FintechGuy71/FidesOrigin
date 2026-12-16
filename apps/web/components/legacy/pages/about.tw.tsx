@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentAboutTW() {
@@ -9,7 +10,7 @@ export default function ContentAboutTW() {
         <div className="reveal">
           <p className="micro">關於我們</p>
           <h1 className="display">在鏈上建立<span>信任</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>我們相信，合規應該是可編程、具確定性且透明的——而不是由第三方 API 控制的黑箱。</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>FidesOrigin 提供鏈下地址篩查，讓團隊能在 Sepolia 測試網上驗證鏈上規則。</p>
         </div>
       </div>
     </section>
@@ -18,25 +19,25 @@ export default function ContentAboutTW() {
       <div className="container">
         <div className="about-mission reveal">
           <h2>我們的使命</h2>
-          <p>讓鏈上合規成為 Web3 的基礎，如同 SSL 之於網際網路。每筆交易都應經過篩查，每項策略都應具確定性，每條規則都應可審計——同時不犧牲去中心化。</p>
+          <p>開發者應能追溯一次篩查採用了哪些資料、執行了哪條規則。我們公開合約地址、測試紀錄與<Link href="/tw/security" prefetch={false}>內部工程審查範圍</Link>。</p>
         </div>
 
         <div className="stats-grid reveal">
           <div className="stat-item">
             <div className="num">3</div>
-            <div className="label">安全審計輪數</div>
+            <div className="label">2026 年 7 月內部審查</div>
           </div>
           <div className="stat-item">
-            <div className="num">300+</div>
-            <div className="label">已解決發現項</div>
+            <div className="num">1</div>
+            <div className="label">公開測試網</div>
           </div>
           <div className="stat-item">
             <div className="num">4</div>
-            <div className="label">產品語言</div>
+            <div className="label">網站語言</div>
           </div>
           <div className="stat-item">
-            <div className="num">0</div>
-            <div className="label">嚴重依賴問題</div>
+            <div className="num">4</div>
+            <div className="label">上圖所示合約</div>
           </div>
         </div>
       </div>
@@ -50,16 +51,16 @@ export default function ContentAboutTW() {
         </div>
         <div className="values-grid">
           <div className="value-card reveal">
-            <h3>以確定性取代信任</h3>
-            <p>合規規則在每筆交易中，每次都以相同的方式執行。沒有隱藏邏輯，沒有人工例外。</p>
+            <h3>可重現的檢查</h3>
+            <p>輸入、合約狀態及策略版本相同時，同一條規則應給出相同結果。</p>
           </div>
           <div className="value-card reveal">
-            <h3>以透明取代不透明</h3>
-            <p>所有策略、風險畫像與篩查決策都在鏈上，可供公開審計。監管機構可以驗證，使用者可以信任。</p>
+            <h3>可追溯的證據</h3>
+            <p>篩查 API 會讀取鏈下紀錄。任何人都能透過登錄檔核對已發布至 Sepolia 的資料。</p>
           </div>
           <div className="value-card reveal">
-            <h3>以去中心化取代控制</h3>
-            <p>我們不託管用戶金鑰。策略透過明確的協議角色與可驗證的鏈上規則執行。</p>
+            <h3>使用者保管私鑰</h3>
+            <p>使用者自行保管私鑰，合約中的角色權限決定誰能更新策略。</p>
           </div>
         </div>
       </div>

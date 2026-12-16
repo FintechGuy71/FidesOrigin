@@ -100,6 +100,37 @@ test('aggregate freshness is measured from completion and never extended by a ca
   assert.equal((await read()).value, 2);
 });
 
+test('public risk checks localize evidence without reclassifying signals', async t => {
+  const address = '0x' + '1'.repeat(40);
+  const factors = [
+    { name: 'sanctioned_list', score: 100, description: 'Sepolia RiskRegistry 官方制裁名单在册（链上回读）' },
+    { name: 'scam_list', score: 75, description: '风险情报库在册（钓鱼/诈骗等社区情报；非官方制裁链上回读）' },
+    { name: 'reported_address', score: 10, description: '地址被举报 3 次' },
+    { name: 'custom', score: 10, description: 'Partner evidence' },
+    { name: 'partner', score: 5, description: '地址被举报 3 次' },
+  ];
+  const upstream = { address, risk_level: 'CRITICAL', risk_factors: factors };
+  const fetchMock = t.mock.method(global, 'fetch', async () => Response.json(upstream));
+  /** @type {Array<[string | undefined, RegExp]>} */
+  const cases = [[undefined, /on-chain/], ['en', /on-chain/], ['cn', /链上/], ['tw', /鏈上/], ['jp', /オンチェーン/]];
+  for (const [lang, expected] of cases) {
+    const res = response();
+    await publicHandler(request('GET', { action: 'risk-check', address, lang }), res);
+    assert.equal(res.statusCode, 200);
+    assert.match(res.body.risk_factors[0].description, expected);
+    assert.match(res.body.risk_factors[2].description, /3/);
+    assert.equal(res.body.risk_factors[3].description, 'Partner evidence');
+    assert.deepEqual(res.body.risk_factors[4], factors[4]);
+    assert.equal(res.body.risk_level, 'CRITICAL');
+    if (!lang) assert.match(res.body.risk_factors[1].description, /phishing/i);
+    assert.deepEqual(res.body.risk_factors.map(f => f.score), [100, 75, 10, 10, 5]);
+  }
+  const bad = response();
+  await publicHandler(request('GET', { action: 'risk-check', address, lang: ['cn', 'tw'] }), bad);
+  assert.equal(bad.statusCode, 400);
+  assert.equal(fetchMock.mock.callCount(), 5);
+});
+
 test('public dispatcher preserves strict risk-check validation', async () => {
   let called = false;
   global.fetch = async () => { called = true; throw new Error('unexpected'); };

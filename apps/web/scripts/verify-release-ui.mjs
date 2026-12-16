@@ -116,7 +116,9 @@ async function openHome(browser, name, locale, viewport, expected, image) {
   const dimensions = await assertNoOverflow(page, name);
   const anchors = await page.locator('a').evaluateAll(items => items.map(item => ({ text: item.textContent?.trim(), href: item.getAttribute('href') })));
   assert.ok(anchors.every(item => item.href && item.href !== '#'), `${name} has a placeholder link`);
-  assert.ok(anchors.some(item => item.href === '/contact'), `${name} does not expose the real contact form`);
+  const prefix = locale === '/' ? '' : locale;
+  assert.ok(!anchors.some(item => item.href?.startsWith('/admin')), name + ' links visitors to an administrator page');
+  assert.ok(anchors.some(item => item.href === prefix + '/contact'), `${name} does not expose the real contact form`);
   assert.ok(anchors.some(item => item.href === `https://sepolia.etherscan.io/address/${CONTRACTS.RiskRegistry}`), `${name} has a stale RiskRegistry link`);
   if (image) await screenshot(page, image);
   result.performance[name] = await page.evaluate((edge) => {
