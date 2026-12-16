@@ -33,9 +33,10 @@ function completeNoMatch(s, data) {
   const hash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value) && !/^0x0+$/i.test(value);
   return s.operation === 'screen' && s.quality === 'valid' && s.list_status === 'no_match' &&
     s.degraded === false && !data.error_code && Number.isFinite(data.risk_score) &&
-    data.risk_score >= 0 && data.risk_score < 80 && s.registry_flag === false && !s.community_listed &&
+    data.risk_score >= 0 && data.risk_score < 80 && s.registry_flag === false && s.community_listed === false &&
     Array.isArray(s.sources) && !s.sources.length && Array.isArray(s.reason_codes) && !s.reason_codes.length &&
     Array.isArray(s.covered_sources) && s.covered_sources.length > 0 &&
+    ['ofac', 'hmt', 'openSanctions'].every(name => s.covered_sources.includes(name)) &&
     s.covered_sources.every(source => typeof source === 'string' && source.length > 0) &&
     [s.policy_version, s.data_version].every(value => typeof value === 'string' && value.length > 0) &&
     typeof s.evidence_at === 'string' && typeof s.expires_at === 'string' &&

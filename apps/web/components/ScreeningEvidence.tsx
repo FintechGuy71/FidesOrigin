@@ -20,6 +20,7 @@ const copy = {
     data: 'Data version',
     reason: 'Reason codes',
     details: 'Screening evidence',
+    community: 'Community evidence is incomplete. Review the available signals.',
     unconfirmed: 'Index freshness unverified. Review required.',
   },
   cn: {
@@ -40,6 +41,7 @@ const copy = {
     data: '数据版本',
     reason: '原因码',
     details: '筛查依据',
+    community: '社区风险来源不可用或证据不完整，已保留可核实信号，请人工复核。',
     unconfirmed: '索引时效未核实，需要复核。',
   },
   tw: {
@@ -60,6 +62,7 @@ const copy = {
     data: '資料版本',
     reason: '原因碼',
     details: '篩查依據',
+    community: '社群風險證據不完整，請人工複核現有資訊。',
     unconfirmed: '索引時效未核實，需要複核。',
   },
   jp: {
@@ -80,6 +83,7 @@ const copy = {
     data: 'データ版',
     reason: '理由コード',
     details: '審査の根拠',
+    community: 'コミュニティの情報が不完全です。取得済みの情報を再確認してください。',
     unconfirmed: 'インデックスの鮮度は未確認です。再確認が必要です。',
   },
 };
@@ -108,6 +112,7 @@ export default function ScreeningEvidence({
     <div style={{ overflowWrap: 'anywhere', marginBlockStart: 12 }}>
       <div>{summary}</div>
       <small>{d.note}</small>
+      {s.reason_codes.includes('community_unavailable') && <p>{d.community}</p>}
       <details>
         <summary style={{ cursor: 'pointer' }}>{d.details}</summary>
         <dl>

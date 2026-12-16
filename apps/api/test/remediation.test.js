@@ -221,8 +221,8 @@ test('only a current, complete read-only no-match can be shown as allow', async 
   const assessment = {
     address: ADDRESS, operation: 'screen', chain: 'sepolia', asset: null, action: 'allow',
     transaction_authorized: false, quality: 'valid', list_status: 'no_match',
-    sources: [], covered_sources: ['test-list'], reason_codes: [], policy_version: 'p1',
-    data_version: 'v2', degraded: false, registry_flag: false,
+    sources: [], covered_sources: ['ofac', 'hmt', 'openSanctions'], reason_codes: [], policy_version: 'p1',
+    data_version: 'v2', degraded: false, registry_flag: false, community_listed: false,
     evidence_at: new Date(now - 60000).toISOString(), expires_at: new Date(now + 60000).toISOString(),
     block_number: 1, block_hash: '0x' + '1'.repeat(64), root: '0x' + '2'.repeat(64),
   };
@@ -231,7 +231,7 @@ test('only a current, complete read-only no-match can be shown as allow', async 
     address: ADDRESS, chain: 'sepolia', risk_score: 0, screening,
   }));
   for (const change of [{}, { expires_at: new Date(now - 1).toISOString() }, { address: '0x' + '1'.repeat(40) },
-    { covered_sources: [] }, { registry_flag: true }, { degraded: true }, { data_version: null }, { root: null }]) {
+    { covered_sources: ['ofac'] }, { community_listed: null }, { registry_flag: true }, { degraded: true }, { data_version: null }, { root: null }]) {
     screening = checked({ ...assessment, ...change });
     const output = res();
     await riskHandler(req('GET', undefined, { address: ADDRESS }), output);

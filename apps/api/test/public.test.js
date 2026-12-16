@@ -160,3 +160,18 @@ test('serverless function count stays within the Hobby deployment budget', () =>
   assert.ok(!functions.includes('v1/public/stats.js'));
   assert.ok(!functions.includes('v1/public/risk-check.js'));
 });
+
+test('localizes registry evidence separately from database fallback without asserting a source', () => {
+  const { localizeEvidence } = require('../lib/public/risk-descriptions');
+  const risk_factors = ['Sepolia RiskRegistry 风险标记（链上回读）', '数据库风险标签（链上回读不可用，来源待核）']
+    .map(description => ({ name: 'sanctioned_list', description }));
+  for (const [lang, fromChain, fromDatabase] of [
+    ['en', 'on-chain', 'database'], ['cn', '链上', '数据库'], ['jp', 'オンチェーン', 'データベース'],
+    ['tw', '鏈上', '資料庫'],
+  ]) {
+    const { risk_factors: translated } = localizeEvidence({ risk_factors }, lang);
+    assert.ok(translated[0].description.includes(fromChain));
+    assert.ok(translated[1].description.includes(fromDatabase));
+    for (const row of translated) assert.doesNotMatch(row.description, /OFAC|sanctions|制裁/);
+  }
+});
