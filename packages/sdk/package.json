@@ -36,7 +36,8 @@
     "dev": "tsup --watch",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.examples.json",
-    "prepublishOnly": "pnpm run build"
+    "check:package": "pnpm run build && node scripts/check-package.mjs",
+    "prepublishOnly": "pnpm run check:package"
   },
   "dependencies": {
     "ethers": "^6.0.0",

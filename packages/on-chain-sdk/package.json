@@ -31,7 +31,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "clean": "rm -rf dist",
     "dev": "tsup --watch",
-    "prepublishOnly": "pnpm run build",
+    "check:package": "pnpm run build && node ../sdk/scripts/check-package.mjs",
+    "prepublishOnly": "pnpm run check:package",
     "test": "vitest run"
   },
   "dependencies": {
