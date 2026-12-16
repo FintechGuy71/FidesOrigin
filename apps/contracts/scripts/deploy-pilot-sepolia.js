@@ -12,6 +12,7 @@ const {
   checkChain,
   checkNonce,
   preflight,
+  preview,
   plan,
   recover,
 } = require('./lib/pilot-sepolia.cjs');
@@ -101,6 +102,11 @@ function transport(endpoint, submit) {
     if (body.error) {
       const data = body.error.data;
       throw Object.assign(new PilotRefusal('RPC refused ' + method), {
+        code: body.error.code,
+        unsupportedOverride:
+          /too many arguments|state overrides?.{0,24}(?:disabled|unsupported|not supported)/i.test(
+            String(body.error.message)
+          ),
         data: data?.data ?? data?.result ?? data,
       });
     }
@@ -120,6 +126,13 @@ async function waitForOriginal(log, rpc) {
   throw new PilotRefusal('confirmation timed out');
 }
 
+function deployerKey(raw) {
+  const { assertDeployerKey } = require('./lib/deployer-key.cjs');
+  return assertDeployerKey(
+    typeof raw === 'string' && /^[A-Fa-f0-9]{64}$/.test(raw) ? '0x' + raw : raw
+  );
+}
+
 async function submit(env, scope, bundle, rpc, log) {
   const { ChainWriteLock } = require('../../../data-sync/src/services/chainWriteLock.js');
   const lock = new ChainWriteLock({ required: true, waitMs: 0, env });
@@ -129,8 +142,7 @@ async function submit(env, scope, bundle, rpc, log) {
     for (const [i, tx] of transactions.entries()) {
       await preflight(scope, transactions, i, rpc);
       if (i === 0) {
-        const { assertDeployerKey } = require('./lib/deployer-key.cjs');
-        wallet = new e.Wallet(assertDeployerKey(env.ADMIN_PRIVATE_KEY));
+        wallet = new e.Wallet(deployerKey(env.ADMIN_PRIVATE_KEY));
         check(wallet.address === scope.deployer, 'unexpected signer');
         log.begin(record);
       }
@@ -180,14 +192,13 @@ async function run(args, env, readRpc) {
   const scope = policy(env);
   const bundle = plan(scope);
   if (sending) return submit(env, scope, bundle, rpc, log);
-  await preflight(scope, bundle.transactions, 0, rpc);
+  const estimates = await preview(scope, bundle.transactions, rpc);
   return {
     status: 'planned',
     chainId: bundle.record.chainId,
     addresses: scope.addresses,
     maximumWei: bundle.record.maximumWei,
-    estimated: ['PilotEligibility'],
-    deferred: ['PilotAsset'],
+    ...estimates,
   };
 }
 
@@ -207,4 +218,4 @@ if (require.main === module) {
       process.exitCode = 1;
     });
 }
-module.exports = { run, journal, withRecordedHash };
+module.exports = { run, journal, withRecordedHash, deployerKey };

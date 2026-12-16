@@ -13,14 +13,14 @@ const {
 const templates = [
   {
     name: 'PilotEligibility',
-    gasLimit: 800000n,
+    gasLimit: 5000000n,
     creation: 'm6Q0VnCxaeJ5T95zCKZHs3Oh7gca2KhVrOTJBuiSR0U=',
     runtime: '6bTVeNCjXPN6LCWiGVleRkp/ch2/LtZ6Mz5zb/5T/3U=',
     types: ['address'],
   },
   {
     name: 'PilotAsset',
-    gasLimit: 4200000n,
+    gasLimit: 30000000n,
     creation: 'lz+P9QoYY1XBJnBIVGkErx/ANR6xFwJRP7xcsLwdyf4=',
     runtime: 'DKlGfIq390W2nzAQIFlsSBcNFmHzohHjUX/8y7DKG9M=',
     types: ['address', 'address', 'address', 'address', 'address', 'address', 'address[3]'],
@@ -28,8 +28,8 @@ const templates = [
 ];
 const schema = 'fo-frozen-sepolia-pilot-v1';
 const chainId = 11155111n;
-const maxFeePerGas = 2000000000n;
-const maxPriorityFeePerGas = 25000000n;
+const maxFeePerGas = 250000000n;
+const maxPriorityFeePerGas = 2000000n;
 const cap = e.parseEther('0.01');
 const hash = (hex) => createHash('sha256').update(e.getBytes(hex)).digest('base64');
 const coder = e.AbiCoder.defaultAbiCoder();
@@ -188,13 +188,67 @@ async function preflight(scope, transactions, i, rpc) {
     .reduce((sum, tx) => sum + tx.maxFeePerGas * tx.gasLimit, 0n);
   const balance = BigInt(await rpc('eth_getBalance', [from, 'latest']));
   check(remaining <= cap && balance >= remaining, 'insufficient balance');
-  const { baseFeePerGas } = await rpc('eth_getBlockByNumber', ['latest', false]);
+  const { baseFeePerGas, gasLimit: blockGas } = await rpc('eth_getBlockByNumber', [
+    'latest',
+    false,
+  ]);
+  check(
+    transactions.slice(i).every((tx) => tx.gasLimit <= BigInt(blockGas)),
+    'block gas limit too low'
+  );
   check(BigInt(baseFeePerGas) + maxPriorityFeePerGas <= maxFeePerGas, 'base fee too high');
   await checkNonce(scope, i, rpc);
-  // The asset's constructor requires live eligibility code, so estimate it after CREATE #1.
-  const { data, gasLimit } = transactions[i];
-  const estimate = BigInt(await rpc('eth_estimateGas', [{ from, value: '0x0', data }]));
+  // This check always uses live state, including immediately before the second signature.
+  return { blockGas: String(BigInt(blockGas)), gas: await estimate(scope, transactions[i], rpc) };
+}
+
+function request(scope, tx) {
+  return {
+    from: scope.deployer,
+    value: '0x0',
+    data: tx.data,
+    gas: e.toQuantity(tx.gasLimit),
+    nonce: e.toQuantity(tx.nonce),
+  };
+}
+
+async function estimate(scope, tx, rpc, override) {
+  const params = [request(scope, tx)];
+  if (override) params.push('latest', override);
+  const estimate = BigInt(await rpc('eth_estimateGas', params));
+  const { gasLimit } = tx;
   check(estimate > 0n && estimate <= gasLimit, 'gas estimate exceeds limit');
+  return String(estimate);
+}
+
+async function preview(scope, transactions, rpc) {
+  const { blockGas, gas } = await preflight(scope, transactions, 0, rpc);
+  const estimatedGas = { PilotEligibility: gas };
+  const [eligibility, asset] = transactions;
+  const code = await rpc('eth_call', [request(scope, eligibility), 'latest']);
+  verifyRuntime(scope, 0, code);
+  // PilotEligibility slot zero packs the verifier address below uint64 verifierEpoch = 1.
+  const verifier = BigInt('0x' + eligibility.data.slice(-40));
+  const override = {
+    [scope.deployer]: { nonce: e.toQuantity(asset.nonce) },
+    [scope.addresses[0]]: {
+      code,
+      nonce: '0x1',
+      stateDiff: { [e.ZeroHash]: e.toBeHex((1n << 160n) | verifier, 32) },
+    },
+  };
+  try {
+    estimatedGas.PilotAsset = await estimate(scope, asset, rpc, override);
+  } catch (error) {
+    // Some RPCs reject the third parameter. Never mask execution failures or a high estimate.
+    if (![-32602, -32004].includes(error?.code) && !error?.unsupportedOverride) throw error;
+  }
+  return {
+    blockGas,
+    estimatedGas,
+    estimated: Object.keys(estimatedGas),
+    deferred: estimatedGas.PilotAsset ? [] : ['PilotAsset'],
+  };
 }
 
 // The recovery path uses the original public input and on-chain code. It can run without
@@ -429,6 +483,7 @@ module.exports = {
   checkChain,
   checkNonce,
   preflight,
+  preview,
   plan,
   recover,
 };

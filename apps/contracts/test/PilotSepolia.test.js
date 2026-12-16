@@ -45,7 +45,10 @@ function network(options = {}) {
       case 'eth_getBalance':
         return e.toQuantity(options.balance ?? e.parseEther('0.01'));
       case 'eth_getBlockByNumber':
-        return { baseFeePerGas: e.toQuantity(options.base ?? 1000000n) };
+        return {
+          baseFeePerGas: e.toQuantity(options.base ?? 1473099n),
+          gasLimit: e.toQuantity(options.blockGas ?? 200000000),
+        };
       case 'eth_getCode':
         return arg === owner || (![diamond, registry, roots].includes(arg) && !options.collision)
           ? '0x'
@@ -57,10 +60,15 @@ function network(options = {}) {
       }
       case 'eth_call': {
         if (arg.to === diamond) return e.zeroPadValue(options.risk ?? registry, 32);
+        if (!arg.to) return runtime(0, policy(env), {});
         throw new Error('unexpected call');
       }
       case 'eth_estimateGas':
-        return e.toQuantity(options.estimate ?? 620000);
+        if (params.length === 3) {
+          if (options.overrideError) throw options.overrideError;
+          return e.toQuantity(options.estimateAsset ?? 23137017);
+        }
+        return e.toQuantity(options.estimate ?? 3626141);
       default:
         throw new Error('unexpected ' + method);
     }
@@ -76,6 +84,29 @@ async function refused(run, message) {
 }
 
 describe('Sepolia frozen pilot deployment', function () {
+  it('only normalizes exactly 64 bare hex digits before applying the existing signer policy', function () {
+    const { deployerKey } = require('../scripts/deploy-pilot-sepolia.js');
+    const sample = 'A5'.repeat(32);
+    expect(deployerKey(sample)).to.equal('0x' + sample);
+    expect(deployerKey('0x' + sample)).to.equal('0x' + sample);
+    for (const bad of [sample + '1', sample.slice(1), sample + ' ', '0'.repeat(64), 'Z'.repeat(64)])
+      expect(() => deployerKey(bad)).to.throw();
+  });
+
+  it('defers only unsupported overrides while refusing failed or over-budget asset simulation', async function () {
+    const { run } = require('../scripts/deploy-pilot-sepolia.js');
+    const unsupported = Object.assign(new Error('too many arguments'), { code: -32602 });
+    const summary = await run(['--plan'], env, network({ overrideError: unsupported }).rpc);
+    expect(summary.deferred).to.deep.equal(['PilotAsset']);
+    await refused(
+      run(['--plan'], env, network({ estimateAsset: 30000001 }).rpc),
+      'gas estimate exceeds limit'
+    );
+    await refused(
+      run(['--plan'], env, network({ overrideError: new Error('reverted') }).rpc),
+      'reverted'
+    );
+  });
   it('reads a single finalized anchor, waits without falling back to latest, then pins all checks', async function () {
     const { recover } = require('../scripts/lib/pilot-sepolia.cjs');
     const waiting = receipts({ finalized: '0xf9' });
@@ -122,7 +153,6 @@ describe('Sepolia frozen pilot deployment', function () {
         [roots]: { code: '0x00' },
       };
       for (const [i, tx] of transactions.entries()) {
-        if (i === 1) overrides[scope.addresses[0]] = { code: returnsAddress(verifier) };
         overrides[owner] = {
           balance: e.toQuantity(e.parseEther('0.01')),
           nonce: e.toQuantity(tx.nonce),
@@ -130,11 +160,30 @@ describe('Sepolia frozen pilot deployment', function () {
         const request = {
           from: owner,
           data: tx.data,
-          gas: e.toQuantity(tx.gasLimit),
+          gas: e.toQuantity(8000000),
+          nonce: e.toQuantity(tx.nonce),
           value: '0x0',
         };
         const code = await read('eth_call', [request, 'latest', overrides]);
         expect(e.keccak256(code)).to.equal(e.keccak256(runtime(i, scope, {})));
+        if (i === 0) {
+          overrides[scope.addresses[0]] = {
+            code,
+            nonce: '0x1',
+            stateDiff: { [e.ZeroHash]: e.toBeHex((1n << 160n) | BigInt(verifier), 32) },
+          };
+          for (const [fn, expected] of [
+            ['verifier()', BigInt(verifier)],
+            ['verifierEpoch()', 1n],
+          ]) {
+            const value = await read('eth_call', [
+              { to: scope.addresses[0], data: e.id(fn).slice(0, 10) },
+              'latest',
+              overrides,
+            ]);
+            expect(BigInt(value)).to.equal(expected);
+          }
+        }
         expect(await read('eth_getCode', [scope.addresses[i], 'latest'])).to.equal('0x');
       }
     } finally {
@@ -154,9 +203,25 @@ describe('Sepolia frozen pilot deployment', function () {
     expect(summary).to.include({
       status: 'planned',
       chainId: 11155111,
-      maximumWei: String(e.parseEther('0.01')),
+      maximumWei: String(e.parseEther('0.00875')),
     });
     expect(summary.addresses).to.deep.equal(policy(env).addresses);
+    expect(summary.estimatedGas).to.deep.equal({
+      PilotEligibility: '3626141',
+      PilotAsset: '23137017',
+    });
+    expect(summary.deferred).to.deep.equal([]);
+    const [first, second] = calls.filter(([method]) => method === 'eth_estimateGas');
+    expect(second[1]).to.include({ nonce: e.toQuantity(50), gas: e.toQuantity(30000000) });
+    expect(second[2]).to.equal('latest');
+    expect(second[3][owner]).to.deep.equal({ nonce: e.toQuantity(50) });
+    expect(second[3][summary.addresses[0]]).to.deep.equal({
+      code: runtime(0, policy(env), {}),
+      nonce: '0x1',
+      stateDiff: {
+        [e.ZeroHash]: e.toBeHex((1n << 160n) | BigInt('0x' + first[1].data.slice(-40)), 32),
+      },
+    });
     expect(JSON.stringify(summary)).not.to.contain(owner);
     expect(calls.some(([method]) => method.startsWith('eth_send'))).to.equal(false);
     await refused(run(['--submit'], noSigner, rpc), 'unapproved workflow');
@@ -284,10 +349,11 @@ describe('Sepolia frozen pilot deployment', function () {
       [{ risk: payer }, 'registry changed'],
       [{ pending: 50 }, 'nonce mismatch'],
       [{ nonce: 48 }, 'nonce mismatch'],
-      [{ balance: e.parseEther('0.01') - 1n }, 'insufficient balance'],
+      [{ balance: e.parseEther('0.00875') - 1n }, 'insufficient balance'],
+      [{ blockGas: 29999999 }, 'block gas limit too low'],
       [{ base: 2000000000n }, 'base fee too high'],
       [{ collision: true }, 'CREATE address occupied'],
-      [{ estimate: 800001 }, 'gas estimate exceeds limit'],
+      [{ estimate: 5000001 }, 'gas estimate exceeds limit'],
     ]) {
       const { rpc, calls } = network(opts);
       await refused(preflight(scope, transactions, 0, rpc), reason);
@@ -317,6 +383,9 @@ describe('Sepolia frozen pilot deployment', function () {
       ]);
       expect(tx).to.include({
         type: 2,
+        maxFeePerGas: 250000000n,
+        maxPriorityFeePerGas: 2000000n,
+        gasLimit: [5000000n, 30000000n][i],
         chainId: 11155111n,
         nonce: 49 + i,
         to: null,
