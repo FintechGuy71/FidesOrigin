@@ -1,0 +1,479 @@
+'use strict';
+
+const { expect } = require('chai');
+const e = require('ethers');
+const fs = require('node:fs');
+const path = require('node:path');
+const { plan, policy, checkContext } = require('../scripts/lib/pilot-sepolia.cjs');
+
+// Import no live sync process, Redis client or credential. Cross-check the published allowlist.
+const permissions = fs.readFileSync(
+  path.join(__dirname, '../../../data-sync/src/sepoliaPermissions.js'),
+  'utf8'
+);
+const owner = permissions.match(/const OWNER = '([^']+)'/)[1];
+const {
+  ComplianceEngine: diamond,
+  RiskRegistry: registry,
+  MerkleRiskRegistry: roots,
+} = require('../../../packages/config/deployments.json').networks.sepolia.current;
+const env = { PILOT_DEPLOYER: owner, PILOT_START_NONCE: '49' };
+const simulated = Array.from({ length: 7 }, (_, i) => e.getAddress(e.toBeHex(i + 1000, 20)));
+const [verifier, payer, issuer, pauser, ...witnesses] = simulated;
+
+const submitEnv = {
+  ...env,
+  GITHUB_ACTIONS: 'true',
+  GITHUB_REPOSITORY: 'FintechGuy71/FidesOrigin',
+  GITHUB_WORKFLOW_REF:
+    'FintechGuy71/FidesOrigin/.github/workflows/deploy-pilot-sepolia.yml@refs/heads/main',
+  GITHUB_EVENT_NAME: 'workflow_dispatch',
+  GITHUB_REF: 'refs/heads/main',
+  GITHUB_RUN_ATTEMPT: '1',
+  CONFIRM_DEPLOY: '11155111',
+  PILOT_CONFIRM: 'CREATE_FROZEN_PILOT',
+};
+
+function network(options = {}) {
+  const calls = [];
+  const rpc = async (method, params = []) => {
+    calls.push([method, ...params]);
+    const [arg, tag] = params;
+    switch (method) {
+      case 'eth_chainId':
+        return e.toQuantity(options.chain ?? 11155111);
+      case 'eth_getBalance':
+        return e.toQuantity(options.balance ?? e.parseEther('0.01'));
+      case 'eth_getBlockByNumber':
+        return { baseFeePerGas: e.toQuantity(options.base ?? 1000000n) };
+      case 'eth_getCode':
+        return arg === owner || (![diamond, registry, roots].includes(arg) && !options.collision)
+          ? '0x'
+          : '0x1234';
+      case 'eth_getTransactionCount': {
+        if (arg === owner)
+          return e.toQuantity((tag === 'pending' ? options.pending : options.nonce) ?? 49);
+        return '0x0';
+      }
+      case 'eth_call': {
+        if (arg.to === diamond) return e.zeroPadValue(options.risk ?? registry, 32);
+        throw new Error('unexpected call');
+      }
+      case 'eth_estimateGas':
+        return e.toQuantity(options.estimate ?? 620000);
+      default:
+        throw new Error('unexpected ' + method);
+    }
+  };
+  return { rpc, calls };
+}
+async function refused(run, message) {
+  const error = await run.then(
+    () => null,
+    (error) => error
+  );
+  expect(error?.message).to.equal(message);
+}
+
+describe('Sepolia frozen pilot deployment', function () {
+  it('reads a single finalized anchor, waits without falling back to latest, then pins all checks', async function () {
+    const { recover } = require('../scripts/lib/pilot-sepolia.cjs');
+    const waiting = receipts({ finalized: '0xf9' });
+    const partial = await recover(waiting.record, waiting.hashes, waiting.rpc, true);
+    expect(partial.status).to.equal('awaiting-finality');
+    expect(
+      waiting.calls.some(([method, arg]) => method === 'eth_getBlockByNumber' && arg === 'latest')
+    ).to.equal(false);
+    const complete = receipts({ finalized: '0xfa' });
+    const report = await recover(complete.record, complete.hashes, complete.rpc, true);
+    expect(report).to.include({
+      status: 'verified-frozen',
+      finality: 'finalized',
+      block: '0xfa',
+      blockHash: e.id('fixture block'),
+    });
+    const reads = complete.calls.filter(
+      ([method]) => method === 'eth_call' || method === 'eth_getCode'
+    );
+    expect(reads.every(([, _, tag]) => tag === '0xfa')).to.equal(true);
+    expect(
+      complete.calls.filter(
+        ([method, arg]) => method === 'eth_getBlockByNumber' && arg === 'finalized'
+      )
+    ).to.have.length(1);
+  });
+  it('executes both pinned constructors with eth_call on an empty in-process EDR chain', async function () {
+    this.timeout(30000);
+    const hre = (await import('hardhat')).default;
+    const local = hre.config.networks.hardhat;
+    expect(local.type).to.equal('edr-simulated');
+    expect(local.forking?.enabled).not.to.equal(true);
+    const conn = await hre.network.create({ network: 'hardhat', override: { chainId: 11155111 } });
+    try {
+      expect(conn.networkConfig.type).to.equal('edr-simulated');
+      expect(conn.networkConfig.forking?.enabled).not.to.equal(true);
+      const read = (method, params) => conn.provider.request({ method, params });
+      const scope = policy(env);
+      const { transactions } = plan(scope, simulated);
+      const returnsAddress = (address) => '0x73' + address.slice(2) + '60005260206000f3';
+      const overrides = {
+        [diamond]: { code: returnsAddress(registry) },
+        [registry]: { code: '0x00' },
+        [roots]: { code: '0x00' },
+      };
+      for (const [i, tx] of transactions.entries()) {
+        if (i === 1) overrides[scope.addresses[0]] = { code: returnsAddress(verifier) };
+        overrides[owner] = {
+          balance: e.toQuantity(e.parseEther('0.01')),
+          nonce: e.toQuantity(tx.nonce),
+        };
+        const request = {
+          from: owner,
+          data: tx.data,
+          gas: e.toQuantity(tx.gasLimit),
+          value: '0x0',
+        };
+        const code = await read('eth_call', [request, 'latest', overrides]);
+        expect(e.keccak256(code)).to.equal(e.keccak256(runtime(i, scope, {})));
+        expect(await read('eth_getCode', [scope.addresses[i], 'latest'])).to.equal('0x');
+      }
+    } finally {
+      await conn.close();
+    }
+  });
+  it('defaults to keyless dry run and never accesses the signing environment for reads', async function () {
+    const { run } = require('../scripts/deploy-pilot-sepolia.js');
+    const noSigner = {
+      ...env,
+      get ADMIN_PRIVATE_KEY() {
+        throw new Error('key access');
+      },
+    };
+    const { calls, rpc } = network();
+    const summary = await run([], noSigner, rpc);
+    expect(summary).to.include({
+      status: 'planned',
+      chainId: 11155111,
+      maximumWei: String(e.parseEther('0.01')),
+    });
+    expect(summary.addresses).to.deep.equal(policy(env).addresses);
+    expect(JSON.stringify(summary)).not.to.contain(owner);
+    expect(calls.some(([method]) => method.startsWith('eth_send'))).to.equal(false);
+    await refused(run(['--submit'], noSigner, rpc), 'unapproved workflow');
+    await refused(run(['--recover', '--submit'], noSigner, rpc), 'invalid mode');
+    await refused(run(['--plan'], noSigner, network({ pending: 50 }).rpc), 'nonce mismatch');
+  });
+
+  it('syncs only the original hash before any send and opens no signing interface on recovery', async function () {
+    const { run, journal, withRecordedHash } = require('../scripts/deploy-pilot-sepolia.js');
+    const os = require('node:os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fo-frozen-journal-'));
+    const { record, hashes, rpc } = receipts();
+    try {
+      const log = journal(dir);
+      log.begin(record);
+      expect(() => log.begin(record)).to.throw();
+      let attempts = 0;
+      const lost = async () => {
+        attempts++;
+        expect(log.read().hashes).to.deep.equal([hashes[0]]);
+        throw new Error('response lost');
+      };
+      const emitted = [];
+      await refused(
+        withRecordedHash(log, 0, hashes[0], (x) => emitted.push(x), lost),
+        'response lost'
+      );
+      expect(emitted[0].hash).to.equal(hashes[0]);
+      await withRecordedHash(log, 0, hashes[0], () => {}, lost).catch(() => {});
+      expect(attempts).to.equal(1);
+      const noKey = {
+        PILOT_JOURNAL_DIR: dir,
+        get ADMIN_PRIVATE_KEY() {
+          throw new Error('key access');
+        },
+      };
+      expect((await run(['--recover'], noKey, rpc)).status).to.equal('incomplete');
+      await withRecordedHash(
+        log,
+        1,
+        hashes[1],
+        () => {},
+        async () => hashes[1]
+      );
+      expect((await run(['--recover'], noKey, rpc)).status).to.equal('verified-frozen');
+      noKey.PILOT_REQUIRE_FINALIZED = 'true';
+      expect(
+        (await run(['--recover'], noKey, receipts({ finalized: '0xfb' }).rpc)).finality
+      ).to.equal('finalized');
+      for (const file of fs.readdirSync(dir)) {
+        const contents = fs.readFileSync(path.join(dir, file), 'utf8');
+        expect(contents).not.to.match(/private|signature|serialized|raw|mnemonic/i);
+        for (const address of simulated) expect(contents).not.to.contain(address);
+      }
+    } finally {
+      for (const file of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, file));
+      fs.rmdirSync(dir);
+    }
+  });
+  it('recovers only original receipts and verifies runtime, constructor, balances and both frozen denials', async function () {
+    const { recover } = require('../scripts/lib/pilot-sepolia.cjs');
+    const { rpc, record, hashes, calls } = receipts();
+    const result = await recover(record, hashes, rpc);
+    expect(result).to.include({
+      status: 'verified-frozen',
+      frozen: true,
+      transfers: 0,
+      payerBalance: '1000',
+      remaining: '120',
+    });
+    expect(result.denials).to.deep.equal({ expired: 'Inactive', unsigned: 'Inactive' });
+    expect(result.paidWei).to.equal(String(2n * 510000n * 25000001n));
+    expect(calls.some(([method]) => method.startsWith('eth_send'))).to.equal(false);
+    for (const [options, message] of [
+      [{ status: '0x0' }, 'creation failed'],
+      [{ code: true }, 'runtime mismatch'],
+      [{ immutable: true }, 'immutable mismatch'],
+      [{ wrongTarget: true }, 'unexpected receipt'],
+      [{ nonce: '0xff' }, 'transaction mismatch'],
+      [{ alterData: true }, 'transaction mismatch'],
+      [{ value: '0x1' }, 'transaction mismatch'],
+      [{ unfrozen: true }, 'state mismatch'],
+      [{ wrongRevert: true }, 'expected Inactive'],
+      [{ permitted: true }, 'expected Inactive'],
+      [{ wrongBalance: true }, 'state mismatch'],
+      [{ wrongBlock: true }, 'receipt block changed'],
+    ]) {
+      const mock = receipts(options);
+      await refused(recover(mock.record, mock.hashes, mock.rpc), message);
+    }
+  });
+
+  it('keeps partial and unmined recovery explicit and never requests a new transaction', async function () {
+    const { recover } = require('../scripts/lib/pilot-sepolia.cjs');
+    const { rpc, record, hashes } = receipts();
+    expect((await recover(record, [hashes[0]], rpc)).status).to.equal('incomplete');
+    expect((await recover(record, hashes, receipts({ pending: true }).rpc)).status).to.equal(
+      'unconfirmed'
+    );
+    await refused(recover({ ...record, start: 50 }, hashes, rpc), 'invalid journal');
+  });
+  it('accepts only the first approved dispatch on main and a pinned public deployer', function () {
+    expect(() => checkContext(submitEnv)).not.to.throw();
+    for (const field of Object.keys(submitEnv).filter(
+      (field) => !field.startsWith('PILOT_START') && field !== 'PILOT_DEPLOYER'
+    )) {
+      expect(() => checkContext({ ...submitEnv, [field]: 'unexpected' })).to.throw(
+        'unapproved workflow'
+      );
+    }
+    expect(() => policy({ ...env, PILOT_DEPLOYER: payer })).to.throw('unexpected deployer');
+    for (const nonce of ['', '-1', '03', '3.0', '1e6', '9007199254740991', undefined])
+      expect(() => policy({ ...env, PILOT_START_NONCE: nonce })).to.throw('invalid expected nonce');
+    expect(() => plan(policy(env), [owner, ...simulated.slice(1)])).to.throw(
+      'invalid synthetic roles'
+    );
+  });
+
+  it('stops before any signing on network, registry, nonce, fees, balance, gas or address drift', async function () {
+    const { preflight } = require('../scripts/lib/pilot-sepolia.cjs');
+    const scope = policy(env);
+    const { transactions } = plan(scope, simulated);
+    for (const [opts, reason] of [
+      [{ chain: 1 }, 'unexpected chain'],
+      [{ risk: payer }, 'registry changed'],
+      [{ pending: 50 }, 'nonce mismatch'],
+      [{ nonce: 48 }, 'nonce mismatch'],
+      [{ balance: e.parseEther('0.01') - 1n }, 'insufficient balance'],
+      [{ base: 2000000000n }, 'base fee too high'],
+      [{ collision: true }, 'CREATE address occupied'],
+      [{ estimate: 800001 }, 'gas estimate exceeds limit'],
+    ]) {
+      const { rpc, calls } = network(opts);
+      await refused(preflight(scope, transactions, 0, rpc), reason);
+      expect(calls.some(([method]) => method.startsWith('eth_send'))).to.equal(false);
+    }
+    const { rpc, calls } = network();
+    await preflight(scope, transactions, 0, rpc);
+    const estimates = calls.filter(([method]) => method === 'eth_estimateGas');
+    expect(estimates).to.have.length(1);
+    expect(estimates[0][1]).to.include({ from: owner, value: '0x0', data: transactions[0].data });
+    expect(estimates[0][1]).not.to.have.property('to');
+  });
+  it('rebuilds exactly two CREATE transactions from pinned bytecode, addresses and nonce', function () {
+    const scope = policy(env);
+    const { transactions, record } = plan(scope, simulated);
+    expect(transactions).to.have.length(2);
+    const eligibility = e.getCreateAddress({ from: owner, nonce: 49 });
+    const asset = e.getCreateAddress({ from: owner, nonce: 50 });
+    const args = [[verifier], [diamond, roots, eligibility, payer, issuer, pauser, witnesses]];
+    let total = 0n;
+    for (const [i, tx] of transactions.entries()) {
+      const name = ['PilotEligibility', 'PilotAsset'][i];
+      const artifact = require('../artifacts/contracts/pilot/' + name + '.sol/' + name + '.json');
+      const expectedData = e.concat([
+        artifact.bytecode,
+        new e.Interface(artifact.abi).encodeDeploy(args[i]),
+      ]);
+      expect(tx).to.include({
+        type: 2,
+        chainId: 11155111n,
+        nonce: 49 + i,
+        to: null,
+        value: 0n,
+        data: expectedData,
+      });
+      expect(record.targets[i]).to.include({
+        name,
+        address: [eligibility, asset][i],
+        dataHash: e.keccak256(expectedData),
+      });
+      total += tx.gasLimit * tx.maxFeePerGas;
+    }
+    expect(total).to.be.greaterThan(0n);
+    expect(total <= e.parseEther('0.01')).to.equal(true);
+    for (const value of simulated) expect(JSON.stringify(record)).not.to.contain(value);
+    expect(JSON.stringify(record)).not.to.contain('bytecode');
+  });
+});
+// Synthetic RPC responses use the compiler artifact's own immutable references and ABI.
+// They require no provider, account key, signature or live transaction.
+function runtime(index, scope, options) {
+  const name = ['PilotEligibility', 'PilotAsset'][index];
+  const artifact = require('../artifacts/contracts/pilot/' + name + '.sol/' + name + '.json');
+  const bytes = e.getBytes(artifact.deployedBytecode);
+  const short = (s) => e.concat([e.zeroPadBytes(e.toUtf8Bytes(s), 31), e.toBeHex(s.length, 1)]);
+  const domain = {
+    chainId: 11155111,
+    name: 'FidesOrigin Pilot',
+    version: '1',
+    verifyingContract: scope.addresses[1],
+  };
+  const words =
+    index === 0
+      ? [owner]
+      : [
+          e.TypedDataEncoder.hashDomain(domain),
+          e.toBeHex(11155111),
+          scope.addresses[1],
+          e.id(domain.name),
+          e.id('1'),
+          short(domain.name),
+          short('1'),
+          diamond,
+          registry,
+          roots,
+          scope.addresses[0],
+          owner,
+          pauser,
+        ];
+  Object.values(artifact.immutableReferences).forEach((refs, i) => {
+    for (const { start } of refs) bytes.set(e.getBytes(e.zeroPadValue(words[i], 32)), start);
+  });
+  if (options.code) bytes[1] ^= 1;
+  if (options.immutable) bytes[Object.values(artifact.immutableReferences)[0][0].start] ^= 1;
+  return e.hexlify(bytes);
+}
+
+function receipts(options = {}) {
+  const scope = policy(env);
+  const { transactions, record } = plan(scope, simulated);
+  const hashes = [e.id('fixture tx 1'), e.id('fixture tx 2')];
+  const calls = [];
+  const blockHash = e.id('fixture block');
+  const interfaces = ['PilotEligibility', 'PilotAsset'].map(
+    (name) =>
+      new e.Interface(
+        require('../artifacts/contracts/pilot/' + name + '.sol/' + name + '.json').abi
+      )
+  );
+  const rpc = async (method, params = []) => {
+    calls.push([method, ...params]);
+    const [arg] = params;
+    const i = hashes.indexOf(arg);
+    const j = scope.addresses.indexOf(arg?.to ?? arg);
+    switch (method) {
+      case 'eth_chainId':
+        return e.toQuantity(11155111);
+      case 'eth_getBlockByNumber':
+        return {
+          hash: options.wrongBlock ? e.id('other') : blockHash,
+          number: arg === 'latest' ? '0x100' : arg === 'finalized' ? options.finalized : arg,
+          timestamp: e.toQuantity(1900000000),
+        };
+      case 'eth_getTransactionReceipt':
+        return options.pending
+          ? null
+          : {
+              transactionHash: arg,
+              blockNumber: '0xfa',
+              blockHash,
+              from: owner,
+              to: null,
+              contractAddress: options.wrongTarget ? owner : scope.addresses[i],
+              status: options.status ?? '0x1',
+              gasUsed: e.toQuantity(510000),
+              effectiveGasPrice: e.toQuantity(25000001n),
+            };
+      case 'eth_getTransactionByHash': {
+        const tx = transactions[i];
+        return {
+          hash: arg,
+          blockHash,
+          blockNumber: '0xfa',
+          from: owner,
+          to: null,
+          value: options.value ?? '0x0',
+          type: '0x2',
+          chainId: e.toQuantity(tx.chainId),
+          nonce: options.nonce ?? e.toQuantity(tx.nonce),
+          input: options.alterData ? '0x01' : tx.data,
+          gas: e.toQuantity(tx.gasLimit),
+          maxFeePerGas: e.toQuantity(tx.maxFeePerGas),
+          maxPriorityFeePerGas: e.toQuantity(tx.maxPriorityFeePerGas),
+          accessList: [],
+        };
+      }
+      case 'eth_getCode':
+        return runtime(j, scope, options);
+      case 'eth_call': {
+        const api = interfaces[j];
+        const { name, args } = api.parseTransaction({ data: arg.data });
+        if (name === 'executeTransfer') {
+          expect(args[0].from).to.equal(payer);
+          expect(args[0].to).not.to.equal(payer);
+          expect(args[1]).to.equal('0x');
+          expect(args[2]).to.equal('0x');
+          if (options.permitted) return '0x';
+          throw Object.assign(new Error('reverted'), {
+            data: api.getError(options.wrongRevert ? 'InvalidPermit' : 'Inactive').selector,
+          });
+        }
+        const value = {
+          GOVERNOR: owner,
+          verifier,
+          verifierEpoch: 1,
+          qualification: 0,
+          DIAMOND: diamond,
+          ROOTS: roots,
+          REGISTRY: registry,
+          ELIGIBILITY: scope.addresses[0],
+          PAUSER: pauser,
+          issuer,
+          issuerEpoch: 1,
+          isWitness: witnesses.includes(args.at(0)),
+          frozen: !options.unfrozen,
+          round: 1,
+          totalSupply: 1000,
+          balanceOf: args.at(0) === payer && !options.wrongBalance ? 1000 : 0,
+          remaining: 120,
+          nonceUsed: false,
+        }[name];
+        return api.encodeFunctionResult(name, [value]);
+      }
+      default:
+        throw new Error('unexpected ' + method);
+    }
+  };
+  return { rpc, calls, hashes, record };
+}
