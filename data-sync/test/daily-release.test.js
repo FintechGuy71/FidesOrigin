@@ -98,6 +98,11 @@ test('a finalized snapshot can activate only its original run, signed journal an
   };
   const at = Date.parse(observedAt);
   validateFinality(release, [], proof, at);
+  const signed = [{ phase: 'signed', hash: '0x' + 'd'.repeat(64), kind: 'profiles' }];
+  assert.throws(() => validateFinality(release, signed, {
+    ...proof, journal_digest: digest(signed),
+    verified: [{ ...signed[0], block: 122, finalized: true, skipped: 1, recovery_only: true }],
+  }, at), /finality/);
   for (const change of [
     p => { p.version = 'f'.repeat(64); },
     p => { p.chainId = 1; },

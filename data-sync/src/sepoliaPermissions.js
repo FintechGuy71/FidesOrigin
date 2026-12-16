@@ -172,6 +172,19 @@ async function estimatePlan(provider, manifest, currentRoot, entries, initialPro
   const changes = new Set(manifest.changed);
   const changed = entries.filter(row => changes.has(row.address));
   requirePolicy(changed.length === changes.size, 'missing changed profile');
+  // RiskRegistry emits a skip and still returns success on a recent update.
+  // Gas estimation cannot reveal this, so inspect every batch before staging.
+  if (changed.length) {
+    const now = (await provider.getBlock('latest'))?.timestamp;
+    requirePolicy(Number.isSafeInteger(now) && now > 0, 'missing chain timestamp');
+    for (const { address } of changed) {
+      const profile = initialProfiles?.get(address.toLowerCase());
+      const updated = profile?.lastUpdated;
+      requirePolicy(Number.isSafeInteger(updated) && updated >= 0 && profile.exists === (updated > 0),
+        'missing profile timestamp');
+      requirePolicy(!profile.exists || now - updated >= 3600, 'changed profile in cooldown');
+    }
+  }
   const calls = [];
   for (let i = 0; i < changed.length; i += batchSize) {
     const rows = changed.slice(i, i + batchSize);

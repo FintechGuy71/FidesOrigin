@@ -99,6 +99,10 @@ function mockOperator(overrides = {}) {
     recorded = [],
     calls = [];
   const provider = {
+    async getBlock(tag) {
+      assert.equal(tag, 'latest');
+      return { timestamp: 10000 };
+    },
     async getNetwork() {
       return { chainId: 11155111n };
     },
@@ -394,7 +398,8 @@ test('a complete daily plan that exceeds the shared fee cap fails before the fir
   });
   const rows = [1, 2, 3, 4].map(n => ({ ...entries[0], address: '0x' + String(n).repeat(40) }));
   const manifest = { root, changed: rows.map(row => row.address), removed: [], repair: [] };
-  await assert.rejects(estimatePlan(op.signer.provider, manifest, root, rows, new Map(), 1), /budget/);
+  const initial = new Map(rows.map(row => [row.address, { exists: false, lastUpdated: 0 }]));
+  await assert.rejects(estimatePlan(op.signer.provider, manifest, root, rows, initial, 1), /budget/);
   assert.deepEqual(op.sent, []);
   assert.deepEqual(op.recorded, []);
 });
@@ -403,7 +408,8 @@ test('the prepared call set binds the current nonce, exact input and original si
   const { estimatePlan } = require('../src/sepoliaPermissions');
   const op = mockOperator();
   const manifest = { root, changed: [account], removed: [removed], repair: [] };
-  const calls = await estimatePlan(op.signer.provider, manifest, id('previous'), entries, new Map(), 50);
+  const initial = new Map([[account, { exists: false, lastUpdated: 0 }]]);
+  const calls = await estimatePlan(op.signer.provider, manifest, id('previous'), entries, initial, 50);
   assert.deepEqual(calls.map(call => [call.kind, call.nonce]), [['profiles', 5], ['merkle', 6], ['delist', 7]]);
   t.mock.getter(Transaction.prototype, 'from', () => owner);
   const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
@@ -414,4 +420,23 @@ test('the prepared call set binds the current nonce, exact input and original si
   assert.equal(op.sent.length, 1);
   await assert.rejects(p.runner.sendTransaction(publish), /nonce/);
   assert.equal(op.sent.length, 1);
+});
+
+test('cooldown in the last changed batch stops the entire plan using chain time before estimating gas', async () => {
+  const { estimatePlan } = require('../src/sepoliaPermissions');
+  const rows = [...entries, { ...entries[0], address: removed }];
+  const manifest = { root, changed: [account, removed], removed: [], repair: [] };
+  let estimates = 0;
+  const op = mockOperator({ estimateGas: async () => { estimates++; return 90000n; } });
+  const initial = new Map([[account, { exists: false, lastUpdated: 0 }]]);
+  const plan = () => estimatePlan(op.signer.provider, manifest, root, rows, initial, 1);
+  await assert.rejects(plan(), /profile timestamp/);
+  initial.set(removed, { exists: true, lastUpdated: 6401 });
+  await assert.rejects(plan(), /cooldown/);
+  assert.equal(estimates, 0);
+  assert.deepEqual(op.recorded, []);
+  initial.get(removed).lastUpdated = 6400;
+  assert.equal((await plan()).length, 2);
+  op.signer.provider.getBlock = async () => null;
+  await assert.rejects(plan(), /chain timestamp/);
 });

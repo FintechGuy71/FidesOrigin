@@ -5,11 +5,12 @@ const { planDailyRelease, planRemovals, digest } = require('../src/dailyRelease'
 const { estimatePlan } = require('../src/sepoliaPermissions');
 const { readHistory, prepare, appendRecord, recoveryRef } = require('../src/dailyStore');
 const { savePlan, journalPath, seal, report } = require('../src/dailyHandoff');
-const { verifyAll, submissions } = require('./verify-daily-finality');
+const { verifyRecovery, submissions } = require('./verify-daily-finality');
 const { withBackend } = require('./push-to-backend-db');
 const { writeSyncReport } = require('../src/dailyEvidence');
 
-async function reconcile({ previous, prepared }, verify = verifyAll) {
+async function reconcile({ previous, prepared }, verify = verifyRecovery) {
+  const receipts = [];
   const prior = new Set([
     ...Object.keys(previous?.manifest.members ?? {}), ...(previous?.manifest.pending_removals ?? []),
   ]);
@@ -17,21 +18,27 @@ async function reconcile({ previous, prepared }, verify = verifyAll) {
     // Never re-sign a lost response. Re-read only the existing hashes and
     // refuse the new plan if any prior outcome is ambiguous or unfinalized.
     const signed = submissions(row.journal, { requireSigned: true });
-    await verify(signed, undefined, { timeout: 0 });
+    if (row.manifest.calls && !signed.every((item, index) => {
+      const call = row.manifest.calls[index];
+      return call && call.kind === item.kind && call.nonce === item.nonce &&
+        call.dataHash === item.dataHash && item.version === row.version;
+    })) throw Error('Prior journal does not match the prepared plan');
+    receipts.push({ version: row.version, verified: await verify(signed) });
     for (const a of [...row.manifest.removed, ...row.manifest.pending_removals]) prior.add(a);
   }
-  return [...prior];
+  return { prior: [...prior], receipts };
 }
 
 async function prepareDaily({ contract, provider, currentRoot, batchSize, sanctioned, entries, ...input }, env = process.env) {
   const history = await withBackend(readHistory);
   if (history.storage !== 'postgres') throw Error('Migration 009 required before signing');
-  const prior = await reconcile(history);
+  const { prior, receipts } = await reconcile(history);
   const removals = await planRemovals(contract, entries, sanctioned, prior, Math.floor(Date.now() / 1000));
   const release = planDailyRelease({
     ...input, ...removals, entries, runId: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA,
     previous: history.previous, recovered: history.prepared.map(recoveryRef), storage: history.storage,
   });
+  release.manifest.recovery_receipts = receipts;
   release.manifest.calls = await estimatePlan(provider, release.manifest, currentRoot,
     entries, input.initialProfiles, batchSize);
   release.version = digest(release.manifest);

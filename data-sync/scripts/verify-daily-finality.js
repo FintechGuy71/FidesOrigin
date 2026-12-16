@@ -28,7 +28,7 @@ const events = new Interface([
   'event MerkleRootUpdated(bytes32 indexed oldRoot,bytes32 indexed newRoot,uint256 timestamp,string version)',
 ]);
 
-function verifyEvents(tx, receipt, kind) {
+function verifyEvents(tx, receipt, kind, recovering) {
   const decoded = receipt.logs
     .filter((log) => getAddress(log.address) === getAddress(tx.to))
     .map((log) => events.parseLog(log))
@@ -53,23 +53,23 @@ function verifyEvents(tx, receipt, kind) {
   }
   const [accounts, scores, tiers, flags] = args;
   const done = decoded.filter((e) => e.name === 'BatchUpdateCompleted');
+  const outcomes = decoded.filter(e => ['RiskProfileUpdated', 'BatchUpdateSkipped'].includes(e.name));
   check(
-    done.length === 1 &&
-      Number(done[0].args.count) === accounts.length &&
-      !decoded.some((e) => e.name === 'BatchUpdateSkipped') &&
-      updates.length === accounts.length &&
-      updates.every(
-        ({ args: a }, i) =>
-          a.account === accounts[i] &&
-          a.score === scores[i] &&
-          a.tier === tiers[i] &&
-          a.sanctioned === flags[i]
-      ),
+    accounts.length > 0 && new Set(accounts).size === accounts.length &&
+      done.length === 1 && decoded.at(-1) === done[0] &&
+      Number(done[0].args.count) === updates.length && outcomes.length === accounts.length &&
+      outcomes.every(({ name, args: a }, i) => name === 'BatchUpdateSkipped'
+        ? recovering && a.index === BigInt(i) && a.addr === accounts[i] && a.reason === 'Update too frequent'
+        : a.account === accounts[i] && a.score === scores[i] && a.tier === tiers[i] && a.sanctioned === flags[i]),
     'profile events'
   );
+  if (updates.length < accounts.length) return {
+    applied: updates.length, skipped: accounts.length - updates.length,
+    skipped_indices: outcomes.flatMap((e, i) => e.name === 'BatchUpdateSkipped' ? [i] : []),
+  };
 }
 
-function verifyTransaction(row, tx, receipt, block, operator = OWNER) {
+function verifyTransaction(row, tx, receipt, block, operator = OWNER, recovering = false) {
   const contract = row.kind === 'merkle' ? MERKLE : RISK;
   check(
     tx.hash === row.hash &&
@@ -125,7 +125,7 @@ function verifyTransaction(row, tx, receipt, block, operator = OWNER) {
       signed.maxFeePerGas * signed.gasLimit === BigInt(row.maximumWei),
     'fee'
   );
-  verifyEvents(tx, receipt, row.kind);
+  const effects = verifyEvents(tx, receipt, row.kind, recovering);
   return {
     hash: row.hash,
     kind: row.kind,
@@ -134,10 +134,21 @@ function verifyTransaction(row, tx, receipt, block, operator = OWNER) {
     gasUsed: Number(gas),
     feeWei: String(gas * price),
     finalized: true,
+    ...(recovering ? { recovery_only: true, ...effects } : {}),
   };
 }
 
 async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
+  return verifyReceipts(rows, read, timeout, false);
+}
+
+// A recovery result accounts for the previous nonce. It can never satisfy
+// the activation proof. The next plan is derived from a fresh state diff.
+async function verifyRecovery(rows, read = rpc) {
+  return verifyReceipts(rows, read, 0, true);
+}
+
+async function verifyReceipts(rows, read, timeout, recovering) {
   if (!rows.length) return [];
   check(
     new Set(rows.map((r) => r.hash)).size === rows.length &&
@@ -186,7 +197,11 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
       check(receipt.blockNumber === seen.number && receipt.blockHash === seen.hash &&
         isHexString(seen.hash, 32), 'receipt moved before finality');
       const block = await read(url, 'eth_getBlockByNumber', [receipt.blockNumber, false]);
-      verified.push(verifyTransaction(row, tx, receipt, block));
+      const result = verifyTransaction(row, tx, receipt, block, OWNER, recovering);
+      if (result.skipped) {
+        result.effects_digest = await recoverPartialBatch(read, url, tx, block, result.skipped_indices);
+      }
+      verified.push(result);
     }
     return verified;
   });
@@ -199,6 +214,27 @@ const state = new Interface([
   'function getSanctionedAddresses() view returns(address[])',
   'function getRiskProfile(address) view returns(uint8,uint8,bytes32[],uint256,bool)',
 ]);
+
+async function recoverPartialBatch(read, url, tx, block, skippedIndices) {
+  const [accounts, scores, tiers, flags, tags] = events.parseTransaction({ data: tx.input }).args;
+  const profiles = [];
+  const now = BigInt(block.timestamp);
+  for (let i = 0; i < accounts.length; i++) {
+    const data = state.encodeFunctionData('getRiskProfile', [accounts[i]]);
+    const encoded = await read(url, 'eth_call', [{ to: RISK, data }, block.number]);
+    const [score, tier, actual, updated, listed] = state.decodeFunctionResult('getRiskProfile', encoded);
+    if (skippedIndices.includes(i)) {
+      check(updated > 0n && updated <= now && now - updated < 3600n, 'unexplained cooldown');
+    } else {
+      check(updated === now && score === scores[i] && tier === tiers[i] && listed === flags[i] &&
+        digest(actual) === digest(tags[i]), 'partial batch effect');
+    }
+    profiles.push([accounts[i], encoded]);
+  }
+  const header = await read(url, 'eth_getBlockByNumber', [block.number, false]);
+  check(header.number === block.number && header.hash === block.hash, 'recovery block moved');
+  return digest(profiles);
+}
 
 // Both readers must cover the same finalized height. Bracket the numbered
 // eth_calls with canonical hash checks, including on a replacement reader.
@@ -343,4 +379,4 @@ if (require.main === module)
     );
     process.exitCode = 1;
   });
-module.exports = { verifyTransaction, verifyAll, submissions, verifySnapshot };
+module.exports = { verifyTransaction, verifyAll, verifyRecovery, submissions, verifySnapshot };
