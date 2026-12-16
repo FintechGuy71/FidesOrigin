@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 HIT = "0x" + "ab" * 20
 MISS = "0x" + "cd" * 20
 REVIEW = "0x" + "ef" * 20
+COMMUNITY = "0x" + "45" * 20
 ASSET = "0x" + "09" * 20
 BLOCK = "0x" + "56" * 32
 pytestmark = pytest.mark.noauth
@@ -63,7 +64,13 @@ def manifest() -> dict[str, Any]:
         "pending_removals": [],
         "removed": [],
         "review_candidates": [REVIEW],
-        "risk_only": [],
+        "risk_only": [COMMUNITY],
+        "community": {
+            "healthy": True,
+            "count": 1,
+            "digest": checksum([COMMUNITY]),
+            "observed_at": observed.isoformat(),
+        },
     }
 
 
@@ -264,6 +271,7 @@ async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
 ) -> None:
     data = manifest()
     data["risk_only"] = [MISS]
+    data["community"]["digest"] = checksum([MISS])
     await activate(db_session, data)
     response = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
     assert response.status_code == 200, response.text
@@ -282,6 +290,63 @@ async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
     assert result["screening"]["action"] == "review"
     assert "address_history_unavailable" in result["screening"]["reason_codes"]
     assert len(rpc["blocks"]) == 2
+
+
+async def test_community_source_failure_preserves_official_evidence_and_legacy_signals(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import update
+
+    from app.models import AddressRisk
+
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(AddressRisk(address=COMMUNITY, chain="sepolia", tags=["SCAM_SNIFFER"]))
+    await db_session.commit()
+    stale = (datetime.now(UTC) - timedelta(hours=27)).isoformat()
+    for change in [
+        None,
+        {"count": 0, "digest": checksum([])},
+        {"healthy": False},
+        {"count": 3},
+        {"digest": "0" * 64},
+        {"observed_at": stale},
+        {"observed_at": "not-a-time"},
+    ]:
+        broken = dict(data)
+        broken["risk_only"] = [REVIEW]
+        if change is None:
+            broken.pop("community")
+        else:
+            if change.get("count") == 0:
+                broken["risk_only"] = []
+            broken["community"] = {
+                **data["community"],
+                "digest": checksum(broken["risk_only"]),
+                **change,
+            }
+        await db_session.execute(
+            update(DailySyncRelease).values(version=checksum(broken), manifest=broken)
+        )
+        await db_session.commit()
+        response = await client.post(
+            "/api/v1/address/batch-check",
+            json={"addresses": [MISS, COMMUNITY, HIT], "chainId": 11155111},
+        )
+        assert response.status_code == 200, response.text
+        rows = response.json()["results"]
+        decisions = [row["screening"] for row in rows]
+        assert all(d["community_listed"] is None for d in decisions)
+        assert all(
+            d["degraded"] and "community_unavailable" in d["reason_codes"] for d in decisions
+        )
+        assert [d["list_status"] for d in decisions] == ["no_match", "no_match", "match"]
+        assert [d["action"] for d in decisions] == ["review", "review", "block"]
+        assert rows[1]["risk_score"] == 75 and rows[1]["known_address"] is True
+        assert rows[2]["risk_score"] == 100 and decisions[2]["sources"] == ["hmt", "ofac"]
+    assert rpc["blocks"]
 
 
 def observation_command() -> ReviewCommand:

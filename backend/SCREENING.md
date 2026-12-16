@@ -8,6 +8,8 @@
 
 ## 查询
 
+社区风险单独检查 `community` 来源健康、非零计数、排序地址摘要、观察时间和 26 小时时效。缺失、无效或已过期时 `community_listed` 为 null，`community_unavailable` 限制筛查通过，并保留同链数据库已有的社区风险标签。有效的官方名单证据仍按其自身状态返回。
+
 - `GET /api/v1/address/{address}/risk?chain=sepolia&operation=screen`。旧请求省略链时沿用 ethereum。
 - `POST /api/v1/address/batch-check` 的请求体使用 `addresses`、`chainId`、`operation`、`asset`。旧请求省略链时沿用 11155111。每批最多 100 项，同一批共用链、资产、用途和快照。默认后端预算 8 秒。超时项保留输入顺序和从 0 开始的 `index`，其 `error_code` 为 `timeout`。
 - 使用 `operation=transfer` 时，必须同时显式提供链和 `asset`。资产可为合约地址或 `native`。该用途只返回 `block` 或 `review`。

@@ -40,6 +40,39 @@ class _Member(BaseModel):
     review: StrictBool
 
 
+class _CommunitySource(BaseModel):
+    healthy: StrictBool
+    count: StrictInt = Field(gt=0)
+    digest: str
+    observed_at: AwareDatetime
+
+
+class _CommunityEvidence(BaseModel):
+    community: _CommunitySource
+    risk_only: list[_Address]
+
+    @classmethod
+    def verified_members(cls, raw: object, expires_at: datetime) -> frozenset[str] | None:
+        # A failed optional feed cannot turn a known risk into a clean result
+        # or erase valid official membership evidence.
+        try:
+            proof = cls.model_validate(raw)
+            source = proof.community
+            members = frozenset(proof.risk_only)
+            if (
+                source.healthy
+                and source.count == len(proof.risk_only) == len(members)
+                and source.digest == digest(sorted(members))
+                and "0x" + "0" * 40 not in members
+                and source.observed_at <= datetime.now(UTC) < expires_at
+                and expires_at <= source.observed_at + timedelta(hours=26)
+            ):
+                return members
+        except (ValueError, TypeError, OverflowError):
+            pass
+        return None
+
+
 class _Manifest(BaseModel):
     format_id: Literal["fidesorigin.daily.v1"] = Field(alias="schema")
     chain: Literal["sepolia"]
@@ -53,7 +86,6 @@ class _Manifest(BaseModel):
     pending_removals: list[_Address]
     removed: list[_Address]
     review_candidates: list[_Address]
-    risk_only: list[_Address]
 
     def validate_scope(self) -> None:
         interval = self.expires_at - self.evidence_at
@@ -86,6 +118,7 @@ class _Manifest(BaseModel):
 class DailyEvidence:
     base: ScreeningEvidence
     manifest: _Manifest | None = None
+    community: frozenset[str] | None = None
 
     @classmethod
     async def load(cls, db: AsyncSession, chain: str) -> DailyEvidence:
@@ -151,7 +184,11 @@ class DailyEvidence:
         if evidence.reason_codes:
             evidence.quality = "unavailable"
             evidence.degraded = True
-        return cls(evidence, manifest)
+        community = _CommunityEvidence.verified_members(release.manifest, manifest.expires_at)
+        if community is None:
+            evidence.reason_codes.append("community_unavailable")
+            evidence.degraded = True
+        return cls(evidence, manifest, community)
 
     async def for_address(
         self,
@@ -189,10 +226,12 @@ class DailyEvidence:
 
         manifest = self.manifest
         member = manifest.members.get(address)
-        evidence.community_listed = address in manifest.risk_only
+        if self.community is not None:
+            evidence.community_listed = address in self.community
         if member is not None:
             evidence.sources = sorted(member.sources)
         if not manifest.evidence_at <= datetime.now(UTC) < manifest.expires_at:
+            evidence.community_listed = None
             evidence.quality = "stale"
             evidence.degraded = True
             evidence.reason_codes.append("evidence_outside_window")
