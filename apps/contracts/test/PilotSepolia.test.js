@@ -84,6 +84,63 @@ async function refused(run, message) {
 }
 
 describe('Sepolia frozen pilot deployment', function () {
+  it('independently reconstructs type-2 transaction hashes and senders before accepting RPC rows', function () {
+    const { authenticatedTransaction } = require('../scripts/deploy-pilot-sepolia.js');
+    // Fixed mathematical inputs, no wallet or signing operation. The oracle uses typed RLP.
+    const fields = [
+      e.toBeHex(11155111),
+      '0x',
+      e.toBeHex(2000000),
+      e.toBeHex(250000000),
+      e.toBeHex(5000000),
+      '0x',
+      '0x',
+      '0x00',
+      [],
+    ];
+    const digest = (values) => e.keccak256(e.concat(['0x02', e.encodeRlp(values)]));
+    const hash = digest([...fields, '0x', '0x01', '0x02']);
+    const from = e.recoverAddress(digest(fields), { r: '0x01', s: '0x02', v: 27 });
+    const row = {
+      chainId: fields[0],
+      type: '0x2',
+      nonce: '0x0',
+      maxPriorityFeePerGas: fields[2],
+      maxFeePerGas: fields[3],
+      gas: fields[4],
+      to: null,
+      value: '0x0',
+      input: '0x00',
+      accessList: [],
+      hash,
+      from,
+      r: '0x1',
+      s: '0x2',
+      v: '0x0',
+    };
+    for (const fields of [{}, { v: '0x1b' }, { v: undefined, yParity: '0x0' }]) {
+      const verified = authenticatedTransaction({ ...row, ...fields }, hash);
+      expect(verified).to.include({ from, hash, signatureVerified: true });
+      for (const field of ['r', 's', 'v', 'yParity']) expect(verified).not.to.have.property(field);
+    }
+    for (const changed of [
+      { from: owner },
+      { hash: e.ZeroHash },
+      { input: '0xab' },
+      { r: undefined },
+      { s: '0x3' },
+      { yParity: '0x1' },
+      { v: '0x2' },
+      { value: '0x1' },
+    ])
+      expect(() =>
+        authenticatedTransaction({ ...row, ...changed, signatureVerified: true }, hash)
+      ).to.throw('transaction signature mismatch');
+    expect(() => authenticatedTransaction(row, e.ZeroHash)).to.throw(
+      'transaction signature mismatch'
+    );
+  });
+
   it('only normalizes exactly 64 bare hex digits before applying the existing signer policy', function () {
     const { deployerKey } = require('../scripts/deploy-pilot-sepolia.js');
     const sample = 'A5'.repeat(32);
@@ -267,13 +324,16 @@ describe('Sepolia frozen pilot deployment', function () {
         async () => hashes[1]
       );
       expect((await run(['--recover'], noKey, rpc)).status).to.equal('verified-frozen');
+      log.complete(await run(['--recover'], noKey, rpc));
       noKey.PILOT_REQUIRE_FINALIZED = 'true';
       expect(
         (await run(['--recover'], noKey, receipts({ finalized: '0xfb' }).rpc)).finality
       ).to.equal('finalized');
       for (const file of fs.readdirSync(dir)) {
         const contents = fs.readFileSync(path.join(dir, file), 'utf8');
-        expect(contents).not.to.match(/private|signature|serialized|raw|mnemonic/i);
+        expect(contents).not.to.match(
+          /private|"signature"|serialized|"raw"|mnemonic|"(r|s|v|yParity)":/i
+        );
         for (const address of simulated) expect(contents).not.to.contain(address);
       }
     } finally {
@@ -294,6 +354,17 @@ describe('Sepolia frozen pilot deployment', function () {
     });
     expect(result.denials).to.deep.equal({ expired: 'Inactive', unsigned: 'Inactive' });
     expect(result.paidWei).to.equal(String(2n * 510000n * 25000001n));
+    for (const [i, entry] of result.contracts.entries()) {
+      expect(entry).to.include({
+        blockHash: e.id('fixture block'),
+        gasUsed: '510000',
+        effectiveGasPrice: '25000001',
+        paidWei: String(510000n * 25000001n),
+        signatureVerified: true,
+        nonce: 49 + i,
+        dataHash: record.targets[i].dataHash,
+      });
+    }
     expect(calls.some(([method]) => method.startsWith('eth_send'))).to.equal(false);
     for (const [options, message] of [
       [{ status: '0x0' }, 'creation failed'],
@@ -308,6 +379,7 @@ describe('Sepolia frozen pilot deployment', function () {
       [{ permitted: true }, 'expected Inactive'],
       [{ wrongBalance: true }, 'state mismatch'],
       [{ wrongBlock: true }, 'receipt block changed'],
+      [{ unsigned: true }, 'transaction signature mismatch'],
     ]) {
       const mock = receipts(options);
       await refused(recover(mock.record, mock.hashes, mock.rpc), message);
@@ -487,6 +559,8 @@ function receipts(options = {}) {
       case 'eth_getTransactionByHash': {
         const tx = transactions[i];
         return {
+          // The RPC adapter authenticates the envelope before passing a row to the verifier.
+          signatureVerified: !options.unsigned,
           hash: arg,
           blockHash,
           blockNumber: '0xfa',

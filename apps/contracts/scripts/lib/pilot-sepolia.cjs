@@ -458,6 +458,7 @@ async function recover(record, hashes, rpc, finalized = false) {
     paid += gas * price;
     check(paid <= cap, 'fee cap');
     const tx = await rpc('eth_getTransactionByHash', [txHash]);
+    check(tx?.signatureVerified === true, 'transaction signature mismatch');
     roles = verifyInput(scope, i, tx, target, receipt, roles);
     const code = await rpc('eth_getCode', [target.address, head.number]);
     verifyRuntime(scope, i, code, roles);
@@ -466,7 +467,14 @@ async function recover(record, hashes, rpc, finalized = false) {
       name: target.name,
       address: target.address,
       hash: txHash,
-      block: receipt.blockNumber,
+      block: e.toQuantity(BigInt(receipt.blockNumber)),
+      blockHash: receipt.blockHash.toLowerCase(),
+      nonce: scope.start + i,
+      dataHash: target.dataHash,
+      gasUsed: String(gas),
+      effectiveGasPrice: String(price),
+      paidWei: String(gas * price),
+      signatureVerified: true,
       codeHash: e.keccak256(code),
     });
     if (i === 1) Object.assign(result, state, { status: 'verified-frozen' });
