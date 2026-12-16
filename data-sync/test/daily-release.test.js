@@ -110,3 +110,19 @@ test('a finalized snapshot can activate only its original run, signed journal an
     assert.throws(() => validateFinality(release, [], bad, at), /finality/);
   }
 });
+
+test('a changed on-chain removal set stops before submitting an unplanned transaction', async () => {
+  const { DailySyncService } = require('../scripts/daily-sync');
+  const service = new DailySyncService();
+  service.primarySourceOk = service.hmtSourceOk = service.openSanctionsOk = true;
+  service.wallet = {};
+  service.publication = { release: { manifest: { removed: [b], repair: [], pending_removals: [] } } };
+  let sent = 0;
+  service.contract = {
+    getSanctionedAddresses: async () => [a, c],
+    getRiskProfile: async () => [100, 4, [], 1, true],
+    updateRiskProfile: async () => { sent++; throw Error('unexpected transaction'); },
+  };
+  await assert.rejects(service.syncDelisted([row(a, ofac)], false), /removal set/);
+  assert.equal(sent, 0);
+});
