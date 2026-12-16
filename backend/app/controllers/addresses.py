@@ -170,7 +170,7 @@ async def get_address_risk(
         risk_score=risk_score,
         risk_level=risk_level.value,
         risk_factors=risk_factors,
-        known_address=bool(risk_factors) or bool(address_risk.tags),
+        known_address=screening.known_address or bool(address_risk.tags),
         confidence=None,
         status=address_risk.status,
         tags=address_risk.tags or [],
