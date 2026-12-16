@@ -52,13 +52,20 @@ test('Sepolia deployment has no automatic trigger and only the bounded creation 
 
 test('a second frozen deployment cannot be dispatched by choosing a fresh nonce', async () => {
   const { firstSubmission } = require('./verify-pilot-dispatch.cjs');
-  const previous = { id: 19, display_title: 'Frozen Sepolia pilot / PLAN', run_number: 1 };
-  const current = { id: 20, display_title: 'Frozen Sepolia pilot / CREATE_FROZEN_PILOT',
+  const previous = { id: 19, display_title: 'Frozen Sepolia pilot / PLAN / 42', run_number: 1,
+    head_branch: 'main', head_sha: 'a'.repeat(40), conclusion: 'success', run_attempt: 1, event: 'workflow_dispatch' };
+  const current = { id: 20, display_title: 'Frozen Sepolia pilot / CREATE_FROZEN_PILOT / 42',
     run_number: 2, head_sha: 'a'.repeat(40), run_attempt: 1, head_branch: 'main', event: 'workflow_dispatch' };
-  const env = { GITHUB_RUN_ID: '20', GITHUB_RUN_NUMBER: '2', GITHUB_SHA: current.head_sha };
+  const env = { GITHUB_RUN_ID: '20', GITHUB_RUN_NUMBER: '2', GITHUB_SHA: current.head_sha, PILOT_START_NONCE: '42' };
   const probe = (runs, total = runs.length) => firstSubmission(env, async () =>
     Response.json({ workflow_runs: runs, total_count: total }));
   assert.equal(await probe([current, previous]), true);
+  for (const change of [
+    { display_title: 'Frozen Sepolia pilot / PLAN / 41' }, { head_sha: 'b'.repeat(40) },
+    { head_branch: 'other' }, { conclusion: 'skipped' }, { conclusion: 'failure' }, { run_attempt: 2 },
+  ]) await assert.rejects(probe([current, { ...previous, ...change }]));
+  await assert.rejects(firstSubmission({ ...env, GITHUB_RUN_NUMBER: '1' }, async () =>
+    Response.json({ workflow_runs: [{...current, run_number: 1}], total_count: 1 })));
   await assert.rejects(probe([current, { ...previous, display_title: current.display_title }]));
   await assert.rejects(probe([current]));
   await assert.rejects(probe([current, previous], 3));
@@ -80,7 +87,9 @@ test('a lost broadcast response still archives public hashes and retries reads o
   assert.ok(archive > yaml.indexOf('--submit') && archive < yaml.indexOf('--recover'));
   const tail = yaml.slice(archive);
   assert.ok(tail.includes("if: always() && inputs.confirm == 'CREATE_FROZEN_PILOT'"));
-  assert.ok(tail.includes('sepolia.drpc.org'));
+  assert.ok(tail.includes('sepolia.gateway.tenderly.co'));
+  assert.ok(yaml.slice(0, archive).includes('sepolia.drpc.org'));
+  assert.ok(yaml.includes('inputs.confirm }} / ${{ inputs.start_nonce }}'));
   assert.ok(tail.includes('ethereum-sepolia-rpc.publicnode.com'));
   assert.doesNotMatch(tail, /--submit|PRIVATE_KEY|secrets\./);
 });

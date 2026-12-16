@@ -84,6 +84,36 @@ async function refused(run, message) {
 }
 
 describe('Sepolia frozen pilot deployment', function () {
+  it('retries only transient read failures, never submissions, invalid data or mismatched responses', async function () {
+    const { transport } = require('../scripts/deploy-pilot-sepolia.js');
+    const { rejects } = require('node:assert/strict');
+    const call = async (method, responses, expectedCalls, error) => {
+      let count = 0;
+      const rpc = transport(
+        'https://example.invalid',
+        true,
+        async () => {
+          const item = responses[count++];
+          if (item instanceof Error) throw item;
+          if (typeof item === 'number') return new Response(null, { status: item });
+          return Response.json(item);
+        },
+        async () => {}
+      );
+      if (error) await rejects(rpc(method, []), error);
+      else expect(await rpc(method, [])).to.equal('0xaa36a7');
+      expect(count).to.equal(expectedCalls);
+    };
+    const valid = { jsonrpc: '2.0', id: 1, result: '0xaa36a7' };
+    await call('eth_chainId', [429, 502, valid], 3);
+    await call('eth_chainId', [new Error('offline'), valid], 2);
+    await call('eth_chainId', [503, 503, 503, valid], 3, /RPC unavailable/);
+    await call('eth_chainId', [403, valid], 1, /RPC unavailable/);
+    await call('eth_chainId', [{ ...valid, id: 2 }, valid], 1, /invalid RPC response/);
+    await call('eth_sendRawTransaction', [503, valid], 1, /RPC unavailable/);
+    await call('eth_sendRawTransaction', [new Error('offline'), valid], 1, /RPC unavailable/);
+  });
+
   it('independently reconstructs type-2 transaction hashes and senders before accepting RPC rows', function () {
     const { authenticatedTransaction } = require('../scripts/deploy-pilot-sepolia.js');
     // Fixed mathematical inputs, no wallet or signing operation. The oracle uses typed RLP.

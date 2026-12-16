@@ -1,5 +1,5 @@
 name: Frozen Sepolia pilot
-run-name: Frozen Sepolia pilot / ${{ inputs.confirm }}
+run-name: Frozen Sepolia pilot / ${{ inputs.confirm }} / ${{ inputs.start_nonce }}
 
 on:
   workflow_dispatch:
@@ -68,14 +68,14 @@ jobs:
           pnpm --dir apps/contracts build
           pnpm --dir apps/contracts exec hardhat test mocha test/PilotAsset.test.js test/PilotSepolia.test.js --network hardhat
           (cd apps/contracts && node scripts/rehearse-pilot.js > "$RUNNER_TEMP/local-pilot.json")
-      - name: Confirm both unsigned estimates from a public state simulation
+      - name: Require two complete public simulations and confirm the nonce independently
         working-directory: apps/contracts
-        env:
-          SEPOLIA_RPC: https://ethereum-sepolia-rpc.publicnode.com
         run: |
           set -euo pipefail
-          node scripts/deploy-pilot-sepolia.js --plan | tee "$RUNNER_TEMP/pilot-plan.json"
-          jq -e '.status == "planned" and .deferred == [] and .maximumWei == "8750000000000000"' "$RUNNER_TEMP/pilot-plan.json"
+          for host in ethereum-sepolia-rpc.publicnode.com sepolia.gateway.tenderly.co; do
+            SEPOLIA_RPC="https://$host" node scripts/deploy-pilot-sepolia.js --plan | tee "$RUNNER_TEMP/pilot-$host.json"
+            jq -e '.status == "planned" and .deferred == [] and .maximumWei == "8750000000000000"' "$RUNNER_TEMP/pilot-$host.json"
+          done
           node -e "const {policy,checkChain,checkNonce} = require('./scripts/lib/pilot-sepolia.cjs');
             const rpc=async(method,params) => {
               const r=await fetch('https://sepolia.drpc.org',{method:'POST',redirect:'error',
@@ -125,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in {1..40}; do
-            for host in ethereum-sepolia-rpc.publicnode.com sepolia.drpc.org; do
+            for host in ethereum-sepolia-rpc.publicnode.com sepolia.gateway.tenderly.co; do
               target="$PILOT_JOURNAL_DIR/finalized-$host.json"
               [[ -e "$target" ]] && continue
               rc=0

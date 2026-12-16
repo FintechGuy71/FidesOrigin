@@ -150,7 +150,7 @@ function authenticatedTransaction(row, expectedHash) {
   throw new PilotRefusal('transaction signature mismatch');
 }
 
-function transport(endpoint, submit) {
+function transport(endpoint, submit, request = fetch, pause = delay) {
   const url = new URL(endpoint);
   check(
     url.protocol === 'https:' && !url.username && !url.password && !url.hash,
@@ -163,14 +163,31 @@ function transport(endpoint, submit) {
       'RPC method denied'
     );
     const id = ++serial;
-    const response = await fetch(url, {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(30000),
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
-    });
-    check(response.ok, 'RPC unavailable');
+    // A transport timeout after submission is an unknown broadcast outcome.
+    // Only allowlisted reads are idempotent. Never retry an RPC error or
+    // reinterpret a state mismatch as a temporary transport failure.
+    const attempts = readMethods.has(method) ? 3 : 1;
+    let response;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        response = await request(url, {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(30000),
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+        });
+      } catch {
+        response = undefined;
+      }
+      if (response?.ok) break;
+      if (response && ![408, 429, 500, 502, 503, 504].includes(response.status)) break;
+      if (attempt + 1 < attempts) {
+        await response?.body?.cancel();
+        await pause(1500 * (attempt + 1));
+      }
+    }
+    check(response?.ok, 'RPC unavailable');
     const body = await response.json();
     check(body.jsonrpc === '2.0' && body.id === id, 'invalid RPC response');
     if (body.error) {
@@ -294,4 +311,11 @@ if (require.main === module) {
       process.exitCode = 1;
     });
 }
-module.exports = { run, journal, withRecordedHash, deployerKey, authenticatedTransaction };
+module.exports = {
+  transport,
+  run,
+  journal,
+  withRecordedHash,
+  deployerKey,
+  authenticatedTransaction,
+};

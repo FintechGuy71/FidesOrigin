@@ -6,6 +6,8 @@ One operator generates seven disposable, unfunded test accounts in memory for ea
 
 ## Verification before dispatch
 
+Run PLAN on the reviewed main revision and starting nonce first. The workflow requires both PublicNode and Tenderly to simulate both constructors and separately checks the nonce on dRPC. Submission requires a successful immediately preceding first-attempt PLAN for the same revision and nonce. The contract addresses are fixed by those nonces. Test identities are ephemeral. Reads may retry limited HTTP transport failures. Each submission is sent at most once. PublicNode and Tenderly then verify the original creation evidence at finalized anchors.
+
 Run in `apps/contracts` with frozen dependencies and the approved build. The local tests use synthetic RPC responses and an unforked EDR instance for read-only constructor simulations.
 
 ```sh

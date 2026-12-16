@@ -19,15 +19,22 @@ async function firstSubmission(env, request = fetch) {
   assert.equal(response.status, 200);
   const { workflow_runs: runs, total_count: count } = await response.json();
   const number = Number(env.GITHUB_RUN_NUMBER);
-  assert.ok(Number.isSafeInteger(number) && number > 0 && number <= 100);
+  assert.ok(Number.isSafeInteger(number) && number >= 2 && number <= 100);
   assert.ok(Array.isArray(runs) && count === runs.length && count === number);
   const byNumber = new Map(runs.map(run => [run.run_number, run]));
-  for (let n = 1; n < number; n++) assert.equal(byNumber.get(n)?.display_title, title + 'PLAN');
+  assert.match(env.PILOT_START_NONCE, /^(0|[1-9][0-9]{0,8})$/);
+  for (let n = 1; n < number; n++) {
+    assert.match(byNumber.get(n)?.display_title, /^Frozen Sepolia pilot \/ PLAN \/ (0|[1-9][0-9]{0,8})$/);
+  }
+  const preview = byNumber.get(number - 1);
+  assert.ok(preview.head_branch === 'main' && preview.head_sha === env.GITHUB_SHA &&
+    preview.event === 'workflow_dispatch' && preview.run_attempt === 1 && preview.conclusion === 'success' &&
+    preview.display_title === title + 'PLAN / ' + env.PILOT_START_NONCE);
   const current = byNumber.get(number);
   assert.ok(current && current.id === Number(env.GITHUB_RUN_ID) &&
     current.head_branch === 'main' && current.head_sha === env.GITHUB_SHA &&
     current.event === 'workflow_dispatch' && current.run_attempt === 1 &&
-    current.display_title === title + 'CREATE_FROZEN_PILOT');
+    current.display_title === title + 'CREATE_FROZEN_PILOT / ' + env.PILOT_START_NONCE);
   return true;
 }
 
