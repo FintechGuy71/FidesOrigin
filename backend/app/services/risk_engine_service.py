@@ -534,7 +534,8 @@ class RiskEngineService:
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
         scope = digest([policy.version, evidence.data_version, evidence.block_hash, operation, asset, principal,
                         evidence.registry_flag, evidence.quality, evidence.community_listed])
-        cache_key = f"{self.cache.risk_key(address, chain)}:v2:{scope}"
+        namespace = "v3-ofac" if policy.ofac_scoped else "v2"
+        cache_key = f"{self.cache.risk_key(address, chain)}:{namespace}:{scope}"
         score, level, factors, evaluated_at = await self._score(
             address, chain, policy, cache_key, force_refresh or operation == "transfer" or read_only,
             evidence, read_only,
@@ -702,8 +703,12 @@ class RiskEngineService:
                             rule_id=str(rule.id),
                             clamped_weight=weight,
                         )
+                    factor_name = (
+                        policy.sanction_factor(chain, evidence, datetime.now(UTC))
+                        if rule.name == "sanctioned_list" else rule.name
+                    )
                     risk_factors.append(RiskFactor(
-                        name=rule.name,
+                        name=factor_name,
                         weight=weight,
                         score=float(score),
                         description=description or rule.description
