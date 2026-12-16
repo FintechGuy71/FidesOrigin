@@ -32,7 +32,30 @@ test('a different journal or active version blocks the activation transaction', 
   const prepared = { ...release, journal: [], status: 'prepared' };
   const db = rows => ({ query: async () => ({ rows, rowCount: rows.length }) });
   await assert.rejects(activate(db([{ ...prepared, journal: [{ phase: 'intent' }] }]),
-    release, [], snapshot), /journal/);
+    release, [], { snapshot }), /journal/);
   await assert.rejects(activate(db([prepared, { version: 'other', status: 'active' }]),
-    release, [], snapshot), /version/);
+    release, [], { snapshot }), /version/);
+});
+
+test('a migrated but read-only database cannot approve a daily signing plan', async () => {
+  const db = { query: async () => ({ rows: [{ releases: true, outbox: true, writable: false }] }) };
+  await assert.rejects(readHistory(db), /journal privileges/);
+});
+
+
+test('activation retains the finalized proof and actual row counts with the release', async () => {
+  const prepared = { ...release, journal: [], status: 'prepared' };
+  const proof = { snapshot, verified: [], journal_digest: digest([]) };
+  const receipt = { upserted: 51, delisted: 1 };
+  let record;
+  const db = {
+    async query(sql, params) {
+      if (sql.includes('FOR UPDATE')) return { rows: [prepared] };
+      if (sql.includes("SET status = 'superseded'")) return { rowCount: 0 };
+      if (sql.includes("SET status = 'active'")) record = params[3];
+      return { rowCount: 1 };
+    },
+  };
+  await activate(db, release, [], proof, receipt);
+  assert.deepEqual(JSON.parse(record), [{ phase: 'activated', proof, database: receipt }]);
 });

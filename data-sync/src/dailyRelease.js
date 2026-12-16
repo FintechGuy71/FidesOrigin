@@ -119,6 +119,9 @@ function planDailyRelease(input) {
     const prior = previous?.manifest;
     const last = prior ? Object.keys(prior.members).filter(a => prior.members[a].sources.includes(id)) : [];
     if (prior && id === 'openSanctions') last.push(...prior.review_candidates);
+    // Runner caches are best-effort. A cold or lost cache cannot erase the
+    // last activated source baseline when the database has one.
+    insist(current.length * 2 > last.length, 'source count dropped by at least 50%: ' + id);
     const before = new Set(last), after = new Set(current);
     sourceEvidence[id] = {
       authority: source.authority, count: current.length, digest: digest(current), healthy: true,
