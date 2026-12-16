@@ -13,7 +13,7 @@ const { prepare } = require('./weekly-fatf');
 const primary = {
   url: 'https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html',
   asOf: '2026-10-30',
-  reviewedAt: '2026-12-16T14:31:59.195Z',
+  reviewedAt: '2026-12-16T14:34:31.763Z',
   blacklist: ['KP', 'IR', 'MM'],
   greylist: [
     'AO',

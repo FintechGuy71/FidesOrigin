@@ -10,7 +10,15 @@ const { ChainWriteLock } = require('../src/services/chainWriteLock');
 const { OWNER, RISK } = require('../src/sepoliaPermissions');
 const { plan, abi } = require('../src/weeklyFatf');
 const { account, authority, simulate } = require('./weekly-fatf');
-const { start, context, release, reviewedRows, submitted, txFor } = require('./fatf-77-check');
+const {
+  start,
+  primary,
+  context,
+  release,
+  reviewedRows,
+  submitted,
+  txFor,
+} = require('./fatf-77-check');
 const { verifyTransaction } = require('./verify-daily-finality');
 
 const rpc = 'https://ethereum-sepolia-rpc.publicnode.com';
@@ -108,6 +116,12 @@ async function inspect(url, base, expected, next) {
   );
 }
 
+function caughtUp(a, b, mined) {
+  if (a.number !== b.number) return false;
+  assert.equal(a.hash, b.hash, 'different heads');
+  return Number(a.number) >= (mined.at(-1)?.block ?? 0);
+}
+
 async function checkStage(input, expected, calls, mined) {
   const index = mined.length;
   const next = calls[index];
@@ -116,11 +130,10 @@ async function checkStage(input, expected, calls, mined) {
   const blockAt = (url, height) => readOnly(url, 'eth_getBlockByNumber', [height, false]);
   for (let attempt = 0; attempt < 8; attempt++) {
     const [a, b] = await each((url) => blockAt(url, 'latest'));
-    if (a.number !== b.number) {
+    if (!caughtUp(a, b, mined)) {
       await sleep(1500);
       continue;
     }
-    assert.equal(a.hash, b.hash, 'different heads');
     await each(async (url) => {
       await Promise.all([authority(url), inspect(url, a, expected, next)]);
       for (const prior of mined) {
@@ -244,6 +257,12 @@ async function submit(lock) {
   for (const [index, { tx, rows }] of calls.entries()) {
     console.log('Verifying state for batch', index + 1);
     const head = await checkStage(input, expected, calls, mined);
+    if (!index) {
+      // Leave the entire bounded submission step inside all three evidence windows.
+      for (const date of [primary.reviewedAt, input.ofac.checkedAt, input.verification.checkedAt]) {
+        assert(Date.now() - Date.parse(date) < 14 * 60000);
+      }
+    }
     console.log('Verified shared head', head.block, head.hash);
     const record = await sendOnce(wallet, index, tx, input, lock);
     const result = await inclusion(record);
@@ -272,4 +291,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { checkStage, nextState };
+module.exports = { checkStage, nextState, caughtUp, inclusion };

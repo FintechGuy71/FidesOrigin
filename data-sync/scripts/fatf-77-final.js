@@ -9,6 +9,7 @@ const { submitted, initial } = require('./fatf-77-check');
 const { plan, batches } = require('../src/weeklyFatf');
 const { profiles } = require('./weekly-fatf');
 const { verifyAll, submissions } = require('./verify-daily-finality');
+const { inclusion } = require('./fatf-77-once');
 
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const lines = (file) =>
@@ -16,14 +17,22 @@ const lines = (file) =>
     ? fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map(JSON.parse)
     : [];
 
+async function reconcile(hashes, recorded, lookup = inclusion) {
+  const result = recorded.slice();
+  assert(result.length <= hashes.length);
+  for (const row of hashes.slice(result.length)) result.push(await lookup(row));
+  return result;
+}
+
 async function main() {
   const hashes = lines('logs/fatf-77-hashes.jsonl');
-  const mined = lines('logs/fatf-77-mined.jsonl');
+  const recorded = lines('logs/fatf-77-mined.jsonl');
   assert(hashes.length > 0 && hashes.length <= 4);
   hashes.forEach(submitted);
   const receiptFile = 'logs/sepolia-finality.json';
-  let verified;
+  let verified, mined;
   try {
+    mined = await reconcile(hashes, recorded);
     verified = await verifyAll(hashes);
   } catch (err) {
     // If the last hash was not mined, still finalize the known prefix.
@@ -68,6 +77,9 @@ async function main() {
       remaining,
     };
   });
+  const recovered = mined.slice(recorded.length);
+  fs.writeFileSync(receiptFile, JSON.stringify({ verified, checks, recovered, complete: false }));
+  assert.equal(recovered.length, 0, 'Recovered a missing receipt. Review the original submission.');
   const confirmed = submissions(lines('logs/sepolia-submissions.jsonl'));
   assert.deepEqual(
     confirmed.map((r) => r.hash),
@@ -81,6 +93,8 @@ async function main() {
   fs.writeFileSync(receiptFile, JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 }
+
+module.exports = { reconcile };
 
 if (require.main === module)
   main().catch((error) => {

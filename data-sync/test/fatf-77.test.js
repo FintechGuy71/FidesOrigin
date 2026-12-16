@@ -53,7 +53,33 @@ test('partial and substituted initial states cannot authorize any of the 127 rec
   assert.throws(() => initial(Array(127).fill({ score: 100, tags: [] })));
 });
 
-const { nextState } = require('../scripts/fatf-77-once');
+const { nextState, caughtUp } = require('../scripts/fatf-77-once');
+test('both tips must include the previous batch before comparing the next state', () => {
+  const tip = { number: '0x20', hash: 'h' };
+  assert(caughtUp(tip, tip, []));
+  assert(caughtUp(tip, tip, [{ block: 32 }]));
+  assert(!caughtUp(tip, tip, [{ block: 33 }]));
+  assert(!caughtUp(tip, { ...tip, number: '0x1f' }, []));
+  assert.throws(() => caughtUp(tip, { ...tip, hash: 'other' }, []));
+});
+
+test('an uncertain POST is reconciled by hash without resubmission', async () => {
+  const { reconcile } = require('../scripts/fatf-77-final');
+  const signed = [{ hash: 'first' }, { hash: 'second' }];
+  const known = [{ hash: 'first', timestamp: 100 }];
+  const recovered = await reconcile(signed, known, async (row) => {
+    assert.equal(row.hash, 'second');
+    return { hash: row.hash, timestamp: 120 };
+  });
+  assert.equal(recovered[1].timestamp, 120);
+  assert.equal(known.length, 1);
+  await assert.rejects(
+    reconcile(signed, known, async () => {
+      throw Error('timeout');
+    }),
+    /timeout/
+  );
+});
 test('a receipt only advances the intended profiles and cannot remove a tag or change a score', () => {
   const p = { address: 'A', score: 100, updated: 3, tags: ['OFAC_SDN'] };
   const q = { ...p, address: 'B' };
