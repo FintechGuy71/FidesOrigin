@@ -13,12 +13,12 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.di import get_db
 from app.core.logging import get_logger
-from app.models import AddressRisk, RiskEvent, RiskLevel, Transaction
+from app.models import RiskEvent, RiskLevel, Transaction
 
 if TYPE_CHECKING:
     from app.services.cache_service import CacheService
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
-_HIGH_RISK_LEVELS = ("HIGH", "CRITICAL")
 _HIGH_RISK_SEVERITIES = (RiskLevel.HIGH, RiskLevel.CRITICAL)
 
 
@@ -35,14 +34,46 @@ async def _count(db: AsyncSession, stmt: Select[tuple[int]]) -> int:
     return int(result.scalar() or 0)
 
 
-# [AUDIT FIX 2026-12-09 P1] 免鉴权全表 COUNT 无缓存。
-#   本端点此前对 address_risks 与 transactions 各做一次无 WHERE 的全表 COUNT 且
-#   无任何缓存 —— 匿名请求可反复触发全表扫描。索引已在 models.py + 迁移 007 补齐
-#   （ix_address_risks_risk_level / ix_address_risks_risk_score），但索引只加速
-#   带 WHERE 的查询，不能消除全表 COUNT 的成本。
-#   统计口径本身是「量级数字」，30 秒陈旧度可接受。
+# The public count is a union of attributed addresses, not a count of
+# address cache rows. Keep all components in a single PostgreSQL snapshot.
+# Source tags are case-sensitive and require their corresponding category.
+# A new tag or fallback feed requires an explicit methodology revision.
+_METHODOLOGY = "sepolia-tagged-v1"
 _STATS_CACHE_TTL_SECONDS = 30
-_STATS_CACHE_KEY = "fidesorigin:public:stats:v1"
+_STATS_CACHE_KEY = f"fidesorigin:public:stats:{_METHODOLOGY}"
+_INTELLIGENCE = text("""
+WITH tagged AS (
+    SELECT lower(address) AS account,
+           risk_level IN ('HIGH', 'CRITICAL') AS high,
+           tags::jsonb @> '["sanctioned","OFAC_SDN_ADVANCED"]' AS ofac,
+           tags::jsonb @> '["sanctioned","HMT_OFSI"]' AS uksl,
+           tags::jsonb @> '["sanctioned","OPEN_SANCTIONS"]' AS opensanctions,
+           tags::jsonb @> '["scam","SCAM_SNIFFER"]' AS scam_sniffer
+    FROM address_risks
+    WHERE chain = 'sepolia' AND status = 'CONFIRMED'
+      AND risk_score > 0 AND risk_score <= 100
+      AND risk_level IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')
+      AND lower(address) ~ '^0x[0-9a-f]{40}$'
+), accounts AS (
+    SELECT account, bool_or(high) AS high, bool_or(ofac) AS ofac,
+           bool_or(uksl) AS uksl, bool_or(opensanctions) AS opensanctions,
+           bool_or(ofac OR uksl OR opensanctions) AS sanctions,
+           bool_or(scam_sniffer) AS phishing
+    FROM tagged
+    WHERE ofac OR uksl OR opensanctions OR scam_sniffer
+    GROUP BY account
+)
+SELECT count(*) AS risk_addresses_total,
+       count(*) FILTER (WHERE high) AS risk_addresses_high,
+       count(*) FILTER (WHERE sanctions) AS sanctions_addresses,
+       count(*) FILTER (WHERE phishing) AS phishing_addresses,
+       count(*) FILTER (WHERE sanctions AND phishing) AS overlap_addresses,
+       count(*) FILTER (WHERE ofac) AS ofac,
+       count(*) FILTER (WHERE uksl) AS uksl,
+       count(*) FILTER (WHERE opensanctions) AS opensanctions,
+       count(*) FILTER (WHERE phishing) AS scam_sniffer
+FROM accounts
+""")
 
 
 def _get_cache() -> "CacheService | None":
@@ -57,16 +88,16 @@ def _get_cache() -> "CacheService | None":
 @router.get(
     "/stats",
     summary="公开聚合统计",
-    description="官网展示用聚合计数：风险地址总数、高危地址数、监控交易总数、今日拦截数",
+    description="含来源的 Sepolia 地址并集及来源分项、监控交易数、今日高危事件数",
     responses={200: {"description": "成功"}},
 )
 async def get_public_stats(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """
     公开聚合统计（免鉴权）
 
-    数据来源（全部为现有真实表，与 dashboard.summary 同口径）：
-    - risk_addresses_total: address_risks 表全部地址数
-    - risk_addresses_high: address_risks 表中 HIGH/CRITICAL 地址数
+    - risk_addresses_total: 已确认且含有效来源与类别的 Sepolia 地址，按小写地址去重
+    - risk_addresses_high: 上述地址中的 HIGH/CRITICAL 地址数
+    - sources: 归属可重叠，制裁与钓鱼分项之和减交集等于总数
     - monitored_transactions: transactions 表总数
     - blocked_today: risk_events 表今日 HIGH/CRITICAL 事件数
     """
@@ -74,7 +105,7 @@ async def get_public_stats(db: AsyncSession = Depends(get_db)) -> dict[str, Any]
     if cache is not None:
         try:
             cached = await cache.get_json(_STATS_CACHE_KEY)
-            if isinstance(cached, dict) and "risk_addresses_total" in cached:
+            if isinstance(cached, dict) and cached.get("methodology") == _METHODOLOGY:
                 return cached
         except Exception as e:  # 缓存读失败不应让统计端点 500
             logger.warning("public_stats_cache_read_failed", error=str(e))
@@ -82,13 +113,8 @@ async def get_public_stats(db: AsyncSession = Depends(get_db)) -> dict[str, Any]
     now = datetime.now(UTC)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
-    risk_total = await _count(db, select(func.count(AddressRisk.id)))
-    risk_high = await _count(
-        db,
-        select(func.count(AddressRisk.id)).where(
-            AddressRisk.risk_level.in_(_HIGH_RISK_LEVELS)
-        ),
-    )
+    counts = dict((await db.execute(_INTELLIGENCE)).mappings().one())
+    sources = {key: counts.pop(key) for key in ("ofac", "uksl", "opensanctions", "scam_sniffer")}
     monitored_total = await _count(db, select(func.count(Transaction.id)))
     blocked_today = await _count(
         db,
@@ -99,8 +125,9 @@ async def get_public_stats(db: AsyncSession = Depends(get_db)) -> dict[str, Any]
     )
 
     payload = {
-        "risk_addresses_total": risk_total,
-        "risk_addresses_high": risk_high,
+        "methodology": _METHODOLOGY,
+        **counts,
+        "sources": sources,
         "monitored_transactions": monitored_total,
         "blocked_today": blocked_today,
         "generated_at": now.isoformat(),
