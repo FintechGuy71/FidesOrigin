@@ -48,7 +48,7 @@ const EVM_ADDRESS_SINGLE_RE = /0x[a-fA-F0-9]{40}(?![0-9a-fA-F])|0x[a-fA-F0-9]{40
  * ② 块内只捕 0x+40hex 形态（XBT/XMR/LTC 等非 EVM 币种天然被格式滤掉）。
  * 原实现对 ~200MB 全文正则，任何 40 位 hex（参考编号/哈希）都会被当作制裁地址写链。
  */
-const { extractEvmAddresses, readOfacAddresses } = require('../src/services/ofacReader');
+const { extractEvmAddresses, readOfacAddresses, readOfacEvidence } = require('../src/services/ofacReader');
 const { downloadSanctionsCsv, InvalidSanctionsCsv } = require('../src/services/sanctionsCsv');
 
 /**
@@ -216,6 +216,8 @@ class DailySyncService {
     // [Scam Sniffer 接入] 风险源健康位。风险地址不写链、不参与下架 diff，
     // 故无需纳入 SECONDARY_SOURCES 保留集；健康位控制独立风险批次入库。
     this.scamSnifferOk = false;
+    this.documents = {};
+    this.sourceFacts = {};
     
     // 确保目录存在
     [CONFIG.cacheDir, CONFIG.logDir].forEach(dir => {
@@ -352,8 +354,10 @@ class DailySyncService {
       if (metadata?.digestVerified !== true || !/^[0-9a-f]{64}$/.test(metadata.sha256)) {
         throw new Error('Missing verified OFAC XML digest');
       }
-      const rows = await readOfacAddresses(fs.createReadStream(rawCache), metadata.sha256);
+      const { addresses: rows, facts } = await readOfacEvidence(fs.createReadStream(rawCache), metadata.sha256);
       parsePrimary(rows, `official, sha256=${metadata.sha256.slice(0, 12)}…, resumed=${metadata.resumed}`);
+      this.documents.ofac = metadata.sha256;
+      this.sourceFacts.ofac = facts;
     } catch (e) {
       // Once the download replaced rawCache, retrying it without its digest would
       // trust the exact file that just failed integrity or structural validation.
@@ -456,10 +460,12 @@ class DailySyncService {
     const url = process.env.HMT_URL
       || 'https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.csv';
     try {
-      const { addresses: unique, records, headerLine } = await downloadSanctionsCsv(
+      const { addresses: unique, records, headerLine, facts, sha256 } = await downloadSanctionsCsv(
         url, path.join(CONFIG.cacheDir, 'uk-sanctions-list.csv'), 'hmt', extractHmtAddresses
       );
       console.log(`   📄 HMT records: ${records} (header line ${headerLine})`);
+      this.documents.hmt = sha256;
+      this.sourceFacts.hmt = facts;
       this.hmtSourceOk = true;
       for (const addr of unique) {
         addresses.push({
@@ -542,9 +548,11 @@ class DailySyncService {
     const url = process.env.OPEN_SANCTIONS_URL
       || 'https://data.opensanctions.org/datasets/latest/sanctions/targets.simple.csv';
     try {
-      const { addresses: unique } = await downloadSanctionsCsv(
+      const { addresses: unique, facts, sha256 } = await downloadSanctionsCsv(
         url, path.join(CONFIG.cacheDir, 'open-sanctions-targets.csv'), 'openSanctions', extractOpenSanctionsAddresses
       );
+      this.documents.openSanctions = sha256;
+      this.sourceFacts.openSanctions = facts;
       for (const addr of unique) {
         addresses.push({
           address: addr,
@@ -730,6 +738,7 @@ class DailySyncService {
       accepted.every(row => row.sources.every(tag => def.sourceTags?.includes(tag)));
     this.lastProvenanceSummary = this.lastProvenanceSummary || {};
     this.lastProvenanceSummary[sourceId] = {
+      fetchedAt,
       input: stats.input,
       accepted: stats.accepted,
       rejected: stats.rejected,
@@ -1316,7 +1325,9 @@ class DailySyncService {
             const { prepareDaily } = require('./prepare-daily');
             this.publication = await prepareDaily({
               contract: this.contract, sanctioned: onchain, entries: merged, root: tree.root,
-              evidenceAt: new Date(startTime).toISOString(), initialProfiles: profiles, review,
+              evidenceAt: new Date().toISOString(), initialProfiles: profiles, review,
+              observed: Object.fromEntries(Object.entries(this.lastProvenanceSummary)
+                .map(([id, source]) => [id, source.fetchedAt])),
               riskOnly: scamSnifferData.map(row => row.address),
               online: { ofac: this.primarySourceOk, hmt: this.hmtSourceOk, openSanctions: this.openSanctionsOk },
               documents: this.documents, facts: this.sourceFacts,

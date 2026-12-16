@@ -102,18 +102,27 @@ function planDailyRelease(input) {
     };
   }
   const sourceEvidence = {};
+  let oldest = Date.parse(evidenceAt);
   for (const [id, source] of Object.entries(sources)) {
     const current = Object.keys(members).filter(a => members[a].sources.includes(id));
     if (id === 'openSanctions') current.push(...review);
     current.sort();
     insist(online[id] === true && current.length > 0, 'missing live ' + id);
+    const observed = input.observed?.[id] ?? evidenceAt;
+    if (input.observed) {
+      insist(/^[a-f0-9]{64}$/.test(documents[id]) && input.observed[id] &&
+        Date.parse(observed) <= Date.parse(evidenceAt) &&
+        digest(Object.keys(facts[id] ?? {}).sort()) === digest(current) &&
+        current.every(a => facts[id][a].length > 0), 'missing or inconsistent source evidence');
+      oldest = Math.min(oldest, Date.parse(observed));
+    }
     const prior = previous?.manifest;
     const last = prior ? Object.keys(prior.members).filter(a => prior.members[a].sources.includes(id)) : [];
     if (prior && id === 'openSanctions') last.push(...prior.review_candidates);
     const before = new Set(last), after = new Set(current);
     sourceEvidence[id] = {
       authority: source.authority, count: current.length, digest: digest(current), healthy: true,
-      document_sha256: documents[id] ?? null,
+      document_sha256: documents[id] ?? null, observed_at: observed,
       added: current.filter(a => !before.has(a)), withdrawn: last.filter(a => !after.has(a)).sort(),
     };
   }
@@ -121,7 +130,7 @@ function planDailyRelease(input) {
     schema: 'fidesorigin.daily.v1', chain: 'sepolia', chain_id: 11155111,
     storage: input.storage ?? 'postgres',
     run_id: runId, commit, previous_version: previous?.version ?? null,
-    evidence_at: evidenceAt, expires_at: new Date(Date.parse(evidenceAt) + 26 * 3600000).toISOString(),
+    evidence_at: evidenceAt, expires_at: new Date(oldest + 26 * 3600000).toISOString(),
     root, sources: sourceEvidence, members, facts, review_candidates: addresses(review),
     changed: addresses(changed), removed: addresses(removed),
     pending_removals: addresses(pending), complete: pending.length === 0,
@@ -178,7 +187,7 @@ function publicEvidence({ version, manifest: m }, status) {
     version, previous_version: m.previous_version, root: m.root, status,
     evidence_at: m.evidence_at, expires_at: m.expires_at, complete: m.complete,
     sources: Object.fromEntries(Object.entries(m.sources).map(([id, s]) => [id, {
-      digest: s.digest, document_sha256: s.document_sha256, count: s.count,
+      digest: s.digest, document_sha256: s.document_sha256, count: s.count, observed_at: s.observed_at,
       added: s.added.length, withdrawn: s.withdrawn.length, healthy: s.healthy,
     }])),
     changed: m.changed.length, removed: m.removed.length, repaired: m.repair.length,
