@@ -152,13 +152,18 @@ class BatchRiskCheckRequestModel(BaseModel):
         ..., min_length=1, max_length=100, description="地址列表（最多 100 个）"
     )
     model_config = ConfigDict(serialize_by_alias=True)
-    chain_id: int | None = Field(default=None, alias="chainId", description="链 ID（默认 11155111 Sepolia）")
+    chain_id: int | None = Field(default=None, strict=True, alias="chainId", description="链 ID（默认 11155111 Sepolia）")
+    asset: str | None = Field(default=None, max_length=42)
+    operation: Literal["screen", "transfer"] = "screen"
     amount: str | None = Field(default=None, description="交易金额（预留字段，当前不参与评估）")
 
 
 class BatchRiskCheckResultItem(BaseResponse):
     """批量查询的单地址结果（与 SDK RiskCheckResult 对齐）"""
 
+    index: int = Field(ge=0)
+    error_code: Literal["timeout", "evaluation_failed", "invalid_address"] | None = None
+    screening: ScreeningDecision
     address: str
     chain: str
     risk_score: float

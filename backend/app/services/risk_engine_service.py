@@ -2,6 +2,7 @@
 FidesOrigin 风险引擎服务（重构版）
 策略模式：累加制风险评分 + 缓存优化 + 告警集成
 """
+import asyncio
 import math
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -11,14 +12,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.exceptions import RiskCalculationException
+from app.core.exceptions import RiskCalculationException, ValidationException
 from app.core.logging import get_logger
 from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
 from app.policy import executable_condition
 from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
-from app.schemas import RiskFactor, ScreeningDecision, ScreeningEvidence
+from app.schemas import BatchRiskCheckResultItem, RiskFactor, ScreeningDecision, ScreeningEvidence
 from app.services import risk_metrics
 from app.services.alert_service import AlertService
 from app.services.blockscout_service import BlockscoutService
@@ -27,6 +28,7 @@ from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
 from app.services.daily_evidence import DailyEvidence
 from app.services.screening import ScreeningPolicy, digest
+from app.validators import validate_address
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -499,6 +501,14 @@ class RiskEngineService:
             address, chain, read_registry=any(rule.name == "sanctioned_list" for rule in policy.rules),
             refresh=force_refresh or operation == "transfer",
         )
+        return await self._screen(
+            address, chain, asset, operation, principal, policy, evidence, force_refresh,
+        )
+
+    async def _screen(
+        self, address: str, chain: str, asset: str | None, operation: Literal["screen", "transfer"],
+        principal: str, policy: ScreeningPolicy, evidence: ScreeningEvidence, force_refresh: bool,
+    ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
         scope = digest([policy.version, evidence.data_version, evidence.block_hash, operation, asset, principal,
                         evidence.registry_flag, evidence.quality])
         cache_key = f"{self.cache.risk_key(address, chain)}:v2:{scope}"
@@ -508,6 +518,88 @@ class RiskEngineService:
         return score, level, factors, policy.decide(
             address, chain, asset, operation, evidence, score, factors, evaluated_at
         )
+
+    async def screen_batch(
+        self, addresses: list[str], chain: str, asset: str | None,
+        operation: Literal["screen", "transfer"], principal: str, budget: float,
+    ) -> list[BatchRiskCheckResultItem]:
+        """Share one release and policy. Only network reads can run concurrently."""
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        deadline = start + budget
+        rpc_deadline = start + min(6.0, budget * 0.75)
+        validated: list[str | None] = []
+        for raw in addresses:
+            try:
+                validated.append(validate_address(raw, chain))
+            except ValidationException:
+                validated.append(None)
+        policy = ScreeningPolicy([], None, [])
+        observed: dict[str, ScreeningEvidence] = {}
+        errors: dict[str, Literal["timeout", "evaluation_failed"]] = {}
+
+        async def observe(address: str) -> None:
+            try:
+                async with asyncio.timeout_at(rpc_deadline):
+                    observed[address] = await daily.for_address(
+                        address, chain, read_registry=read_registry, refresh=operation == "transfer"
+                    )
+            except TimeoutError:
+                errors[address] = "timeout"
+            except Exception as exc:
+                logger.warning("batch_observation_failed", chain=chain, error_type=type(exc).__name__)
+                errors[address] = "evaluation_failed"
+
+        try:
+            async with asyncio.timeout_at(deadline):
+                policy = ScreeningPolicy.from_active(await self.rule_repo.get_active_rules(include_overflow=True))
+                daily = await DailyEvidence.load(self.db, chain)
+                read_registry = any(rule.name == "sanctioned_list" for rule in policy.rules)
+                async with asyncio.TaskGroup() as group:
+                    for address in dict.fromkeys(validated):
+                        if address is not None:
+                            group.create_task(observe(address))
+        except TimeoutError:
+            logger.warning("batch_snapshot_timed_out", chain=chain)
+        except Exception as exc:
+            logger.warning("batch_snapshot_failed", chain=chain, error_type=type(exc).__name__)
+
+        results: list[BatchRiskCheckResultItem] = []
+        for index, normalized in enumerate(validated):
+            account = normalized or addresses[index][:64]
+            error: Literal["timeout", "evaluation_failed", "invalid_address"] | None = None
+            if normalized is None:
+                error = "invalid_address"
+            elif loop.time() >= deadline:
+                error = "timeout"
+            elif account not in observed:
+                error = errors.get(account, "evaluation_failed")
+            else:
+                try:
+                    async with asyncio.timeout_at(deadline), self.db.begin_nested():
+                        score, level, factors, decision = await self._screen(
+                            account, chain, asset, operation, principal, policy,
+                            observed[account].model_copy(deep=True), False,
+                        )
+                except TimeoutError:
+                    error = "timeout"
+                except Exception as exc:
+                    logger.warning("batch_check_address_failed", chain=chain, index=index,
+                                   error_type=type(exc).__name__)
+                    error = "evaluation_failed"
+            if error:
+                score, level, factors = 0.0, RiskLevel.UNKNOWN, []
+                decision = policy.decide(
+                    account, chain, asset, operation, ScreeningEvidence(degraded=True, reason_codes=[error]),
+                    score, factors, datetime.now(UTC),
+                )
+            results.append(BatchRiskCheckResultItem(
+                index=index, error_code=error, address=account, chain=chain,
+                risk_score=score, risk_level=level.value, risk_factors=[f.model_dump() for f in factors],
+                known_address=bool(factors) or decision.registry_flag is True,
+                timestamp=decision.read_at.isoformat(), screening=decision,
+            ))
+        return results
 
     async def _score(
         self, address: str, chain: str, policy: ScreeningPolicy, cache_key: str, force_refresh: bool,
