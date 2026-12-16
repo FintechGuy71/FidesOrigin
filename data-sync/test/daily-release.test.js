@@ -27,7 +27,8 @@ function plan(entries, options = {}) {
     entries, root: buildMerkleTree(entries).root,
     evidenceAt: observedAt, runId: '1234', commit: 'a'.repeat(40),
     changed: [], initialProfiles: new Map(), review: [], removed: [], pending: [],
-    riskOnly: [], online: { ofac: true, hmt: true, openSanctions: true }, ...options,
+    riskOnly: [], communityObservedAt: observedAt,
+    online: { ofac: true, hmt: true, openSanctions: true, scamSniffer: true }, ...options,
   });
 }
 
@@ -145,4 +146,49 @@ test('validated document hashes and observation times must cover each source mem
 test('an active version still guards against source collapse without a runner cache', () => {
   const previous = plan([row(a, ofac), row(b, ofac), row(c, hmt, open)]);
   assert.throws(() => plan([row(a, ofac), row(c, hmt, open)], { previous }), /drop.*ofac/);
+});
+
+test('community failures, empty batches and sudden drops cannot erase or refresh prior risk evidence', () => {
+  const entries = [row(a, ofac), row(b, hmt, open)];
+  const previous = plan(entries, { riskOnly: [d, c] });
+  assert.deepEqual(previous.manifest.community, {
+    healthy: true, count: 2, digest: digest([c, d]), observed_at: observedAt,
+  });
+  const next = '2026-12-17T10:00:00.000Z';
+  for (const invalid of [
+    { online: { ofac: true, hmt: true, openSanctions: true, scamSniffer: false } },
+    { riskOnly: [] }, { riskOnly: [e] }, { communityObservedAt: null },
+    { communityObservedAt: '2026-12-18T10:00:00Z' }, { communityObservedAt: '2026-12-12T10:00:00Z' },
+  ]) {
+    const release = plan(entries, {
+      previous, evidenceAt: next, communityObservedAt: next, riskOnly: [c, e], ...invalid,
+    });
+    assert.equal(release.manifest.complete, true, 'official coverage remains independent');
+    assert.deepEqual(release.manifest.risk_only, [c, d]);
+    assert.deepEqual(release.manifest.community, { ...previous.manifest.community, healthy: false });
+    assert.deepEqual(databaseChanges(release.manifest).entries.map(r => r.address), [a, b]);
+    assert.equal(publicEvidence(release, 'active').community.healthy, false);
+  }
+  const outage = plan(entries, { riskOnly: [] });
+  assert.equal(outage.manifest.community.healthy, false);
+  assert.equal(outage.manifest.community.count, 0);
+  const recovered = plan(entries, {
+    previous, evidenceAt: next, communityObservedAt: '2026-12-17T09:55:00.000Z', riskOnly: [e, d],
+  });
+  assert.equal(recovered.manifest.community.healthy, true);
+  assert.equal(recovered.manifest.expires_at, '2026-12-18T11:55:00.000Z');
+  assert.deepEqual(recovered.manifest.risk_only, [d, e]);
+});
+
+test('a community outage cannot supersede sanctions or pending removals', () => {
+  const entries = [row(a, ofac), row(b, hmt, open)];
+  const previous = plan(entries, { riskOnly: [c, d, e] });
+  const release = plan([...entries, row(c, ofac)], { previous, pending: [d], riskOnly: [] });
+  assert.deepEqual(release.manifest.risk_only, [e]);
+  assert.equal(release.manifest.community.healthy, false);
+  assert.equal(release.manifest.complete, false);
+  const bad = structuredClone(release);
+  bad.manifest.community.digest = digest([]);
+  bad.version = digest(bad.manifest);
+  assert.throws(() => checkRelease(bad, Date.parse(observedAt)), /community/);
 });
