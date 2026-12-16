@@ -49,8 +49,7 @@ const seed = stripComments(seedRaw);
  * 从 backend/app/models.py 解析出 { tableName: Set<columnName> }。
  * @returns {Map<string, Set<string>>}
  */
-function parseOrmTables() {
-  const source = fs.readFileSync(MODELS_FILE, 'utf8');
+function parseOrmTables(source = fs.readFileSync(MODELS_FILE, 'utf8')) {
   const lines = source.split('\n');
 
   const tables = new Map();
@@ -70,12 +69,29 @@ function parseOrmTables() {
     }
     if (!currentTable) continue;
 
-    const columnMatch = line.match(/^\s{4}(\w+)\s*=\s*Column\(/);
-    if (columnMatch) tables.get(currentTable).add(columnMatch[1]);
+    const columnMatch = line.match(
+      /^ {4}(\w+)(?:\s*:\s*Mapped\[[^=]+\])?\s*=\s*(?:Column|mapped_column)\(\s*(?:["'](\w+)["'])?/
+    );
+    if (columnMatch) tables.get(currentTable).add(columnMatch[2] || columnMatch[1]);
   }
 
   return tables;
 }
+
+test('seed-data: typed and legacy column declarations exclude relationships and properties', () => {
+  const tables = parseOrmTables([
+    'class Example(Base):',
+    '    __tablename__ = "example"',
+    '    legacy = Column(String)',
+    '    attributes: Mapped[dict[str, str] | None] = mapped_column(JSON)',
+    '    alias: Mapped[str] = mapped_column("stored_name", String)',
+    '    related: Mapped[list[Owner]] = relationship()',
+    '    transient: str = "unmapped"',
+    'class Other:',
+    '    unrelated = Column(String)',
+  ].join('\n'));
+  assert.deepEqual([...tables.get('example')], ['legacy', 'attributes', 'stored_name']);
+});
 
 /**
  * 取出 SQL 里所有 INSERT INTO <table> ( col, col, ... ) 的列清单。
