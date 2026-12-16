@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FidesOriginClient, isSafe } from './index';
+import { FidesOriginClient, isSafe, verifyScreeningDigest } from './index';
 
 const address = '0x1111111111111111111111111111111111111111';
 const asset = '0x2222222222222222222222222222222222222222';
@@ -33,6 +33,24 @@ const result = {
   screening,
 };
 
+const noMatch = {
+  ...screening,
+  address,
+  schema_version: 'screening.v1',
+  operation: 'screen',
+  asset: null,
+  list_status: 'no_match',
+  quality: 'valid',
+  action: 'allow',
+  covered_sources: ['hmt', 'ofac', 'openSanctions'],
+  sources: [],
+  reason_codes: [],
+  degraded: false,
+  registry_flag: false,
+  evidence_at: '2026-01-02T01:00:00Z',
+  expires_at: '2026-01-03T01:00:00Z',
+};
+
 describe('screening evidence', () => {
   const client = new FidesOriginClient({ baseUrl: 'https://example.test' });
   const fetch = vi.fn();
@@ -42,6 +60,67 @@ describe('screening evidence', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('keeps the covered no-match separate from a community-listed profile', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    const data = {
+      ...noMatch, known_address: true, community_listed: true, action: 'review',
+      reason_codes: ['risk_signals'], extra_metadata: { source: 'example' },
+    };
+    fetch.mockResolvedValueOnce(Response.json({ ...result, known_address: undefined, screening: data }));
+    const response = await client.checkAddress(address, { chain: 'sepolia' });
+    expect(response.screening).toEqual(data);
+    expect(response.knownAddress).toBe(true);
+    expect(isSafe(response)).toBe(false);
+  });
+
+  it('checks the Python screening.v1 digest offline before using the decision', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    const original = {
+      ...noMatch,
+      decision_digest: 'd839acf90f674e6262def6aea94de301c87f63ad0f0dd20cc0be0f0704596b03',
+    };
+    expect(verifyScreeningDigest(original)).toBe(true);
+    const tampered = { ...original, data_version: 'data-3' };
+    expect(verifyScreeningDigest(tampered)).toBe(false);
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: tampered }));
+    const response = await client.checkAddress(address, { chain: 'sepolia' });
+    expect(response.errorCode).toBe('digest_mismatch');
+    expect(isSafe(response)).toBe(false);
+  });
+
+  it('uses source coverage for no_match and never renews it at read time', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: noMatch }));
+    const current = await client.checkAddress(address, { chain: 'sepolia', operation: 'screen' });
+    expect(current.screening).toEqual(noMatch);
+    expect(isSafe(current)).toBe(true);
+    vi.setSystemTime(new Date(noMatch.expires_at));
+    expect(isSafe(current)).toBe(false);
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: noMatch }));
+    const expired = await client.checkAddress(address, { chain: 'sepolia', operation: 'screen' });
+    expect(expired.screening).toMatchObject({
+      list_status: 'unknown', quality: 'stale', action: 'review',
+    });
+    expect(isSafe(expired)).toBe(false);
+  });
+
+  it.each([
+    { address: asset }, { covered_sources: [] }, { data_version: null }, { policy_version: null },
+    { block_hash: null }, { root: null }, { expires_at: null }, { registry_flag: true },
+    { degraded: true }, { sources: ['ofac'] }, { schema_version: 'other' },
+  ])('refuses an allow recommendation without matching coverage or policy', async (change) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: { ...noMatch, ...change } }));
+    const response = await client.checkAddress(address, { chain: 'sepolia' });
+    expect(isSafe(response)).toBe(false);
+    expect(response.screening?.action).not.toBe('allow');
   });
 
   it('keeps original batch indexes, duplicate addresses, timeouts and missing rows', async () => {

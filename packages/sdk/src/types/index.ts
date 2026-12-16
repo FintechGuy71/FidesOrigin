@@ -40,6 +40,18 @@ export interface ScreeningScope {
 
 /** Wire fields are preserved to allow exact comparison with the HTTP decision. */
 export interface Screening {
+  schema_version?: 'screening.v1';
+  address?: string;
+  decision_digest?: string;
+  covered_sources?: string[];
+  expires_at?: string | null;
+  registry_flag?: boolean | null;
+  known_address?: boolean;
+  community_listed?: boolean | null;
+  registry_read_at?: string | null;
+  degraded?: boolean;
+  triggered_rule_ids?: number[];
+  risk_score?: string;
   chain: Chain;
   asset: string | null;
   operation: 'screen' | 'transfer';
@@ -103,7 +115,7 @@ export interface RiskCheckResult {
   /** Absent on older API versions. */
   screening?: Screening;
   index?: number;
-  error_code?: string;
+  error_code?: string | null;
   /** Address assessed */
   address: string;
   /** Chain */

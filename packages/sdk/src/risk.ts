@@ -1,4 +1,5 @@
 import { FidesOriginClient } from './client';
+import { hasCurrentAllow } from './screening';
 import { DEFAULT_API_BASE_URL } from './config';
 import { toBatchRiskCheckResponse, normalizeRiskLevel } from './risk-mapper';
 import {
@@ -158,10 +159,7 @@ export function isRisky(
 export function isSafe(risk: AddressRisk | RiskLevel): boolean {
   if (typeof risk === 'string') return false;
   const screening = risk.screening;
-  if (risk.errorCode || (screening && (
-    screening.list_status !== 'no_match' || screening.quality !== 'valid' ||
-    screening.action !== 'allow' || screening.transaction_authorized !== false
-  ))) return false;
+  if (risk.errorCode || (screening && !hasCurrentAllow(screening))) return false;
   return risk.knownAddress === true
     && risk.risk.level === 'low'
     && risk.risk.confidence !== null

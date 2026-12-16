@@ -26,7 +26,8 @@ export function toAddressRisk(result: RiskCheckResult): AddressRisk {
     address: result.address,
     chain: result.chain,
     type: result.addressType || 'unknown',
-    knownAddress: result.knownAddress ?? result.known_address ?? (level === 'unknown' ? false : undefined),
+    knownAddress: result.knownAddress ?? result.known_address ?? result.screening?.known_address
+      ?? (level === 'unknown' ? false : undefined),
     risk: {
       score: result.risk_score ?? result.overallScore ?? 0,
       level,
