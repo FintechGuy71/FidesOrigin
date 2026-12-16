@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { verify } = require('./verify-screening-release.cjs');
 
-function mock({ legacy, stale, tampered, noVersion, mismatched, authorized, removed, wrongTransfer } = {}) {
+function mock({ legacy, stale, tampered, noVersion, mismatched, authorized, removed, wrongTransfer, conflictingAdvice, reviewOnly, down } = {}) {
   return async raw => {
+    if (down) throw Error('literal request URL ' + raw);
     const url = new URL(raw);
     if (url.pathname === '/ready') return Response.json({ status: 'ready' });
     if (url.pathname === '/health') return Response.json({ status: 'healthy' });
@@ -16,12 +17,12 @@ function mock({ legacy, stale, tampered, noVersion, mismatched, authorized, remo
     const s = {
       action: 'review', address: q.get('address'), asset: q.get('asset'), chain: 'sepolia',
       block_hash: '0x' + '1'.repeat(64), block_number: 12345,
-      covered_sources: ['ofac', 'hmt', 'openSanctions'],
+      community_listed: false, registry_flag: false, covered_sources: ['ofac', 'hmt', 'openSanctions'],
       data_version: noVersion ? null : (mismatched && url.hostname.startsWith('fidesorigin-api') ? 'v2' : 'v1'),
       degraded: Boolean(noVersion),
       evidence_at: new Date(now - 2000).toISOString(),
       expires_at: new Date(now + (stale ? -1000 : 60000)).toISOString(),
-      list_status: noVersion ? 'unknown' : 'no_match', operation: q.get('operation'),
+      list_status: (noVersion || reviewOnly) ? 'unknown' : 'no_match', operation: q.get('operation'),
       policy_version: 'p1', quality: noVersion ? 'unavailable' : 'valid',
       reason_codes: noVersion ? ['no_confirmed_version'] : ['risk_signals'],
       risk_score: '75', root: '0x' + '2'.repeat(64), schema_version: 'screening.v1', transaction_authorized: Boolean(authorized),
@@ -36,6 +37,7 @@ function mock({ legacy, stale, tampered, noVersion, mismatched, authorized, remo
         s.reason_codes = [];
       }
     }
+    if (conflictingAdvice && s.operation === 'screen' && url.host.startsWith('fidesorigin-api')) s.action = 'block';
     const decision_digest = createHash('sha256').update(JSON.stringify(s, Object.keys(s).sort())).digest('hex');
     return Response.json({
       address: s.address, chain: s.chain, risk_score: tampered ? 1 : Number(s.risk_score),
@@ -47,7 +49,7 @@ function mock({ legacy, stale, tampered, noVersion, mismatched, authorized, remo
 test('code deployment and usable release are reported separately', async () => {
   const observed = await verify(mock());
   assert.equal(observed.releaseReady, true);
-  for (const flag of ['noVersion', 'stale', 'mismatched']) {
+  for (const flag of ['noVersion', 'stale', 'mismatched', 'reviewOnly', 'conflictingAdvice']) {
     const partial = await verify(mock({[flag]: true}));
     assert.equal(partial.protocolReady, true);
     assert.equal(partial.releaseReady, false);
@@ -63,4 +65,37 @@ test('old routes, changed scores and unauthorized transfer responses fail deploy
 test('a legitimately delisted fixture stays usable while transfers remain restricted', async () => {
   assert.equal((await verify(mock({ removed: true }))).releaseReady, true);
   await assert.rejects(verify(mock({ wrongTransfer: true })));
+});
+
+const { sample, summarize } = require('./screening-observations.cjs');
+
+test('observations keep failures in the denominator without retaining bodies, addresses or errors', async () => {
+  const data = [];
+  for (const flag of ['healthy', 'noVersion', 'mismatched', 'tampered', 'down']) {
+    const item = await sample(mock({ [flag]: true }));
+    assert.doesNotMatch(JSON.stringify(item), /0x101c|literal request URL|decision_digest|risk_score|api\/v1/i);
+    data.push(item);
+  }
+  const totals = summarize(data);
+  assert.deepEqual([totals.probes, totals.protocolReady, totals.releaseReady, totals.unavailable], [5, 3, 1, 2]);
+  assert.equal(totals.groups.length, 4);
+  assert.ok(totals.groups.every(g => g.samples === 1 && g.p95ms >= 0));
+  assert.ok(data[0].readings.every(r => r.ageSeconds >= 2 && r.cache === 'unknown'));
+  assert.throws(() => summarize([]));
+  assert.throws(() => summarize([...data, data[0]]));
+  assert.throws(() => summarize([{ ...data[0], readings: [] }]));
+});
+
+test('percentiles use nearest rank within each path, operation and cache class', async () => {
+  const data = [];
+  for (let i = 1; i <= 20; i++) {
+    const item = await sample(mock());
+    for (const r of item.readings) r.ms = i;
+    data.push(item);
+  }
+  data[19].readings[0].cache = 'HIT';
+  const groups = summarize(data).groups;
+  assert.equal(groups.length, 5);
+  assert.ok(groups.some(g => g.samples === 20 && g.p95ms === 19 && g.p99ms === 20));
+  assert.ok(groups.some(g => g.samples === 1 && g.cache === 'HIT' && g.p95ms === 20));
 });

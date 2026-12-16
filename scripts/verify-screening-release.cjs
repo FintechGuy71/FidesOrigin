@@ -12,6 +12,8 @@ const address = '0x101ce0cedd142f199c9ef61739ae59b6611a0fc0';
 
 async function verify(request = fetch) {
   const observations = [];
+  const answers = new Map();
+  let consistent = true;
   const get = async url => request(url, {
     redirect: 'error', signal: AbortSignal.timeout(65000),
     headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
@@ -44,12 +46,19 @@ async function verify(request = fetch) {
         assert.equal(s.action, 'block', 'A hard policy block is missing');
       }
       const now = Date.now();
+      const age = now - Date.parse(s.evidence_at);
+      const answer = JSON.stringify([s.list_status, s.action, s.quality, s.registry_flag, s.community_listed, body.risk_score]);
+      if (answers.has(operation) && answers.get(operation) !== answer) consistent = false;
+      answers.set(operation, answer);
       observations.push({
         path: new URL(base).host, operation, ms: Math.round(performance.now() - started),
+        ageSeconds: Number.isFinite(age) && age >= 0 ? Math.floor(age / 1000) : null,
+        cache: response.headers.get('x-vercel-cache'),
         quality: s.quality, list: s.list_status, action: s.action,
         snapshot: s.data_version, policy: s.policy_version, block: s.block_number, blockHash: s.block_hash,
         root: s.root,
-        current: s.quality === 'valid' && !s.degraded && !!s.data_version && !!s.policy_version &&
+        current: s.quality === 'valid' && s.list_status !== 'unknown' && s.degraded === false &&
+          typeof s.registry_flag === 'boolean' && typeof s.community_listed === 'boolean' && !!s.data_version && !!s.policy_version &&
           Number.isSafeInteger(s.block_number) && s.block_number > 0 &&
           [s.block_hash, s.root].every(value => /^0x[0-9a-f]{64}$/i.test(value) && !/^0x0+$/i.test(value)) &&
           ['ofac', 'hmt', 'openSanctions'].every(source => s.covered_sources?.includes(source)) &&
@@ -60,7 +69,7 @@ async function verify(request = fetch) {
   const same = key => new Set(observations.map(row => row[key])).size === 1;
   return {
     protocolReady: true,
-    releaseReady: observations.every(row => row.current) && ['snapshot', 'policy', 'block', 'blockHash', 'root'].every(same),
+    releaseReady: consistent && observations.every(row => row.current) && ['snapshot', 'policy', 'block', 'blockHash', 'root'].every(same),
     observations,
   };
 }
