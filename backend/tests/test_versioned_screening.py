@@ -5,14 +5,20 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import sys
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import httpx
 import pytest
 
-from app.models import DailySyncRelease, RiskRule
+from app.core.di import get_container
+from app.core.exceptions import ConflictException
+from app.models import DailySyncOutbox, DailySyncRelease, RiskRule
 from app.services import chain_registry_service as registry
+from app.services.monitor_reviews import MonitorReviews, ReviewCommand
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -276,3 +282,311 @@ async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
     assert result["screening"]["action"] == "review"
     assert "address_history_unavailable" in result["screening"]["reason_codes"]
     assert len(rpc["blocks"]) == 2
+
+
+def observation_command() -> ReviewCommand:
+    now = datetime.now(UTC)
+    return ReviewCommand.model_validate(
+        {
+            "request_id": str(uuid4()),
+            "action": "observe",
+            "chain": "sepolia",
+            "asset": ASSET,
+            "address": MISS,
+            "purpose": "fund_a",
+            "observation": {
+                "finalized": True,
+                "block_number": 200,
+                "block_hash": BLOCK,
+                "balance": "0",
+                "credential_version": "c" * 64,
+                "credential_status": "valid",
+                "credential_checked_at": now,
+                "credential_valid_until": now + timedelta(minutes=30),
+                "review_due_at": now + timedelta(hours=4),
+            },
+        }
+    )
+
+
+async def test_monitor_consumes_confirmed_outbox_per_tenant_and_detects_new_balance(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    assert client.is_closed is False
+    data = manifest()
+    await activate(db_session, data)
+    command = observation_command()
+    engine = get_container().get_risk_engine(db_session)
+    reviews = MonitorReviews(engine, tenant_id=11, operator="reviewer")
+    with pytest.raises(ConflictException, match="outbox"):
+        await reviews.record(command)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    first = await reviews.record(command)
+    assert first.status == "pending_review" and first.triggers == ["new_holder"]
+    assert first.data_version == checksum(data)
+    assert first.transaction_authorized is False
+    assert (await reviews.record(command)).event_id == first.event_id
+    other = MonitorReviews(engine, tenant_id=12, operator="reviewer")
+    assert not await other.history(command)
+    assert not await reviews.history(command.model_copy(update={"purpose": "fund_b"}))
+    assert not await reviews.history(command.model_copy(update={"asset": "native"}))
+    assert not await reviews.history(command.model_copy(update={"chain": "ethereum"}))
+    assert command.observation is not None
+    increased = command.model_copy(
+        update={
+            "request_id": uuid4(),
+            "observation": command.observation.model_copy(
+                update={
+                    "balance": "500",
+                    "block_number": 201,
+                    "block_hash": "0x" + "91" * 32,
+                }
+            ),
+        }
+    )
+    second = await reviews.record(increased)
+    assert second.triggers == ["balance_changed"]
+    assert second.event_id != first.event_id and second.case_id == first.case_id
+    assert second.previous_digest == first.digest
+    assert second.risk_level == first.risk_level
+    assert len(await reviews.history(command)) == 2
+    assert len(rpc["blocks"]) == 2
+    assert MISS not in second.model_dump_json() and "reviewer" not in second.model_dump_json()
+    assert await engine.address_repo.get_by_address(MISS, "sepolia") is None
+
+
+def transition(command: ReviewCommand, action: str, previous_id: object) -> ReviewCommand:
+    return ReviewCommand.model_validate(
+        {
+            **command.model_dump(exclude={"observation"}),
+            "request_id": uuid4(),
+            "action": action,
+            "expected_event_id": previous_id,
+            "evidence_digest": "a" * 64,
+        }
+    )
+
+
+async def test_review_appeal_and_correction_require_fresh_current_evidence(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    assert client.is_closed is False and rpc["available"]
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    service = MonitorReviews(
+        get_container().get_risk_engine(db_session), tenant_id=24, operator="admin"
+    )
+    cmd = observation_command()
+    first = await service.record(cmd)
+    reviewed = await service.record(transition(cmd, "review", first.event_id))
+    assert reviewed.status == "reviewed"
+    with pytest.raises(ConflictException, match="latest"):
+        await service.record(transition(cmd, "close", first.event_id))
+    appeal = await service.record(transition(cmd, "appeal", reviewed.event_id))
+    assert appeal.status == "appealed"
+    correction = await service.record(transition(cmd, "request_correction", appeal.event_id))
+    assert correction.status == "correction_pending"
+    with pytest.raises(ConflictException, match="updated evidence"):
+        await service.record(transition(cmd, "confirm_correction", correction.event_id))
+    assert cmd.observation
+    revoked = cmd.model_copy(
+        update={
+            "request_id": uuid4(),
+            "observation": cmd.observation.model_copy(
+                update={
+                    "credential_status": "revoked",
+                    "credential_version": "e" * 64,
+                    "credential_checked_at": datetime.now(UTC),
+                }
+            ),
+        }
+    )
+    latest = await service.record(revoked)
+    assert latest.status == "correction_pending" and "credential_changed" in latest.triggers
+    with pytest.raises(ConflictException, match="review"):
+        await service.record(transition(cmd, "confirm_correction", latest.event_id))
+    corrected_evidence = await service.record(
+        cmd.model_copy(
+            update={
+                "request_id": uuid4(),
+                "observation": cmd.observation.model_copy(
+                    update={
+                        "credential_version": "f" * 64,
+                        "credential_checked_at": datetime.now(UTC),
+                    }
+                ),
+            }
+        )
+    )
+    confirmed = await service.record(
+        transition(cmd, "confirm_correction", corrected_evidence.event_id)
+    )
+    assert confirmed.status == "corrected"
+    with pytest.raises(ConflictException):
+        await service.record(transition(cmd, "close", confirmed.event_id))
+    notice = await service.record(transition(cmd, "acknowledge_notice", confirmed.event_id))
+    assert notice.status == "notified"
+    closed = await service.record(transition(cmd, "close", notice.event_id))
+    assert closed.status == "closed" and closed.transaction_authorized is False
+
+
+async def test_operator_command_requires_both_a_live_tenant_key_and_an_admin(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from app.core.exceptions import AuthenticationException
+    from app.core.security import create_access_token
+    from app.monitor_reviews import execute_review
+    from tests.test_api import create_test_api_key
+
+    assert client.is_closed is False and rpc["available"]
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    tenant_key = "private-local-synthetic-tenant-key"
+    key = await create_test_api_key(db_session, key=tenant_key)
+    admin = create_access_token("reviewAdmin", role="admin")
+    viewer = create_access_token("viewer", role="viewer")
+    command = observation_command()
+    with pytest.raises(AuthenticationException):
+        await execute_review(command, db_session, tenant_key=tenant_key, operator_token=viewer)
+    row = await execute_review(command, db_session, tenant_key=tenant_key, operator_token=admin)
+    assert row["receipt"]["status"] == "pending_review"
+    assert row["overdue"] is False
+    assert all(secret not in json.dumps(row) for secret in (tenant_key, MISS, admin, "reviewAdmin"))
+    key.is_active = False
+    await db_session.commit()
+    with pytest.raises(AuthenticationException):
+        await execute_review(command, db_session, tenant_key=tenant_key, operator_token=admin)
+
+
+async def test_monitor_rechecks_policy_release_and_credential_even_at_the_same_score(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import update
+
+    assert not client.is_closed and rpc["available"]
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    service = MonitorReviews(
+        get_container().get_risk_engine(db_session), tenant_id=4, operator="reviewer"
+    )
+    command = observation_command()
+    first = await service.record(command)
+    db_session.add(
+        RiskRule(
+            name="reported_address", condition={"min_reports": 1}, risk_score_impact=10, priority=3
+        )
+    )
+    await db_session.commit()
+    with pytest.raises(ConflictException, match="changed"):
+        await service.record(transition(command, "review", first.event_id))
+    policy = await service.record(command.model_copy(update={"request_id": uuid4()}))
+    assert policy.triggers == ["policy_changed"] and policy.risk_level == first.risk_level
+
+    next_data = manifest()
+    next_release = DailySyncRelease(
+        chain="sepolia",
+        version=checksum(next_data),
+        status="prepared",
+        manifest=next_data,
+    )
+    db_session.add(next_release)
+    await db_session.commit()
+    with pytest.raises(ConflictException, match="changed"):
+        await service.record(transition(command, "review", policy.event_id))
+    await db_session.execute(
+        update(DailySyncRelease)
+        .where(DailySyncRelease.version == checksum(data))
+        .values(status="superseded")
+    )
+    next_release.status = "active"
+    next_release.activated_at = datetime.now(UTC)
+    next_release.block_hash = "0x" + "65" * 32
+    next_release.block_number = 190
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(next_data)))
+    await db_session.commit()
+    release = await service.record(command.model_copy(update={"request_id": uuid4()}))
+    assert release.triggers == ["release_changed"] and release.risk_level == first.risk_level
+    assert release.data_version == checksum(next_data)
+    assert command.observation is not None
+    # The observer cannot extend a credential's expiry without a fresh status check.
+    stale = command.model_copy(
+        update={
+            "request_id": uuid4(),
+            "observation": command.observation.model_copy(
+                update={
+                    "credential_valid_until": datetime.now(UTC) + timedelta(days=14),
+                }
+            ),
+        }
+    )
+    with pytest.raises(ConflictException, match="conflicts"):
+        await service.record(stale)
+
+
+async def test_operator_cli_commits_only_receipts_and_redacts_invalid_input(
+    db_session: AsyncSession,
+) -> None:
+    from app.core.security import create_access_token
+    from tests.test_api import create_test_api_key
+
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    tenant = "private-cli-synthetic-tenant-key"
+    await create_test_api_key(db_session, key=tenant)
+    token = create_access_token("caseAdmin", role="admin")
+    command = observation_command()
+
+    async def run(payload: str, expected_code: int) -> dict[str, Any]:
+        from pathlib import Path
+
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "app.monitor_reviews",
+            cwd=Path(__file__).resolve().parents[1],
+            env={
+                **os.environ,
+                "TESTING": "true",
+                "DATABASE_URL": os.environ["TEST_DATABASE_URL"],
+                "CHAIN_READ_FALLBACK_ENABLED": "false",
+                "FIDES_MONITOR_ADMIN_TOKEN": token,
+                "FIDES_MONITOR_API_KEY": tenant,
+                "REDIS_URL": "redis://127.0.0.1:1",
+            },
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await asyncio.wait_for(proc.communicate(payload.encode("utf-8")), timeout=30)
+        assert all(
+            secret.encode() not in out + err for secret in [token, tenant, MISS, "caseAdmin"]
+        )
+        assert proc.returncode == expected_code, (out[:100], err[:100])
+        result = json.loads(out if not expected_code else err)
+        assert isinstance(result, dict)
+        return result
+
+    recorded = await run(command.model_dump_json(), 0)
+    assert recorded["receipt"]["status"] == "pending_review"
+    history = command.model_copy(
+        update={"action": "history", "observation": None, "request_id": uuid4()}
+    )
+    assert (await run(history.model_dump_json(), 0))["history"] == [recorded["receipt"]]
+    assert (await run('{"unexpected":"' + tenant + '"}', 1))["error"] == "invalid_command"

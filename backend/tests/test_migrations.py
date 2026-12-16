@@ -358,6 +358,6 @@ def test_alembic_downgrade_chain_renders_offline() -> None:
         "alembic downgrade head:base --sql 失败:\n" + result.stdout + "\n" + result.stderr
     )
     # 链必须真的回退到 base：每个 revision 都要出现一次 downgrade 记录。
-    for revision in ("009", "008", "007", "006", "005", "004", "003", "002", "001", "000000000000"):
+    for revision in ("010", "009", "008", "007", "006", "005", "004", "003", "002", "001", "000000000000"):
         marker = "Running downgrade " + revision + " ->"
         assert marker in result.stderr, (revision, result.stderr[-2000:])

@@ -288,6 +288,7 @@ class Settings(BaseSettings):
 
     # ==================== 监控配置 ====================
     MONITOR_WS_PING_INTERVAL: int = Field(default=30, description="WebSocket ping 间隔")
+    MONITOR_CREDENTIAL_MAX_AGE_SECONDS: int = Field(default=3600, ge=1, description="内部复核凭证状态最长有效秒数")
     MONITOR_MAX_CONNECTIONS: int = Field(default=100, description="最大 WebSocket 连接数")
 
     # ==================== 告警配置 ====================
