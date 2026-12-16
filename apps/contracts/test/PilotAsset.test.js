@@ -375,4 +375,86 @@ describe('PilotAsset / isolated transfer', function () {
     await expect(asset.activate(...changed)).to.be.revertedWithCustomError(asset, 'InvalidRelease');
     expect(await asset.frozen()).to.equal(true);
   });
+
+  it('maintains verifier separation after rotation and requires new credentials after recovery', async function () {
+    const { asset, eligibility, pauser, verifier, executor, payer, receiver, witnesses } = pilot;
+    await preparePilot(pilot);
+    const expiry = (await time.latest()) + 600;
+    for (const conflict of [pauser, witnesses[0]]) {
+      await eligibility.rotateVerifier(conflict.address);
+      for (const party of [payer, receiver])
+        await eligibility.connect(conflict).setValidity(asset.target, party.address, expiry);
+      await expect(
+        asset.connect(executor).executeTransfer(...(await signTransfer(pilot)))
+      ).to.be.revertedWithCustomError(asset, 'InvalidIssuer');
+    }
+    await eligibility.rotateVerifier(verifier.address);
+    await expect(
+      asset.connect(executor).executeTransfer(...(await signTransfer(pilot)))
+    ).to.be.revertedWithCustomError(asset, 'Ineligible');
+    expect(await asset.remaining(payer.address)).to.equal(120n);
+  });
+
+  it('conserves supply and consumes only successful amounts across both directions and a UTC rollover', async function () {
+    const { asset, payer, receiver, executor } = pilot;
+    await preparePilot(pilot);
+    const execute = asset.connect(executor).executeTransfer;
+    const reverse = { ...pilot, payer: receiver, receiver: payer };
+    // Each line gives direction, amount, rejection reason (if any) and expected remaining budgets.
+    const cases = [
+      [reverse, 1n, 'InsufficientBalance', 120n, 120n],
+      [pilot, 0n, 'InvalidIntent', 120n, 120n],
+      [pilot, 75n, null, 45n, 120n],
+      [reverse, 76n, 'InsufficientBalance', 45n, 120n],
+      [reverse, 25n, null, 45n, 95n],
+      [pilot, 46n, 'DailyLimitExceeded', 45n, 95n],
+      [pilot, 45n, null, 0n, 95n],
+      [reverse, 95n, null, 0n, 0n],
+      [pilot, 1n, 'DailyLimitExceeded', 0n, 0n],
+    ];
+    for (const [i, [parties, amount, error, outbound, inbound]] of cases.entries()) {
+      await time.increase(61);
+      const args = await signTransfer(parties, { amount, nonce: i });
+      const tx = execute(...args);
+      if (error) await expect(tx).to.be.revertedWithCustomError(asset, error);
+      else await (await tx).wait();
+      expect(await asset.nonceUsed(parties.payer.address, i)).to.equal(!error);
+      expect(await asset.remaining(payer.address)).to.equal(outbound);
+      expect(await asset.remaining(receiver.address)).to.equal(inbound);
+      expect(
+        (await asset.balanceOf(payer.address)) + (await asset.balanceOf(receiver.address))
+      ).to.equal(1000n);
+    }
+    expect(await asset.balanceOf(payer.address)).to.equal(1000n);
+    await time.increaseTo((Math.floor((await time.latest()) / 86400) + 1) * 86400);
+    expect(await asset.remaining(payer.address)).to.equal(120n);
+    await expect(
+      execute(...(await signTransfer(pilot, { amount: 1n, nonce: 2 })))
+    ).to.be.revertedWithCustomError(asset, 'NonceUnavailable');
+    await execute(...(await signTransfer(pilot, { amount: 120n, nonce: 12 })));
+    expect(await asset.remaining(payer.address)).to.equal(0n);
+  });
+
+  it('honors dependency pauses and blocks missing profiles even if the Diamond default is changed', async function () {
+    const { asset, payer, admin, registry, roots, executor, verifier, eligibility } = pilot;
+    await preparePilot(pilot);
+    const execute = asset.connect(executor).executeTransfer;
+    const args = await signTransfer(pilot);
+    for (const gate of [admin, registry, roots]) {
+      await gate.pause();
+      await expect(execute(...args)).to.be.revertedWithCustomError(asset, 'SnapshotChanged');
+      await gate.unpause();
+    }
+    await admin.setBlockUnknownProfiles(false);
+    await eligibility
+      .connect(verifier)
+      .setValidity(asset.target, executor.address, (await time.latest()) + 300);
+    const missing = await signTransfer(pilot, { to: executor.address });
+    await expect(execute(...missing))
+      .to.be.revertedWithCustomError(asset, 'Ineligible')
+      .withArgs(executor.address);
+    expect(await asset.remaining(payer.address)).to.equal(120n);
+    await time.increaseTo(Number((await asset.active()).validUntil));
+    await expect(execute(...args)).to.be.revertedWithCustomError(asset, 'Inactive');
+  });
 });
