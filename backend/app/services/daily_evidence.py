@@ -189,6 +189,7 @@ class DailyEvidence:
 
         manifest = self.manifest
         member = manifest.members.get(address)
+        evidence.community_listed = address in manifest.risk_only
         if member is not None:
             evidence.sources = sorted(member.sources)
         if not manifest.evidence_at <= datetime.now(UTC) < manifest.expires_at:

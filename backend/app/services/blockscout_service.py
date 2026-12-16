@@ -187,6 +187,12 @@ class BlockscoutService:
             # [P0-001 Fix] 信号量已在 connect() 中同步初始化,避免竞态条件
             logger.info("blockscout_service_connected", base_url=self.base_url)
 
+    def covers_chain(self, chain: str) -> bool:
+        """The configured explorer cannot attest to other networks."""
+        host = {"ethereum": "eth", "sepolia": "sepolia", "polygon": "polygon",
+                "arbitrum": "arbitrum", "base": "base", "optimism": "optimism"}.get(chain)
+        return host is not None and urlparse(self.base_url).hostname == f"{host}.blockscout.com"
+
     async def close(self) -> None:
         """关闭 HTTP 连接"""
         if self._client and not self._client.is_closed:

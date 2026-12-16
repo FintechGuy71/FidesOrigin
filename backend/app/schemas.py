@@ -112,6 +112,7 @@ class ScreeningEvidence(BaseModel):
     block_hash: str | None = None
     root: str | None = None
     registry_flag: bool | None = None
+    community_listed: bool | None = None
     registry_read_at: datetime | None = None
     degraded: bool = False
 
@@ -128,6 +129,7 @@ class ScreeningDecision(ScreeningEvidence):
     operation: Literal["screen", "transfer"]
     action: Literal["block", "review", "allow"]
     transaction_authorized: Literal[False] = False
+    known_address: bool = False
     policy_version: str | None = None
     triggered_rule_ids: list[int] = Field(default_factory=list)
     risk_score: str

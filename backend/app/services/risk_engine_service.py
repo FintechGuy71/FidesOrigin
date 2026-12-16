@@ -217,6 +217,10 @@ class RiskListStrategy(RiskRuleStrategy):
                     hit = True
                     break
 
+        return self.score_for(rule, hit)
+
+    @staticmethod
+    def score_for(rule: RiskRule, hit: bool) -> tuple[float, str]:
         if hit:
             # 风险名单默认 75 分（对齐链上后为 MEDIUM，低于制裁的 100/CRITICAL）
             impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 75)
@@ -279,8 +283,11 @@ class AddressAgeStrategy(RiskRuleStrategy):
         db: AsyncSession,
         blockscout: BlockscoutService
     ) -> tuple[float, str]:
+        if not blockscout.covers_chain(chain):
+            return 0, "address_history_unavailable"
         try:
-            stats = await blockscout.get_address_stats(address)
+            async with asyncio.timeout(6.0):
+                stats = await blockscout.get_address_stats(address)
             first_tx = stats.get("first_transaction")
 
             if first_tx:
@@ -300,12 +307,13 @@ class AddressAgeStrategy(RiskRuleStrategy):
                         impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 20)
                         score = (1 - age_days / min_days) * impact * weight
                         return score, f"地址创建仅 {age_days} 天"
+                    return 0, ""
                 except (ValueError, TypeError):
                     pass
         except Exception as e:
             logger.warning("address_age_check_failed", address=address, error=str(e))
 
-        return 0, ""
+        return 0, "address_history_unavailable"
 
 
 class LargeTransferStrategy(RiskRuleStrategy):
@@ -596,7 +604,7 @@ class RiskEngineService:
             results.append(BatchRiskCheckResultItem(
                 index=index, error_code=error, address=account, chain=chain,
                 risk_score=score, risk_level=level.value, risk_factors=[f.model_dump() for f in factors],
-                known_address=bool(factors) or decision.registry_flag is True,
+                known_address=decision.known_address,
                 timestamp=decision.read_at.isoformat(), screening=decision,
             ))
         return results
@@ -607,7 +615,11 @@ class RiskEngineService:
     ) -> tuple[float, RiskLevel, list[RiskFactor], datetime]:
 
         # 检查缓存（非强制刷新）
-        if not force_refresh and policy.version is not None:
+        cacheable = policy.version is not None and not any(
+            rule.name in {"new_address", "reported_address", "high_frequency_transactions", "large_amount_transfer"}
+            for rule in policy.rules
+        )
+        if not force_refresh and cacheable:
             cached = await self.cache.get_optional_json(cache_key)
             if isinstance(cached, dict):
                 logger.info("risk_cache_hit", address=address, chain=chain)
@@ -641,8 +653,13 @@ class RiskEngineService:
                         stored = await self.address_repo.get_by_address(address, chain)
                         tags = stored.tags if stored else None
                     score, description = SanctionedListStrategy.score_for(rule, evidence.registry_flag, tags)
+                elif rule.name == "scam_list" and evidence.community_listed is not None:
+                    score, description = RiskListStrategy.score_for(rule, evidence.community_listed)
                 else:
                     score, description = await self._evaluate_rule(address, chain, rule)
+                    if rule.name == "new_address" and description == "address_history_unavailable":
+                        evidence.reason_codes.append(description)
+                        evidence.degraded = True
 
                 if score > 0:
                     total_score += score
@@ -703,7 +720,7 @@ class RiskEngineService:
                 "level": risk_level.value,
                 "factors": [f.model_dump() for f in risk_factors]
             }
-            if policy.version is not None:
+            if cacheable:
                 cache_after_commit(self.db, self.cache, cache_key, cache_data, settings.RISK_CACHE_TTL)
 
             # 高风险告警

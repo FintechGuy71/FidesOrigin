@@ -96,6 +96,12 @@ class ScreeningPolicy:
         factors: list[RiskFactor],
         evaluated_at: datetime,
     ) -> ScreeningDecision:
+        now = datetime.now(UTC)
+        if evidence.expires_at and now >= evidence.expires_at and evidence.quality != "stale":
+            evidence.quality = "stale"
+            evidence.list_status = "unknown"
+            evidence.degraded = True
+            evidence.reason_codes.append("evidence_outside_window")
         reasons = [*evidence.reason_codes, *self.issues]
         matched_names = {f.name for f in factors}
         if "sanctioned_list" in matched_names and evidence.registry_flag is None:
@@ -110,7 +116,7 @@ class ScreeningPolicy:
         elif operation == "transfer":
             reasons.append("transfer_policy_not_attested")
         elif not reasons and evidence.list_status == "no_match" and evidence.quality == "valid":
-            if matched_names:
+            if matched_names or evidence.community_listed is True:
                 reasons.append("risk_signals")
             else:
                 action = "allow"
@@ -123,10 +129,17 @@ class ScreeningPolicy:
             action=action,
             reason_codes=reasons,
             policy_version=self.version,
+            known_address=(
+                evidence.registry_flag is True
+                or evidence.community_listed is True
+                or bool(
+                    matched_names.intersection({"reported_address", "scam_list", "sanctioned_list"})
+                )
+            ),
             triggered_rule_ids=[r.id for r in self.rules if r.name in matched_names],
             risk_score=str(score),
             evaluated_at=evaluated_at,
-            read_at=datetime.now(UTC),
+            read_at=now,
         )
         decision.decision_digest = digest(
             decision.model_dump(mode="json", exclude={"decision_digest"})

@@ -249,3 +249,30 @@ async def test_batch_keeps_completed_rows_and_indexes_past_a_stalled_dependency(
     assert rows[0]["screening"]["decision_id"] != rows[3]["screening"]["decision_id"]
     assert response.json()["summary"]["unknownRisk"] == 2
     assert len(rpc["blocks"]) == 3
+
+
+async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    data = manifest()
+    data["risk_only"] = [MISS]
+    await activate(db_session, data)
+    response = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["risk_level"] == "MEDIUM" and body["known_address"] is True
+    assert body["screening"]["list_status"] == "no_match"
+    assert body["screening"]["action"] == "review"
+    assert body["screening"]["community_listed"] is True
+    assert not body["screening"]["sources"]
+    db_session.add(RiskRule(name="new_address", condition={"min_days": 7}, risk_score_impact=10))
+    await db_session.commit()
+    other = "0x" + "57" * 20
+    result = (
+        await client.get(f"/api/v1/address/{other}/risk?chain=sepolia&force_refresh=true")
+    ).json()
+    assert result["screening"]["action"] == "review"
+    assert "address_history_unavailable" in result["screening"]["reason_codes"]
+    assert len(rpc["blocks"]) == 2

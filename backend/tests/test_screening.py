@@ -137,6 +137,7 @@ async def test_score_alone_is_not_source_evidence_or_a_transfer_authorization(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["risk_level"] == "CRITICAL"
+    assert body["known_address"] is False
     result = body["screening"]
     assert result["chain"] == "ethereum"
     assert result["asset"] == "native"
