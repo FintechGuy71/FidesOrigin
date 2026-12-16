@@ -148,3 +148,15 @@ test('offline oracle update requires the signed zero-value call, matching event 
     /canonical/
   );
 });
+
+test('the original signed hash can be reconciled after a missing RPC reply, never a replacement', () => {
+  const intent = { phase: 'intent', nonce: 4, attemptedAt: '2026-12-15T00:00:00Z',
+    kind: row.kind, dataHash: row.dataHash, maximumWei: row.maximumWei };
+  const signed = { ...intent, phase: 'signed', hash: row.hash };
+  const sent = { ...signed, phase: 'submitted' };
+  assert.deepEqual(submissions([intent, signed]), [signed]);
+  assert.deepEqual(submissions([intent, signed, sent]), [sent]);
+  assert.throws(() => submissions([intent, signed, { ...sent, hash: id('other') }]), /journal/);
+  assert.throws(() => submissions([intent, signed, { ...sent, nonce: 5 }]), /journal/);
+  assert.throws(() => submissions([intent, signed, intent, signed]), /journal/);
+});

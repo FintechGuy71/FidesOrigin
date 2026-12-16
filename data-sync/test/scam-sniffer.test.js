@@ -67,10 +67,20 @@ test('live and cached sanctions both keep priority over matching phishing record
   const result = await service.run(false);
   assert.equal(result.backendDb.status, 'success');
   assert.equal(result.sourceHealth.scamSniffer, true);
-  assert.equal(batches.length, 2);
-  assert.deepEqual(batches[0].map(row => row.address), list.slice(0, ofacCount + 1));
-  assert.ok(batches[0].every(row => row.riskScore === 100));
-  assert.deepEqual(batches[1].map(row => row.address), list.slice(ofacCount + 1));
+  assert.equal(batches.length, 1, 'one atomic database publication');
+  assert.deepEqual(batches[0].map(row => row.address), list);
+  assert.ok(batches[0].slice(0, ofacCount + 1).every(row => row.riskScore === 100));
+  assert.ok(batches[0].slice(ofacCount + 1).every(row => row.riskScore === 75));
+});
+
+test('a cooldown keeps the sanction in the backend despite a matching risk-only record', async t => {
+  const { service } = isolatedService(t);
+  const batches = daily(t, service);
+  const pending = list[ofacCount + 2];
+  service.syncDelisted = async () => ({ addresses: [], rateLimited: [{ address: pending }] });
+  t.mock.method(axios, 'get', async () => ({ status: 200, data: JSON.stringify(list) }));
+  await service.run(false);
+  assert.ok(!batches.flat().some(row => row.address === pending));
 });
 
 test('the same official GitHub file can supply risk data during a raw content outage', async t => {

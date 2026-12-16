@@ -51,6 +51,22 @@ async function requireBackend(env = process.env, connect = backendClient) {
 //   真正的缺陷是 data-sync 的 SHARED_RISK_THRESHOLDS 与 packages/shared 漂移（N35），
 //   那是跨模块契约问题，需用户拍板，不在本脚本内单方面改。
 const DELISTED_RISK_LEVEL = 'UNKNOWN';
+const RETURN_FIELDS = 'RETURNING address, chain, risk_score, risk_level, tags, status';
+
+function verifyRows(operation, result, chain, expected) {
+  const mismatch = () => new Error(`Backend ${operation} rows do not match the plan`);
+  if (result.rowCount !== expected.size || result.rows.length !== expected.size) throw mismatch();
+  for (const row of result.rows) {
+    const target = expected.get(row.address);
+    if (!target || row.chain !== chain || row.status !== 'CONFIRMED' ||
+        row.risk_score == null || Number(row.risk_score) !== target.score ||
+        row.risk_level !== target.level || JSON.stringify(row.tags) !== JSON.stringify(target.tags)) {
+      throw mismatch();
+    }
+    expected.delete(row.address);
+  }
+  return result.rowCount;
+}
 
 // [FIX] 原实现用链上 tier 映射展示 level：TIER_TO_LEVEL = ['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL']
 // 当时链上 tier 阈值（30/50/80/95）与全站展示阈值（30/70/90）不同，
@@ -90,6 +106,8 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
 
   const chain = process.env.BACKEND_CHAIN || 'sepolia';
   if (!/^[a-z0-9_-]+$/i.test(chain)) throw new Error('Invalid BACKEND_CHAIN');
+  const addresses = [...entries.map(row => row.address), ...delistedAddresses].map(a => a.toLowerCase());
+  if (new Set(addresses).size !== addresses.length) throw new Error('Duplicate or conflicting backend update');
 
   // [FIX 2026-12-09 P2] --dry-run：不连库、不写库，只报告将要发生的写入量。
   //   批量写生产 Neon 库此前既无 dry-run 也无确认/快照。
@@ -101,15 +119,16 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
 
   console.log(`\n🗄️ Syncing ${entries.length} profiles to backend DB...`);
   const client = backendClient(url);
-  await client.connect();
-
   try {
+    await client.connect();
+    await client.query('BEGIN');
     let upserted = 0;
     const CHUNK = 25;
     for (let i = 0; i < entries.length; i += CHUNK) {
       const chunk = entries.slice(i, i + CHUNK);
       const values = [];
       const params = [];
+      const expected = new Map();
       chunk.forEach((e, idx) => {
         const base = idx * 8;
         // 兼容复数 sources（mergeData 输出）与单数 source（直接 fetch 未 merge），
@@ -132,6 +151,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
           ? e.tags
           : tagsForEntry({ ...e, sources: srcs });
         values.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8})`);
+        expected.set(e.address.toLowerCase(), { score, level, tags });
         params.push(
           e.address.toLowerCase(),
           chain,
@@ -144,7 +164,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
         );
       });
 
-      await client.query(
+      const result = await client.query(
         `INSERT INTO address_risks (id, address, chain, risk_score, risk_level, tags, status, last_updated_at, report_count)
          SELECT gen_random_uuid(), v.address, v.chain, v.risk_score::numeric, v.risk_level, v.tags::jsonb, v.status, v.last_updated_at::timestamptz, v.report_count::int
          FROM (VALUES ${values.join(', ')}) AS v(address, chain, risk_score, risk_level, tags, status, last_updated_at, report_count)
@@ -155,10 +175,11 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
            tags = EXCLUDED.tags,
            status = EXCLUDED.status,
            last_updated_at = EXCLUDED.last_updated_at,
-           report_count = EXCLUDED.report_count`,
+           report_count = EXCLUDED.report_count
+         ${RETURN_FIELDS}`,
         params
       );
-      upserted += chunk.length;
+      upserted += verifyRows('upsert', result, chain, expected);
       console.log(`   📤 ${upserted}/${entries.length} upserted`);
     }
 
@@ -169,20 +190,27 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
       console.log(`   🗑️ Zeroing ${delistedAddresses.length} delisted addresses...`);
       const now = new Date().toISOString();
       for (const addr of delistedAddresses) {
-        await client.query(
+        const result = await client.query(
           `UPDATE address_risks
              SET risk_score = 0, risk_level = $4, tags = '[]'::jsonb,
                  status = 'CONFIRMED', last_updated_at = $2
-           WHERE address = $1 AND chain = $3`,
+           WHERE address = $1 AND chain = $3
+           ${RETURN_FIELDS}`,
           [addr.toLowerCase(), now, chain, DELISTED_RISK_LEVEL]
         );
-        delisted++;
+        delisted += verifyRows('delist', result, chain, new Map([
+          [addr.toLowerCase(), { score: 0, level: DELISTED_RISK_LEVEL, tags: [] }],
+        ]));
       }
       console.log(`   ✅ ${delisted} delisted addresses zeroed`);
     }
 
+    await client.query('COMMIT');
     console.log(`   ✅ Backend DB sync complete: ${upserted} upserted, ${delisted} delisted`);
     return { upserted, delisted };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
   } finally {
     await client.end();
   }

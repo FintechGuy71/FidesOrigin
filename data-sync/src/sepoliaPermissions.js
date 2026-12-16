@@ -7,6 +7,7 @@ const {
   ZeroHash,
   isHexString,
   keccak256,
+  Transaction,
   VoidSigner,
 } = require('ethers');
 const { normalizeTarget, tagToBytes32 } = require('./chainProfileSync');
@@ -217,13 +218,30 @@ async function createDailyRunner(signer, env, config, record, assertHeld) {
         maximumWei: String(maximum),
         attemptedAt: new Date().toISOString(),
       };
-      record({ phase: 'intent', ...intent });
       remaining -= maximum;
       reserved.add(dataHash);
+      let raw, hash;
       try {
-        const sent = await signer.sendTransaction(tx);
-        requirePolicy(isHexString(sent.hash, 32), 'transaction hash');
-        record({ phase: 'submitted', ...intent, hash: sent.hash });
+        await record({ phase: 'intent', ...intent });
+        const { from, ...unsigned } = tx;
+        requirePolicy(getAddress(from) === OWNER, 'operator');
+        const expected = Transaction.from(unsigned).unsignedHash;
+        await assertHeld();
+        raw = await signer.signTransaction(unsigned);
+        const signed = Transaction.from(raw);
+        requirePolicy(signed.from === OWNER && signed.unsignedHash === expected, 'signed call');
+        hash = signed.hash;
+        requirePolicy(isHexString(hash, 32) && hash !== ZeroHash, 'transaction hash');
+        await record({ phase: 'signed', ...intent, hash });
+        await assertHeld();
+      } catch {
+        stopped = true;
+        requirePolicy(false, 'signing, journal or chain write lock failed before broadcast');
+      }
+      try {
+        const sent = await provider.broadcastTransaction(raw);
+        requirePolicy(sent.hash === hash, 'broadcast hash mismatch');
+        await record({ phase: 'submitted', ...intent, hash });
         return sent;
       } catch {
         stopped = true;
