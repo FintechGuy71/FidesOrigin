@@ -11,7 +11,7 @@ const env = {
   GITHUB_EVENT_NAME: 'push',
   GITHUB_REF: 'refs/heads/main',
   GITHUB_WORKFLOW_REF: repo + '/.github/workflows/sepolia-fatf-77.yml@refs/heads/main',
-  PRIOR_MAIN: '1d93515fb439f60424f1e929808d23fc89efa268',
+  PRIOR_MAIN: '920ca07e04d0f90033686580957ab235242cf9f5',
   GITHUB_RUN_ATTEMPT: '1',
   GITHUB_ACTOR: 'FintechGuy71',
 };

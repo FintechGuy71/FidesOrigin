@@ -19,7 +19,7 @@ jobs:
       (github.event_name == 'pull_request' ||
         (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
          github.actor == 'FintechGuy71' && github.run_attempt == '1' &&
-         github.event.before == '1d93515fb439f60424f1e929808d23fc89efa268'))
+         github.event.before == '920ca07e04d0f90033686580957ab235242cf9f5'))
     runs-on: ubuntu-latest
     timeout-minutes: 55
     services:
