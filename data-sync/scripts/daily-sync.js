@@ -51,38 +51,7 @@ const EVM_ADDRESS_SINGLE_RE = /0x[a-fA-F0-9]{40}(?![0-9a-fA-F])|0x[a-fA-F0-9]{40
  * ② 块内只捕 0x+40hex 形态（XBT/XMR/LTC 等非 EVM 币种天然被格式滤掉）。
  * 原实现对 ~200MB 全文正则，任何 40 位 hex（参考编号/哈希）都会被当作制裁地址写链。
  */
-function extractEvmAddresses(xml) {
-  // 1. 字典区：FeatureTypeID → 名称（<FeatureType ID="345" ...>Digital Currency Address - ETH</FeatureType>）
-  const typeNameById = new Map();
-  for (const m of xml.matchAll(/<FeatureType ID="(\d+)"[^>]*>([^<]*)<\/FeatureType>/g)) {
-    typeNameById.set(m[1], m[2].trim());
-  }
-  // 2. 逐 Feature 块过滤提取
-  // [FIX 2026-12-09 P2] 原实现 `xml.split(/<Feature\s/i)` 会把 ~200MB 全文物化成一个
-  //   「每块一个子串」的数组，同时原文仍存活；块内再 `chunk.match(/…/g)` 又物化一层匹配
-  //   数组。现改为 exec 循环只记偏移、块内地址直接进 Set，不再产生中间数组。
-  const out = new Set();
-  const marks = [];
-  const featureRe = /<Feature\s/gi;
-  let fm;
-  while ((fm = featureRe.exec(xml)) !== null) {
-    marks.push(fm.index, fm.index + fm[0].length);
-  }
-  const addrRe = new RegExp(EVM_ADDRESS_RE.source, 'g');
-  for (let i = 0; i < marks.length; i += 2) {
-    const chunk = xml.slice(marks[i + 1], i + 2 < marks.length ? marks[i + 2] : xml.length);
-    const gt = chunk.indexOf('>');
-    if (gt < 0) continue;
-    const idMatch = chunk.slice(0, gt).match(/FeatureTypeID="(\d+)"/);
-    if (!idMatch) continue;
-    const name = typeNameById.get(idMatch[1]) || '';
-    if (!name.startsWith('Digital Currency Address')) continue;
-    addrRe.lastIndex = 0;
-    let am;
-    while ((am = addrRe.exec(chunk)) !== null) out.add(am[0].toLowerCase());
-  }
-  return [...out];
-}
+const { extractEvmAddresses, readOfacAddresses } = require('../src/services/ofacReader');
 
 /**
  * 从 OpenSanctions targets.simple.csv 全文提取 EVM 地址（正则 + 大小写归一 + 去重）。
@@ -352,8 +321,7 @@ class DailySyncService {
       || 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
     const rawCache = path.join(CONFIG.cacheDir, 'ofac-sdn-advanced.xml');
     const { maxXmlBytes } = require('../src/services/ofacArchive');
-    const parsePrimary = (xml, sourceLabel, source = 'OFAC_SDN_ADVANCED') => {
-      const unique = extractEvmAddresses(xml);
+    const parsePrimary = (unique, sourceLabel, source = 'OFAC_SDN_ADVANCED') => {
       if (unique.length === 0) {
         throw new Error('SDN_ADVANCED structured parse yielded 0 EVM addresses (OFAC format changed?)');
       }
@@ -364,15 +332,16 @@ class DailySyncService {
       }
     };
     try {
-      const { downloadTextWithResume } = require('../src/services/resilientDownload');
-      const { text, metadata } = await downloadTextWithResume(advUrl, rawCache, {
+      const { downloadWithResume } = require('../src/services/resilientDownload');
+      const metadata = await downloadWithResume(advUrl, rawCache, {
         inactivityMs: Number(process.env.OFAC_DOWNLOAD_INACTIVITY_MS) || 60000,
         maxDurationMs: Number(process.env.OFAC_DOWNLOAD_MAX_DURATION_MS) || 15 * 60 * 1000,
         maxTextBytes: maxXmlBytes,
         attempts: 3,
         requireDigest: true,
       });
-      parsePrimary(text, `official, sha256=${metadata.sha256.slice(0, 12)}…, resumed=${metadata.resumed}`);
+      const rows = await readOfacAddresses(fs.createReadStream(rawCache), metadata.sha256);
+      parsePrimary(rows, `official, sha256=${metadata.sha256.slice(0, 12)}…, resumed=${metadata.resumed}`);
     } catch (e) {
       console.log(`   ⚠️ SDN_ADVANCED fetch failed: ${e.message} — checking fresh raw cache`);
       let recovered = false;
@@ -382,7 +351,7 @@ class DailySyncService {
         const maxAge = Number(process.env.OFAC_CACHE_MAX_AGE_MS) || 24 * 60 * 60 * 1000;
         if (size > 0 && size <= maxXmlBytes && ageMs >= 0 && ageMs <= maxAge) {
           try {
-            parsePrimary(fs.readFileSync(rawCache, 'utf8'),
+            parsePrimary(await readOfacAddresses(fs.createReadStream(rawCache)),
               `fresh raw cache, age=${Math.round(ageMs / 60000)}m`, 'OFAC_SDN_ADVANCED_STATIC');
             recovered = true;
           } catch (cacheError) {

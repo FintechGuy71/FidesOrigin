@@ -109,7 +109,8 @@ test('the daily fallback checks the local XML size before reading it', async t =
   const isRaw = name => path.basename(name) === 'ofac-sdn-advanced.xml';
   const { readFileSync, statSync } = fs;
   let reads = 0;
-  t.mock.method(require('../src/services/resilientDownload'), 'downloadTextWithResume', async () => { throw Error('offline'); });
+  t.mock.method(require('../src/services/resilientDownload'), 'downloadWithResume', async () => { throw Error('offline'); });
+  t.mock.method(fs, 'createReadStream', () => { reads++; throw Error('unexpected stream'); });
   t.mock.method(fs, 'existsSync', isRaw);
   t.mock.method(fs, 'statSync', (name, ...args) => isRaw(name)
     ? { size: 256 * 1024 * 1024 + 1, mtimeMs: Date.now() - 1000 } : statSync(name, ...args));

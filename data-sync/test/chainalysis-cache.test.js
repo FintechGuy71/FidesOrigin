@@ -130,11 +130,12 @@ test('a positive without a live, independently confirmed sanction cannot establi
 test('a successful primary OFAC collection excludes addresses found only in old local snapshots', async t => {
   const downloader = require('../src/services/resilientDownload');
   const service = new DailySyncService();
-  const text = '<FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
-    + '<Feature FeatureTypeID="345">' + address + '</Feature>';
-  t.mock.method(downloader, 'downloadTextWithResume', async () => ({
-    text, metadata: { sha256: 'a'.repeat(64), resumed: false },
+  const text = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+    + '<Feature FeatureTypeID="345">' + address + '</Feature></root>';
+  t.mock.method(downloader, 'downloadWithResume', async () => ({
+    sha256: require('node:crypto').createHash('sha256').update(text).digest('hex'), resumed: false,
   }));
+  t.mock.method(fs, 'createReadStream', () => require('node:stream').Readable.from([Buffer.from(text)]));
   const exists = fs.existsSync;
   const read = fs.readFileSync;
   let json = true;
@@ -161,7 +162,7 @@ test('the static OFAC import cannot impersonate an online source or relabel vend
   const service = new DailySyncService();
   const file = cacheFile(t);
   fs.writeFileSync(file, JSON.stringify(snapshot()));
-  t.mock.method(downloader, 'downloadTextWithResume', async () => { throw Error('offline'); });
+  t.mock.method(downloader, 'downloadWithResume', async () => { throw Error('offline'); });
   const read = fs.readFileSync;
   const exists = fs.existsSync;
   const staticFile = 'ofac-crypto-sanctions.json';
@@ -185,14 +186,12 @@ test('a fresh local XML fallback still requires independent online evidence for 
   const service = new DailySyncService();
   const file = cacheFile(t);
   fs.writeFileSync(file, JSON.stringify(snapshot()));
-  const xml = '<FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
-    + `<Feature FeatureTypeID="345">${address}</Feature>`;
-  t.mock.method(downloader, 'downloadTextWithResume', async () => { throw Error('offline'); });
-  const read = fs.readFileSync;
+  const xml = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+    + `<Feature FeatureTypeID="345">${address}</Feature></root>`;
+  t.mock.method(downloader, 'downloadWithResume', async () => { throw Error('offline'); });
   t.mock.method(fs, 'existsSync', name => path.basename(name) === 'ofac-sdn-advanced.xml');
   t.mock.method(fs, 'statSync', () => ({ mtimeMs: Date.now() - 60000, size: Buffer.byteLength(xml) }));
-  t.mock.method(fs, 'readFileSync', (name, ...args) => path.basename(name) === 'ofac-sdn-advanced.xml'
-    ? xml : read(name, ...args));
+  t.mock.method(fs, 'createReadStream', () => require('node:stream').Readable.from([Buffer.from(xml)]));
   const rows = await service.fetchOFAC();
   const { accepted } = validateBatch(rows, { sourceId: 'ofac', fetchedAt });
   assert.equal(accepted.length, 1);
