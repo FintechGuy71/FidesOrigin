@@ -37,8 +37,16 @@ jobs:
             echo "RELEASE_GPG_PUBLIC_KEY is required for release publishing"
             exit 1
           fi
+          set -euo pipefail
+          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          VERSION="$(jq -er '.version' packages/on-chain-sdk/package.json)"
+          test "$TAG_NAME" = "onchain-v${VERSION}"
+          test "$(git rev-parse "refs/tags/$TAG_NAME^{commit}")" = "$GITHUB_SHA"
+          test "$(git cat-file tag "refs/tags/$TAG_NAME" | sed -n '3s/^tag //p')" = "$TAG_NAME"
+          export GNUPGHOME
+          GNUPGHOME="$(mktemp -d)"
           printf '%s' "$RELEASE_GPG_PUBLIC_KEY" | gpg --batch --import
-          git verify-tag "$TAG_NAME"
+          git verify-tag "refs/tags/$TAG_NAME"
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
@@ -51,7 +59,7 @@ jobs:
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
 
       - name: Install dependencies
-        run: pnpm install --ignore-scripts --frozen-lockfile --config.blockExoticSubdeps=false
+        run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
 
       # [AUDIT FIX 2026-12-08 P1] 发布前对实际发布的 src/** 做类型检查。
       - name: Typecheck On-Chain SDK
