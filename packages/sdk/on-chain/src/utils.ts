@@ -1,4 +1,4 @@
-import { Decision, RiskTier } from './types';
+import { Decision, RiskTier } from './types.js';
 
 /**
  * Format Decision enum to human-readable string

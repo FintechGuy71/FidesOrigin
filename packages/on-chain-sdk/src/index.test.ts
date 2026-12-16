@@ -48,7 +48,8 @@ function makeProvider(chainId: bigint, routes: Routes): MockProvider {
 
 const ALICE = '0x1111111111111111111111111111111111111111';
 const BOB = '0x2222222222222222222222222222222222222222';
-const MERKLE_ROOT = '0x' + 'ab'.repeat(32);
+// Two-leaf fixture shared with data-sync/src/merkleBuilder.js (ALICE 100/4, BOB 95/4).
+const MERKLE_ROOT = '0x1adf692de79c81a749f66bf1e82a746116ef7f27dd3b82f447dc55e92c52f90e';
 
 /* 构造一个只含指定路由的 mock provider */
 function sdkWith(
@@ -81,7 +82,7 @@ describe('on-chain-sdk', () => {
   it('SEPOLIA_ADDRESSES 含已部署合约', () => {
     expect(SEPOLIA_ADDRESSES.complianceEngine).toMatch(/^0x[0-9a-fA-F]{40}$/);
     expect(SEPOLIA_ADDRESSES.riskRegistry).toMatch(/^0x[0-9a-fA-F]{40}$/);
-    // OFAC 名单实际所在的 MerkleRiskRegistry（DEPLOYED.md）
+    // 独立 MerkleRiskRegistry（DEPLOYED.md）
     expect(SEPOLIA_ADDRESSES.merkleRiskRegistry).toMatch(/^0x[0-9a-fA-F]{40}$/);
     expect(SEPOLIA_ADDRESSES.compliantStableCoin).toMatch(/^0x[0-9a-fA-F]{40}$/);
   });
@@ -278,8 +279,8 @@ describe('on-chain-sdk', () => {
   /* ── P1-8：制裁 fail-closed ────────────────────────────────────────────── */
   it('[P1-8] 未配置 MerkleRiskRegistry 时制裁状态为 unknown，isSanctioned 抛错而非返回 false', async () => {
     const routes: Routes = {
-      [sel(REGISTRY_IFACE, 'isSanctioned')]: () =>
-        REGISTRY_IFACE.encodeFunctionResult('isSanctioned', [false]),
+      [sel(REGISTRY_IFACE, 'getProfile')]: () =>
+        REGISTRY_IFACE.encodeFunctionResult('getProfile', [0n, ALICE, 1699999999, 0, 0, false, true, []]),
     };
     const sdk = sdkWith(11155111n, routes);
     const check = await sdk.getSanctionStatus(ALICE);
@@ -290,8 +291,8 @@ describe('on-chain-sdk', () => {
 
   it('[P1-8] 有 Merkle proof 时可链上核验当前集合成员资格', async () => {
     const routes: Routes = {
-      [sel(REGISTRY_IFACE, 'isSanctioned')]: () =>
-        REGISTRY_IFACE.encodeFunctionResult('isSanctioned', [false]),
+      [sel(REGISTRY_IFACE, 'getProfile')]: () =>
+        REGISTRY_IFACE.encodeFunctionResult('getProfile', [0n, ALICE, 1699999999, 0, 0, false, true, []]),
       [sel(MERKLE_IFACE, 'getMerkleRoot')]: () =>
         MERKLE_IFACE.encodeFunctionResult('getMerkleRoot', [MERKLE_ROOT]),
       [sel(MERKLE_IFACE, 'getAddressRiskScore')]: () =>
@@ -301,7 +302,7 @@ describe('on-chain-sdk', () => {
     };
     const sdk = sdkWith(11155111n, routes, { merkleRiskRegistry: SEPOLIA_ADDRESSES.merkleRiskRegistry });
 
-    const proof = ['0x' + 'cd'.repeat(32)];
+    const proof = ['0xc4602958f2bd1e4c36b3d138912359a5b0496ce00a429f859fd53e8e5612c99b'];
     const sanctioned = await sdk.getSanctionStatus(ALICE, { proof });
     expect(sanctioned.status).toBe('sanctioned');
     expect(sanctioned.sanctioned).toBe(true);
@@ -312,8 +313,8 @@ describe('on-chain-sdk', () => {
 
   it('[P1-8] 无效成员证明不能证明非成员，布尔兼容层拒绝返回 false', async () => {
     const routes: Routes = {
-      [sel(REGISTRY_IFACE, 'isSanctioned')]: () =>
-        REGISTRY_IFACE.encodeFunctionResult('isSanctioned', [false]),
+      [sel(REGISTRY_IFACE, 'getProfile')]: () =>
+        REGISTRY_IFACE.encodeFunctionResult('getProfile', [0n, ALICE, 1699999999, 0, 0, false, true, []]),
       [sel(MERKLE_IFACE, 'getMerkleRoot')]: () =>
         MERKLE_IFACE.encodeFunctionResult('getMerkleRoot', [MERKLE_ROOT]),
       [sel(MERKLE_IFACE, 'getAddressRiskScore')]: () =>
@@ -332,8 +333,8 @@ describe('on-chain-sdk', () => {
 
   it('[P1-8] RiskRegistry 标记为制裁时直接判定 sanctioned', async () => {
     const routes: Routes = {
-      [sel(REGISTRY_IFACE, 'isSanctioned')]: () =>
-        REGISTRY_IFACE.encodeFunctionResult('isSanctioned', [true]),
+      [sel(REGISTRY_IFACE, 'getProfile')]: () =>
+        REGISTRY_IFACE.encodeFunctionResult('getProfile', [0n, ALICE, 1699999999, 0, 0, true, true, []]),
     };
     const sdk = sdkWith(11155111n, routes);
     const check = await sdk.getSanctionStatus(ALICE);
@@ -346,8 +347,8 @@ describe('on-chain-sdk', () => {
     const routes: Routes = {
       [sel(REGISTRY_IFACE, 'getRiskProfile')]: () =>
         REGISTRY_IFACE.encodeFunctionResult('getRiskProfile', [0, 0, [], 0, false]),
-      [sel(REGISTRY_IFACE, 'isSanctioned')]: () =>
-        REGISTRY_IFACE.encodeFunctionResult('isSanctioned', [false]),
+      [sel(REGISTRY_IFACE, 'getProfile')]: () =>
+        REGISTRY_IFACE.encodeFunctionResult('getProfile', [0n, ALICE, 1699999999, 0, 0, false, true, []]),
       [sel(REGISTRY_IFACE, 'getRiskTier')]: () =>
         REGISTRY_IFACE.encodeFunctionResult('getRiskTier', [0]),
       [sel(REGISTRY_IFACE, 'getTags')]: () =>

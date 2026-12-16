@@ -52,11 +52,10 @@ import {
 } from './types';
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
-const ZERO_HASH = '0x' + '00'.repeat(32);
-
-/** OFAC 名单在链上的 leaf 编码（DEPLOYED.md：76 个地址全部 score=100 / tier=4 CRITICAL） */
-export const OFAC_RISK_SCORE = 100;
-export const OFAC_RISK_TIER = 4;
+import { readSanctionStatus, OFAC_RISK_SCORE, OFAC_RISK_TIER } from './sanctions';
+export { OFAC_RISK_SCORE, OFAC_RISK_TIER };
+export { verifyMerkleMembership } from './sanctions';
+export type { CompleteSet, SanctionStatus } from './sanctions';
 
 /** CompliantStableCoin.simulateTransfer 在引擎不可达/未授权时返回的 reason */
 export const ENGINE_CHECK_SKIPPED_REASON = 'engine check skipped (unauthorized or unavailable)';
@@ -203,7 +202,7 @@ export class FidesOriginSDK {
     return this.expectedChainId;
   }
 
-  /** 是否配置了 MerkleRiskRegistry（OFAC 名单所在） */
+  /** 是否配置了 独立的 MerkleRiskRegistry */
   get hasMerkleRegistry(): boolean {
     return this.merkleRegistry !== null;
   }
@@ -501,95 +500,13 @@ export class FidesOriginSDK {
     options: SanctionCheckOptions = {}
   ): Promise<SanctionCheck> {
     await this.assertChainId();
-    const registrySanctioned: boolean = await this.registry.isSanctioned(address);
-    if (registrySanctioned) {
-      return {
-        status: 'sanctioned',
-        scope: 'risk-registry',
-        sanctioned: true,
-        registrySanctioned: true,
-        merkleVerified: null,
-        merkleRoot: null,
-        merkleRiskScore: null,
-        reason: 'RiskRegistry 档案被标记为 sanctioned',
-      };
-    }
-
-    if (!this.merkleRegistry) {
-      return {
-        status: 'unknown',
-        scope: null,
-        sanctioned: null,
-        registrySanctioned: false,
-        merkleVerified: null,
-        merkleRoot: null,
-        merkleRiskScore: null,
-        reason: '未配置 merkleRiskRegistry，无法确认集合成员资格',
-      };
-    }
-
-    const merkleRoot: string = await this.merkleRegistry.getMerkleRoot();
-    if (!merkleRoot || merkleRoot === ZERO_HASH) {
-      return {
-        status: 'unknown',
-        scope: null,
-        sanctioned: null,
-        registrySanctioned: false,
-        merkleVerified: null,
-        merkleRoot: merkleRoot ?? null,
-        merkleRiskScore: null,
-        reason: 'Merkle root 为空，无法确认集合成员资格',
-      };
-    }
-
-    const riskScore: bigint = await this.merkleRegistry.getAddressRiskScore(address);
-
-    const proof =
-      options.proof ??
-      (this.merkleProofProvider ? await this.merkleProofProvider(address, merkleRoot) : null);
-    if (!proof) {
-      return {
-        status: 'unknown',
-        scope: null,
-        sanctioned: null,
-        registrySanctioned: false,
-        merkleVerified: null,
-        merkleRoot,
-        merkleRiskScore: Number(riskScore),
-        reason: riskScore >= 100n
-          ? '高风险单址评分，缺少 Merkle 成员证明，不能确认列名'
-          : '缺少 Merkle 成员证明，无法确认该地址是否在当前集合内',
-      };
-    }
-
-    const merkleVerified: boolean = await this.merkleRegistry.verifyAddress(
-      address,
-      OFAC_RISK_SCORE,
-      OFAC_RISK_TIER,
-      proof
-    );
-    if (merkleVerified) {
-      return {
-        status: 'sanctioned',
-        scope: 'merkle-root',
-        sanctioned: true,
-        registrySanctioned: false,
-        merkleVerified: true,
-        merkleRoot,
-        merkleRiskScore: Number(riskScore),
-        reason: '当前 Merkle 根中存在该地址的高风险叶子，无法据此归属到特定来源',
-      };
-    }
-    return {
-      status: 'unknown',
-      scope: null,
-      sanctioned: null,
-      registrySanctioned: false,
-      merkleVerified: false,
-      merkleRoot,
-      merkleRiskScore: Number(riskScore),
-      reason: 'Merkle 成员证明核验未通过，无法确认该地址是否在当前集合内',
-    };
+    return readSanctionStatus({
+      provider: this.provider,
+      chainId: this.expectedChainId,
+      registry: this.registry,
+      merkle: this.merkleRegistry,
+      proofProvider: this.merkleProofProvider,
+    }, address, options);
   }
 
   /**
@@ -606,12 +523,12 @@ export class FidesOriginSDK {
     return check.sanctioned === true;
   }
 
-  /** 当前 OFAC/Merkle 名单 root */
+  /** 当前 Merkle 集合 root */
   async getMerkleRoot(): Promise<string> {
     await this.assertChainId();
     if (!this.merkleRegistry) {
       throw new FidesOriginError(
-        'FidesOriginSDK: 未配置 merkleRiskRegistry，无法读取 OFAC 名单 root',
+        'FidesOriginSDK: 未配置 merkleRiskRegistry，无法读取集合 root',
         'MERKLE_REGISTRY_MISSING'
       );
     }
@@ -619,14 +536,14 @@ export class FidesOriginSDK {
   }
 
   /**
-   * 用 Merkle proof 在链上核验地址是否在 OFAC 名单内。
-   * leaf 编码固定为 score=100 / tier=4（DEPLOYED.md 的 OFAC 名单约定）。
+   * @deprecated 旧名仅校验 score=100 / tier=4 叶子，不能断言具体来源或未命中。
+   * 请使用 getSanctionStatus 读取证据范围。
    */
   async verifyOfacMembership(address: string, proof: string[]): Promise<boolean> {
     await this.assertChainId();
     if (!this.merkleRegistry) {
       throw new FidesOriginError(
-        'FidesOriginSDK: 未配置 merkleRiskRegistry，无法核验 OFAC 名单',
+        'FidesOriginSDK: 未配置 merkleRiskRegistry，无法核验成员证明',
         'MERKLE_REGISTRY_MISSING'
       );
     }
