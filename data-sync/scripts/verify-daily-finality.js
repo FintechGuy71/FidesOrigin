@@ -181,21 +181,32 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
   return results[0];
 }
 
-function submissions(records) {
+function submissions(records, { requireSigned = false } = {}) {
   const rows = [];
-  for (let i = 0; i < records.length; i += 2) {
-    const intent = records[i],
-      sent = records[i + 1];
-    check(sent, 'broadcast outcome unknown, reconcile by operator and nonce');
+  const nonces = new Set();
+  for (let i = 0; i < records.length;) {
+    const intent = records[i++];
+    const signed = records[i]?.phase === 'signed' ? records[i++] : null;
+    const sent = records[i]?.phase === 'submitted' ? records[i++] : null;
+    check(signed || sent, 'broadcast outcome unknown, reconcile by operator and nonce');
+    // Old two-line archives remain readable. A missing reply is only legal
+    // on the final call, and only the original signed hash may be checked.
     check(
       intent.phase === 'intent' &&
-        sent.phase === 'submitted' &&
-        ['kind', 'dataHash', 'attemptedAt', 'maximumWei', 'nonce'].every(
-          (key) => intent[key] === sent[key]
+        (!requireSigned || signed) &&
+        (sent || i === records.length) &&
+        (!signed || !sent || signed.hash === sent.hash) &&
+        Number.isSafeInteger(intent.nonce) && intent.nonce >= 0 && !nonces.has(intent.nonce) &&
+        [signed, sent].filter(Boolean).every(record =>
+          isHexString(record.hash, 32) &&
+          ['kind', 'dataHash', 'attemptedAt', 'maximumWei', 'nonce'].every(
+            key => intent[key] === record[key]
+          )
         ),
       'journal records disagree'
     );
-    rows.push(sent);
+    nonces.add(intent.nonce);
+    rows.push(sent || signed);
   }
   return rows;
 }
@@ -207,7 +218,7 @@ async function main() {
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
-  const verified = await verifyAll(submissions(rows));
+  const verified = await verifyAll(submissions(rows, { requireSigned: true }));
   fs.writeFileSync(
     path.join(logs, 'sepolia-finality.json'),
     JSON.stringify(
