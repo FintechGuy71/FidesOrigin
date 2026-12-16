@@ -134,9 +134,22 @@ async function prepare(input) {
 
 if (require.main === module) {
   const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-  prepare(input).then(({ report }) => {
+  prepare(input).then(({ report, before }) => {
+    if (process.argv[3]) {
+      fs.writeFileSync(process.argv[3], JSON.stringify(before), { flag: 'wx', mode: 0o600 });
+    }
     fs.mkdirSync('logs', { recursive: true });
     fs.writeFileSync('logs/weekly-preview.json', JSON.stringify(report, null, 2));
+    if (process.env.GITHUB_OUTPUT) {
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, 'changed=' + report.changed + '\n');
+    }
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const decision = report.changed === 0 ? 'No change. Skipping signing and submission.'
+        : report.changed + ' changes in ' + report.batches.length + ' simulated batches.';
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+        '### Weekly FATF on Sepolia\n' + report.inputs + ' profiles checked, ' +
+        report.unresolved + ' unresolved. ' + decision + '\n');
+    }
     console.log(JSON.stringify(report));
   }).catch(err => {
     console.error('Weekly simulation stopped:', err.message.slice(0, 180));

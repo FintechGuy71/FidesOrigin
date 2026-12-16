@@ -3,12 +3,16 @@ import { writeFileSync } from 'node:fs';
 import { getAddress, ZeroAddress } from 'ethers';
 import { AddressEnricher } from '../src/address-enricher';
 import { FATFCollector } from '../src/fatf-collector';
+import { VALID_UNTIL } from '../src/fatf-lists';
+import { collectWeeklyIssue } from '../src/weekly-issue';
 import { OpenSanctionsCollector } from '../src/opensanctions-collector';
 
 async function main(): Promise<void> {
   if (process.env.FATF_READ_ONLY !== 'true') throw new Error('Expected read-only collection');
   const [lists, { entries, evidence }] = await Promise.all([
-    new FATFCollector({ useFallback: false }).collectOnline(),
+    Date.now() < Date.parse(VALID_UNTIL)
+      ? new FATFCollector({ useFallback: false }).collectOnline()
+      : collectWeeklyIssue(),
     new OpenSanctionsCollector({ timeout: 180_000 }).collectVerifiedFTM(),
   ]);
   const verification = lists[0]?.verification;

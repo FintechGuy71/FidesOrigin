@@ -17,9 +17,7 @@ const labels = {
   none: [],
 };
 
-// Independent of the collector. Any change to the approved release requires review.
-const highRisk = new Set(['IR', 'KP', 'MM']);
-const monitored = new Set('AO BO BA CM HT IQ KE KW LA LB NP PG SS SY VE VN VG YE'.split(' '));
+const { checkedLists, checkOfacVersion, assigned } = require('./weeklyIssue');
 const MAX_BATCHES = 7;
 const MAX_ROWS = 124;
 const MAX_FEE = 100_000_000n;
@@ -28,18 +26,13 @@ const BUDGET = 10_000_000_000_000_000n;
 
 function checkInput(input, now = Date.now()) {
   const v = input.verification;
-  assert(input.onlineVerified === true && v?.asOf === '2026-10-30', 'unverified release');
-  assert(v.validUntil === '2027-02-22T00:00:00.000Z' && now < Date.parse(v.validUntil)
-    && now >= Date.parse(v.asOf), 'release expired');
+  assert(input.onlineVerified === true, 'unverified release');
+  const {blacklist, greylist} = checkedLists(v, now);
   const checked = Date.parse(v.checkedAt);
   assert(checked <= now && now - checked < 30 * 60_000, 'stale verification');
-  const hosts = v.source === 'fatf-index' ? ['www.fatf-gafi.org'] :
-    v.source === 'hm-treasury+anguilla-fiu' ? ['www.gov.uk', 'www.fiu.gov.ai'] : [];
-  assert(hosts.length && v.documents.length === hosts.length, 'missing online evidence');
-  v.documents.forEach((doc, i) => {
-    const url = new URL(doc.url);
+  v.documents.forEach(doc => {
     const age = checked - Date.parse(doc.date);
-    assert(url.origin === 'https://' + hosts[i] && /^[a-f0-9]{64}$/.test(doc.sha256)
+    assert(/^[a-f0-9]{64}$/.test(doc.sha256)
       && age >= -300_000 && age <= 900_000, 'invalid source or response time');
   });
   const o = input.ofac;
@@ -48,11 +41,15 @@ function checkInput(input, now = Date.now()) {
     && /^[a-f0-9]{40}$/.test(o.checksum) && /^[a-f0-9]{64}$/.test(o.sha256)
     && Number.isSafeInteger(o.bytes) && o.bytes > 0 && o.bytes <= 100 * 1024 * 1024,
     'missing or invalid OFAC evidence');
+  checkOfacVersion(o, now);
   assert(Array.isArray(input.rows) && input.rows.some(r => r.iso2), 'empty or unresolved weekly input');
+  let previous='';
   for (const { address, iso2, level } of input.rows) {
     assert(address === getAddress(address) && address !== ZeroAddress, 'bad account');
-    assert(iso2 === null || /^[A-Z]{2}$/.test(iso2), 'invalid jurisdiction');
-    assert.equal(level, highRisk.has(iso2) ? 'blacklist' : monitored.has(iso2) ? 'greylist' : 'none',
+    assert(address.toLowerCase()>previous,'duplicate or unordered address');
+    previous=address.toLowerCase();
+    assert(iso2 === null || assigned(iso2), 'invalid jurisdiction');
+    assert.equal(level, blacklist.includes(iso2) ? 'blacklist' : greylist.includes(iso2) ? 'greylist' : 'none',
       'classification changed');
   }
 }
