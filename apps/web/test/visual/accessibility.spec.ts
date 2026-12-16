@@ -116,6 +116,32 @@ test("a11y desktop: authenticated admin dashboard", async ({ page }) => {
   expect(result.violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => ({ target: n.target, summary: n.failureSummary })) }))).toEqual([]);
 });
 
+test("admin risk badges preserve unknown status and readable contrast", async ({ page }) => {
+  await mockData(page);
+  const levels = [
+    { risk: "LOW" }, { risk_level: "中" }, { risk: "HIGH" }, { risk: "CRITICAL" },
+    { risk: "UNKNOWN" }, { risk_level: "UNRATED" }, {},
+  ];
+  const events = levels.map((level, index) => ({
+    id: String(index + 1), type: "Screening", status: "PENDING", ...level,
+    address: "0x" + String(index + 1).padStart(40, "0"),
+  }));
+  await page.route("**/api/v1/auth/me", route => route.fulfill({ json: {} }));
+  await page.route("**/api/v1/dashboard/stats", route => route.fulfill({ json: { stats: { risk_trend: [] } } }));
+  await page.route("**/api/v1/dashboard/events", route => route.fulfill({ json: { events } }));
+  await page.goto("/admin/dashboard", { waitUntil: "networkidle" });
+  const selector = 'table [role="status"][aria-label^="Risk level:"]';
+  const badges = page.locator(selector);
+  await expect(badges).toHaveCount(levels.length);
+  expect.soft(await badges.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label"))))
+    .toEqual(["Low", "Medium", "High", "Critical", "Unknown", "Unknown", "Unknown"].map(name => `Risk level: ${name} Risk`));
+  const backgrounds = await badges.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
+  expect.soft(new Set(backgrounds).size).toBe(5);
+  expect.soft(backgrounds).not.toContain("rgba(0, 0, 0, 0)");
+  const result = await new AxeBuilder({ page }).include(selector).withRules(["color-contrast"]).analyze();
+  expect(result.violations.flatMap(v => v.nodes.map(n => n.failureSummary))).toEqual([]);
+});
+
 test("a11y desktop: contract console", async ({ page }) => {
   await mockData(page);
   await page.route("**/api/v1/auth/me", route => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));

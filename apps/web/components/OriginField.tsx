@@ -12,6 +12,7 @@ const controls = {
   jp: ["分解を見る", "一時停止", "再開", "もう一度", "動画を再生できません"],
 };
 const example = { en: "Example", cn: "示例", tw: "範例", jp: "例" };
+const transfer = { en: "Send 50", cn: "转出 50 枚", tw: "轉出 50 枚", jp: "50 枚を送金" };
 const allowed = {
   en: ["Tokens", "Pass"],
   cn: ["代币数量", "已放行"],
@@ -128,7 +129,10 @@ export default function OriginField({ lang }: { lang: Locale }) {
   return (
     <div className="origin-field">
       <div className="origin-annotation">
-        <span className="origin-network">Sepolia · {SEPOLIA_CHAIN_ID} · {example[lang]}</span>
+        <span className="origin-network">
+          Sepolia · {SEPOLIA_CHAIN_ID} · {example[lang]}
+          <strong> · {transfer[lang]}</strong>
+        </span>
         {!moving && <span className="origin-outcome"><a href="#transfer-limit">{allowed[lang][0]}<br />50 ≤ 1M <b>{allowed[lang][1]}</b></a></span>}
         <svg viewBox="0 0 838 658" aria-hidden="true" visibility={moving ? "hidden" : "visible"}>
           <path d="M101 76V103H175L248 176" />

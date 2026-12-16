@@ -1,0 +1,20 @@
+{
+  "observedAt": "2026-12-16T06:48:54.661Z",
+  "mode": "Public feed read with database and chain writes disabled",
+  "unit": "accepted address records per source",
+  "sanctions": {
+    "sources": {
+      "ofac": 127,
+      "uksl": 6,
+      "openSanctions": 144
+    },
+    "aggregation": "Take the union of addresses across sanctions lists. An address can appear on multiple lists.",
+    "unique": 144,
+    "root": "0xf69406830a9dba0566f5b86e1a8ce5e55c5dbcfa8c537509bd42399e8abc5802",
+    "inclusionProof": "/studio/merkle-proof.json"
+  },
+  "phishing": {
+    "scamSniffer": 2530,
+    "includedInSanctionsTree": false
+  }
+}

@@ -75,12 +75,22 @@ interface DashboardStats {
 }
 
 // 风险事件类型
+const eventRiskLabels = { critical: '极高', high: '高', medium: '中', low: '低', unknown: '未知' } as const;
+type EventRisk = keyof typeof eventRiskLabels;
+
+function eventRisk(value: unknown): EventRisk {
+  const input = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return (Object.keys(eventRiskLabels) as EventRisk[]).find(
+    level => input === level || input === eventRiskLabels[level],
+  ) ?? 'unknown';
+}
+
 interface RiskEvent {
   id: string;
   type: string;
   address: string;
   amount: string;
-  risk: '极高' | '高' | '中' | '低';
+  risk: EventRisk;
   time: string;
   status: '已拦截' | '审核中' | '已标记' | '误报';
   timestamp?: number;
@@ -249,15 +259,8 @@ function adaptStats(raw: BackendStats): DashboardStats {
    RiskLevel=LOW/MEDIUM/HIGH/CRITICAL/UNKNOWN, EventStatus=PENDING/CONFIRMED/
    FALSE_POSITIVE/UNDER_REVIEW），原映射表只有小写/中文键 → 所有事件等级/状态
    全部落入 ?? 兜底，HIGH/CRITICAL 被系统性降级显示为「中」。
-   现统一 toUpperCase 归一后映射，并补全 LOW/UNKNOWN 与全部后端状态枚举。 */
+   等级与状态分别归一大小写，缺失或不支持的等级显示为未知。 */
 function adaptEvent(raw: Record<string, unknown>): RiskEvent {
-  const riskMap: Record<string, RiskEvent['risk']> = {
-    CRITICAL: '极高',
-    HIGH: '高',
-    MEDIUM: '中',
-    LOW: '低',
-    UNKNOWN: '中',
-  };
   const statusMap: Record<string, RiskEvent['status']> = {
     BLOCKED: '已拦截',
     CONFIRMED: '已拦截',
@@ -267,19 +270,12 @@ function adaptEvent(raw: Record<string, unknown>): RiskEvent {
     FALSE_POSITIVE: '误报',
     FLAGGED: '已标记',
   };
-  const riskZhMap: Record<string, RiskEvent['risk']> = {
-    极高: '极高',
-    高: '高',
-    中: '中',
-    低: '低',
-  };
   const statusZhMap: Record<string, RiskEvent['status']> = {
     已拦截: '已拦截',
     审核中: '审核中',
     已标记: '已标记',
     误报: '误报',
   };
-  const riskRaw = String(raw.risk ?? raw.risk_level ?? '中');
   const statusRaw = String(raw.status ?? '已标记');
   const ts = typeof raw.timestamp === 'number' ? raw.timestamp : undefined;
   return {
@@ -287,7 +283,7 @@ function adaptEvent(raw: Record<string, unknown>): RiskEvent {
     type: String(raw.type ?? raw.event_type ?? ''),
     address: String(raw.address ?? ''),
     amount: String(raw.amount ?? ''),
-    risk: riskMap[riskRaw.toUpperCase()] ?? riskZhMap[riskRaw] ?? '中',
+    risk: eventRisk(raw.risk ?? raw.risk_level),
     time: String(raw.time ?? raw.created_at ?? ''),
     status: statusMap[statusRaw.toUpperCase()] ?? statusZhMap[statusRaw] ?? '已标记',
     timestamp: ts,
@@ -1029,18 +1025,7 @@ export default function DashboardPage() {
                         {event.amount}
                       </td>
                       <td className="whitespace-nowrap px-6 py-4">
-                        <RiskBadge
-                          level={
-                            event.risk === '极高'
-                              ? 'critical'
-                              : event.risk === '高'
-                                ? 'high'
-                                : event.risk === '低'
-                                  ? 'low'
-                                  : 'medium'
-                          }
-                          text={event.risk}
-                        />
+                        <RiskBadge level={event.risk} text={eventRiskLabels[event.risk]} />
                       </td>
                       <td className="whitespace-nowrap px-6 py-4 text-sm text-[var(--fio-text-2)]">
                         {event.timestamp ? formatTimeAgo(event.timestamp) : event.time}

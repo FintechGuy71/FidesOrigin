@@ -81,6 +81,15 @@
     text-wrap: balance;
     text-align: center;
   }
+  .studio-summary a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    gap: .25em;
+    color: #893715;
+    text-decoration: underline;
+    text-underline-offset: .2em;
+  }
   .studio-note strong { display: none; }
   .studio-note small { display: block; color: #474c48; font: 460 .875rem/1.4 var(--font-sans); }
   a.studio-note { min-height: 44px; text-decoration: none; }

@@ -53,6 +53,9 @@
     bottom: 90%;
     font: 500 .9rem/1.2 var(--font-mono);
   }
+  @container origin (width < 30rem) {
+    .origin-network strong { display: none; }
+  }
   .origin-outcome {
     position: absolute;
     top: 64%;
@@ -62,7 +65,7 @@
     color: #474c48;
   }
   .origin-outcome a { display: inline-block; min-height: 44px; min-width: 44px; pointer-events: auto; }
-  .origin-outcome b { display: block; font-size: 1rem; font-weight: 700; color: #893715; text-decoration: underline; text-underline-offset: .19em; }
+  .origin-outcome b { display: block; font-size: 1.08rem; font-weight: 740; color: #7c2d0d; text-decoration: underline; text-decoration-thickness: .12em; text-underline-offset: .16em; }
   .origin-outcome a:is(:hover,:focus-visible) b { color: var(--on-paper); }
   #transfer-limit { scroll-margin-top: calc(var(--header-h) + 1rem); }
   .origin-annotation svg { width: 100%; height: 100%; fill: none; stroke: #666b65; }

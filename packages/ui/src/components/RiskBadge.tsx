@@ -34,8 +34,9 @@ export const RiskBadge: React.FC<RiskBadgeProps> = ({
   text,
   className = '',
 }) => {
-  // [Fix] Defensive access: fallback to 'medium' for unknown/invalid levels
-  const config = RISK_LEVELS[level] ?? RISK_LEVELS['medium'];
+  const config = typeof level === 'string' && Object.hasOwn(RISK_LEVELS, level)
+    ? RISK_LEVELS[level]
+    : RISK_LEVELS.unknown;
 
   const sizeClasses = {
     sm: 'px-2 py-0.5 text-xs',
@@ -48,22 +49,21 @@ export const RiskBadge: React.FC<RiskBadgeProps> = ({
       className={[
         'inline-flex items-center gap-1.5 rounded-full font-medium',
         sizeClasses[size],
-        config.bgColor,
-        'text-white',
         className,
       ].join(' ')}
+      style={{ backgroundColor: config.color, color: config === RISK_LEVELS.unknown ? '#fff' : '#101414' }}
       title={config.description}
       role="status"
       aria-label={`Risk level: ${config.name}`}
     >
       <span
-        className="inline-block w-2 h-2 rounded-full bg-white/80"
+        className="inline-block w-2 h-2 rounded-full bg-current"
         aria-hidden="true"
       />
       {config.label}
       {text && <span className="ml-1">{text}</span>}
       {showScore && score !== undefined && (
-        <span className="opacity-80">({score})</span>
+        <span>({score})</span>
       )}
     </span>
   );

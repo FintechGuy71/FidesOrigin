@@ -4,6 +4,7 @@ import {
 } from "@/lib/deployment";
 import type { Locale } from "@/i18n/locales";
 import comparison from "../../public/studio/address-comparison.json";
+import snapshot from "../../public/studio/feed-snapshot.json";
 import reserve from "../../public/studio/reserve-example.json";
 import witness from "../../public/studio/merkle-proof.json";
 import { StudioImage } from "./StudioImage";
@@ -56,17 +57,20 @@ const boundary = {
 };
 
 const inputs = {
-  en: ["US sanctions", "UK sanctions", "Global sanctions", "Phishing"],
+  en: ["US sanctions", "UK sanctions", "Sanctions", "Phishing"],
   cn: ["美国制裁名单", "英国制裁名单", "全球制裁数据", "钓鱼风险"],
   tw: ["美國制裁名單", "英國制裁名單", "全球制裁資料", "釣魚風險"],
   jp: ["米国制裁リスト", "英国制裁リスト", "各国の制裁情報", "フィッシング"],
 };
 
+const { ofac, uksl, openSanctions } = snapshot.sanctions.sources;
+const feedCounts = [ofac, uksl, openSanctions, snapshot.phishing.scamSniffer];
+
 const validation = {
-  en: ["02 · Validate", "Allowlist match"],
-  cn: ["02 · 验证", "目标在白名单内"],
-  tw: ["02 · 驗證", "目標在白名單內"],
-  jp: ["02 · 検証", "許可済みの宛先"],
+  en: ["02 · Validate", "DEX A on allowlist"],
+  cn: ["02 · 验证", "DEX A 在白名单内"],
+  tw: ["02 · 驗證", "DEX A 在白名單內"],
+  jp: ["02 · 検証", "DEX A は許可済み"],
 };
 
 const studies = {
@@ -74,10 +78,10 @@ const studies = {
     anchors: [[216, 139], [489, 317]],
     links: [asset + "#L116-L126", asset + "#L286-L297"],
     notes: {
-      en: ["Limit example", "50 ≤ 1M tokens", "Block", "1,000,001 tokens"],
-      cn: ["单笔限额示例", "50 ≤ 1M", "拦截", "1,000,001 枚"],
-      tw: ["單筆限額範例", "50 ≤ 1M", "攔截", "1,000,001 枚"],
-      jp: ["送金上限の例", "50 ≤ 1M", "拒否", "1,000,001 トークン"],
+      en: ["Sample transfer", "50 ≤ 1M tokens", "Over limit · Block", "1,000,001 tokens"],
+      cn: ["转账示例", "50 ≤ 1M", "超额拦截", "1,000,001 枚"],
+      tw: ["轉帳範例", "50 ≤ 1M", "超額攔截", "1,000,001 枚"],
+      jp: ["送金の例", "50 ≤ 1M", "上限超過で拒否", "1,000,001 トークン"],
     },
   },
   proof: {
@@ -113,10 +117,10 @@ const studies = {
     anchors: [[70, 165], [532, 182]],
     links: [eligibility, "/studio/jurisdiction-example.json"],
     notes: {
-      en: ["RWA eligibility", "RET · Jurisdiction check", "Transfer blocked · Example", "Restricted to A · Recipient in B"],
-      cn: ["资格审核", "RET · 受让人辖区检查", "限制转让 · 示例", "仅允许辖区 A，受让人位于 B"],
-      tw: ["資格審核", "RET · 受讓人轄區檢查", "限制轉讓 · 範例", "僅允許轄區 A，受讓人位於 B"],
-      jp: ["適格性", "RET · 受取人の法域を確認", "移転拒否 · 例", "法域 A のみ許可、受取人は B"],
+      en: ["RWA eligibility", "Property token · A only", "Transfer blocked · Example", "Recipient in B · Outside A"],
+      cn: ["资格审核", "房产代币仅限辖区 A", "限制转让 · 示例", "受让人位于辖区 B，不符合要求"],
+      tw: ["資格審核", "房產代幣僅限轄區 A", "限制轉讓 · 範例", "受讓人位於轄區 B，不符合要求"],
+      jp: ["適格性", "不動産トークンは法域 A 限定", "移転拒否 · 例", "受取人の法域 B は対象外"],
     },
   },
   "use-case-smart-wallet": {
@@ -212,10 +216,10 @@ const network = `Sepolia · ${SEPOLIA_CHAIN_ID}`;
 const groups = {
   signals: {
     summary: {
-      en: "4 risk feeds → 1 off-chain database",
-      cn: "4 个风险情报来源 → 1 个链下数据库",
-      tw: "4 個風險情報來源 → 1 個鏈下資料庫",
-      jp: "4 つの情報源 → オフチェーンで集約",
+      en: "Address counts · 16 Dec 2026",
+      cn: "4 个来源的地址数 · 2026.12.16",
+      tw: "4 個來源的地址數 · 2026.12.16",
+      jp: "4 ソースのアドレス数 · 2026.12.16",
     },
     titles: ["OFAC", "UKSL", "OpenSanctions", "Scam Sniffer"],
     colors: ["var(--studio-carbon)", "var(--studio-vermillion)", "var(--studio-chrome)", "var(--studio-copper)"],
@@ -235,10 +239,10 @@ const groups = {
 }>;
 
 const roles = {
-  en: ["Registry", "Engine"],
-  cn: ["登记合约", "引擎"],
-  tw: ["登記合約", "引擎"],
-  jp: ["レジストリ", "エンジン"],
+  en: ["Risk profiles", "Root proofs", "Transfer rules", "Rule checks"],
+  cn: ["风险档案", "根哈希核验", "转账规则", "合规检查"],
+  tw: ["風險檔案", "根雜湊核驗", "轉帳規則", "合規檢查"],
+  jp: ["リスク情報", "ルート検証", "送金ルール", "適合性の確認"],
 };
 const addresses = [RISK_REGISTRY_ADDRESS, MERKLE_RISK_REGISTRY_ADDRESS, POLICY_ENGINE_ADDRESS, COMPLIANCE_ENGINE_ADDRESS];
 
@@ -288,12 +292,16 @@ function GroupStudy({ subject, lang, priority }: { subject: keyof typeof groups;
   const label = (index: number) => {
     const address = subject === "about-trust" ? addresses[index] : null;
     return <Note title={titles[index]} color={colors[index]} right={index % 2 === 1}
-      kind={address ? roles[lang][index < 2 ? 0 : 1] : inputs[lang][index]}
+      kind={address ? roles[lang][index] : `${inputs[lang][index]} · ${feedCounts[index]}`}
       detail={address ? abbreviateAddress(address) : undefined} href={address ? etherscanAddress(address) : undefined} />;
   };
   return (
     <div className="studio-key">
-      <div className="studio-summary">{summary[lang]}</div>
+      <div className="studio-summary">
+        {subject === "signals"
+          ? <a href="/studio/feed-snapshot.json">{summary[lang]} <span aria-hidden="true">↗</span></a>
+          : summary[lang]}
+      </div>
       <div className="studio-pair">{label(0)}{label(1)}</div>
       <div className="studio-frame">
         <StudioImage subject={subject} priority={priority} />
