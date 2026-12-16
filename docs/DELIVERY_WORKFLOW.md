@@ -138,6 +138,23 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 
 下载 `weekly-preview-*` 核对取数时间、网页摘要、输入摘要、节点高度、档案数和每批调用摘要。每批最多 20 条，每轮最多 124 条、7 批。模拟按估算值上浮 20% 向上取整，每批不超过 1600 万 gas，费率不超过 0.1 Gwei，累计最高 0.01 Sepolia ETH。该报告没有广播权限。上线验收另外检查原交易的终局、事件、逐条状态和索引，重跑只读计划应得到零变更。
 
+#### 2026-12-16 的 Sepolia 单次补充
+
+[本次执行](https://github.com/FintechGuy71/FidesOrigin/actions/runs/49825477916)使用 [FATF 公告索引](https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html)的 2026-10-30 版与 OpenSanctions 的 OFAC SDN 导出 `20261216141856-ntk`。四笔均由同一地址向 [RiskRegistry](https://sepolia.etherscan.io/address/0x953f985f38f94d6159c0600d1f15D543895cE896) 调用 `batchUpdateRiskProfiles`，转账金额均为 0 ETH。一次性入口已移除，日同步权限和每周只读核验保持原样。
+
+| Nonce | Sepolia 区块及回执 | 更新档案 | Gas 用量 | 网络费（wei） |
+|---|---|---|---|---|
+| 3995 | [12350172](https://sepolia.etherscan.io/tx/0x83ff14eff1ca2f3d6772580aeb1e21f0af478ff1faf23d8b3d469200ab711505) | 20 | 4851380 | 54449880648680 |
+| 3996 | [12350173](https://sepolia.etherscan.io/tx/0x146a14f182b720ff021b6e0c485abcb6e61dd916a763e8ef9733f823c7100af8) | 20 | 5531632 | 62518665281328 |
+| 3997 | [12350174](https://sepolia.etherscan.io/tx/0xc5672f53030dbd1bc2c1349e0324777636b3b645c5a9e7ecc97b4adab1e48d29) | 20 | 5304885 | 60512828499885 |
+| 3998 | [12350175](https://sepolia.etherscan.io/tx/0x0d60c56097124c151746afdca9b560a8b7e9352e0b972786176d2898a01de8e6) | 17 | 4788256 | 54653331149472 |
+
+共消耗 20476153 gas，实际网络费 0.000232134705579365 Sepolia ETH。31 条补辖区和 FATF 分类，46 条只补辖区。原分数、等级、置信度、制裁标记及已有标签均保留。其余 50 条保持原状。按原始输入重新核验，新增批次为 0。
+
+复查时对上表每笔原始哈希执行 `node scripts/verify-sepolia-batch.cjs <交易哈希>`，核对签名、终局区块、更新事件和索引。四笔共应匹配 77 个更新事件。按 nonce 顺序对四笔调用数据分别取 Keccak-256，拼接四个 32 字节结果后再取 Keccak-256，应得到 `0x0f96197d78ed279863a3fb99c8ad438de3d8e3e95cb8cbbf7e82d088a3ac5099`。后续日同步可能改变当前状态，复核本次档案应使用区块 12350175。
+
+核对 50 条排除项时，按[本次录入的输入与初态摘要](https://github.com/FintechGuy71/FidesOrigin/blob/0769f3e37f6a5a734a7ffa876c738893356a6375/data-sync/scripts/fatf-77-check.js)校验原始 127 条有序记录。使用保留历史状态的 Sepolia 节点，在区块 12350171 与 12350175 分别调用每个地址的 `getProfile`。对辖区不明确的档案比较所有字段，包含时间戳和标签顺序。对其余档案核对追加标签、写入区块的时间戳及所有保留字段。
+
 ### 每日同步的自动签名范围
 
 [Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml) 每日 07:17 UTC 调度。仅本仓库 `main` 的首次正式运行使用既有 GitHub Actions 签名配置，核对原地址 `0x5F6Ae278e7a62E64F9F467a91B693f372b84a374`、Sepolia 网络 11155111、合约代码和代理实现。OFAC、HMT、OpenSanctions 均须有有效记录且通过一致性检查。
