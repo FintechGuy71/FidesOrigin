@@ -99,3 +99,32 @@ test('percentiles use nearest rank within each path, operation and cache class',
   assert.ok(groups.some(g => g.samples === 20 && g.p95ms === 19 && g.p99ms === 20));
   assert.ok(groups.some(g => g.samples === 1 && g.cache === 'HIT' && g.p95ms === 20));
 });
+
+test('a main deployment waits for the matching production API before performing public checks', async () => {
+  const { waitForGateway } = require('./wait-production-gateway.cjs');
+  const sha = 'a'.repeat(40);
+  const gateway = { context: 'Vercel – fidesorigin-api', state: 'success',
+    target_url: 'https://vercel.com/fintechguy71s-projects/fidesorigin-api/deploy123' };
+  const page = statuses => Response.json({sha, statuses});
+  const replies = [
+    page([{ ...gateway, context: 'Vercel – repo' }]), new Response('', {status: 503}),
+    page([{ ...gateway, state: 'pending' }]), page([gateway]),
+  ];
+  const opts = {
+    sha, token: 'synthetic', attempts: 4, pause: async () => {},
+    request: async (url, init) => {
+      assert.equal(url, 'https://api.github.com/repos/FintechGuy71/FidesOrigin/commits/' + sha + '/status');
+      assert.equal(init.redirect, 'error');
+      return replies.shift();
+    },
+  };
+  await waitForGateway(opts);
+  assert.equal(replies.length, 0);
+  for (const reply of [
+    page([]), page([{...gateway, state: 'failure'}]), page([{ ...gateway, target_url: 'https://wrong.invalid/' }]),
+    Response.json({sha: 'b'.repeat(40), statuses: [gateway]}), new Response('', {status: 401}),
+  ]) {
+    await assert.rejects(waitForGateway({...opts, attempts: 1, request: async () => reply}));
+  }
+  await assert.rejects(waitForGateway({...opts, sha: 'main'}));
+});
