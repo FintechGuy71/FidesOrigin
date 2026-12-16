@@ -211,7 +211,7 @@ async def get_address_risk(
     tx_count = await get_container().get_transaction_repository(db).count_by_address(address, chain)
 
     # 获取最近风险事件
-    recent_events = await repo.get_recent_events(address, limit=5)
+    recent_events = await repo.get_recent_events(address, chain=chain, limit=5)
 
     if address_risk.status is None:
         raise RuntimeError("Stored address risk is missing its status")
@@ -332,6 +332,7 @@ async def report_address(
 )
 async def get_address_events(
     address: str,
+    chain: str = Query(default="ethereum", description="链类型"),
     limit: int = Query(default=20, ge=1, le=100, description="返回数量限制"),
     severity: str | None = Query(default=None, description="严重程度过滤"),
     db: AsyncSession = Depends(get_db),
@@ -347,7 +348,9 @@ async def get_address_events(
     address = validate_address(address)
 
     repo = get_container().get_address_repository(db)
-    events = await repo.get_events(address, limit=limit, severity=severity)
+    if chain not in _CHAIN_ID_TO_NAME.values():
+        raise ValidationException(f"Unsupported chain: {chain}")
+    events = await repo.get_events(address, chain=chain, limit=limit, severity=severity)
 
     return [RiskEventResponse.model_validate(e) for e in events]
 
