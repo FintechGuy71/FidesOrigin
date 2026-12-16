@@ -201,4 +201,178 @@ describe('PilotAsset / isolated transfer', function () {
       'SnapshotChanged'
     );
   });
+
+  it('exports the exact signed transaction and verifies receipt logs, balances, quota and nonce', async function () {
+    const { rehearsePilot } = require('../scripts/lib/pilot.cjs');
+    const report = await rehearsePilot(pilot);
+    expect(report.chainId).to.equal(31337);
+    expect(report.receipt.status).to.equal(1);
+    expect(report.before).to.include({ payer: 1000n, receiver: 0n, remaining: 120n, used: false });
+    expect(report.after).to.include({ payer: 900n, receiver: 100n, remaining: 20n, used: true });
+    expect(report.receipt.logs).to.have.length(2);
+    expect(report.intentHash).to.equal(report.receipt.logs[1].topics[1]);
+    expect(report.finality).to.equal('local-only');
+  });
+
+  it('binds the chain, verifying contract, executor, selector, amount and both signatures', async function () {
+    const { asset, domain, executor, payer, receiver, roots } = pilot;
+    await preparePilot(pilot);
+    const [intent, payerSig, permit] = await signTransfer(pilot);
+    const execute = asset.connect(executor).executeTransfer;
+    await expect(
+      asset.connect(receiver).executeTransfer(intent, payerSig, permit)
+    ).to.be.revertedWithCustomError(asset, 'InvalidIntent');
+    await expect(
+      execute({ ...intent, selector: '0x00000000' }, payerSig, permit)
+    ).to.be.revertedWithCustomError(asset, 'InvalidIntent');
+    for (const changes of [{ amount: 99n }, { to: executor.address }, { nonce: 2n }]) {
+      await expect(
+        execute({ ...intent, ...changes }, payerSig, permit)
+      ).to.be.revertedWithCustomError(asset, 'InvalidPayerSignature');
+    }
+    for (const changes of [{ chainId: 11155111 }, { verifyingContract: roots.target }]) {
+      const wrong = await signTransfer({ ...pilot, domain: { ...domain, ...changes } });
+      await expect(execute(...wrong)).to.be.revertedWithCustomError(asset, 'InvalidPayerSignature');
+    }
+    await expect(execute(intent, permit, permit)).to.be.revertedWithCustomError(
+      asset,
+      'InvalidPayerSignature'
+    );
+    await expect(execute(intent, payerSig, payerSig)).to.be.revertedWithCustomError(
+      asset,
+      'InvalidPermit'
+    );
+    await expect(
+      execute(...(await signTransfer(pilot, { deadline: intent.validAfter + 301 })))
+    ).to.be.revertedWithCustomError(asset, 'InvalidWindow');
+    await time.increaseTo(intent.deadline);
+    await expect(execute(intent, payerSig, permit)).to.be.revertedWithCustomError(
+      asset,
+      'InvalidWindow'
+    );
+    expect(await asset.remaining(payer.address)).to.equal(120n);
+  });
+
+  it('18 invalidates an in-flight approval at freeze, again at activation and on a root replacement', async function () {
+    const { asset, executor, roots, payer } = pilot;
+    await preparePilot(pilot);
+    const args = await signTransfer(pilot);
+    const execute = asset.connect(executor).executeTransfer;
+    await execute.staticCall(...args);
+    await asset.freeze();
+    await expect(execute(...args)).to.be.revertedWithCustomError(asset, 'Inactive');
+    await asset.activate(...(await signRelease(pilot, { dataVersion: 2 })));
+    await expect(execute(...args)).to.be.revertedWithCustomError(asset, 'InvalidIntent');
+    const fresh = await signTransfer(pilot);
+    await execute.staticCall(...fresh);
+    const original = await roots.merkleRoot();
+    await roots.updateMerkleRoot(ethers.id('unconfirmed'));
+    await expect(execute(...fresh)).to.be.revertedWithCustomError(asset, 'SnapshotChanged');
+    await roots.updateMerkleRoot(original);
+    await expect(execute(...fresh)).to.be.revertedWithCustomError(asset, 'SnapshotChanged');
+    expect(await asset.remaining(payer.address)).to.equal(120n);
+  });
+
+  it('24 rechecks a new sanction in the Diamond hook and persists no transfer evidence', async function () {
+    const { asset, executor, registry, payer, receiver, hook } = pilot;
+    await preparePilot(pilot);
+    await time.increase(3601);
+    const args = await signTransfer(pilot);
+    const execute = asset.connect(executor).executeTransfer;
+    await execute.staticCall(...args);
+    await registry.updateRiskProfile(receiver.address, 15, 1, [], true);
+    const start = (await ethers.provider.getBlockNumber()) + 1;
+    await expect(execute(...args, { gasLimit: 500000 })).to.be.revertedWithCustomError(
+      hook,
+      'RiskBlocked'
+    );
+    expect(await asset.queryFilter(asset.filters.Transfer(), start)).to.be.empty;
+    expect(await asset.balanceOf(payer.address)).to.equal(1000n);
+    expect(await asset.balanceOf(receiver.address)).to.equal(0n);
+    expect(await asset.remaining(payer.address)).to.equal(120n);
+    expect(await asset.nonceUsed(payer.address, 1n)).to.equal(false);
+  });
+
+  it('does not revive an unused permit after a revoked qualification is renewed', async function () {
+    const { asset, executor, eligibility, verifier, receiver } = pilot;
+    await preparePilot(pilot);
+    const args = await signTransfer(pilot);
+    const execute = asset.connect(executor).executeTransfer;
+    await eligibility.connect(verifier).setValidity(asset.target, receiver.address, 0);
+    await expect(execute(...args))
+      .to.be.revertedWithCustomError(asset, 'Ineligible')
+      .withArgs(receiver.address);
+    await eligibility
+      .connect(verifier)
+      .setValidity(asset.target, receiver.address, (await time.latest()) + 3600);
+    await expect(execute(...args)).to.be.revertedWithCustomError(asset, 'InvalidPermit');
+    await execute(...(await signTransfer(pilot)));
+  });
+
+  it('uses ERC-1271 for the wallet and the issuer, including validity changes after simulation', async function () {
+    const { asset, payer, receiver, issuer, executor } = pilot;
+    async function wallet(owner) {
+      const contract = await ethers.deployContract('PilotContractWallet', [owner.address]);
+      await contract.waitForDeployment();
+      return {
+        address: contract.target,
+        signTypedData: owner.signTypedData.bind(owner),
+        contract: contract.connect(owner),
+      };
+    }
+    const smartReceiver = await wallet(receiver);
+    const smartIssuer = await wallet(issuer);
+    const smartPilot = { ...pilot, receiver: smartReceiver, issuer: smartIssuer };
+    await preparePilot(smartPilot);
+    await asset.revokeIssuer();
+    await asset.appointIssuer(smartIssuer.address);
+    const execute = asset.connect(executor).executeTransfer;
+    await execute(...(await signTransfer(smartPilot)));
+    const back = await signTransfer({ ...smartPilot, payer: smartReceiver, receiver: payer });
+    await execute.staticCall(...back);
+    await smartReceiver.contract.setEnabled(false);
+    await expect(execute(...back)).to.be.revertedWithCustomError(asset, 'InvalidPayerSignature');
+    await smartReceiver.contract.setEnabled(true);
+    await smartIssuer.contract.setEnabled(false);
+    await expect(execute(...back)).to.be.revertedWithCustomError(asset, 'InvalidPermit');
+    await smartIssuer.contract.setEnabled(true);
+    await execute(...back);
+    expect(await asset.balanceOf(payer.address)).to.equal(1000n);
+  });
+
+  it('22/23 distinguishes a successful FidesCompliance receipt from movement and custody', async function () {
+    const { asset, admin, compliance, vault, guard, payer, receiver } = pilot;
+    await preparePilot(pilot);
+    await admin.setIssuerPolicy(asset.target, [120, 120, false, false, true, false, 60, []]);
+    const check = compliance.connect(payer).checkAndExecuteTransaction;
+    const args = [payer.address, receiver.address, 10, asset.target, (await time.latest()) + 300];
+    expect(await check.staticCall(...args)).to.equal(true);
+    await check(...args);
+    expect(await check.staticCall(...args)).to.equal(false);
+    const hold = await (await check(...args)).wait();
+    expect(hold.status).to.equal(1);
+    expect(hold.logs.some((log) => log.fragment?.name === 'TransactionQuarantined')).to.equal(true);
+    await guard.updateSanctionedCache(receiver.address, true);
+    expect(await check.staticCall(...args)).to.equal(false);
+    const blocked = await (await check(...args)).wait();
+    expect(blocked.status).to.equal(1);
+    expect(
+      blocked.logs.find((log) => log.fragment?.name === 'TransactionChecked').args.allowed
+    ).to.equal(false);
+    expect(await asset.balanceOf(payer.address)).to.equal(1000n);
+    expect(await asset.balanceOf(receiver.address)).to.equal(0n);
+    expect(await asset.balanceOf(vault.target)).to.equal(0n);
+    expect(await vault.tokenQuarantinedAmount(asset.target)).to.equal(0n);
+    expect(await asset.remaining(payer.address)).to.equal(120n);
+  });
+
+  it('rejects a policy-only release that tries to reuse a data version over a different root', async function () {
+    const { asset, roots } = pilot;
+    await preparePilot(pilot);
+    await asset.freeze();
+    await roots.updateMerkleRoot(ethers.id('different-root'));
+    const changed = await signRelease(pilot, { policyVersion: 2 });
+    await expect(asset.activate(...changed)).to.be.revertedWithCustomError(asset, 'InvalidRelease');
+    expect(await asset.frozen()).to.equal(true);
+  });
 });

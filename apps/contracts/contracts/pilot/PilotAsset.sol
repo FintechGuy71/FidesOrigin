@@ -220,10 +220,15 @@ contract PilotAsset is EIP712 {
             next.dataVersion < active.dataVersion ||
             next.policyVersion < active.policyVersion ||
             (next.dataVersion == active.dataVersion &&
-                next.policyVersion == active.policyVersion) ||
+                (next.policyVersion == active.policyVersion ||
+                    next.root != active.root ||
+                    next.rootIndex != active.rootIndex ||
+                    next.profileCount != active.profileCount ||
+                    next.profileUpdatedAt != active.profileUpdatedAt)) ||
             next.manifestHash == bytes32(0) ||
             next.root == bytes32(0) ||
             next.profileUpdatedAt == 0 ||
+            next.profileCount == 0 ||
             next.validAfter > block.timestamp ||
             next.validUntil <= block.timestamp ||
             next.validUntil - next.validAfter > MAX_RELEASE_AGE
