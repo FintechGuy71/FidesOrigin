@@ -156,8 +156,23 @@ check("admin 无恒显 35/28/15/22 分布", not ("value: 35" in adm and "value: 
 reg = read(os.path.join("i18n", "registry.ts"))
 check("registry：about cn/tw/jp 已翻译", "关于我们" in reg and "關於我們" in reg and "私たちについて" in reg, "")
 check("registry：changelog cn/tw/jp 已翻译", "更新日志" in reg and "更新日誌" in reg and "変更履歴" in reg, "")
-check("registry：security cn/tw/jp 已翻译", "安全与工程审计" in reg and "安全與工程審計" in reg and "セキュリティと工程監査" in reg, "")
-check("registry：pricing tw/jp 已翻译", "定價" in reg and "料金プラン" in reg, "")
+# 逐个验证实际导出的标题，防止其他路由上的翻译或脚本数据掩盖英文回退。
+def rendered_page(locale, slug):
+    path = os.path.join(OUT, locale, slug + ".html")
+    return re.sub(r"<script\b[^>]*>.*?</script>", "", read(path), flags=re.S) if os.path.exists(path) else ""
+
+for slug, labels in (
+    ("security", ("安全与内部工程审查", "安全與內部工程審查", "セキュリティと社内技術レビュー")),
+    ("pricing", ("定价", "定價", "料金")),
+    ("contact", ("联系我们", "聯絡我們", "お問い合わせ")),
+    ("case-studies", ("集成场景", "整合情境", "連携シナリオ")),
+):
+    for locale, label in zip(("cn", "tw", "jp"), labels):
+        html = rendered_page(locale, slug)
+        title = re.search(r"<title>([^<]*)</title>", html)
+        check("%s/%s 标题已翻译" % (locale, slug),
+              title is not None and title.group(1).startswith(label + " — FidesOrigin"),
+              title.group(1) if title else "未导出标题")
 
 # ═══ 11. sitemap（报告 §三-3.2）═══
 sm_path = os.path.join(OUT, "sitemap.xml")
@@ -194,14 +209,19 @@ l404 = read(os.path.join("app", "[lang]", "not-found.tsx"))
 check("[lang]/not-found.tsx 包了 HomeChrome", "HomeChrome" in l404, "")
 
 # ═══ 16. contact 表单（报告 L-2）═══
-con = strip_comments(read(os.path.join("components", "legacy", "pages", "contact.en.tsx")))
+con = strip_comments(read(os.path.join("components", "legacy", "ContactForm.tsx")))
 check("contact 无 YOUR_FORM_ID 占位端点", "YOUR_FORM_ID" not in con, "")
 
 # ═══ 17. pricing 徽标翻译（报告 L-4）═══
-ptw = read(os.path.join("components", "legacy", "pages", "pricing.tw.tsx"))
-pjp = read(os.path.join("components", "legacy", "pages", "pricing.jp.tsx"))
-check("pricing.tw 徽标已译", "最受歡迎" in ptw, "")
-check("pricing.jp 徽标已译", "人気プラン" in pjp, "")
+# 核对共享组件输出，确保每个语言的试点标记只出现一次，且没有未证实的人气宣称。
+for locale, pilot, popularity in (
+    ("", "Pilot", "Most Popular"), ("cn", "试点", "最受欢迎"),
+    ("tw", "試行", "最受歡迎"), ("jp", "試験導入", "人気プラン"),
+):
+    html = rendered_page(locale, "pricing")
+    labels = re.findall(r'data-plan-label="([^"]*)"', html)
+    check("pricing.%s 试点标记已译且无人气宣称" % (locale or "en"),
+          labels == [pilot] and popularity.lower() not in html.lower(), repr(labels))
 
 # ═══ 18. workflows 数据流读字典（报告 C-7）═══
 wf = read(os.path.join("components", "Workflows.tsx"))
