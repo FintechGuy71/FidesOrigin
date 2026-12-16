@@ -410,6 +410,12 @@ class RiskEvent(Base):
     # 关系
     address_obj: Mapped[Address | None] = relationship("Address", back_populates="risk_events")
 
+    @property
+    def chain(self) -> str | None:
+        """Legacy events without an attributed network remain unscoped."""
+        value = (self.details or {}).get("chain")
+        return value if isinstance(value, str) else None
+
     __table_args__ = (
         Index("ix_risk_events_level_detected", "severity", "detected_at"),
     )

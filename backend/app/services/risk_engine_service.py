@@ -768,7 +768,9 @@ class RiskEngineService:
         description: str,
         tx_hash: str | None = None,
         details: dict[str, Any] | None = None,
-        triggered_rules: list[str] | None = None
+        triggered_rules: list[str] | None = None,
+        *,
+        chain: str = "ethereum",
     ) -> RiskEvent:
         """创建风险事件"""
         return await self.address_repo.create_event(
@@ -778,5 +780,6 @@ class RiskEngineService:
             description=description,
             tx_hash=tx_hash,
             details=details,
-            triggered_rules=triggered_rules
+            triggered_rules=triggered_rules,
+            chain=chain,
         )

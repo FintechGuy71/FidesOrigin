@@ -446,6 +446,7 @@ class RiskEventResponse(BaseResponse):
     event_type: str
     severity: str
     address: str
+    chain: str | None = None
     tx_hash: str | None
     description: str | None = None
     details: dict[str, Any] | None = None
