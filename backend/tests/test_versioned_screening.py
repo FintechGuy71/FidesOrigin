@@ -155,6 +155,26 @@ async def test_membership_and_absence_are_limited_to_one_verified_snapshot(
     assert rpc["blocks"] == [{"blockHash": BLOCK, "requireCanonical": True}] * 3
 
 
+async def test_missing_release_and_zero_block_hash_never_claim_coverage(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import update
+
+    url = f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true"
+    missing = (await client.get(url)).json()["screening"]
+    assert missing["degraded"] is True
+    assert missing["list_status"] == "unknown" and "no_confirmed_version" in missing["reason_codes"]
+    await activate(db_session, manifest())
+    await db_session.execute(update(DailySyncRelease).values(block_hash="0x" + "00" * 32))
+    await db_session.commit()
+    invalid = (await client.get(url)).json()["screening"]
+    assert invalid["list_status"] == "unknown" and invalid["action"] == "review"
+    assert invalid["block_hash"] is None and "invalid_manifest" in invalid["reason_codes"]
+    assert all(block == "latest" for block in rpc["blocks"])
+
+
 async def test_expiry_rpc_disagreement_and_incomplete_release_never_clear(
     client: httpx.AsyncClient,
     db_session: AsyncSession,

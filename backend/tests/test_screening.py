@@ -144,6 +144,7 @@ async def test_score_alone_is_not_source_evidence_or_a_transfer_authorization(
     assert result["operation"] == "transfer"
     assert result["list_status"] == "unknown"
     assert result["quality"] == "unavailable"
+    assert result["degraded"] is True
     assert result["action"] == "block"
     assert result["transaction_authorized"] is False
     assert not result["sources"]

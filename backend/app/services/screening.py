@@ -100,8 +100,10 @@ class ScreeningPolicy:
         if evidence.expires_at and now >= evidence.expires_at and evidence.quality != "stale":
             evidence.quality = "stale"
             evidence.list_status = "unknown"
-            evidence.degraded = True
+            evidence.community_listed = None
             evidence.reason_codes.append("evidence_outside_window")
+        if evidence.quality != "valid" or self.issues:
+            evidence.degraded = True
         reasons = [*evidence.reason_codes, *self.issues]
         matched_names = {f.name for f in factors}
         if "sanctioned_list" in matched_names and evidence.registry_flag is None:

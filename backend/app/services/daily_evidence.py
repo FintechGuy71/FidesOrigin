@@ -192,6 +192,7 @@ class DailyEvidence:
                 or release.activated_at is None
                 or release.block_number is None
                 or not re.fullmatch(r"0x[0-9a-fA-F]{64}", release.block_hash or "")
+                or release.block_hash == "0x" + "0" * 64
             ):
                 raise ValueError("unconfirmed manifest")
             manifest = _Manifest.model_validate(release.manifest)
