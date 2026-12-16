@@ -7,7 +7,7 @@ import type { Dict } from '@/i18n/dictionaries/en';
 import type { Locale } from '@/i18n/locales';
 import ScreeningEvidence from '@/components/ScreeningEvidence';
 import { fetchPublicRisk, isScreeningAddress, type Screening } from '@/lib/risk-check';
-import { getRiskBadgeKind } from '@/lib/risk-presentation';
+import { getRiskBadgeKind, riskFactorLabel, riskTagLabel } from '@/lib/risk-presentation';
 import { FIDES_COMPLIANCE_ADDRESS, SEPOLIA_CHAIN_ID, SUBGRAPH_URL as defaultSubgraph } from '@/lib/deployment';
 
 const AC_CSS = `
@@ -269,7 +269,8 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
         high: level === 'CRITICAL' ? dict.criticalRisk : dict.highRisk,
         medium: dict.mediumRisk,
         low: dict.lowRisk,
-        unknown: api?.known_address === false && (!api.screening || api.screening.list_status === 'no_match')
+        unknown: api?.known_address === false && !api.risk_factors.length && !api.tags.length &&
+          !api.screening?.reason_codes.length && (!api.screening || api.screening.list_status === 'no_match')
           ? dict.notInDatabase : dict.unknown,
       };
       setResult({
@@ -282,9 +283,8 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
         screening: api?.screening,
         unconfirmed: Boolean(profile),
         source: api ? dict.backendSource : dict.subgraphSource,
-        tags: (api?.tags ?? profile?.tags ?? []).join(', ') || '—',
-        factors: api?.risk_factors.map(f => f.description || f.name || f.type).join(', ') ||
-          '—',
+        tags: (api?.tags ?? profile?.tags ?? []).map(tag => riskTagLabel(lang, tag)).join(', ') || '—',
+        factors: api?.risk_factors.map(f => riskFactorLabel(lang, f)).join(', ') || '—',
       });
     } finally {
       queryInFlight.current = false;

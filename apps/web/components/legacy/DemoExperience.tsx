@@ -7,7 +7,7 @@ import type { Dict } from "@/i18n/dictionaries/en";
 import type { Locale } from "@/i18n/locales";
 import ScreeningEvidence from "@/components/ScreeningEvidence";
 import { fetchPublicRisk, isScreeningAddress, type PublicRisk } from "@/lib/risk-check";
-import { getRiskBadgeKind } from "@/lib/risk-presentation";
+import { getRiskBadgeKind, riskFactorLabel, riskSummaryTags, riskTagLabel } from "@/lib/risk-presentation";
 
 // Both demo tabs query the same public risk endpoint for Sepolia.
 
@@ -232,10 +232,10 @@ export default function DemoExperience({ dict, lang }: { dict: D; lang: Locale }
                     <ScreeningEvidence lang={lang} screening={data.screening} />
                   <div>{dict.addressLabel}{colon}{data.address}</div>
                     {screen ? (
-                      <div>{dict.flagsLabel}{colon}{data.tags.join(", ") || "—"}</div>
+                      <div>{dict.flagsLabel}{colon}{riskSummaryTags(data).map(tag => riskTagLabel(lang, tag)).join(", ") || "—"}</div>
                     ) : (
                       <>
-                        <div>{dict.factorsLabel}{colon}{data.risk_factors.map(f => f.description || f.name || f.type).join(", ") || "—"}</div>
+                        <div>{dict.factorsLabel}{colon}{data.risk_factors.map(f => riskFactorLabel(lang, f)).join(", ") || "—"}</div>
                         <div>{dict.txLabel}{colon}{data.transactions_count ?? "—"}</div>
                       </>
                     )}
