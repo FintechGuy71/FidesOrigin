@@ -70,8 +70,12 @@ test('an interrupted batch is reconciled with the original signed hash before a 
   const history = { prepared: [prior] };
   await assert.rejects(reconcile(history, async () => { throw Error('unknown receipt'); }), /unknown receipt/);
   let requested;
-  const addresses = await reconcile(history, async rows => { requested = rows; });
+  const { prior: addresses, receipts } = await reconcile(history, async rows => {
+    requested = rows;
+    return [{ hash: rows[0].hash, recovery_only: true }];
+  });
   assert.deepEqual(requested, [signed]);
+  assert.equal(receipts[0].verified[0].hash, signed.hash);
   assert.deepEqual(addresses, [entries[0].address]);
   prior.journal.pop();
   await assert.rejects(reconcile(history, async () => assert.fail('unchecked hash')), /outcome unknown/);

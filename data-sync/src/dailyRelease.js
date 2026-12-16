@@ -192,7 +192,8 @@ function validateFinality(release, journal, proof, now) {
   insist(proof.version === release.version && proof.chainId === m.chain_id &&
     proof.journal_digest === digest(journal) && Array.isArray(proof.verified) &&
     proof.verified.length === signed.length && proof.verified.every((row, i) =>
-      row.finalized === true && row.hash === signed[i].hash && row.kind === signed[i].kind &&
+      row.finalized === true && !row.recovery_only && !row.skipped &&
+      row.hash === signed[i].hash && row.kind === signed[i].kind &&
       row.block <= s?.block_number) &&
     s?.readers?.length === 2 && new Set(s.readers).size === 2 &&
     Number.isSafeInteger(s.block_number) && s.block_number > 0 &&
