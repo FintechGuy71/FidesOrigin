@@ -182,3 +182,23 @@ async def test_signed_admin_cannot_publish_a_condition_without_an_executor(clien
     response = await client.post(RULES_PATH, content=body, headers=headers)
     assert response.status_code == 400, response.text
     assert "executable" in response.json()["message"]
+
+
+async def test_separate_draft_route_requires_explicit_inactive_and_admin(client: AsyncClient) -> None:
+    from app.core.security import create_access_token
+
+    path = "/api/v1/rules/drafts"
+    payload = json.loads(_rule_payload("draft-condition"))
+    payload["condition"] = {"unsupported": True}
+    for enabled, role, expected in (
+        (None, "admin", 400), (True, "admin", 400), (False, "viewer", 401), (False, "admin", 201)
+    ):
+        if enabled is not None:
+            payload["is_active"] = enabled
+        body = json.dumps(payload)
+        headers = _signed_headers("POST", path, body)
+        headers["Authorization"] = "Bearer " + create_access_token("audit-drafter", role=role)
+        response = await client.post(path, content=body, headers=headers)
+        assert response.status_code == expected, response.text
+        if expected == 201:
+            assert response.json()["is_active"] is False
