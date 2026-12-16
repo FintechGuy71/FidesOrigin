@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FidesOriginClient, isSafe, verifyScreeningDigest } from './index';
 
@@ -51,6 +52,18 @@ const noMatch = {
   expires_at: '2026-01-03T01:00:00Z',
 };
 
+// Recompute a wire digest independently, including for deliberately invalid field combinations.
+function decision(change: Record<string, unknown> = {}) {
+  const payload = JSON.parse(JSON.stringify({
+    ...noMatch, risk_score: '20.0', known_address: true, community_listed: false,
+    triggered_rule_ids: [], registry_read_at: noMatch.evaluated_at, ...change,
+  }));
+  const canonical = JSON.stringify(payload, (_key, value) =>
+    !value || typeof value !== 'object' || Array.isArray(value) ? value :
+      Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])));
+  return { ...payload, decision_digest: createHash('sha256').update(canonical).digest('hex') };
+}
+
 describe('screening evidence', () => {
   const client = new FidesOriginClient({ baseUrl: 'https://example.test' });
   const fetch = vi.fn();
@@ -66,10 +79,10 @@ describe('screening evidence', () => {
   it('keeps the covered no-match separate from a community-listed profile', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
-    const data = {
-      ...noMatch, known_address: true, community_listed: true, action: 'review',
+    const data = decision({
+      community_listed: true, action: 'review',
       reason_codes: ['risk_signals'], extra_metadata: { source: 'example' },
-    };
+    });
     fetch.mockResolvedValueOnce(Response.json({ ...result, known_address: undefined, screening: data }));
     const response = await client.checkAddress(address, { chain: 'sepolia' });
     expect(response.screening).toEqual(data);
@@ -96,13 +109,14 @@ describe('screening evidence', () => {
   it('uses source coverage for no_match and never renews it at read time', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
-    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: noMatch }));
+    const complete = decision();
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: complete }));
     const current = await client.checkAddress(address, { chain: 'sepolia', operation: 'screen' });
-    expect(current.screening).toEqual(noMatch);
+    expect(current.screening).toEqual(complete);
     expect(isSafe(current)).toBe(true);
     vi.setSystemTime(new Date(noMatch.expires_at));
     expect(isSafe(current)).toBe(false);
-    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: noMatch }));
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: complete }));
     const expired = await client.checkAddress(address, { chain: 'sepolia', operation: 'screen' });
     expect(expired.screening).toMatchObject({
       list_status: 'unknown', quality: 'stale', action: 'review',
@@ -110,17 +124,78 @@ describe('screening evidence', () => {
     expect(isSafe(expired)).toBe(false);
   });
 
+  it('downgrades an allow missing its digest even when the profile is low risk', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    for (const data of [noMatch, { ...decision(), decision_digest: undefined }]) {
+      fetch.mockResolvedValueOnce(Response.json({ ...result, screening: data }));
+      const response = await client.checkAddress(address, { chain: 'sepolia' });
+      expect(response.screening?.action).toBe('review');
+      expect(isSafe(response)).toBe(false);
+    }
+  });
+
+  it('checks score, chain, address and the digest again on cached safety checks', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    const complete = decision();
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: complete }));
+    const response = await client.checkAddress(address, { chain: 'sepolia' });
+    expect(isSafe(response)).toBe(true);
+    expect(isSafe({ ...response, address: asset })).toBe(false);
+    expect(isSafe({ ...response, chain: 'ethereum' })).toBe(false);
+    expect(isSafe({ ...response, risk: { ...response.risk, score: 10 } })).toBe(false);
+    expect(isSafe({ ...response, screening: { ...complete, data_version: 'changed' } })).toBe(false);
+    expect(isSafe({ ...response, screening: { ...complete, decision_digest: undefined } })).toBe(false);
+    expect(isSafe({ ...response, screening: decision({ known_address: false }) })).toBe(false);
+  });
+
   it.each([
     { address: asset }, { covered_sources: [] }, { data_version: null }, { policy_version: null },
     { block_hash: null }, { root: null }, { expires_at: null }, { registry_flag: true },
     { degraded: true }, { sources: ['ofac'] }, { schema_version: 'other' },
-  ])('refuses an allow recommendation without matching coverage or policy', async (change) => {
+    { address: undefined }, { risk_score: undefined }, { risk_score: '21.0' }, { risk_score: 20 },
+    { risk_score: '2e1' }, { schema_version: undefined }, { degraded: undefined }, { degraded: null },
+    { registry_flag: null }, { registry_flag: undefined }, { community_listed: true },
+    { community_listed: null }, { community_listed: undefined }, { block_number: 0 },
+    { covered_sources: ['ofac', 'hmt'] }, { covered_sources: ['openSanctions', 'ofac'] },
+    { covered_sources: ['openSanctions', 'hmt', 'hmt'] },
+    { evidence_at: '2026-01-03T00:33:00Z' }, { read_at: '2026-01-03T00:31:00Z' },
+    { expires_at: '2026-01-03T05:00:00Z' }, { triggered_rule_ids: [4] },
+  ])('refuses an allow despite a matching digest for %o', async (change) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
-    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: { ...noMatch, ...change } }));
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: decision(change) }));
     const response = await client.checkAddress(address, { chain: 'sepolia' });
     expect(isSafe(response)).toBe(false);
     expect(response.screening?.action).not.toBe('allow');
+  });
+
+  it('preserves a review decision when community data is unavailable', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    const data = decision({
+      action: 'review', reason_codes: ['community_unavailable'], community_listed: null, degraded: true,
+    });
+    fetch.mockResolvedValueOnce(Response.json({ ...result, screening: data }));
+    const response = await client.checkAddress(address, { chain: 'sepolia' });
+    expect(response.screening).toEqual(data);
+    expect(isSafe(response)).toBe(false);
+  });
+
+  it('downgrades individual batch rows with errors, high scores or a mismatched outer score', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    const rows = [
+      { ...result, screening: decision(), error_code: 'timeout' },
+      { ...result, screening: decision(), risk_score: 19 },
+      { ...result, screening: decision({ risk_score: '80.0' }), risk_score: 80 },
+      { ...result, screening: decision() },
+    ];
+    fetch.mockResolvedValueOnce(Response.json({ results: rows.map((row, index) => ({ ...row, index })) }));
+    const batch = await client.checkBatchAddresses({ chain: 'sepolia', addresses: rows.map(() => address) });
+    expect(batch.results.map(row => row.screening?.action)).toEqual(['review', 'review', 'review', 'allow']);
+    expect(batch.results.map(isSafe)).toEqual([false, false, false, true]);
   });
 
   it('keeps original batch indexes, duplicate addresses, timeouts and missing rows', async () => {

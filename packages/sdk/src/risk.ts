@@ -153,17 +153,18 @@ export function isRisky(
 }
 
 /**
- * Safe requires positive evidence: a known address, an explicit low level and
- * backend-supplied confidence. Passing only a level is intentionally rejected.
+ * A current screening decision and a known low-risk profile are both required.
+ * Legacy profiles and level strings remain available for display.
  */
 export function isSafe(risk: AddressRisk | RiskLevel): boolean {
   if (typeof risk === 'string') return false;
-  const screening = risk.screening;
-  if (risk.errorCode || (screening && !hasCurrentAllow(screening))) return false;
-  return risk.knownAddress === true
-    && risk.risk.level === 'low'
-    && risk.risk.confidence !== null
-    && risk.risk.confidence > 0;
+  return risk?.knownAddress === true
+    && risk.risk?.level === 'low'
+    && typeof risk.risk.confidence === 'number'
+    && Number.isFinite(risk.risk.confidence)
+    && risk.risk.confidence > 0
+    && risk.risk.confidence <= 1
+    && hasCurrentAllow(risk);
 }
 
 /**
