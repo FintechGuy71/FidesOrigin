@@ -279,7 +279,7 @@ class RuleRepository:
 
         return total, list(items)
 
-    async def get_active_rules(self) -> builtins.list[RiskRule]:
+    async def get_active_rules(self, *, include_overflow: bool = False) -> builtins.list[RiskRule]:
         """获取所有活跃规则（按优先级排序，受 MAX_ACTIVE_RULES 上限保护）
 
         [AUDIT FIX 2026-12-08 P2] 旧引擎（app/services/risk_engine.py）用
@@ -299,7 +299,8 @@ class RuleRepository:
         )
         rules = list(result.scalars().all())
         if len(rules) > self.MAX_ACTIVE_RULES:
-            rules = rules[: self.MAX_ACTIVE_RULES]
+            if not include_overflow:
+                rules = rules[: self.MAX_ACTIVE_RULES]
             logger.warning(
                 "active_rules_truncated",
                 limit=self.MAX_ACTIVE_RULES,

@@ -4,7 +4,7 @@ FidesOrigin 风险引擎服务（重构版）
 """
 import math
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import typing_extensions
 from sqlalchemy import func, select
@@ -18,13 +18,15 @@ from app.policy import executable_condition
 from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
-from app.schemas import RiskFactor
+from app.schemas import RiskFactor, ScreeningDecision, ScreeningEvidence
 from app.services import risk_metrics
 from app.services.alert_service import AlertService
 from app.services.blockscout_service import BlockscoutService
 from app.services.cache_publication import cache_after_commit
 from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
+from app.services.daily_evidence import DailyEvidence
+from app.services.screening import ScreeningPolicy, digest
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -140,18 +142,6 @@ class SanctionedListStrategy(RiskRuleStrategy):
             # 数据库不可用时仍可通过链上事实源判断；全部 RPC 失败则由上层显式报错。
             logger.warning("sanction_db_read_failed", error=str(exc))
 
-        hit = False
-        if tags:
-            for t in tags:
-                ts = str(t)
-                if any(m == ts for m in self.MARKERS):
-                    hit = True
-                    break
-
-        impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 100)
-        weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
-        score = min(min(impact, 100) * weight, 100)
-
         # Chain is authoritative in both directions when enabled. A stale DB hit must
         # never override an on-chain delisting; RPC failure remains an explicit error.
         # [AUDIT FIX 2026-12-08 P1] 链读失败不得让整站风险接口 500：
@@ -168,13 +158,20 @@ class SanctionedListStrategy(RiskRuleStrategy):
                 error_type=type(exc).__name__,
                 error=str(exc)[:200],
             )
+        return self.score_for(rule, onchain, tags)
+
+    @classmethod
+    def score_for(cls, rule: RiskRule, onchain: bool | None, tags: list[str] | None) -> tuple[float, str]:
+        impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 100)
+        weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
+        score = min(min(impact, 100) * weight, 100)
         if onchain is True:
-            return score, "Sepolia RiskRegistry 官方制裁名单在册（链上回读）"
+            return score, "Sepolia RiskRegistry 风险标记（链上回读）"
         if onchain is False:
             return 0, ""
 
-        if hit:
-            return score, "OFAC/SDN 官方制裁名单在册（链上回读不可用，回退数据库标签）"
+        if any(tag in cls.MARKERS for tag in tags or []):
+            return score, "数据库风险标签（链上回读不可用，来源待核）"
         return 0, ""
 
 
@@ -481,31 +478,59 @@ class RiskEngineService:
         chain: str = "ethereum",
         force_refresh: bool = False
     ) -> tuple[float, RiskLevel, list[RiskFactor]]:
-        """
-        计算地址风险评分（累加制）
+        """Preserve the internal three-value API used by transaction analysis."""
+        score, level, factors, _ = await self.screen_address(address, chain, force_refresh)
+        return score, level, factors
 
-        改进：
-        - 累加制：final_score = min(100, sum(rule.risk_score_impact * weight))
-        - 缓存：Redis 缓存 5 分钟
-        - 缓存穿透保护：空值也缓存
-        """
-        cache_key = self.cache.risk_key(address, chain)
+    async def screen_address(
+        self,
+        address: str,
+        chain: str,
+        force_refresh: bool = False,
+        *,
+        asset: str | None = None,
+        operation: Literal["screen", "transfer"] = "screen",
+        principal: str = "",
+    ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
+        address = address.lower()
+        policy = ScreeningPolicy.from_active(await self.rule_repo.get_active_rules(include_overflow=True))
+        daily = await DailyEvidence.load(self.db, chain)
+        evidence = await daily.for_address(
+            address, chain, read_registry=any(rule.name == "sanctioned_list" for rule in policy.rules),
+            refresh=force_refresh or operation == "transfer",
+        )
+        scope = digest([policy.version, evidence.data_version, evidence.block_hash, operation, asset, principal,
+                        evidence.registry_flag, evidence.quality])
+        cache_key = f"{self.cache.risk_key(address, chain)}:v2:{scope}"
+        score, level, factors, evaluated_at = await self._score(
+            address, chain, policy, cache_key, force_refresh or operation == "transfer", evidence
+        )
+        return score, level, factors, policy.decide(
+            address, chain, asset, operation, evidence, score, factors, evaluated_at
+        )
+
+    async def _score(
+        self, address: str, chain: str, policy: ScreeningPolicy, cache_key: str, force_refresh: bool,
+        evidence: ScreeningEvidence,
+    ) -> tuple[float, RiskLevel, list[RiskFactor], datetime]:
 
         # 检查缓存（非强制刷新）
-        if not force_refresh:
+        if not force_refresh and policy.version is not None:
             cached = await self.cache.get_optional_json(cache_key)
-            if cached is not None:
-                if cached == "__NULL__":
-                    return 0, RiskLevel.UNKNOWN, []
-
+            if isinstance(cached, dict):
                 logger.info("risk_cache_hit", address=address, chain=chain)
                 # [AUDIT FIX 2026-09-18 R3-L6] 缓存条目形状校验：异版本/残缺条目
                 # （缺键/非法 level）原直接 KeyError/ValueError → 500。失败则回退重算。
                 try:
+                    evaluated_at = datetime.fromisoformat(cached["evaluated_at"])
+                    age = (datetime.now(UTC) - evaluated_at).total_seconds()
+                    if not 0 <= age < settings.RISK_CACHE_TTL:
+                        raise ValueError("expired risk calculation")
                     return (
                         float(cached["score"]),
                         RiskLevel(cached["level"]),
-                        [RiskFactor(**f) for f in cached.get("factors", [])]
+                        [RiskFactor(**f) for f in cached["factors"]],
+                        evaluated_at,
                     )
                 except (KeyError, ValueError, TypeError) as e:
                     logger.warning("risk_cache_entry_invalid", address=address, error=str(e))
@@ -513,15 +538,19 @@ class RiskEngineService:
         logger.info("risk_calculation_started", address=address, chain=chain)
 
         try:
-            # 获取活跃规则
-            rules = await self.rule_repo.get_active_rules()
-
             # 计算各项风险因子（累加制）
             risk_factors: list[RiskFactor] = []
             total_score = 0.0
 
-            for rule in rules:
-                score, description = await self._evaluate_rule(address, chain, rule)
+            for rule in policy.rules:
+                if rule.name == "sanctioned_list":
+                    tags = None
+                    if evidence.registry_flag is None:
+                        stored = await self.address_repo.get_by_address(address, chain)
+                        tags = stored.tags if stored else None
+                    score, description = SanctionedListStrategy.score_for(rule, evidence.registry_flag, tags)
+                else:
+                    score, description = await self._evaluate_rule(address, chain, rule)
 
                 if score > 0:
                     total_score += score
@@ -575,12 +604,15 @@ class RiskEngineService:
             )
 
             # 缓存结果
+            evaluated_at = datetime.now(UTC)
             cache_data = {
+                "evaluated_at": evaluated_at.isoformat(),
                 "score": total_score,
                 "level": risk_level.value,
                 "factors": [f.model_dump() for f in risk_factors]
             }
-            cache_after_commit(self.db, self.cache, cache_key, cache_data, settings.RISK_CACHE_TTL)
+            if policy.version is not None:
+                cache_after_commit(self.db, self.cache, cache_key, cache_data, settings.RISK_CACHE_TTL)
 
             # 高风险告警
             if total_score >= 60:
@@ -599,7 +631,7 @@ class RiskEngineService:
                 factors_count=len(risk_factors)
             )
 
-            return total_score, risk_level, risk_factors
+            return total_score, risk_level, risk_factors, evaluated_at
 
         except Exception as e:
             await self.alert.send_alert(

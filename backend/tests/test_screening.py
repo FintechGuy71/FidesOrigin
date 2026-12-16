@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -11,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app import database
 from app.controllers.dashboard import get_dashboard_events
 from app.core.di import get_db
-from app.models import RiskEvent, RiskLevel, Transaction
+from app.models import RiskEvent, RiskLevel, RiskRule, Transaction
 from app.services.cache_publication import cache_after_commit
 from app.services.cache_service import CacheService
 
@@ -121,3 +123,40 @@ async def test_request_publishes_only_after_commit_and_discards_failed_savepoint
             cache_after_commit(session, cache, "committed", {"score": 0}, 60)
             raise ValueError("abort")
     assert await cache.get_json("committed") == {"score": 85}
+
+
+@pytest.mark.noauth
+async def test_score_alone_is_not_source_evidence_or_a_transfer_authorization(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    db_session.add(RiskRule(name="global", condition={"always_apply": True}, risk_score_impact=100))
+    await db_session.commit()
+    query = f"{BASE}/risk?chain=ethereum&operation=transfer&asset=native"
+    response = await client.get(query)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["risk_level"] == "CRITICAL"
+    result = body["screening"]
+    assert result["chain"] == "ethereum"
+    assert result["asset"] == "native"
+    assert result["operation"] == "transfer"
+    assert result["list_status"] == "unknown"
+    assert result["quality"] == "unavailable"
+    assert result["action"] == "block"
+    assert result["transaction_authorized"] is False
+    assert not result["sources"]
+    assert "missing_required_rules" in result["reason_codes"]
+    assert "chain_not_covered" in result["reason_codes"]
+    assert result["data_version"] is None and result["evidence_at"] is None
+    assert UUID(result["decision_id"]).version == 4
+    assert datetime.fromisoformat(result["read_at"]) >= datetime.fromisoformat(
+        result["evaluated_at"]
+    )
+    assert len(result["policy_version"]) == 64
+    assert len(result["decision_digest"]) == 64
+    repeated = (await client.get(query)).json()["screening"]
+    assert repeated["decision_id"] != result["decision_id"]
+    assert repeated["policy_version"] == result["policy_version"]
+    assert (await client.get(f"{BASE}/risk?operation=transfer&asset=native")).status_code == 400
+    assert (await client.get(f"{BASE}/risk?operation=transfer&chain=ethereum")).status_code == 400

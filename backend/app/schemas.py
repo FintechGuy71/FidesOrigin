@@ -5,8 +5,8 @@ FidesOrigin Pydantic 数据模型（用于 API 请求/响应）
 import math
 import re
 from datetime import UTC, datetime
-from typing import Any, Self
-from uuid import UUID
+from typing import Any, Literal, Self
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -97,10 +97,49 @@ class AddressRiskResponse(BaseResponse):
     created_at: datetime | None = None
 
 
+class ScreeningEvidence(BaseModel):
+    """List membership refers only to the named data version and coverage."""
+
+    list_status: Literal["match", "no_match", "unknown"] = "unknown"
+    quality: Literal["valid", "stale", "conflict", "unavailable"] = "unavailable"
+    sources: list[str] = Field(default_factory=list)
+    covered_sources: list[str] = Field(default_factory=list)
+    reason_codes: list[str] = Field(default_factory=list)
+    data_version: str | None = None
+    evidence_at: datetime | None = None
+    expires_at: datetime | None = None
+    block_number: int | None = None
+    block_hash: str | None = None
+    root: str | None = None
+    registry_flag: bool | None = None
+    registry_read_at: datetime | None = None
+    degraded: bool = False
+
+
+class ScreeningDecision(ScreeningEvidence):
+    """Non-authorizing recommendation, independently of score and transaction execution."""
+
+    schema_version: Literal["screening.v1"] = "screening.v1"
+    decision_id: UUID = Field(default_factory=uuid4)
+    decision_digest: str = ""
+    address: str
+    chain: str
+    asset: str | None = None
+    operation: Literal["screen", "transfer"]
+    action: Literal["block", "review", "allow"]
+    transaction_authorized: Literal[False] = False
+    policy_version: str | None = None
+    triggered_rule_ids: list[int] = Field(default_factory=list)
+    risk_score: str
+    evaluated_at: datetime
+    read_at: datetime
+
+
 class AddressRiskDetailResponse(AddressRiskResponse):
     """地址风险详情响应"""
 
     transactions_count: int = Field(default=0, description="关联交易数")
+    screening: ScreeningDecision
     recent_events: list["RiskEventResponse"] = Field(
         default_factory=list, description="最近风险事件"
     )
