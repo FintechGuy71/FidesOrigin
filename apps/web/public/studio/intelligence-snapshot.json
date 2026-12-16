@@ -1,0 +1,69 @@
+{
+  "methodology": "sepolia-tagged-v1",
+  "observed_at": "2026-12-16T16:21:39.496744+00:00",
+  "network": "sepolia",
+  "unit": "Unique lowercase EVM addresses in the off-chain store",
+  "inclusion": {
+    "status": "CONFIRMED",
+    "risk_score": "0 < score <= 100",
+    "risk_level": [
+      "LOW",
+      "MEDIUM",
+      "HIGH",
+      "CRITICAL"
+    ],
+    "required_tags": {
+      "ofac": [
+        "OFAC_SDN_ADVANCED",
+        "sanctioned"
+      ],
+      "uksl": [
+        "HMT_OFSI",
+        "sanctioned"
+      ],
+      "opensanctions": [
+        "OPEN_SANCTIONS",
+        "sanctioned"
+      ],
+      "scam_sniffer": [
+        "SCAM_SNIFFER",
+        "scam"
+      ]
+    }
+  },
+  "deduplication": "Require both tags on one eligible record before grouping by address. Count distinct addresses in the union of sanctions and phishing. An address may have multiple source tags.",
+  "risk_addresses_total": 2674,
+  "risk_addresses_high": 144,
+  "sanctions_addresses": 144,
+  "phishing_addresses": 2530,
+  "overlap_addresses": 0,
+  "sources": {
+    "ofac": 127,
+    "uksl": 5,
+    "opensanctions": 144,
+    "scam_sniffer": 2530
+  },
+  "digest_format": "For each set, lowercase addresses including 0x, deduplicate, sort in ascending ASCII order, join with LF without a trailing LF and SHA-256 the UTF-8 bytes.",
+  "sha256": {
+    "ofac": "6ec2fbc563843e93a197e132d867979385caaa29f1397fbbe534817c2964ed31",
+    "uksl": "e4284e93512029d78bc8672baada2db33206fb9560f1ed79b3db7c950d886ea1",
+    "opensanctions": "06e70b1d0e6c921fc2f510a0c6bd7280d2b4922520a2984027ef0dafb7b61d99",
+    "scam_sniffer": "f98357d00bce95aaedcd0585449571b868da8775b5af36bca3284464265d5226",
+    "sanctions": "06e70b1d0e6c921fc2f510a0c6bd7280d2b4922520a2984027ef0dafb7b61d99",
+    "union": "81c0af98f561910b349c292e240689ad8c4d37a16e3e29799fd70cc3e30fa356"
+  },
+  "sync": {
+    "run": "https://github.com/FintechGuy71/FidesOrigin/actions/runs/49705840955",
+    "recorded_at": "2026-12-16T03:00:01.175Z",
+    "sanctions_merkle_root_hex": "f69406830a9dba0566f5b86e1a8ce5e55c5dbcfa8c537509bd42399e8abc5802"
+  },
+  "scope": "Point-in-time reconciliation of stored tags. Not a claim about current external list coverage. No searched addresses or personal data are published.",
+  "comparison": {
+    "feed_snapshot": "/studio/feed-snapshot.json",
+    "observed_at": "2026-12-16T06:48:54.661Z",
+    "uksl": 6,
+    "uksl_sha256": "3d51604413c248f4b811e8044eb295e2fb4bea234d873bd11b54ecbe9ce4ea5a",
+    "sanctions_addresses": 144,
+    "note": "A later read-only collection identified one more UKSL attribution on an address already in the sanctions union. It did not update the database."
+  }
+}

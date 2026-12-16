@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* Current public-region measurements, not historical uptime. No private targets or headers. */
+import { parsePublicStats } from "../lib/public-metrics.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -14,8 +15,8 @@ for (const route of ["/", "/docs", "/verification", "/api/v1/public/stats"]) {
     // 网关只读代理允许 25s 冷启动 + 1s 间隔 + 25s 重试；监控必须覆盖同一窗口。
     const response = await fetch(url, { headers: { Accept: "application/json, text/html" }, redirect: "error", signal: AbortSignal.timeout(65_000) });
     const body = await response.text();
-    const payload = route.startsWith("/api/") ? JSON.parse(body) : null;
-    const ok = response.ok && (!payload || (Number.isFinite(payload.risk_addresses_total) && Number.isFinite(Date.parse(payload.generated_at))));
+    if (route.startsWith("/api/")) parsePublicStats(JSON.parse(body));
+    const ok = response.ok;
     report.local.push({ route, status: response.status, totalMs: Math.round(performance.now() - started), ok });
   } catch (error) {
     report.local.push({ route, status: null, totalMs: Math.round(performance.now() - started), ok: false, error: error.message });

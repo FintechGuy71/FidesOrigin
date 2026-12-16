@@ -1,5 +1,6 @@
 import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { parsePublicStats } from '../lib/public-metrics.mjs';
 
 // Probe the canonical cache keys a visitor actually hits. The browser audit
 // then verifies the referenced bundles, live metrics and user journeys.
@@ -27,10 +28,20 @@ export async function checkRelease(sha, fetchPage = fetch) {
   if (errors.length) throw new Error(errors.map((error) => error.reason.message).join(', '));
 }
 
-export async function waitForRelease(sha, { fetchPage = fetch, sleep = pause, attempts = 25 } = {}) {
+export async function waitForRelease(sha, { fetchPage = fetch, sleep = pause, attempts = 25, checkStats = false } = {}) {
   for (let i = 1; i <= attempts; i++) {
     try {
       await checkRelease(sha, fetchPage);
+      // Render and the CDN can briefly serve the previous aggregate after the
+      // homepages update. Keep checking the canonical URL until both are ready.
+      if (checkStats) {
+        const response = await fetchPage('https://fidesorigin.com/api/v1/public/stats', {
+          redirect: 'error',
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!response.ok) throw new Error('Public stats HTTP ' + response.status);
+        parsePublicStats(await response.json());
+      }
       console.log('All four homepages serve ' + sha);
       return;
     } catch (error) {
@@ -63,5 +74,5 @@ export async function readRiskCount(page, expected, timeout = 5000) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await waitForRelease(process.env.GITHUB_SHA);
+  await waitForRelease(process.env.GITHUB_SHA, { checkStats: true });
 }

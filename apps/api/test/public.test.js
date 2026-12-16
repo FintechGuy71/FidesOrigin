@@ -34,40 +34,76 @@ function response() {
   };
 }
 
-test('public dispatcher preserves the statistics URL and response', async () => {
-  const calls = [];
-  global.fetch = async (url) => {
-    calls.push(url);
-    return new Response(JSON.stringify({ risk_addresses_total: 5348, generated_at: '2026-11-30T07:23:40.900717+00:00' }), { status: 200 });
+const statsExample = {
+  methodology: 'sepolia-tagged-v1',
+  risk_addresses_total: 24,
+  risk_addresses_high: 4,
+  sanctions_addresses: 4,
+  phishing_addresses: 22,
+  overlap_addresses: 2,
+  sources: { ofac: 3, uksl: 1, opensanctions: 4, scam_sniffer: 22 },
+  monitored_transactions: 0,
+  blocked_today: 0,
+  generated_at: '2026-11-30T07:23:40.900717+00:00',
+};
+
+test('public statistics return only documented counts and metadata, including for overlapping feeds', async t => {
+  const upstream = {
+    ...statsExample,
+    address: 'private query',
+    sources: { ...statsExample.sources, rows: ['private match'] },
   };
+  const fetchMock = t.mock.method(global, 'fetch', async () => Response.json(upstream));
   const res = response();
   await publicHandler(request('GET', { action: 'stats' }), res);
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.risk_addresses_total, 5348);
-  assert.deepEqual(calls, ['https://backend.example.com/api/v1/public/stats']);
+  assert.deepEqual(res.body, statsExample);
+  assert.equal(fetchMock.mock.calls[0].arguments[0], 'https://backend.example.com/api/v1/public/stats');
 });
 
 test('concurrent statistics readers share one request and never cache bad payloads', async t => {
   const file = require.resolve('../lib/public/stats');
   delete require.cache[file];
   const stats = require(file);
-  const valid = { risk_addresses_total: 0, generated_at: '2026-12-01T00:00:00Z' };
-  const results = [
-    new Response('unavailable', { status: 503 }),
+  const valid = {
+    ...statsExample,
+    risk_addresses_total: 0,
+    risk_addresses_high: 0,
+    sanctions_addresses: 0,
+    phishing_addresses: 0,
+    overlap_addresses: 0,
+    sources: { ofac: 0, uksl: 0, opensanctions: 0, scam_sniffer: 0 },
+  };
+  const invalid = [
     new Response('not JSON'),
+    Response.json({ ...statsExample, methodology: undefined }),
+    Response.json({ ...statsExample, methodology: 'all-rows' }),
+    Response.json({ ...statsExample, risk_addresses_total: 5364 }),
+    Response.json({ ...statsExample, risk_addresses_high: 25 }),
     Response.json({ ...valid, risk_addresses_total: -1 }),
     Response.json({ ...valid, blocked_today: 1.5 }),
-    Response.json({ ...valid, generated_at: '' }),
+    Response.json({ ...valid, generated_at: '2026' }),
+    Response.json({ ...valid, generated_at: '2026-02-30T00:00:00Z' }),
+    Response.json({ ...statsExample, risk_addresses_total: 21, overlap_addresses: 5 }),
+    Response.json({ ...statsExample, sources: { ...statsExample.sources, scam_sniffer: 21 } }),
+    Response.json({ ...statsExample, sources: { ...statsExample.sources, ofac: 5 } }),
+    Response.json({ ...statsExample, sources: { ...statsExample.sources, opensanctions: 1, ofac: 1 } }),
+    Response.json({ ...statsExample, sources: { ...statsExample.sources, uksl: undefined } }),
+  ];
+  const results = [
+    Response.json({ message: 'private query', code: 'DB', details: { address: 'private query' } }, { status: 503 }),
+    ...invalid,
     Response.json(valid),
   ];
   const fetchMock = t.mock.method(global, 'fetch', async () => {
     await new Promise(resolve => setImmediate(resolve));
     return results.shift();
   });
-  for (const status of [503, 502, 502, 502, 502]) {
+  for (const status of [503, ...invalid.map(() => 502)]) {
     const res = response();
     await stats(request('GET'), res);
     assert.equal(res.statusCode, status);
+    assert.doesNotMatch(JSON.stringify(res.body), /private query/);
     assert.equal(res.headers['cache-control'], 'no-store');
     assert.equal(res.headers['vercel-cdn-cache-control'], undefined);
   }
@@ -78,7 +114,7 @@ test('concurrent statistics readers share one request and never cache bad payloa
     assert.deepEqual(res.body, valid);
     assert.match(res.headers['vercel-cdn-cache-control'], /s-maxage=60/);
   }
-  assert.equal(fetchMock.mock.callCount(), 6);
+  assert.equal(fetchMock.mock.callCount(), invalid.length + 2);
 });
 
 test('aggregate freshness is measured from completion and never extended by a cache hit', async t => {

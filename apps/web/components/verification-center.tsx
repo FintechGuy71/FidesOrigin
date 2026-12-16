@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { StudioImage } from "@/components/art/StudioImage";
 import HeroScreen from "@/components/HeroScreen";
 import type { Dict } from "@/i18n/dictionaries/en";
@@ -33,6 +34,16 @@ function ExternalIcon() {
 
 export default function VerificationCenter({ d, hero, lang }: Props) {
   const metrics = useLiveMetrics();
+  const methodRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function showMethod() {
+      const method = methodRef.current;
+      if (method && window.location.hash === "#" + method.id) method.open = true;
+    }
+    showMethod();
+    window.addEventListener("hashchange", showMethod);
+    return () => window.removeEventListener("hashchange", showMethod);
+  }, []);
   const contracts = [
     { name: "RiskRegistry", address: RISK_REGISTRY_ADDRESS, role: d.riskRegistryRole },
     { name: "MerkleRiskRegistry", address: MERKLE_RISK_REGISTRY_ADDRESS, role: d.merkleRegistryRole },
@@ -75,7 +86,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
                   { value: metrics.onchainProfiles, label: d.profilesLabel, source: d.sourceSubgraph },
                 ].map(item => (
                   <div key={item.label} className="min-w-0 p-5 sm:p-7" style={{ background: "var(--bg-card)" }}>
-                    <div className="fio-num text-3xl font-semibold sm:text-4xl" style={{ color: "var(--accent)" }}>{item.value}</div>
+                    <div data-risk-total={item.label === d.intelligenceLabel ? "" : undefined} className="fio-num text-3xl font-semibold sm:text-4xl" style={{ color: "var(--accent)" }}>{item.value}</div>
                     <div className="mt-3 text-sm font-medium">{item.label}</div>
                     <div className="mt-2 break-words font-mono text-xs" style={{ color: "var(--text-muted)" }}>{item.source}</div>
                   </div>
@@ -89,17 +100,8 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
                 data-metrics-status={metrics.status}
               >
                 <span style={{ color: metrics.status === "live" ? "var(--success)" : undefined }}>{statusLabel}</span>
-                <time dateTime={metrics.updatedAt}>{metrics.updatedAt.slice(0, 16).replace("T", " ")} UTC</time>
+                {metrics.updatedAt && <time dateTime={metrics.updatedAt}>{metrics.updatedAt.slice(0, 16).replace("T", " ")} UTC</time>}
               </div>
-              <details className="mt-4 text-sm leading-relaxed">
-                <summary className="cursor-pointer py-3 font-medium">{d.countTitle}</summary>
-                <p>{d.countBody}</p>
-                <div className="mt-2 flex flex-wrap gap-x-5">
-                  <a className="py-3 underline" target="_blank" rel="noopener noreferrer" href="https://fidesorigin.com/api/v1/public/stats">{d.databaseLink}</a>
-                  <a className="py-3 underline" target="_blank" rel="noopener noreferrer" href="https://fidesorigin.com/api/v1/public/onchain-profiles">{d.registryLink}</a>
-                  <a className="py-3 underline" href="/studio/feed-snapshot.json">{d.snapshotLink}</a>
-                </div>
-              </details>
             </div>
 
             <div className="reveal">
@@ -108,6 +110,38 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
               <HeroScreen d={hero.screen} lang={lang} />
             </div>
           </div>
+          <details ref={methodRef} id="intelligence-method" className="intelligence-method">
+            <summary>{d.countTitle}</summary>
+            <div className="intelligence-breakdown">
+              <div>
+                <p>{d.countBody}</p>
+                <p>{d.sourceNote}</p>
+                <code>{metrics.methodology}</code>
+              </div>
+              <dl>
+                {[
+                  [d.sanctionsLabel, metrics.sanctionsAddresses],
+                  ["OFAC", metrics.sources.ofac],
+                  ["UKSL", metrics.sources.uksl],
+                  ["OpenSanctions", metrics.sources.opensanctions],
+                  [d.phishingLabel + " · Scam Sniffer", metrics.phishingAddresses],
+                  [d.overlapLabel, metrics.overlapAddresses],
+                  [d.uniqueLabel, metrics.riskAddresses],
+                ].map(([name, amount], i) => (
+                  <div key={name} className={i > 0 && i < 4 ? "intelligence-source" : undefined}>
+                    <dt>{name}</dt>
+                    <dd>{amount}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-x-5">
+              <a className="py-3 underline" target="_blank" rel="noopener noreferrer" href="https://fidesorigin.com/api/v1/public/stats">{d.databaseLink}</a>
+              <a className="py-3 underline" target="_blank" rel="noopener noreferrer" href="https://fidesorigin.com/api/v1/public/onchain-profiles">{d.registryLink}</a>
+              <a className="py-3 underline" href="/studio/intelligence-snapshot.json">{d.auditLink}</a>
+              <a className="py-3 underline" href="/studio/feed-snapshot.json">{d.snapshotLink}</a>
+            </div>
+          </details>
         </div>
       </section>
 

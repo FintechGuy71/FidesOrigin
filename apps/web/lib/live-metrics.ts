@@ -2,15 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { siteMetrics } from "@/i18n/metrics.generated";
+import { formatMetrics, METHODOLOGY, parseMetricsSnapshot, snapshotOrUnknown } from "./public-metrics.mjs";
 
 export type MetricStatus = "snapshot" | "updating" | "live" | "cached";
 
-export interface RuntimeMetricState {
-  riskAddresses: string;
-  onchainProfiles: string;
+type VerifiedMetrics = ReturnType<typeof formatMetrics>;
+
+export type RuntimeMetricState = VerifiedMetrics & {
   status: MetricStatus;
   updatedAt: string;
-}
+};
+
+const snapshot = snapshotOrUnknown(siteMetrics);
 
 const STATS_URL = process.env.NEXT_PUBLIC_METRICS_URL || "/api/v1/public/stats";
 /* 链上档案数改走网关统一查询：官网是静态导出（next.config.js output: "export"），
@@ -32,17 +35,18 @@ export async function fetchOnchainProfileCount(signal: AbortSignal): Promise<num
   return total;
 }
 
-type VerifiedMetrics = {
-  riskAddresses: number;
-  onchainProfiles: number;
-  updatedAt: string;
-};
-
 // 与公开统计接口的 60s CDN 窗口一致；只复用成功结果，失败仍走明确的缓存状态。
 const VERIFIED_CACHE_MS = 60000;
 let verifiedCache: { createdAt: number; value: VerifiedMetrics } | null = null;
 let metricsInFlight: Promise<VerifiedMetrics> | null = null;
-const VERIFIED_CACHE_KEY = "fidesorigin:verified-metrics:v1";
+const VERIFIED_CACHE_KEY = `fidesorigin:verified-metrics:${METHODOLOGY}`;
+
+function requireCurrentObservation(value: VerifiedMetrics): VerifiedMetrics {
+  if (snapshot.generatedAt && Date.parse(value.generatedAt) < Date.parse(snapshot.generatedAt)) {
+    throw new Error("Statistics predate the verified build snapshot");
+  }
+  return value;
+}
 
 function readVerifiedCache(): VerifiedMetrics | null {
   if (verifiedCache) {
@@ -53,11 +57,10 @@ function readVerifiedCache(): VerifiedMetrics | null {
   try {
     // 只保存聚合计数与时间；不保存地址、身份信息或任何可识别个体的数据。
     const saved = JSON.parse(window.sessionStorage.getItem(VERIFIED_CACHE_KEY) || "null");
-    const value = saved?.value;
     const createdAt = saved?.createdAt;
     const validTime = Number.isFinite(createdAt) && Date.now() - createdAt >= 0 && Date.now() - createdAt < VERIFIED_CACHE_MS;
-    const validCounts = Number.isSafeInteger(value?.riskAddresses) && value.riskAddresses >= 0 && Number.isSafeInteger(value?.onchainProfiles) && value.onchainProfiles >= 0;
-    if (!validTime || !validCounts || typeof value?.updatedAt !== "string" || !Number.isFinite(Date.parse(value.updatedAt))) return null;
+    if (!validTime) return null;
+    const value = requireCurrentObservation(parseMetricsSnapshot(saved.value));
     verifiedCache = { createdAt, value };
     return value;
   } catch {
@@ -85,19 +88,7 @@ async function getVerifiedMetrics(): Promise<VerifiedMetrics> {
   const request = Promise.all([
     fetchJson(STATS_URL, controller.signal),
     fetchOnchainProfileCount(controller.signal),
-  ]).then(([stats, onchainCount]): VerifiedMetrics => {
-    const values = [stats.risk_addresses_total, onchainCount];
-    if (!values.every(value => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
-      throw new Error("Invalid runtime metrics");
-    }
-    return {
-      riskAddresses: stats.risk_addresses_total,
-      onchainProfiles: onchainCount,
-      updatedAt: typeof stats.generated_at === "string" && Number.isFinite(Date.parse(stats.generated_at))
-        ? stats.generated_at
-        : new Date().toISOString(),
-    };
-  });
+  ]).then(([stats, onchainCount]) => requireCurrentObservation(formatMetrics(stats, onchainCount)));
   metricsInFlight = request;
   try {
     const value = await request;
@@ -111,10 +102,9 @@ async function getVerifiedMetrics(): Promise<VerifiedMetrics> {
 
 export function useLiveMetrics(): RuntimeMetricState {
   const [state, setState] = useState<RuntimeMetricState>({
-    riskAddresses: siteMetrics.riskAddresses,
-    onchainProfiles: siteMetrics.onchainProfiles,
+    ...snapshot,
     status: "snapshot",
-    updatedAt: siteMetrics.generatedAt,
+    updatedAt: snapshot.generatedAt,
   });
 
   useEffect(() => {
@@ -124,10 +114,9 @@ export function useLiveMetrics(): RuntimeMetricState {
     getVerifiedMetrics().then(value => {
       if (!active) return;
       setState({
-        riskAddresses: value.riskAddresses.toLocaleString("en-US"),
-        onchainProfiles: value.onchainProfiles.toLocaleString("en-US"),
+        ...value,
         status: "live",
-        updatedAt: value.updatedAt,
+        updatedAt: value.generatedAt,
       });
     }).catch(() => {
       if (active) setState(current => ({ ...current, status: "cached" }));

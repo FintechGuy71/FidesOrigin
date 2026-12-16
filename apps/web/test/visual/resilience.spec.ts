@@ -1,3 +1,5 @@
+import publicStats from "./stats-sample";
+import { siteMetrics } from "../../i18n/metrics.generated";
 import { test, expect, type Page } from "@playwright/test";
 import screeningTotals from "./protocol-stats.json";
 
@@ -131,12 +133,31 @@ test("an expired cached metrics snapshot remains explicitly cached and dated", a
   await expect(page.getByText("Live verified", { exact: true })).toHaveCount(0);
 });
 
+test("an unfiltered response and a fresh v1 session cannot replace the tagged snapshot", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.sessionStorage.setItem("fidesorigin:verified-metrics:v1", JSON.stringify({
+      createdAt: Date.now(),
+      value: { riskAddresses: 5364, onchainProfiles: 147, updatedAt: new Date().toISOString() },
+    }));
+  });
+  await page.route("**/api/v1/public/stats*", route => route.fulfill({
+    json: { risk_addresses_total: 5364, generated_at: publicStats.generated_at },
+  }));
+  await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({
+    json: { onchain_profiles_total: 147 },
+  }));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.locator('[data-metrics-status="cached"] time')).toHaveAttribute("datetime", siteMetrics.generatedAt);
+  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText(siteMetrics.riskAddresses);
+});
+
 test("verified metrics are reused across client-side navigation", async ({ page }) => {
   let statsRequests = 0;
   let onchainRequests = 0;
   await page.route("**/api/v1/public/stats*", route => {
     statsRequests += 1;
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_addresses_total: 5348, generated_at: "2026-11-30T07:00:00+00:00" }) });
+    return route.fulfill({ json: { ...publicStats, overlap_addresses: 4, risk_addresses_total: 2670 } });
   });
   await page.route("**/api/v1/public/onchain-profiles*", route => {
     onchainRequests += 1;
@@ -144,11 +165,13 @@ test("verified metrics are reused across client-side navigation", async ({ page 
   });
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
+  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("2,670");
   await page.getByRole("link", { name: "Pricing", exact: true }).first().click();
   await expect(page).toHaveURL(/\/pricing$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
+  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("2,670");
   expect(statsRequests).toBe(1);
   expect(onchainRequests).toBe(1);
 });

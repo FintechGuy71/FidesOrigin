@@ -58,10 +58,10 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
                     : metric.value;
               return (
                 <div className="origin-metric" key={metric.label}>
-                  <dt>{metric.label}</dt>
+                  <dt>{index === 0 ? <Link href={localize("/verification", lang) + "#intelligence-method"} prefetch={false}>{metric.label}</Link> : metric.label}</dt>
                   <dd>
                     <strong className="fio-num">
-                      <CountUp value={value} />
+                      {index < 2 ? value : <CountUp value={value} />}
                     </strong>
                   </dd>
                 </div>
@@ -82,9 +82,9 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
                   ? d.metricsCached
                   : d.metricsSnapshot}
             </span>
-            <time dateTime={liveMetrics.updatedAt}>
+            {liveMetrics.updatedAt && <time dateTime={liveMetrics.updatedAt}>
               {liveMetrics.updatedAt.slice(0, 16).replace("T", " ")} UTC
-            </time>
+            </time>}
           </div>
         </div>
       </section>
