@@ -288,7 +288,7 @@ describe('on-chain-sdk', () => {
     await expect(sdk.isSanctioned(ALICE)).rejects.toThrow(SanctionStatusUnknownError);
   });
 
-  it('[P1-8] 有 Merkle proof 时可链上核验 OFAC 名单成员资格', async () => {
+  it('[P1-8] 有 Merkle proof 时可链上核验当前集合成员资格', async () => {
     const routes: Routes = {
       [sel(REGISTRY_IFACE, 'isSanctioned')]: () =>
         REGISTRY_IFACE.encodeFunctionResult('isSanctioned', [false]),
@@ -310,7 +310,7 @@ describe('on-chain-sdk', () => {
     await expect(sdk.isSanctioned(ALICE, { proof })).resolves.toBe(true);
   });
 
-  it('[P1-8] proof 核验未通过时状态为 clear（已确认不在名单内）', async () => {
+  it('[P1-8] 无效成员证明不能证明非成员，布尔兼容层拒绝返回 false', async () => {
     const routes: Routes = {
       [sel(REGISTRY_IFACE, 'isSanctioned')]: () =>
         REGISTRY_IFACE.encodeFunctionResult('isSanctioned', [false]),
@@ -322,10 +322,12 @@ describe('on-chain-sdk', () => {
         MERKLE_IFACE.encodeFunctionResult('verifyAddress', [false]),
     };
     const sdk = sdkWith(11155111n, routes, { merkleRiskRegistry: SEPOLIA_ADDRESSES.merkleRiskRegistry });
-    const check = await sdk.getSanctionStatus(ALICE, { proof: ['0x' + 'cd'.repeat(32)] });
-    expect(check.status).toBe('clear');
-    expect(check.sanctioned).toBe(false);
+    const proof = ['0x' + 'cd'.repeat(32)];
+    const check = await sdk.getSanctionStatus(ALICE, { proof });
+    expect(check.status).toBe('unknown');
+    expect(check.sanctioned).toBeNull();
     expect(check.merkleVerified).toBe(false);
+    await expect(sdk.isSanctioned(ALICE, { proof })).rejects.toThrow(SanctionStatusUnknownError);
   });
 
   it('[P1-8] RiskRegistry 标记为制裁时直接判定 sanctioned', async () => {

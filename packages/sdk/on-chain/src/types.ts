@@ -165,6 +165,8 @@ export type SanctionStatus = 'sanctioned' | 'clear' | 'unknown';
 
 /** 制裁判定详情 */
 export interface SanctionCheck {
+  /** 命中的注册表或集合。混合根的成员资格不能证明某个来源列名。 */
+  scope: 'risk-registry' | 'merkle-root' | null;
   status: SanctionStatus;
   /** true=已制裁，false=已确认未制裁，null=无法确认 */
   sanctioned: boolean | null;

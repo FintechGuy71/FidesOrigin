@@ -235,8 +235,7 @@ export class FidesOriginSDK {
    *
    * 数据来源：
    *  1. RiskRegistry 档案里的 sanctioned 标志（可枚举，非 OFAC 名单）；
-   *  2. MerkleRiskRegistry 的 OFAC 名单 —— 已部署的 76 个 OFAC 地址只以 Merkle root 形式
-   *     存在于链上（DEPLOYED.md:83），链上无法凭地址直接查成员资格，必须带 proof 核验。
+   *  2. MerkleRiskRegistry 的 score=100、tier=4 成员证明，仅证明当前根内存在该叶子。
    *
    * 因此：拿不到 proof 时状态是 unknown，而不是「未制裁」。
    */
@@ -249,6 +248,7 @@ export class FidesOriginSDK {
     if (registrySanctioned) {
       return {
         status: 'sanctioned',
+        scope: 'risk-registry',
         sanctioned: true,
         registrySanctioned: true,
         merkleVerified: null,
@@ -261,13 +261,13 @@ export class FidesOriginSDK {
     if (!this.merkleRegistry) {
       return {
         status: 'unknown',
+        scope: null,
         sanctioned: null,
         registrySanctioned: false,
         merkleVerified: null,
         merkleRoot: null,
         merkleRiskScore: null,
-        reason:
-          '未配置 merkleRiskRegistry —— 已部署的 OFAC 名单在 MerkleRiskRegistry 上，无法确认该地址是否在名单内',
+        reason: '未配置 merkleRiskRegistry，无法确认集合成员资格',
       };
     }
     const merkle = this.merkleRegistry;
@@ -276,27 +276,17 @@ export class FidesOriginSDK {
     if (!merkleRoot || merkleRoot === ZERO_HASH) {
       return {
         status: 'unknown',
+        scope: null,
         sanctioned: null,
         registrySanctioned: false,
         merkleVerified: null,
         merkleRoot: merkleRoot ?? null,
         merkleRiskScore: null,
-        reason: 'Merkle root 为空 —— OFAC 名单尚未发布，无法确认',
+        reason: 'Merkle root 为空，无法确认集合成员资格',
       };
     }
 
     const riskScore: bigint = await merkle.getAddressRiskScore(address);
-    if (riskScore >= BigInt(OFAC_RISK_SCORE)) {
-      return {
-        status: 'sanctioned',
-        sanctioned: true,
-        registrySanctioned: false,
-        merkleVerified: null,
-        merkleRoot,
-        merkleRiskScore: Number(riskScore),
-        reason: 'MerkleRiskRegistry 上该地址的风险分已达制裁阈值',
-      };
-    }
 
     const proof =
       options.proof ??
@@ -304,12 +294,15 @@ export class FidesOriginSDK {
     if (!proof) {
       return {
         status: 'unknown',
+        scope: null,
         sanctioned: null,
         registrySanctioned: false,
         merkleVerified: null,
         merkleRoot,
         merkleRiskScore: Number(riskScore),
-        reason: '缺少 Merkle proof —— 链上只保存了名单 root，没有 proof 无法证明成员资格，也无法证否',
+        reason: riskScore >= 100n
+          ? '高风险单址评分，缺少 Merkle 成员证明，不能确认列名'
+          : '缺少 Merkle 成员证明，无法确认该地址是否在当前集合内',
       };
     }
 
@@ -322,22 +315,24 @@ export class FidesOriginSDK {
     if (merkleVerified) {
       return {
         status: 'sanctioned',
+        scope: 'merkle-root',
         sanctioned: true,
         registrySanctioned: false,
         merkleVerified: true,
         merkleRoot,
         merkleRiskScore: Number(riskScore),
-        reason: 'Merkle proof 在链上核验通过 —— 该地址在 OFAC 名单内',
+        reason: '当前 Merkle 根中存在该地址的高风险叶子，无法据此归属到特定来源',
       };
     }
     return {
-      status: 'clear',
-      sanctioned: false,
+      status: 'unknown',
+      scope: null,
+      sanctioned: null,
       registrySanctioned: false,
       merkleVerified: false,
       merkleRoot,
       merkleRiskScore: Number(riskScore),
-      reason: 'RiskRegistry 未标记，且 Merkle proof 核验未通过 —— 已确认不在名单内',
+      reason: 'Merkle 成员证明核验未通过，无法确认该地址是否在当前集合内',
     };
   }
 
