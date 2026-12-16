@@ -236,6 +236,10 @@ test('only a current, complete read-only no-match can be shown as allow', async 
   for (const name of ['registry_risk_signal', 'database_risk_signal', 'sanctioned_list', 'scam_list']) {
     assert.equal(matchesScope({ ...fields, risk_factors: [{ name }] }, ADDRESS, context), false);
   }
+  assert.equal(matchesScope({ ...fields, tags: ['customer-note'] }, ADDRESS, context), true);
+  for (const tags of [['registry_risk_signal'], ['note', 'database_risk_signal'], 'invalid', [1]]) {
+    assert.equal(matchesScope({ ...fields, risk_factors: [], tags }, ADDRESS, context), false);
+  }
   for (const change of [{}, { triggered_rule_ids: [1] }, { expires_at: new Date(now - 1).toISOString() }, { address: '0x' + '1'.repeat(40) },
     { covered_sources: ['ofac'] }, { community_listed: null }, { registry_flag: true }, { degraded: true }, { data_version: null }, { root: null }]) {
     screening = checked({ ...assessment, ...change });
