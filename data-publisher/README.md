@@ -213,8 +213,8 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 | 变量 | 说明 |
 |------|------|
 | `FATF_ENABLED` / `FATF_CRON` | 默认 `true` / `17 3 * * 1`。Sepolia 常规模式仅允许 FATF 干运行，实发排程会跳过并告警，直接创建实发器也会失败 |
-| `FATF_BLACKLIST_URL` / `FATF_GREYLIST_URL` | 默认共用 [FATF 官方动态名单](https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html)，每轮只请求一次 |
-| `FATF_USE_FALLBACK` | 默认开启。无法在线核验时可以用有日期的本地快照演练。实发须两份名单均通过在线核验。设为 `false` 时连演练也会停止 |
+| `FATF_BLACKLIST_URL` / `FATF_GREYLIST_URL` | 两者须相同，仅接受默认的 [FATF 官方汇总页](https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html) 或其[官方内容地址](https://www.fatf-gafi.org/content/fatf-gafi/en/countries/black-and-grey-lists.html)。不跟随重定向 |
+| `FATF_USE_FALLBACK` | 默认开启，允许用标明日期的本地快照诊断。独立预演容器固定为 `false`，无法核验时停止。实发始终要求两份名单通过在线核验 |
 | `FATF_DRY_RUN` | FATF 流程干运行 |
 | `PUBLISHER_FATF_ONLY` | 默认关闭。开启后只启动 Sepolia 周任务，停用常规调度、批处理、队列消费及集群协调，两个干运行开关默认开启 |
 | `FATF_READ_ONLY` | 默认关闭。只允许在专用模式和两个干运行开关均开启时使用。核对 Sepolia 部署、合并档案、估算 gas 并只读模拟，拒绝签名配置 |
@@ -222,7 +222,11 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 
 #### 名单版本
 
-本地快照依据 FATF 2026 年 10 月 30 日的[高风险公告](https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions/call-for-action-october-2026.html)和[加强监测公告](https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions/increased-monitoring-october-2026.html)，分别含 3 和 18 个司法辖区。仅当汇总页两部分的日期和名单均匹配时，日志才标记 `onlineVerified=true`。遇到 HTTP 403、日期变化或条目不符时，回退日志会标记 `source=local-snapshot`、`onlineVerified=false` 和快照日期。新公告发布后应核对并更新两份快照。
+本地快照依据 FATF 2026 年 10 月 30 日的[高风险公告](https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions/call-for-action-october-2026.html)和[加强监测公告](https://www.fatf-gafi.org/en/publications/High-risk-and-other-monitored-jurisdictions/increased-monitoring-october-2026.html)，分别含 3 和 18 个司法辖区。每轮核对官网汇总页的两组名单与声明日期。仅在官网返回 HTTP 403 且 `cf-mitigated=challenge` 时，同时读取[英国财政部当期公告](https://www.gov.uk/government/publications/money-laundering-advisory-notice-high-risk-third-countries--2/money-laundering-advisory-notice-high-risk-third-countries--2)及[安圭拉金融情报机构转载的两份声明](https://www.fiu.gov.ai/notices/fatf-and-fsrbs-updates)。两家均须独立核准当期完整名单。任一日期或名单冲突都会导致核验失败。
+
+在 `data-publisher` 目录编译后，运行 `node dist/scripts/verify-fatf-lists.js` 即可单独核验。该入口不加载发布器配置或钱包。成功时输出 `onlineVerified=true`、ISO2 名单和 `verification`，其中 `source` 区分官网和两家机构交叉核验，`documents` 保留来源、HTTP 日期和正文 SHA-256。失败时退出码为 1。普通诊断若回退到本地快照，日志注明 `onlineVerified=false`。
+
+验证器要求 HTTP 响应不超过 15 分钟，最多允许服务器时间快 5 分钟。按 [FATF 会议日历](https://www.fatf-gafi.org/en/calendars/events.html)，本期核验自 2027 年 2 月 22 日 00:00 UTC 下次全会开始时停用。更新时须复核两组辖区、公告日期及链接、两家机构发布格式和下一次复核期限。
 
 #### 独立无密钥预演
 
@@ -230,7 +234,7 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 
 启动时只检查服务就绪。每周一 03:17 UTC 执行名单富化后，先验证 Sepolia 合约及实现，再按现有档案合并、检查频率和预算，以批准的公开地址作为 `eth_estimateGas` 与 `eth_call` 的 `from`。未变、已撤销和受更新间隔限制的条目分别计数。只读流程不创建签名器、交易或待处理记录。两个干运行开关均开启的专用模式是唯一允许无签名配置启动的模式。
 
-预演与专用实发默认都限制为每笔 300000 gas、最高费率 1 Gwei、最高优先费 0.01 Gwei。日志记录预计 gas、含 20% 余量的上限和最高费用。超限条目记录所需额度并失败。单独修改 `FIDES_PREVIEW_GAS_LIMIT` 只影响诊断，不改变实发上限。预演汇总及模拟记录中的 `onlineVerified=false` 表示名单缺少在线核验，无法据此放行实发。
+只读预演默认每笔上限 1000000 gas，最高费率 0.1 Gwei，最高优先费 0.01 Gwei，单轮累计上限 0.05 Sepolia ETH。日志记录预计 gas、含 20% 余量的上限和最高费用。调整 `FIDES_PREVIEW_GAS_LIMIT` 只影响预演。专用实发保留每笔 300000 gas 和最高费率 1 Gwei 的默认上限，预演成功仍需单独核对实发预算及授权。
 
 #### Sepolia 周任务专用模式
 

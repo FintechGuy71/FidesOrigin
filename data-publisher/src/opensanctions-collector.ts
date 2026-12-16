@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { normalizeAddress } from './address-utils';
 import logger from './logger';
 // [Audit 2026-12-07 #08 P3] 上游抓取走 SSRF 守卫（响应体上限 + 逐跳重定向复检）。
@@ -34,6 +35,9 @@ const FETCH_TIMEOUT = 120_000;
 
 /** Hard cap for the streamed FTM JSON download (bytes). */
 const MAX_FTM_BYTES = 256 * 1024 * 1024;
+const MAX_VERIFIED_BYTES = 100 * 1024 * 1024;
+const MAX_EXPORT_AGE = 24 * 60 * 60 * 1000;
+const INDEX_URL = 'https://data.opensanctions.org/datasets/latest/us_ofac_sdn/index.json';
 
 /** Hard cap for the streamed CSV download (bytes). */
 const MAX_CSV_BYTES = 256 * 1024 * 1024;
@@ -117,6 +121,104 @@ export class OpenSanctionsCollector {
     return entries;
   }
 
+  /** Strict OFAC publication check. Never falls back to CSV or another URL. */
+  async collectVerifiedFTM() {
+    if (this.ftmUrl !== FTM_URL) throw new Error('Verified FTM requires the official OFAC source');
+    const index = await this.verifiedIndex();
+    const response = await safeAxiosGetRaw(index.url, {
+      timeout: this.timeout, responseType: 'stream', maxRedirects: 0,
+      maxContentLength: MAX_VERIFIED_BYTES,
+    });
+    const stream = response.data as import('node:stream').Readable;
+    const sha1 = createHash('sha1');
+    const sha256 = createHash('sha256');
+    let bytes = 0;
+    // HTTP Content-Length may describe compressed bytes. The published
+    // size and checksum cover the complete decompressed file including LF.
+    async function* verifiedLines() {
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      let tail = '';
+      for await (const chunk of stream) {
+        bytes += chunk.length;
+        if (bytes > index.size) throw new Error('FTM exceeds published size');
+        sha1.update(chunk);
+        sha256.update(chunk);
+        const lines = (tail + decoder.decode(chunk, { stream: true })).split('\n');
+        tail = lines.pop()!;
+        yield* lines;
+      }
+      tail += decoder.decode();
+      if (tail) yield tail;
+      if (bytes !== index.size || sha1.digest('hex') !== index.checksum) {
+        throw new Error('FTM size or checksum mismatch');
+      }
+    }
+    try {
+      if (response.status !== 200) throw new Error('FTM requires HTTP 200');
+      const entries = await this.parseFTM(verifiedLines(), index.entityCount);
+      if (!entries.length) throw new Error('No crypto entries in verified FTM');
+      const checkedAt = Date.now();
+      if (checkedAt - index.exportedAt > MAX_EXPORT_AGE) throw new Error('Stale OFAC index');
+      return { entries, evidence: {
+        version: index.version, checksum: index.checksum, bytes, sha256: sha256.digest('hex'),
+        checkedAt: new Date(checkedAt).toISOString(),
+      } };
+    } finally {
+      stream.destroy();
+    }
+  }
+
+  private async verifiedIndex() {
+    const options = {
+      timeout: this.timeout, responseType: 'text', maxContentLength: 1024 * 1024,
+      maxRedirects: 0, headers: { 'Cache-Control': 'no-cache' },
+    };
+    let response = await safeAxiosGetRaw(INDEX_URL, {
+      ...options, validateStatus: (status: number) => status === 200 || status === 307,
+    });
+    let location: string | undefined;
+    if (response.status === 307) {
+      const target = response.headers?.location;
+      if (typeof target !== 'string' ||
+          !/^https:\/\/data\.opensanctions\.org\/artifacts\/us_ofac_sdn\/\d{14}-[a-z0-9]{3}\/index\.json$/.test(target)) {
+        throw new Error('Unexpected OFAC index redirect');
+      }
+      location = target;
+      response = await safeAxiosGetRaw(target, options);
+    }
+    if (response.status !== 200) throw new Error('OFAC index requires HTTP 200');
+    const index = JSON.parse(response.data);
+    const version: string = index?.version;
+    const base = `https://data.opensanctions.org/artifacts/us_ofac_sdn/${version}/`;
+    if (index?.name !== 'us_ofac_sdn' || index.result !== 'success' ||
+        typeof version !== 'string' || !/^\d{14}-[a-z0-9]{3}$/.test(version) ||
+        index.index_url !== base + 'index.json' || (location && location !== index.index_url) ||
+        !Number.isSafeInteger(index.entity_count) || index.entity_count <= 0 || !Array.isArray(index.resources)) {
+      throw new Error('Unexpected OFAC dataset or version');
+    }
+    // OpenSanctions publishes UTC times without a zone suffix. Never
+    // interpret them in the machine's local time zone.
+    const utc = (value: string) => Date.parse(value.endsWith('Z') ? value : value + 'Z');
+    const exportedAt = utc(index.last_export);
+    const updatedAt = utc(index.updated_at);
+    const now = Date.now();
+    if (![exportedAt, updatedAt].every(time => time >= now - MAX_EXPORT_AGE && time <= now + 300_000) ||
+        !version.startsWith(new Date(exportedAt).toISOString().slice(0, 19).replace(/\D/g, ''))) {
+      throw new Error('Stale or inconsistent OFAC index date');
+    }
+    const files = index.resources.filter((resource: { name: string }) => resource?.name === 'entities.ftm.json');
+    const file = files[0];
+    if (files.length !== 1 || file.url !== base + 'entities.ftm.json' ||
+        !Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_VERIFIED_BYTES ||
+        typeof file.checksum !== 'string' || !/^[a-f0-9]{40}$/.test(file.checksum)) {
+      throw new Error('Invalid OFAC FTM resource');
+    }
+    return {
+      version, exportedAt, entityCount: index.entity_count as number, url: file.url as string,
+      checksum: file.checksum as string, size: file.size as number,
+    };
+  }
+
   /**
    * Parse FollowTheMoney JSON (streaming line-by-line).
    * The file is a JSON array of entity objects, ~49MB.
@@ -137,75 +239,90 @@ export class OpenSanctionsCollector {
     });
 
     const stream = response.data as import('stream').Readable;
+    let byteCount = 0;
+    const readline = await import('readline');
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+    async function* lines() {
+      for await (const line of rl) {
+        byteCount += Buffer.byteLength(line, 'utf8');
+        if (byteCount > MAX_FTM_BYTES) {
+          rl.close();
+          stream.destroy();
+          throw new Error(`OpenSanctions FTM download exceeded ${MAX_FTM_BYTES} bytes`);
+        }
+        yield line;
+      }
+    }
+    const results = await this.parseFTM(lines());
+    logger.info('OpenSanctionsCollector: FTM JSON streamed', {
+      sizeMB: (byteCount / 1e6).toFixed(1),
+      entriesParsed: results.length,
+    });
+
+    return results;
+  }
+
+  private async parseFTM(lines: AsyncIterable<string>, expectedCount?: number): Promise<OpenSanctionsEntry[]> {
     const results: OpenSanctionsEntry[] = [];
     // [2026-12-12] us_ofac_sdn 的 FTM 导出不含 properties.cryptoAddress；加密地址是独立的
     // CryptoWallet 实体（properties.publicKey + currency + holder）。先流式收集钱包与 holder，
     // 流结束后再统一解析成 entry（holder 提供名称 / 国家 / 制裁项目）。
     const holders = new Map<string, { name: string; type: string; countries: string[]; programs: string[] }>();
     const wallets: { id: string; address: string; holder?: string }[] = [];
-    let byteCount = 0;
-
-    // Use readline for memory-efficient line-by-line parsing
-    const readline = await import('readline');
-    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
-
-    for await (const line of rl) {
-      byteCount += Buffer.byteLength(line, 'utf8');
-      // [Audit 2026-12-07 #08 P3] 上游体积上限：防止异常大的响应耗尽内存。
-      if (byteCount > MAX_FTM_BYTES) {
-        rl.close();
-        stream.destroy();
-        throw new Error(`OpenSanctions FTM download exceeded ${MAX_FTM_BYTES} bytes`);
-      }
-
-      // Try JSON Lines format first (one object per line)
+    let count = 0;
+    for await (const line of lines) {
       const trimmed = line.trim();
-      if (trimmed && trimmed !== '[' && trimmed !== ']') {
-        // Remove trailing comma for JSON Lines interop
-        const clean = trimmed.replace(/,$/, '');
-        try {
-          const entity = JSON.parse(clean);
-          if (entity && typeof entity === 'object') {
-            const entProps = entity.properties ?? {};
-            if (entity.schema === 'CryptoWallet') {
-              const rawAddr = String((entProps.publicKey ?? [])[0] ?? entity.caption ?? '');
-              const normAddr = normalizeAddress(rawAddr);
-              if (normAddr) {
-                wallets.push({ id: entity.id ?? '', address: normAddr, holder: (entProps.holder ?? [])[0] });
-              }
-            } else if (
-              typeof entity.id === 'string' &&
-              (entity.schema === 'Person' ||
-                entity.schema === 'Organization' ||
-                entity.schema === 'Company' ||
-                entity.schema === 'LegalEntity')
-            ) {
-              holders.set(entity.id, {
-                name: entity.caption ?? 'Unknown',
-                type: entity.schema,
-                countries: this.extractCountriesFromFTM(entity),
-                programs: this.extractProgramsFromFTM(entity),
-              });
-            }
-
-            const cryptoAddresses = this.extractCryptoFromFTM(entity);
-            if (cryptoAddresses.length > 0) {
-              results.push({
-                id: entity.id ?? '',
-                name: this.firstValue(entity, ['name', 'caption', 'summary']) ?? 'Unknown',
-                type: entity.schema ?? entity.type ?? 'Unknown',
-                countries: this.extractCountriesFromFTM(entity),
-                cryptoAddresses,
-                sanctionsPrograms: this.extractProgramsFromFTM(entity),
-                dataSource: 'OpenSanctions-OFAC-SDN',
-              });
-            }
-          }
-        } catch {
-          // Ignore non-JSON-lines fragments in the streamed dataset.
+      if (expectedCount === undefined && (!trimmed || trimmed === '[' || trimmed === ']')) continue;
+      try {
+        const entity = JSON.parse(expectedCount === undefined ? trimmed.replace(/,$/, '') : trimmed);
+        if (expectedCount !== undefined && (!entity || typeof entity.id !== 'string' || !entity.id ||
+            typeof entity.schema !== 'string' || !entity.schema || !entity.properties ||
+            typeof entity.properties !== 'object' || Array.isArray(entity.properties))) {
+          throw new Error('Invalid FTM entity');
         }
+        if (entity && typeof entity === 'object') {
+          const entProps = entity.properties ?? {};
+          if (entity.schema === 'CryptoWallet') {
+            const rawAddr = String((entProps.publicKey ?? [])[0] ?? entity.caption ?? '');
+            const normAddr = normalizeAddress(rawAddr);
+            if (normAddr) {
+              wallets.push({ id: entity.id ?? '', address: normAddr, holder: (entProps.holder ?? [])[0] });
+            }
+          } else if (
+            typeof entity.id === 'string' &&
+            (entity.schema === 'Person' ||
+              entity.schema === 'Organization' ||
+              entity.schema === 'Company' ||
+              entity.schema === 'LegalEntity')
+          ) {
+            holders.set(entity.id, {
+              name: entity.caption ?? 'Unknown',
+              type: entity.schema,
+              countries: this.extractCountriesFromFTM(entity),
+              programs: this.extractProgramsFromFTM(entity),
+            });
+          }
+
+          const cryptoAddresses = this.extractCryptoFromFTM(entity);
+          if (cryptoAddresses.length > 0) {
+            results.push({
+              id: entity.id ?? '',
+              name: this.firstValue(entity, ['name', 'caption', 'summary']) ?? 'Unknown',
+              type: entity.schema ?? entity.type ?? 'Unknown',
+              countries: this.extractCountriesFromFTM(entity),
+              cryptoAddresses,
+              sanctionsPrograms: this.extractProgramsFromFTM(entity),
+              dataSource: 'OpenSanctions-OFAC-SDN',
+            });
+          }
+        }
+        count++;
+      } catch {
+        // Only the legacy importer tolerates non-JSON fragments.
+        if (expectedCount !== undefined) throw new Error(`Malformed FTM entity at line ${count + 1}`);
       }
     }
+    if (expectedCount !== undefined && count !== expectedCount) throw new Error('FTM entity count mismatch');
 
     for (const w of wallets) {
       const h = w.holder ? holders.get(w.holder) : undefined;
@@ -219,11 +336,6 @@ export class OpenSanctionsCollector {
         dataSource: 'OpenSanctions-OFAC-SDN',
       });
     }
-
-    logger.info('OpenSanctionsCollector: FTM JSON streamed', {
-      sizeMB: (byteCount / 1e6).toFixed(1),
-      entriesParsed: results.length,
-    });
 
     return results;
   }

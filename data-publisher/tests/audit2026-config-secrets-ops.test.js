@@ -69,15 +69,22 @@ describe('audit2026: data-publisher config, secrets and ops', () => {
     DRY_RUN: 'true', FATF_DRY_RUN: 'true', FATF_READ_ONLY: 'true',
   };
 
-  it('uses the same gas and fee limits by default in preview and the isolated writer', () => {
-    for (const [file, variable] of [
-      ['preview', 'FIDES_PREVIEW_GAS_LIMIT'], ['verified', 'FIDES_FATF_GAS_LIMIT'],
-    ]) {
-      const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.' + file + '.yml'), 'utf8');
-      expect(compose).toContain('FATF_GAS_LIMIT: "${' + variable + ':-300000}"');
-      expect(compose).toContain('MAX_FEE_PER_GAS: "1"');
-      expect(compose).toContain('MAX_PRIORITY_FEE_PER_GAS: "0.01"');
+  it('keeps preview gas and fee limits isolated from the writer and requires online verification', () => {
+    const compose = name => fs.readFileSync(path.join(__dirname, '..', 'docker-compose.' + name + '.yml'), 'utf8');
+    const writer = compose('verified');
+    expect(writer).toContain('FATF_GAS_LIMIT: "${FIDES_FATF_GAS_LIMIT:-300000}"');
+    expect(writer).toContain('MAX_FEE_PER_GAS: "1"');
+    expect(writer).toContain('MAX_PRIORITY_FEE_PER_GAS: "0.01"');
+    expect(writer).not.toContain('FIDES_PREVIEW_');
+    const simulation = compose('preview');
+    for (const flag of ['PUBLISHER_FATF_ONLY', 'FATF_READ_ONLY', 'DRY_RUN', 'FATF_DRY_RUN']) {
+      expect(simulation).toContain('      ' + flag + ': "true"');
     }
+    expect(simulation).toContain('FATF_USE_FALLBACK: "false"');
+    expect(simulation).toContain('FATF_GAS_LIMIT: "${FIDES_PREVIEW_GAS_LIMIT:-1000000}"');
+    expect(simulation).toContain('MAX_FEE_PER_GAS: "0.1"');
+    expect(simulation).toContain('MAX_PRIORITY_FEE_PER_GAS: "0.01"');
+    expect(simulation).not.toMatch(/PRIVATE_KEY|KMS_PROVIDER|VAULT_TOKEN|CHAIN_WRITE_REDIS_URL/);
   });
 
   it('allows keyless startup only for an isolated dual dry run', () => {
