@@ -1,0 +1,117 @@
+name: Sepolia FATF 77 single execution
+on:
+  pull_request:
+    paths: ['.github/workflows/sepolia-fatf-77.yml', 'data-sync/scripts/fatf-77-*.js', 'data-sync/test/fatf-77.test.js']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sepolia-fatf-77.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'push' && 'fidesorigin-daily-sanctions-sync' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'FintechGuy71/FidesOrigin' &&
+      (github.event_name == 'pull_request' ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+         github.actor == 'FintechGuy71' && github.run_attempt == '1' &&
+         github.event.before == '1d93515fb439f60424f1e929808d23fc89efa268'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test source, batch, signing and receipt constraints
+        run: |
+          cd data-publisher
+          npm ci --ignore-scripts --no-audit
+          node node_modules/typescript/bin/tsc
+          node node_modules/jest/bin/jest.js --runInBand --runTestsByPath tests/fatf-collector.test.js
+          cd ../data-sync
+          npm ci --ignore-scripts --no-audit --omit=dev
+          node --test test/fatf-77.test.js test/weekly-fatf.test.js test/sepolia-read.test.js test/daily-finality.test.js
+      - name: Collect current OFAC evidence and independently cross-check the FATF issue
+        working-directory: data-publisher
+        env:
+          NODE_ENV: production
+          PUBLISHER_FATF_ONLY: 'true'
+          FATF_ENABLED: 'true'
+          FATF_READ_ONLY: 'true'
+          FATF_DRY_RUN: 'true'
+          DRY_RUN: 'true'
+          RPC_URL: https://ethereum-sepolia-rpc.publicnode.com
+          RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
+          FATF_RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
+        run: node dist/scripts/weekly-input.js "$RUNNER_TEMP/weekly-input.json"
+      - name: Rebuild and simulate the four fixed calls without signing
+        working-directory: data-sync
+        run: node scripts/fatf-77-check.js "$RUNNER_TEMP/weekly-input.json" "$RUNNER_TEMP/weekly-before.json"
+      - name: Verify both readers can simulate all 127 records on a common head
+        working-directory: data-sync
+        run: |
+          node <<'NODE'
+          const { release } = require('./scripts/fatf-77-check');
+          const { checkStage } = require('./scripts/fatf-77-once');
+          const input = require(process.env.RUNNER_TEMP + '/weekly-input.json');
+          const before = require(process.env.RUNNER_TEMP + '/weekly-before.json');
+          const calls = release(input,before,Math.floor(Date.now()/1000));
+          checkStage(input,before,calls,[]).then(console.log).catch(err => {
+            console.error(err.message.slice(0,120));
+            process.exitCode = 1;
+          });
+          NODE
+      - name: Submit once and verify inclusion, events and all profiles after each batch
+        if: github.event_name == 'push'
+        timeout-minutes: 16
+        working-directory: data-sync
+        env:
+          REDIS_URL: redis://127.0.0.1:6379
+          CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
+          CHAIN_WRITE_REDIS_URL: ${{ secrets.CHAIN_WRITE_REDIS_URL }}
+          PRIOR_MAIN: ${{ github.event.before }}
+          SEPOLIA_SIGNER: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+        run: node scripts/fatf-77-once.js
+      - name: Preserve the public journal before waiting for finality
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fatf-77-review-${{ github.run_id }}
+          path: |
+            data-sync/logs/fatf-77-review.json
+            data-sync/logs/sepolia-submissions.jsonl
+            data-sync/logs/fatf-77-inclusion.json
+            data-sync/logs/fatf-77-hashes.jsonl
+            data-sync/logs/fatf-77-mined.jsonl
+          if-no-files-found: error
+          retention-days: 30
+      - name: Verify finality from the original hashes without a signer
+        if: always() && github.event_name == 'push' && hashFiles('data-sync/logs/fatf-77-hashes.jsonl') != ''
+        working-directory: data-sync
+        run: node scripts/fatf-77-final.js
+      - name: Archive final receipts
+        if: always() && github.event_name == 'push' && hashFiles('data-sync/logs/sepolia-finality.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fatf-77-finality-${{ github.run_id }}
+          path: data-sync/logs/sepolia-finality.json
+          if-no-files-found: error
+          retention-days: 30
