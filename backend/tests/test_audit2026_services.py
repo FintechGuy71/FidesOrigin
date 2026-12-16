@@ -22,12 +22,15 @@ r"""2026-12-08 审查单元 11（后端服务层与仓储层）修复验证测�
     & "<root>\backend\.venv\Scripts\python.exe" -m pytest -q tests/test_audit2026_services.py
 """
 
+from __future__ import annotations
+
 import asyncio
 import os
 import subprocess
 import sys
 from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
 
 import asyncpg
 import pytest
@@ -39,11 +42,18 @@ from app.models import RiskLevel, RiskRule
 from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import safe_audit_principal
 from app.repositories.transaction_repository import TransactionRepository
+from app.schemas import MonitorStreamMessage, RiskFactor
 from app.services import chain_registry_service as chain_module
+from app.services.blockscout_service import BlockscoutService
 from app.services.risk_engine_service import LargeTransferStrategy
 from app.services.risk_sync_service import _level_from_score
 from app.services.websocket_manager import WebSocketManager
-from app.schemas import MonitorStreamMessage, RiskFactor
+from tests.http_support import make_request
+
+if TYPE_CHECKING:
+    from httpx import AsyncClient
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.orm import Session
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -74,7 +84,7 @@ MIGRATION_DB_NAME = "fides_audit_services_mig"
 # ==================== P0：≥1 ETH 的交易落库 + 大额规则触发 ====================
 
 
-async def test_one_eth_transaction_persists_and_large_transfer_rule_fires(db_session):
+async def test_one_eth_transaction_persists_and_large_transfer_rule_fires(db_session: AsyncSession) -> None:
     """≥1 ETH（2e18 wei）的交易必须能落库，且 large_amount_transfer 规则能命中。"""
     repo = TransactionRepository(db_session)
 
@@ -95,7 +105,7 @@ async def test_one_eth_transaction_persists_and_large_transfer_rule_fires(db_ses
     # wei 精度必须无损（numeric(36,18) 会在 1e18 处溢出）
     assert tx.value == Decimal(2 * ONE_ETH_WEI)
 
-    def _value_column(sync_session):
+    def _value_column(sync_session: Session) -> sa.types.TypeEngine[object]:
         # run_sync 传入的是同步 Session 而非 Connection；sa.inspect() 只接受
         # Engine/Connection，因此必须先取 bind。
         columns = sa.inspect(sync_session.get_bind()).get_columns("transactions")
@@ -119,7 +129,7 @@ async def test_one_eth_transaction_persists_and_large_transfer_rule_fires(db_ses
     await db_session.flush()
 
     score, description = await LargeTransferStrategy().evaluate(
-        ADDRESS, "ethereum", rule, db_session, None
+        ADDRESS, "ethereum", rule, db_session, BlockscoutService()
     )
     assert score > 0, "≥1 ETH 的交易必须让大额规则生效"
     assert "大额交易" in description
@@ -129,7 +139,7 @@ async def test_one_eth_transaction_persists_and_large_transfer_rule_fires(db_ses
 
 
 @pytest.mark.noauth
-async def test_risk_weight_above_one_does_not_break_risk_endpoint(client, db_session, monkeypatch):
+async def test_risk_weight_above_one_does_not_break_risk_endpoint(client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
     """旧契约允许 risk_weight 到 10；命中后 RiskFactor 必须夹取，而不是 500。"""
     monkeypatch.setattr(chain_module.settings, "CHAIN_READ_FALLBACK_ENABLED", False)
 
@@ -167,14 +177,14 @@ async def test_risk_weight_above_one_does_not_break_risk_endpoint(client, db_ses
     assert all(0 <= float(f["weight"]) <= 1 for f in factors), factors
 
 
-def test_risk_factor_weight_is_clamped():
+def test_risk_factor_weight_is_clamped() -> None:
     """RiskFactor 的权重契约是 0..1，越界值被夹取而不是抛错。"""
-    assert RiskFactor(name="r", weight=5, score=10).weight == 1.0
-    assert RiskFactor(name="r", weight=-3, score=10).weight == 0.0
-    assert RiskFactor(name="r", weight="not-a-number", score=10).weight == 0.0
+    assert RiskFactor.model_validate({"name": "r", "weight": 5, "score": 10}).weight == 1.0
+    assert RiskFactor.model_validate({"name": "r", "weight": -3, "score": 10}).weight == 0.0
+    assert RiskFactor.model_validate({"name": "r", "weight": "not-a-number", "score": 10}).weight == 0.0
 
 
-async def test_repository_folds_address_case_at_its_own_boundary(db_session):
+async def test_repository_folds_address_case_at_its_own_boundary(db_session: AsyncSession) -> None:
     """绕过 API 直接写仓库时，混合大小写地址必须在仓库边界折叠为小写。
 
     风险引擎用大小写敏感的等值比较（risk_engine_service.py:89 / :128），
@@ -203,7 +213,7 @@ async def test_repository_folds_address_case_at_its_own_boundary(db_session):
 # ==================== P1：API Key 明文不落库 / 不回显 ====================
 
 
-def test_audit_principal_sanitizer_drops_plaintext_api_keys():
+def test_audit_principal_sanitizer_drops_plaintext_api_keys() -> None:
     """审计主体净化：明文密钥必须被遮蔽，用户名与 apikey:<id> 保留。"""
     raw_key = "fk_live_0123456789abcdef0123456789abcdef"
     assert safe_audit_principal(raw_key) == "apikey:***"
@@ -213,31 +223,27 @@ def test_audit_principal_sanitizer_drops_plaintext_api_keys():
     assert safe_audit_principal("  ") == "unknown"
 
 
-def test_controller_never_persists_raw_api_key():
+def test_controller_never_persists_raw_api_key() -> None:
     """控制器解析出的审计主体不得包含原始 key。"""
     from app.controllers.rules import _resolve_audit_principal
 
-    class _FakeRequest:
-        def __init__(self, headers):
-            self.headers = headers
-
     raw_key = "fk_live_0123456789abcdef0123456789abcdef"
-    principal = _resolve_audit_principal(_FakeRequest({"X-API-Key": raw_key}), raw_key)
+    principal = _resolve_audit_principal(make_request({"X-API-Key": raw_key}), raw_key)
     assert raw_key not in principal
     assert principal.startswith("apikey:")
 
     # 已是安全标识（并行代理的新行为）时原样保留
     assert (
-        _resolve_audit_principal(_FakeRequest({"X-API-Key": raw_key}), "apikey:7") == "apikey:7"
+        _resolve_audit_principal(make_request({"X-API-Key": raw_key}), "apikey:7") == "apikey:7"
     )
     # JWT 模式：主体是用户名，原样保留
-    assert _resolve_audit_principal(_FakeRequest({}), "admin") == "admin"
+    assert _resolve_audit_principal(make_request({}), "admin") == "admin"
 
 
 # ==================== P3：广播分数校验 / 未知 tier 降级 ====================
 
 
-async def test_broadcast_skips_non_numeric_risk_score():
+async def test_broadcast_skips_non_numeric_risk_score() -> None:
     """非法 risk_score 不得中断整次广播。"""
     manager = WebSocketManager()
     manager.address_subscriptions[ADDRESS] = {"client-1"}
@@ -245,7 +251,7 @@ async def test_broadcast_skips_non_numeric_risk_score():
     assert await manager.broadcast_to_address(ADDRESS, message) == 0
 
 
-def test_unknown_tier_degrades_to_safe_default():
+def test_unknown_tier_degrades_to_safe_default() -> None:
     """未知 tier 不得抛 ValueError（否则重试 3 次后进 DLQ）。"""
     assert _level_from_score(97) == RiskLevel.CRITICAL
     assert _level_from_score(85) == RiskLevel.HIGH
@@ -270,13 +276,22 @@ def _asyncpg_dsn(url: str) -> str:
     return url.replace("postgresql+asyncpg://", "postgresql://")
 
 
+class ColumnInfo(TypedDict):
+    table_name: str
+    column_name: str
+    data_type: str
+    udt_name: str
+    numeric_precision: int | None
+    numeric_scale: int | None
+
+
 @pytest.fixture(scope="module")
-def migrated_schema():
+def migrated_schema() -> list[ColumnInfo]:
     """在独立数据库上执行完整 Alembic 链，返回迁移建出的列信息。"""
     url = _database_url(MIGRATION_DB_NAME)
     dsn = _asyncpg_dsn(url)
 
-    async def _prepare():
+    async def _prepare() -> None:
         admin = await asyncpg.connect(_asyncpg_dsn(_database_url("postgres")))
         try:
             await admin.execute(f'CREATE DATABASE "{MIGRATION_DB_NAME}"')
@@ -319,10 +334,10 @@ def migrated_schema():
         f"alembic upgrade head 失败:\n{result.stdout}\n{result.stderr}"
     )
 
-    async def _read():
+    async def _read() -> list[ColumnInfo]:
         connection = await asyncpg.connect(dsn)
         try:
-            return await connection.fetch(
+            rows = await connection.fetch(
                 """
                 SELECT table_name, column_name, data_type, udt_name,
                        numeric_precision, numeric_scale
@@ -330,14 +345,25 @@ def migrated_schema():
                  WHERE table_schema = 'public'
                 """
             )
+            return [
+                ColumnInfo(
+                    table_name=row["table_name"],
+                    column_name=row["column_name"],
+                    data_type=row["data_type"],
+                    udt_name=row["udt_name"],
+                    numeric_precision=row["numeric_precision"],
+                    numeric_scale=row["numeric_scale"],
+                )
+                for row in rows
+            ]
         finally:
             await connection.close()
 
     return asyncio.run(_read())
 
 
-def _orm_family(column) -> str:
-    t = column.type
+def _orm_family(column: sa.Column[object]) -> str:
+    t: object = column.type
     if isinstance(t, postgresql.UUID):
         return "uuid"
     if isinstance(t, sa.Enum):
@@ -363,7 +389,7 @@ def _orm_family(column) -> str:
     return type(t).__name__.lower()
 
 
-def _db_family(row) -> str:
+def _db_family(row: ColumnInfo) -> str:
     data_type = row["data_type"]
     if data_type == "USER-DEFINED":
         return f"enum:{row['udt_name']}"
@@ -383,9 +409,9 @@ def _db_family(row) -> str:
     }.get(data_type, data_type)
 
 
-def test_migration_chain_matches_orm_models(migrated_schema):
+def test_migration_chain_matches_orm_models(migrated_schema: list[ColumnInfo]) -> None:
     """迁移链建出的 schema 必须与 ORM 模型一致（列存在性与类型族）。"""
-    db_columns: dict[str, dict[str, object]] = {}
+    db_columns: dict[str, dict[str, ColumnInfo]] = {}
     for row in migrated_schema:
         db_columns.setdefault(row["table_name"], {})[row["column_name"]] = row
 
@@ -401,12 +427,12 @@ def test_migration_chain_matches_orm_models(migrated_schema):
     mismatches = []
     for table in sorted(orm_tables & db_tables):
         for column in Base.metadata.tables[table].columns:
-            row = db_columns[table].get(column.name)
-            if row is None:
+            actual_column = db_columns[table].get(column.name)
+            if actual_column is None:
                 mismatches.append(f"{table}.{column.name}: 迁移链缺少该列")
                 continue
             expected = _orm_family(column)
-            actual = _db_family(row)
+            actual = _db_family(actual_column)
             if expected != actual:
                 mismatches.append(
                     f"{table}.{column.name}: 模型={expected} 迁移={actual}"
@@ -414,7 +440,7 @@ def test_migration_chain_matches_orm_models(migrated_schema):
     assert not mismatches, "迁移与模型存在列类型漂移:\n" + "\n".join(mismatches)
 
 
-def test_address_risks_id_is_uuid_in_migrated_schema(migrated_schema):
+def test_address_risks_id_is_uuid_in_migrated_schema(migrated_schema: list[ColumnInfo]) -> None:
     """address_risks.id 在迁移中必须是 UUID（此前是 BIGINT → 首次写入必失败）。"""
     columns = {
         row["column_name"]: row
@@ -424,7 +450,7 @@ def test_address_risks_id_is_uuid_in_migrated_schema(migrated_schema):
     assert columns["id"]["data_type"] == "uuid"
 
 
-def test_transactions_value_column_is_wide_enough(migrated_schema):
+def test_transactions_value_column_is_wide_enough(migrated_schema: list[ColumnInfo]) -> None:
     """transactions.value 必须是 numeric(78,18)（wei 需要 60 位整数部分）。"""
     columns = {
         row["column_name"]: row

@@ -5,7 +5,11 @@ Runtime checks without Postgres; live Blockscout check is network-tolerant (SKIP
 import asyncio
 import os
 import re
-from types import SimpleNamespace
+from datetime import UTC
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 os.environ["SECRET_KEY"] = "test-secret-key-at-least-32-characters-long"
 os.environ["API_KEY_PEPPER"] = "test-pepper-value-1234567890"
@@ -13,36 +17,33 @@ os.environ["API_KEY_PEPPER"] = "test-pepper-value-1234567890"
 os.environ["HTTPS_PROXY"] = "http://127.0.0.1:7897"
 os.environ["HTTP_PROXY"] = "http://127.0.0.1:7897"
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.normpath(os.path.join(ROOT, ".."))
-_results = []
+REPO = Path(__file__).resolve().parents[1]
+_results: list[tuple[str, bool]] = []
 
 
-def check(name, cond, detail=""):
+def check(name: str, cond: bool, detail: object="") -> None:
     _results.append((name, bool(cond)))
     print(("PASS" if cond else "FAIL"), "|", name, ("| " + str(detail) if detail != "" else ""))
 
 
-def check_skip(name):
+def check_skip(name: str) -> None:
     _results.append((name, True))
     print("SKIP |", name)
 
 
-def src(rel):
-    return open(os.path.join(REPO, rel), encoding="utf-8").read()
+def src(rel: str) -> str:
+    return (REPO / rel).read_text(encoding="utf-8")
 
 
-async def main():
+async def main() -> None:
     import fakeredis.aioredis
 
     # ============ 上一轮 9 项修复回归 ============
-    import app.validators as v
     check("R4-7.validators_single_chain_set",
           len(re.findall(r"^SUPPORTED_CHAINS\s*=", src("backend/app/validators.py"), re.M)) == 1)
 
     from app.services.cache_service import CacheService
-    import app.services.cache_service as cs_mod
-    code_cs = "\n".join(l.split("#")[0] for l in src("backend/app/services/cache_service.py").splitlines())
+    code_cs = "\n".join(line.split("#")[0] for line in src("backend/app/services/cache_service.py").splitlines())
     check("R4-3.no_pickle_calls", "pickle.loads" not in code_cs and "pickle.dumps" not in code_cs)
 
     fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
@@ -59,65 +60,46 @@ async def main():
     check("R4-3/B20.legacy_payload_none", await svc.get_object("k2") is None)
     await fake.aclose()
 
-    from datetime import datetime, timezone, timedelta
-    from app.services.risk_engine import RiskEngine
+    from datetime import datetime, timedelta
+
     from app.models import RiskLevel
+    from app.services.blockscout_service import BlockscoutService
+    from app.services.risk_engine import RiskEngine
 
-    eng = RiskEngine.__new__(RiskEngine)
-
-    class FakeBSAge:
-        async def get_address_stats(self, a):
-            return {"first_transaction": (datetime.now(timezone.utc) - timedelta(days=1)).replace(tzinfo=None).isoformat()}
-
-    eng._blockscout = FakeBSAge()
+    eng = RiskEngine(AsyncSession())
+    client = MagicMock(spec_set=BlockscoutService)
+    eng._blockscout = client
+    first_seen = datetime.now(UTC) - timedelta(days=1)
+    client.get_address_stats.return_value = {
+        "first_transaction": first_seen.replace(tzinfo=None).isoformat()
+    }
     score, _ = await eng._check_address_age("0x123", {"min_days": 7, "weight": 0.1})
     check("R4-4.age_rule_fires", score > 0)
 
-    class FakeBSTxFromNull:
-        async def get_transaction(self, h):
-            return {"from": None, "to": None, "value": None}
-
-    eng2 = RiskEngine.__new__(RiskEngine)
-    eng2._blockscout = FakeBSTxFromNull()
-
-    async def zero(addr, chain="ethereum"):
-        return (0, RiskLevel.LOW, [])
-
-    eng2.calculate_address_risk = zero
-    res = await eng2.analyze_transaction("0x" + "a" * 64, "ethereum")
+    client.get_transaction.return_value = {"from": None, "to": None, "value": None}
+    with patch.object(eng, "calculate_address_risk", return_value=(0, RiskLevel.LOW, [])):
+        res = await eng.analyze_transaction("0x" + "a" * 64, "ethereum")
     check("R4-5/B9.from_and_to_null_no_crash", res.get("from_address") == "" and res.get("to_address") == "")
 
+    from app.repositories.address_repository import AddressRepository
+    from app.repositories.rule_repository import RuleRepository
+    from app.repositories.transaction_repository import TransactionRepository
+    from app.services.alert_service import AlertService
     from app.services.risk_sync_service import RiskSyncService
 
-    class FakeRepo:
-        def __init__(self):
-            self.calls = []
-
-        async def create_or_update(self, **kw):
-            self.calls.append(kw)
-
-    class FakeCache2:
-        async def delete(self, k):
-            return 0
-
-        def risk_key(self, a, c="ethereum"):
-            return "fides:risk:" + c + ":" + a
-
-    repo = FakeRepo()
-    s = RiskSyncService(db=None, cache=FakeCache2(), alert=None, address_repo=repo,
-                        lock_manager=SimpleNamespace(), message_queue=SimpleNamespace())
-    await s.handle_message_queue_update("0x1", 80.0, "high")
-    check("R4-6.sync_enum_normalized", isinstance(repo.calls[0]["risk_level"], RiskLevel) and repo.calls[0]["risk_level"] == RiskLevel.HIGH)
+    repo = MagicMock(spec_set=AddressRepository)
+    sync = RiskSyncService(AsyncSession(), svc2, AlertService(), repo)
+    await sync.handle_message_queue_update("0x1", 80.0, "high")
+    level = repo.create_or_update.await_args.kwargs["risk_level"]
+    check("R4-6.sync_enum_normalized", isinstance(level, RiskLevel) and level == RiskLevel.HIGH)
 
     from app.core import security as sec
     src_sec = src("backend/app/core/security.py")
 
-    class FakeDB:
-        async def execute(self, *a, **k):
-            raise RuntimeError("db down")
-
+    db = MagicMock(spec_set=AsyncSession)
+    db.execute.side_effect = RuntimeError("db down")
     try:
-        await sec.verify_api_key("x" * 32, FakeDB())
+        await sec.verify_api_key("x" * 32, db)
         check("R4-1.original_exception_rethrown", False)
     except RuntimeError:
         check("R4-1.original_exception_rethrown", True)
@@ -139,7 +121,7 @@ async def main():
     for rel in ["data-sync/scripts/debug/test_etherscan_detailed.js",
                 "apps/contracts/scripts/verify_etherscan_direct.py",
                 "apps/contracts/scripts/verify_r3_etherscan.py"]:
-        check(f"R4-9.keys_removed_{os.path.basename(rel)}",
+        check(f"R4-9.keys_removed_{Path(rel).name}",
               "ABQJNS57VYBYH7K3MSCQB4TWKVSB54QPXC" not in src(rel) and "IW7DG5MV445CEWHBP5FQCYZTXHQJN6RGV9" not in src(rel))
 
     # ============ 本轮新修复（B/F 系列） ============
@@ -159,20 +141,9 @@ async def main():
     from app.core import di as di_mod
     orig_container = di_mod._container
 
-    class FakeContainer:
-        def __init__(self, cache):
-            self._cache = cache
-
-        @property
-        def cache(self):
-            return self._cache
-
-    fake_disconnected = FakeContainer(CacheService())
-    di_mod._container = fake_disconnected
-    try:
-        a1 = await sec.get_rate_limiter.__wrapped__ if False else None  # noop guard
-    except Exception:
-        pass
+    container = di_mod.DIContainer()
+    container._cache = CacheService()
+    di_mod._container = container
     limiter2 = sec.RateLimiter()
     limiter2.requests_per_minute = 2
     a1 = await limiter2.is_allowed("b2key")
@@ -186,7 +157,7 @@ async def main():
     fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     connected = CacheService()
     connected._redis = fake_redis
-    di_mod._container = FakeContainer(connected)
+    container._cache = connected
     limiter3 = sec.RateLimiter()
     limiter3.requests_per_minute = 2
     c1 = await limiter3.is_allowed("b4key")
@@ -211,7 +182,8 @@ async def main():
     check("B6.update_subscription_validates", "[validate_address(item) for item in new_addresses]" in src_mon and "at most 100" in src_mon)
 
     # --- B8: 重试谓词 ---
-    from app.services.blockscout_service import BlockscoutService, BlockscoutAPIException, CircuitBreakerOpenException
+    from app.core.exceptions import BlockscoutAPIException
+    from app.services.blockscout_service import CircuitBreakerOpenException
     e404 = BlockscoutAPIException("HTTP 404", status_code=404)
     e502 = BlockscoutAPIException("Request failed")
     e502.status_code = 502
@@ -244,31 +216,20 @@ async def main():
         check_skip(f"B7.live (network unavailable: {type(e).__name__})")
 
     # --- B9: risk_engine_service from:null ---
-    from app.services.risk_engine_service import RiskEngineService as RES
+    from app.services.risk_engine_service import RiskEngineService
 
-    class FakeBS2:
-        async def get_transaction(self, h):
-            return {"from": None, "to": {"hash": "0x" + "b" * 40}, "value": "0", "block_number": "5", "status": "ok"}
+    client.get_transaction.return_value = {
+        "from": None, "to": {"hash": "0x" + "b" * 40}, "value": "0",
+        "block_number": "5", "status": "ok",
+    }
+    rules = MagicMock(spec_set=RuleRepository)
+    rules.get_active_rules.return_value = []
+    resvc = RiskEngineService(
+        db=AsyncSession(), blockscout=client, cache=svc2,
+        alert=MagicMock(spec_set=AlertService), address_repo=repo,
+        transaction_repo=MagicMock(spec_set=TransactionRepository), rule_repo=rules,
+    )
 
-    class Noop:
-        async def __call__(self, *a, **k):
-            return None
-
-    class NoopAlert:
-        async def send_alert(self, *a, **k):
-            pass
-
-        async def send_risk_alert(self, *a, **k):
-            pass
-
-    class FakeRuleRepo:
-        async def get_active_rules(self):
-            return []
-
-    resvc = RES(db=None, blockscout=FakeBS2(), cache=svc2, alert=NoopAlert(),
-                address_repo=SimpleNamespace(create_or_update=Noop()),  # type: ignore
-                transaction_repo=SimpleNamespace(create=Noop()), rule_repo=FakeRuleRepo())
-    # cache 未连接 → get_json None → 走计算
     txres = await resvc.analyze_transaction("0x" + "c" * 64, "ethereum")
     check("B9.service_from_null_no_crash", txres.get("from_address") == "" and txres.get("to_address") == "0x" + "b" * 40)
     check("B17.int_block_number_cast", 'int(tx_data.get("block_number") or 0)' in src("backend/app/services/risk_engine_service.py"))
@@ -290,12 +251,12 @@ async def main():
     check("B12.private_key_masked", pk not in sanitized, sanitized[:60])
 
     # --- B13: safe_headers 死代码移除（剥离注释后检查，避免误报） ---
-    code_sec = "\n".join(l.split("#")[0] for l in src_sec.splitlines())
+    code_sec = "\n".join(line.split("#")[0] for line in src_sec.splitlines())
     check("B13.safe_headers_removed", "safe_headers" not in code_sec)
 
     # --- B14: database.py（精确断言：无 pg_insert 调用/导入；docstring 说明允许保留） ---
     src_db = src("backend/app/database.py")
-    code_db = "\n".join(l.split("#")[0] for l in src_db.splitlines())
+    code_db = "\n".join(line.split("#")[0] for line in src_db.splitlines())
     no_pg_usage = (not re.search(r"pg_insert\s*\(", code_db)) and \
                   ("from sqlalchemy.dialects.postgresql import" not in code_db)
     check("B14.dead_import_removed",
@@ -310,7 +271,7 @@ async def main():
     check("B16.aclose_normalized", "aclose()" in src("backend/app/core/lock_manager.py") and "aclose()" in src("backend/app/core/message_queue.py"))
 
     # --- B19: 日志事件名（剥离注释，避免修复说明误报） ---
-    code_res = "\n".join(l.split("#")[0] for l in src("backend/app/services/risk_engine_service.py").splitlines())
+    code_res = "\n".join(line.split("#")[0] for line in src("backend/app/services/risk_engine_service.py").splitlines())
     check("B19.persist_log_renamed", "transaction_persist_failed" in code_res and "transaction_cache_failed" not in code_res)
 
     # --- B17: repo Decimal 矫正 ---

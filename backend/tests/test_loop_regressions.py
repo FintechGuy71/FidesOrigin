@@ -1,22 +1,63 @@
 """长期运行循环的可靠性、边界和资源生命周期回归测试。"""
 
+from __future__ import annotations
+
 import asyncio
 import json
 import time
+from typing import TYPE_CHECKING
 
 import pytest
-from fastapi import WebSocketDisconnect
+import typing_extensions
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.lock_manager import DistributedLockManager
 from app.core.message_queue import MessageQueue
+from app.services.cache_service import CacheService
+from tests.http_support import FakeWebSocket
+
+if TYPE_CHECKING:
+    from fakeredis.aioredis import FakeRedis
+
+    from app.core.message_queue import MessageEnvelope
 
 
 @pytest.mark.asyncio
-async def test_failed_message_exhausts_persistent_attempts_and_reaches_dlq(fake_redis):
+async def test_reclaimed_binary_stream_runs_handler_before_ack() -> None:
+    import fakeredis.aioredis
+
+    client = fakeredis.aioredis.FakeRedis(decode_responses=False)
+    queue = MessageQueue(client)
+    queue.RECLAIM_IDLE_TIME_MS = 0
+    attempts: list[int] = []
+
+    async def record(message: MessageEnvelope) -> None:
+        attempts.append(message.retry_count)
+        queue._running = False
+
+    try:
+        await queue.subscribe(record)
+        await queue._ensure_consumer_group()
+        stream_id = await queue.publish_risk_update("0xabc", 80, "HIGH")
+        await client.xreadgroup(
+            queue.CONSUMER_GROUP, "abandoned", {queue.STREAM_RISK_UPDATES: ">"}
+        )
+        assert await queue.is_message_pending(stream_id)
+        queue._running = True
+        await asyncio.wait_for(queue._message_loop(), timeout=3)
+        assert attempts == [1]
+        assert not await queue.is_message_pending(stream_id)
+    finally:
+        await queue.close()
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_failed_message_exhausts_persistent_attempts_and_reaches_dlq(fake_redis: FakeRedis) -> None:
     queue = MessageQueue(fake_redis)
     attempts = 0
 
-    async def failing_handler(_message):
+    async def failing_handler(_message: MessageEnvelope) -> None:
         nonlocal attempts
         attempts += 1
         raise RuntimeError("transient failure")
@@ -27,6 +68,7 @@ async def test_failed_message_exhausts_persistent_attempts_and_reaches_dlq(fake_
     messages = await fake_redis.xreadgroup(
         queue.CONSUMER_GROUP, queue.consumer_name, {queue.STREAM_RISK_UPDATES: ">"}
     )
+    assert isinstance(messages, list)
     fields = messages[0][1][0][1]
 
     await queue._process_stream_message(stream_id, fields)
@@ -62,14 +104,14 @@ async def test_failed_message_exhausts_persistent_attempts_and_reaches_dlq(fake_
 
 
 @pytest.mark.asyncio
-async def test_second_handler_failure_does_not_get_hidden_by_first_success(fake_redis):
+async def test_second_handler_failure_does_not_get_hidden_by_first_success(fake_redis: FakeRedis) -> None:
     queue = MessageQueue(fake_redis)
     calls = []
 
-    async def first(_message):
+    async def first(_message: MessageEnvelope) -> None:
         calls.append("first")
 
-    async def second(_message):
+    async def second(_message: MessageEnvelope) -> None:
         calls.append("second")
         raise RuntimeError("failed")
 
@@ -80,6 +122,7 @@ async def test_second_handler_failure_does_not_get_hidden_by_first_success(fake_
     messages = await fake_redis.xreadgroup(
         queue.CONSUMER_GROUP, queue.consumer_name, {queue.STREAM_RISK_UPDATES: ">"}
     )
+    assert isinstance(messages, list)
     fields = messages[0][1][0][1]
     await queue._process_stream_message(stream_id, fields)
 
@@ -89,7 +132,7 @@ async def test_second_handler_failure_does_not_get_hidden_by_first_success(fake_
 
 
 @pytest.mark.asyncio
-async def test_reclaimed_message_without_handler_is_acknowledged(fake_redis):
+async def test_reclaimed_message_without_handler_is_acknowledged(fake_redis: FakeRedis) -> None:
     queue = MessageQueue(fake_redis)
     await queue._ensure_consumer_group()
     stream_id = await queue.publish_custom("unhandled", {"value": 1})
@@ -109,28 +152,29 @@ async def test_reclaimed_message_without_handler_is_acknowledged(fake_redis):
 
 
 @pytest.mark.asyncio
-async def test_non_object_envelope_is_poison_acked_without_loop_failure(fake_redis):
+async def test_non_object_envelope_is_poison_acked_without_loop_failure(fake_redis: FakeRedis) -> None:
     queue = MessageQueue(fake_redis)
     await queue._ensure_consumer_group()
     stream_id = await fake_redis.xadd(queue.STREAM_RISK_UPDATES, {"data": "[]"})
     await fake_redis.xreadgroup(
         queue.CONSUMER_GROUP, queue.consumer_name, {queue.STREAM_RISK_UPDATES: ">"}
     )
+    assert isinstance(stream_id, str)
     await queue._process_stream_message(stream_id, {"data": "[]"})
     assert await queue.is_message_pending(stream_id) is False
     await queue.close()
 
 
 @pytest.mark.asyncio
-async def test_subscriber_start_failure_is_retryable_and_names_are_unique(fake_redis):
+async def test_subscriber_start_failure_is_retryable_and_names_are_unique(fake_redis: FakeRedis, monkeypatch: pytest.MonkeyPatch) -> None:
     first = MessageQueue(fake_redis)
     second = MessageQueue(fake_redis)
     assert first.consumer_name != second.consumer_name
 
-    async def fail_group():
+    async def fail_group() -> None:
         raise ConnectionError("Redis unavailable")
 
-    first._ensure_consumer_group = fail_group
+    monkeypatch.setattr(first, "_ensure_consumer_group", fail_group)
     with pytest.raises(ConnectionError):
         await first.start_subscriber()
     assert first._running is False
@@ -140,7 +184,7 @@ async def test_subscriber_start_failure_is_retryable_and_names_are_unique(fake_r
 
 
 @pytest.mark.asyncio
-async def test_short_ttl_lock_is_renewed_before_expiry(fake_redis):
+async def test_short_ttl_lock_is_renewed_before_expiry(fake_redis: FakeRedis) -> None:
     manager = DistributedLockManager(fake_redis)
     token = await manager.acquire_lock("short-ttl", ttl=1, blocking=False)
     assert token
@@ -151,9 +195,10 @@ async def test_short_ttl_lock_is_renewed_before_expiry(fake_redis):
 
 
 @pytest.mark.asyncio
-async def test_wrong_token_cannot_stop_owner_watchdog(fake_redis):
+async def test_wrong_token_cannot_stop_owner_watchdog(fake_redis: FakeRedis) -> None:
     manager = DistributedLockManager(fake_redis)
     token = await manager.acquire_lock("owned", ttl=10, blocking=False)
+    assert token is not None
     watchdog = manager._watchdog_tasks["owned"]
 
     assert await manager.release_lock("owned", "wrong-token") is False
@@ -166,14 +211,14 @@ async def test_wrong_token_cannot_stop_owner_watchdog(fake_redis):
 
 
 @pytest.mark.asyncio
-async def test_lock_wait_timeout_and_ttl_validation(fake_redis):
+async def test_lock_wait_timeout_and_ttl_validation(fake_redis: FakeRedis, monkeypatch: pytest.MonkeyPatch) -> None:
     manager = DistributedLockManager(fake_redis)
     manager.RETRY_INTERVAL = 0.01
 
-    async def not_acquired(*_args, **_kwargs):
+    async def not_acquired(*_args: object, **_kwargs: object) -> None:
         return None
 
-    fake_redis.set = not_acquired
+    monkeypatch.setattr(fake_redis, "set", not_acquired)
     started = time.monotonic()
     assert await manager.acquire_lock("busy", blocking_timeout=0.03) is None
     assert time.monotonic() - started < 0.25
@@ -184,90 +229,64 @@ async def test_lock_wait_timeout_and_ttl_validation(fake_redis):
     await manager.close()
 
 
-class FakeAuthWebSocket:
-    def __init__(self, incoming=None, accept_error=None):
-        self.incoming = list(incoming or [])
-        self.accept_error = accept_error
-        self.headers = {}
-        self.closed = None
-        self.sent = []
-
-    async def accept(self):
-        if self.accept_error:
-            raise self.accept_error
-
-    async def receive_text(self):
-        if not self.incoming:
-            raise WebSocketDisconnect()
-        value = self.incoming.pop(0)
-        if isinstance(value, BaseException):
-            raise value
-        return value
-
-    async def send_json(self, payload):
-        self.sent.append(payload)
-
-    async def close(self, code=1000, reason=""):
-        self.closed = (code, reason)
-
-
 VALID_ADDRESS = "0x" + "1" * 40
 
 
 @pytest.mark.asyncio
-async def test_auth_non_object_and_accept_failure_always_release_quota():
+async def test_auth_non_object_and_accept_failure_always_release_quota() -> None:
     from app.controllers import monitor
     from app.services.websocket_manager import WebSocketManager
 
     monitor._pending_auth_count = 0
-    ws = FakeAuthWebSocket(["[]"])
-    await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, None, WebSocketManager())
-    assert ws.closed[0] == 4001
+    ws = FakeWebSocket(["[]"])
+    await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, AsyncSession(), WebSocketManager())
+    assert ws.closed is not None and ws.closed[0] == 4001
     assert monitor._pending_auth_count == 0
 
-    failing = FakeAuthWebSocket(accept_error=RuntimeError("accept failed"))
+    failing = FakeWebSocket(accept_error=RuntimeError("accept failed"))
     with pytest.raises(RuntimeError):
-        await monitor.monitor_stream(failing, VALID_ADDRESS, 0.0, None, WebSocketManager())
+        await monitor.monitor_stream(failing, VALID_ADDRESS, 0.0, AsyncSession(), WebSocketManager())
     assert monitor._pending_auth_count == 0
 
 
 @pytest.mark.asyncio
-async def test_auth_verification_failure_does_not_leak_quota(monkeypatch):
+async def test_auth_verification_failure_does_not_leak_quota(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.controllers import monitor
     from app.core import security
     from app.services.websocket_manager import WebSocketManager
 
-    async def fail_verify(_key, _db):
+    async def fail_verify(_key: str, _db: AsyncSession) -> None:
         raise ConnectionError("auth store unavailable")
 
     monkeypatch.setattr(security, "verify_api_key", fail_verify)
     monitor._pending_auth_count = 0
-    ws = FakeAuthWebSocket([json.dumps({"type": "auth", "api_key": "secret"})])
-    await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, None, WebSocketManager())
-    assert ws.closed[0] == 1011
+    ws = FakeWebSocket([json.dumps({"type": "auth", "api_key": "secret"})])
+    await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, AsyncSession(), WebSocketManager())
+    assert ws.closed is not None and ws.closed[0] == 1011
     assert monitor._pending_auth_count == 0
 
 
 @pytest.mark.asyncio
-async def test_initial_subscription_rejects_excessive_address_count():
+async def test_initial_subscription_rejects_excessive_address_count() -> None:
     from app.controllers import monitor
     from app.services.websocket_manager import WebSocketManager
 
     monitor._pending_auth_count = 0
     addresses = ",".join([VALID_ADDRESS] * 101)
-    ws = FakeAuthWebSocket()
-    await monitor.monitor_stream(ws, addresses, 0.0, None, WebSocketManager())
-    assert ws.closed[0] == 4001
+    ws = FakeWebSocket()
+    await monitor.monitor_stream(ws, addresses, 0.0, AsyncSession(), WebSocketManager())
+    assert ws.closed is not None and ws.closed[0] == 4001
     assert monitor._pending_auth_count == 0
 
 
 @pytest.mark.asyncio
-async def test_websocket_send_timeout_and_duplicate_id_cleanup():
+async def test_websocket_send_timeout_and_duplicate_id_cleanup() -> None:
     from app.schemas import MonitorStreamMessage, MonitorSubscription
     from app.services.websocket_manager import WebSocketManager
 
-    class SlowWebSocket(FakeAuthWebSocket):
-        async def send_json(self, _payload):
+    class SlowWebSocket(FakeWebSocket):
+        @typing_extensions.override
+        async def send_json(self, data: object, mode: str = "text") -> None:
             await asyncio.sleep(60)
 
     manager = WebSocketManager()
@@ -284,11 +303,11 @@ async def test_websocket_send_timeout_and_duplicate_id_cleanup():
     assert not manager.active_connections
 
     await manager.connect(
-        FakeAuthWebSocket(), "same", MonitorSubscription(addresses=[VALID_ADDRESS])
+        FakeWebSocket(), "same", MonitorSubscription(addresses=[VALID_ADDRESS])
     )
     replacement_address = "0x" + "2" * 40
     await manager.connect(
-        FakeAuthWebSocket(), "same", MonitorSubscription(addresses=[replacement_address])
+        FakeWebSocket(), "same", MonitorSubscription(addresses=[replacement_address])
     )
     assert VALID_ADDRESS not in manager.address_subscriptions
     assert manager.address_subscriptions[replacement_address] == {"same"}
@@ -296,12 +315,13 @@ async def test_websocket_send_timeout_and_duplicate_id_cleanup():
 
 
 @pytest.mark.asyncio
-async def test_close_all_is_bounded_and_clears_every_connection():
+async def test_close_all_is_bounded_and_clears_every_connection() -> None:
     from app.schemas import MonitorSubscription
     from app.services.websocket_manager import WebSocketManager
 
-    class SlowCloseWebSocket(FakeAuthWebSocket):
-        async def close(self, _code=1000, _reason=""):
+    class SlowCloseWebSocket(FakeWebSocket):
+        @typing_extensions.override
+        async def close(self, code: int = 1000, reason: str | None = None) -> None:
             await asyncio.sleep(60)
 
     manager = WebSocketManager()
@@ -317,15 +337,15 @@ async def test_close_all_is_bounded_and_clears_every_connection():
 
 
 @pytest.mark.asyncio
-async def test_lifespan_cleans_up_on_body_and_startup_failures(monkeypatch):
+async def test_lifespan_cleans_up_on_body_and_startup_failures(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.main as main_module
 
     events = []
 
-    async def initialize():
+    async def initialize() -> None:
         events.append("initialized")
 
-    async def shutdown():
+    async def shutdown() -> None:
         events.append("shutdown")
 
     monkeypatch.setattr(main_module, "init_container", initialize)
@@ -337,7 +357,7 @@ async def test_lifespan_cleans_up_on_body_and_startup_failures(monkeypatch):
             raise RuntimeError("body failed")
     assert events == ["initialized", "shutdown"]
 
-    def invalid_settings(_self):
+    def invalid_settings(_self: object) -> None:
         raise ValueError("invalid production settings")
 
     monkeypatch.setattr(main_module.settings.__class__, "validate_security", invalid_settings)
@@ -352,21 +372,22 @@ async def test_lifespan_cleans_up_on_body_and_startup_failures(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_broadcast_releases_clients_concurrently():
+async def test_broadcast_releases_clients_concurrently() -> None:
     from app.schemas import MonitorStreamMessage, MonitorSubscription
     from app.services.websocket_manager import WebSocketManager
 
     both_started = asyncio.Event()
     started = 0
 
-    class BarrierWebSocket(FakeAuthWebSocket):
-        async def send_json(self, payload):
+    class BarrierWebSocket(FakeWebSocket):
+        @typing_extensions.override
+        async def send_json(self, data: object, mode: str = "text") -> None:
             nonlocal started
             started += 1
             if started == 2:
                 both_started.set()
             await both_started.wait()
-            self.sent.append(payload)
+            await super().send_json(data, mode)
 
     manager = WebSocketManager()
     await manager.connect(BarrierWebSocket(), "one", MonitorSubscription(addresses=[]))
@@ -379,29 +400,29 @@ async def test_broadcast_releases_clients_concurrently():
 
 
 @pytest.mark.asyncio
-async def test_di_risk_sync_factory_is_not_shadowed_by_dependency():
+async def test_di_risk_sync_factory_is_not_shadowed_by_dependency() -> None:
     from app.core.di import create_container
     from app.core.lock_manager import reset_lock_manager
     from app.core.message_queue import reset_message_queue
     from app.services.risk_sync_service import RiskSyncService
 
     container = create_container()
-    container._cache = object()
-    service = container.get_risk_sync_service(object())
+    container._cache = CacheService()
+    service = container.get_risk_sync_service(AsyncSession())
     assert isinstance(service, RiskSyncService)
     await reset_lock_manager()
     await reset_message_queue()
 
 
 @pytest.mark.asyncio
-async def test_real_subscriber_loop_consumes_batch_and_stops_cleanly(fake_redis):
+async def test_real_subscriber_loop_consumes_batch_and_stops_cleanly(fake_redis: FakeRedis) -> None:
     queue = MessageQueue(fake_redis)
     queue.BLOCK_TIMEOUT = 5
     queue.RECLAIM_IDLE_TIME_MS = 0
     handled = 0
     all_handled = asyncio.Event()
 
-    async def handler(_message):
+    async def handler(_message: MessageEnvelope) -> None:
         nonlocal handled
         handled += 1
         if handled == 50:
@@ -420,7 +441,7 @@ async def test_real_subscriber_loop_consumes_batch_and_stops_cleanly(fake_redis)
 
 
 @pytest.mark.asyncio
-async def test_fifty_concurrent_lock_attempts_have_exactly_one_winner(fake_redis):
+async def test_fifty_concurrent_lock_attempts_have_exactly_one_winner(fake_redis: FakeRedis) -> None:
     manager = DistributedLockManager(fake_redis)
     results = await asyncio.gather(
         *(manager.acquire_lock("contended", ttl=2, blocking=False) for _ in range(50))
@@ -432,12 +453,12 @@ async def test_fifty_concurrent_lock_attempts_have_exactly_one_winner(fake_redis
 
 
 @pytest.mark.asyncio
-async def test_websocket_event_type_filtering():
+async def test_websocket_event_type_filtering() -> None:
     from app.schemas import MonitorStreamMessage, MonitorSubscription
     from app.services.websocket_manager import WebSocketManager
 
     manager = WebSocketManager()
-    ws = FakeAuthWebSocket()
+    ws = FakeWebSocket()
     await manager.connect(
         ws,
         "filtered",
@@ -451,25 +472,25 @@ async def test_websocket_event_type_filtering():
 
 
 @pytest.mark.asyncio
-async def test_subscribe_and_partial_update_preserve_protocol_state(monkeypatch):
+async def test_subscribe_and_partial_update_preserve_protocol_state(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.controllers import monitor
     from app.core import security
     from app.services.websocket_manager import WebSocketManager
 
-    async def valid_key(_key, _db):
+    async def valid_key(_key: str, _db: AsyncSession) -> bool:
         return True
 
     class EmptyRepository:
-        async def get_by_address(self, _address):
+        async def get_by_address(self, _address: str) -> None:
             return None
 
     class Container:
-        def get_address_repository(self, _db):
+        def get_address_repository(self, _db: AsyncSession) -> EmptyRepository:
             return EmptyRepository()
 
     monkeypatch.setattr(security, "verify_api_key", valid_key)
     monkeypatch.setattr(monitor, "get_container", lambda: Container())
-    ws = FakeAuthWebSocket(
+    ws = FakeWebSocket(
         [
             json.dumps({"type": "auth", "api_key": "secret"}),
             json.dumps({"type": "subscribe", "data": {"eventTypes": ["risk_alert"]}}),
@@ -477,12 +498,14 @@ async def test_subscribe_and_partial_update_preserve_protocol_state(monkeypatch)
         ]
     )
     manager = WebSocketManager()
-    await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, None, manager)
+    await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, AsyncSession(), manager)
 
     updates = [
         item["data"]
         for item in ws.sent
-        if item["type"] == "system" and item["data"].get("event") == "subscription_updated"
+        if item["type"] == "system"
+        and isinstance(item["data"], dict)
+        and item["data"].get("event") == "subscription_updated"
     ]
     assert updates[0]["event_types"] == ["risk_alert"]
     assert updates[1]["event_types"] == ["transaction"]

@@ -6,7 +6,7 @@ FidesOrigin Blockscout 服务(重构版)
 import asyncio
 import ipaddress
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -16,12 +16,15 @@ from app.config import get_settings
 from app.core.exceptions import BlockscoutAPIException
 from app.core.logging import get_logger
 
+if TYPE_CHECKING:
+    from app.services.cache_service import CacheService
+
 
 # [P1-006 Fix] 断路器开路专用异常,避免 tenacity 无效重试
 class CircuitBreakerOpenException(BlockscoutAPIException):
     """断路器已开路,无需重试"""
 
-    def __init__(self, message: str = "Circuit breaker is open - too many consecutive failures"):
+    def __init__(self, message: str = "Circuit breaker is open - too many consecutive failures") -> None:
         super().__init__(message=message, status_code=503)
 
 
@@ -36,7 +39,7 @@ BlockscoutAPIError = BlockscoutAPIException
 class _ResponseTooLarge(BlockscoutAPIException):
     """上游响应体超过 BlockscoutService.MAX_RESPONSE_BYTES，读取已中止"""
 
-    def __init__(self, limit: int):
+    def __init__(self, limit: int) -> None:
         super().__init__(
             message=f"Response body exceeded the {limit}-byte limit; read aborted",
             status_code=413,
@@ -141,7 +144,7 @@ class BlockscoutService:
     #: 同时保证被篡改或出故障的上游无法用一个超大 body 打爆后端进程内存。
     MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
-    def __init__(self, cache=None):
+    def __init__(self, cache: "CacheService | None" = None) -> None:
         raw_url = settings.BLOCKSCOUT_BASE_URL.rstrip("/")
         # [P2-7 Fix] SSRF 防护：初始化时校验 base_url
         if raw_url and not _validate_blockscout_url(raw_url):
@@ -153,7 +156,7 @@ class BlockscoutService:
         self.base_url = raw_url
         self.api_key = settings.BLOCKSCOUT_API_KEY
         self.timeout = settings.BLOCKSCOUT_TIMEOUT
-        self._semaphore = None
+        self._semaphore: asyncio.Semaphore | None = None
         self._client: httpx.AsyncClient | None = None
         self._failure_count = 0
         self._circuit_open = False
@@ -192,7 +195,7 @@ class BlockscoutService:
             logger.info("blockscout_service_disconnected")
 
     # [M-4 Fix] 断路器状态持久化方法
-    async def _load_circuit_state(self):
+    async def _load_circuit_state(self) -> None:
         """从 Redis 加载断路器状态"""
         if self._cache is None:
             return
@@ -210,7 +213,7 @@ class BlockscoutService:
         except Exception as e:
             logger.warning("blockscout_circuit_load_failed", error=str(e))
 
-    async def _save_circuit_state(self):
+    async def _save_circuit_state(self) -> None:
         """保存断路器状态到 Redis"""
         if self._cache is None:
             return
@@ -223,7 +226,7 @@ class BlockscoutService:
         except Exception as e:
             logger.warning("blockscout_circuit_save_failed", error=str(e))
 
-    def _get_semaphore(self):
+    def _get_semaphore(self) -> asyncio.Semaphore:
         """获取已初始化的信号量(P0-001 修复:信号量已在 connect() 中同步初始化)"""
         if self._semaphore is None:
             # 安全回退:如果 connect() 未被调用,延迟初始化(非竞态安全,但保证可用)
@@ -258,7 +261,7 @@ class BlockscoutService:
             body += chunk
         return body
 
-    def _check_circuit(self):
+    def _check_circuit(self) -> None:
         """检查断路器状态（[AUDIT FIX 2026-09-18 R3-H4] 半开探测：
         原实现断路器打开后永久拒绝直到进程重启。现超过冷却期（CIRCUIT_TTL）
         放行一次试探请求，成功则由 _record_success 关闭断路器）"""
@@ -273,7 +276,7 @@ class BlockscoutService:
             self._half_open_probe_active = True
             logger.info("blockscout_circuit_half_open_probe")
 
-    async def _record_success(self):
+    async def _record_success(self) -> None:
         """记录成功,重置失败计数并持久化"""
         if self._failure_count > 0:
             self._failure_count = 0
@@ -286,7 +289,7 @@ class BlockscoutService:
             except Exception as e:
                 logger.warning("blockscout_circuit_save_failed", error=str(e))
 
-    async def _record_failure(self):
+    async def _record_failure(self) -> None:
         """记录失败,检查断路器并持久化"""
         self._failure_count += 1
         if self._failure_count >= self._circuit_threshold:
@@ -343,6 +346,8 @@ class BlockscoutService:
                     # 没有任何大小上限 —— 被篡改或出故障的上游只要返回一个超大 body
                     # 就能打爆后端进程内存。改为 client.stream() + 逐块累计，超过
                     # MAX_RESPONSE_BYTES 立即中止读取。
+                    if self._client is None:
+                        raise BlockscoutAPIException("Blockscout client closed")
                     async with self._client.stream(
                         method=method, url=url, params=params, json=json_data
                     ) as response:
@@ -380,6 +385,9 @@ class BlockscoutService:
                             f"Invalid JSON response: {str(e)}", status_code=502
                         ) from e
 
+                    if not isinstance(data, dict):
+                        await self._record_failure()
+                        raise BlockscoutAPIException("Expected a JSON object", status_code=502)
                     await self._record_success()
                     return data
                 except _ResponseTooLarge:
@@ -411,7 +419,7 @@ class BlockscoutService:
     # ==================== 重试策略 ====================
 
     @staticmethod
-    def _should_retry_blockscout(exc: Exception) -> bool:
+    def _should_retry_blockscout(exc: BaseException) -> bool:
         """[AUDIT FIX 2026-09-24 B8] 排除断路器开路异常与确定性 4xx。
 
         原谓词对一切 BlockscoutAPIException（含 404/400/422）都重试 3 次：
@@ -422,7 +430,7 @@ class BlockscoutService:
             return False
         if not isinstance(exc, BlockscoutAPIException):
             return False
-        status = getattr(exc, "status_code", None)
+        status = exc.status_code
         if status is None:
             return True  # 无状态码（网络错误包装）→ 可重试
         return status >= 500 or status == 429

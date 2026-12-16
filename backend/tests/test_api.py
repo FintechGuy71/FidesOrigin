@@ -1,26 +1,22 @@
 """
 FidesOrigin API 单元测试
 """
-import asyncio
 import hashlib
-import os
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import AsyncGenerator, Optional
+from datetime import UTC, datetime, timedelta
 
 import pytest
-import pytest_asyncio
-from httpx import AsyncClient, ASGITransport
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import Base
-from app.core.di import get_db
-from app.main import app
 from app.models import (
-    APIKey, Address, AddressRisk, AddressReport, Base, RiskEvent,
-    RiskLevel, RiskRule, RiskStatus, Transaction
+    AddressRisk,
+    APIKey,
+    RiskLevel,
+    RiskRule,
+    RiskStatus,
+    Transaction,
 )
-
 
 # ==================== 测试数据工厂 ====================
 
@@ -39,7 +35,7 @@ async def create_test_address_risk(
         risk_level=risk_level,
         status=RiskStatus.PENDING,
         report_count=0,
-        created_at=datetime.now(timezone.utc)
+        created_at=datetime.now(UTC)
     )
     db.add(address_risk)
     await db.commit()
@@ -61,11 +57,11 @@ async def create_test_transaction(
         to_address="0x8ba1f109551bd432803012645hac136c82c3e8c",
         value="1.000000000000000000",
         block_number=1000000,
-        block_timestamp=datetime.now(timezone.utc),
+        block_timestamp=datetime.now(UTC),
         risk_score=30.0,
         risk_level=RiskLevel.LOW,
         status="confirmed",
-        created_at=datetime.now(timezone.utc)
+        created_at=datetime.now(UTC)
     )
     db.add(transaction)
     await db.commit()
@@ -93,7 +89,7 @@ async def create_test_risk_rule(
         tags=["test"],
         is_active=is_active,
         priority=100,
-        created_at=datetime.now(timezone.utc)
+        created_at=datetime.now(UTC)
     )
     db.add(rule)
     await db.commit()
@@ -105,10 +101,11 @@ async def create_test_api_key(
     db: AsyncSession,
     key: str = "test-api-key-valid",
     is_active: bool = True,
-    expires_at: Optional[datetime] = None
+    expires_at: datetime | None = None
 ) -> APIKey:
     """创建测试 API Key"""
     import hmac
+
     from app.config import get_settings
     _settings = get_settings()
     pepper = _settings.API_KEY_PEPPER or _settings.SECRET_KEY
@@ -134,7 +131,7 @@ async def create_test_api_key(
 # ==================== 认证测试 ====================
 
 @pytest.mark.asyncio
-async def test_auth_missing_api_key(client):
+async def test_auth_missing_api_key(client: AsyncClient) -> None:
     """测试缺少 API Key 时返回 401"""
     response = await client.get(
         "/api/v1/transaction/0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
@@ -144,7 +141,7 @@ async def test_auth_missing_api_key(client):
 
 
 @pytest.mark.asyncio
-async def test_auth_valid_api_key(client, db_session):
+async def test_auth_valid_api_key(client: AsyncClient, db_session: AsyncSession) -> None:
     """测试有效 API Key 可以访问"""
     await create_test_api_key(db_session, key="valid-test-key")
 
@@ -157,7 +154,7 @@ async def test_auth_valid_api_key(client, db_session):
 
 
 @pytest.mark.asyncio
-async def test_auth_invalid_api_key(client):
+async def test_auth_invalid_api_key(client: AsyncClient) -> None:
     """测试无效 API Key 返回 401"""
     response = await client.get(
         "/api/v1/transaction/0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
@@ -168,9 +165,9 @@ async def test_auth_invalid_api_key(client):
 
 
 @pytest.mark.asyncio
-async def test_auth_expired_api_key(client, db_session):
+async def test_auth_expired_api_key(client: AsyncClient, db_session: AsyncSession) -> None:
     """测试过期 API Key 返回 401"""
-    expired_time = datetime.now(timezone.utc) - timedelta(hours=1)
+    expired_time = datetime.now(UTC) - timedelta(hours=1)
     await create_test_api_key(db_session, key="expired-test-key", expires_at=expired_time)
 
     response = await client.get(
@@ -184,7 +181,7 @@ async def test_auth_expired_api_key(client, db_session):
 # ==================== 基础 API 测试 ====================
 
 @pytest.mark.asyncio
-async def test_health_check(client):
+async def test_health_check(client: AsyncClient) -> None:
     """测试健康检查端点"""
     response = await client.get("/health")
     assert response.status_code == 200
@@ -195,7 +192,7 @@ async def test_health_check(client):
 
 
 @pytest.mark.asyncio
-async def test_root_endpoint(client):
+async def test_root_endpoint(client: AsyncClient) -> None:
     """测试根端点"""
     response = await client.get("/")
     assert response.status_code == 200
@@ -208,7 +205,7 @@ async def test_root_endpoint(client):
 
 @pytest.mark.asyncio
 @pytest.mark.noauth
-async def test_get_transaction_not_found(client):
+async def test_get_transaction_not_found(client: AsyncClient) -> None:
     """测试获取不存在的交易"""
     response = await client.get(
         "/api/v1/transaction/0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
@@ -222,7 +219,7 @@ async def test_get_transaction_not_found(client):
 
 @pytest.mark.asyncio
 @pytest.mark.noauth
-async def test_method_not_allowed(client):
+async def test_method_not_allowed(client: AsyncClient) -> None:
     """测试不允许的方法"""
     response = await client.post("/health")
     # CSRF 中间件跳过带 Authorization header 的请求
@@ -233,7 +230,7 @@ async def test_method_not_allowed(client):
 
 @pytest.mark.asyncio
 @pytest.mark.noauth
-async def test_get_monitor_stats(client):
+async def test_get_monitor_stats(client: AsyncClient) -> None:
     """测试获取监控统计"""
     response = await client.get("/api/v1/monitor/stats")
     assert response.status_code == 200

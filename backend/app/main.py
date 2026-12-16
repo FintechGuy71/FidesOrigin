@@ -6,13 +6,17 @@ FidesOrigin 主入口（重构版）
 import asyncio
 import json
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import State
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import __version__
 from app.config import get_settings
@@ -36,7 +40,7 @@ settings = get_settings()
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """初始化服务，并在启动失败、请求异常和正常退出时统一回收资源。"""
     logger.info("application_starting", version=__version__, env=settings.APP_ENV)
     cleanup_task = None
@@ -53,7 +57,7 @@ async def lifespan(_app: FastAPI):
         await init_container()
         logger.info("di_container_initialized")
 
-        async def _websocket_cleanup_loop():
+        async def _websocket_cleanup_loop() -> None:
             while True:
                 try:
                     await asyncio.sleep(60)
@@ -142,19 +146,19 @@ app.add_middleware(
 
 # 5. 速率限制
 @app.middleware("http")
-async def rate_limit(request, call_next):
+async def rate_limit(request: Request[State], call_next: RequestResponseEndpoint) -> Response:
     return await rate_limit_middleware(request, call_next)
 
 
 # 6. CSRF 保护
 @app.middleware("http")
-async def csrf_protection(request, call_next):
+async def csrf_protection(request: Request[State], call_next: RequestResponseEndpoint) -> Response:
     return await csrf_protection_middleware(request, call_next)
 
 
 # 7. 请求签名验证（敏感端点）
 @app.middleware("http")
-async def request_signature(request, call_next):
+async def request_signature(request: Request[State], call_next: RequestResponseEndpoint) -> Response:
     return await request_signature_middleware(request, call_next)
 
 
@@ -162,7 +166,7 @@ async def request_signature(request, call_next):
 
 
 @app.exception_handler(FidesException)
-async def fides_exception_handler(request, exc: FidesException):
+async def fides_exception_handler(request: Request[State], exc: FidesException) -> JSONResponse:
     """统一异常处理"""
     logger.warning(
         "api_exception",
@@ -195,7 +199,7 @@ async def fides_exception_handler(request, exc: FidesException):
 
 
 @app.exception_handler(Exception)
-async def general_exception_handler(request, exc: Exception):
+async def general_exception_handler(request: Request[State], exc: Exception) -> JSONResponse:
     """通用异常处理 - [Audit Fix #7] 生产环境不暴露内部错误详情"""
     import traceback
 
@@ -260,11 +264,11 @@ app.include_router(public.router)
 
 
 # 版本信息端点
-@app.get("/api/version", tags=["版本信息"])
+@app.get("/api/version", response_model=None, tags=["版本信息"])
 async def api_version(
     # [LOW Fix #24] 生产环境对信息端点添加认证
-    _: str = Depends(get_current_user) if settings.is_production else None,
-):
+    _: str = Depends(get_current_user) if settings.is_production else Query(default=None),
+) -> dict[str, object]:
     """获取 API 版本信息"""
     return {
         "version": "v1",
@@ -278,7 +282,7 @@ async def api_version(
 # [H-6 Fix] 使用纯 ASGI 中间件，不在 request 对象上 monkey-patch 私有属性 _receive
 
 
-class _RequestBodyTooLarge(Exception):
+class _RequestBodyTooLargeError(Exception):
     """请求体超过 MAX_BODY_SIZE_BYTES。
 
     [AUDIT FIX 2026-12-08 P3] 专用异常类型：原实现靠 "too large" 子串匹配
@@ -295,11 +299,11 @@ class ContentSizeLimitMiddleware:
     避免 monkey-patching Request._receive 私有属性。
     """
 
-    def __init__(self, app, max_body_size: int = 10 * 1024 * 1024):
+    def __init__(self, app: ASGIApp, max_body_size: int = 10 * 1024 * 1024) -> None:
         self.app = app
         self.max_body_size = max_body_size
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -341,13 +345,13 @@ class ContentSizeLimitMiddleware:
         total_size = 0
         response_started = False
 
-        async def _tracking_send(message):
+        async def _tracking_send(message: Message) -> None:
             nonlocal response_started
             if message.get("type") == "http.response.start":
                 response_started = True
             await send(message)
 
-        async def _sized_receive():
+        async def _sized_receive() -> Message:
             nonlocal total_size
             message = await receive()
             if message.get("type") == "http.request":
@@ -360,7 +364,7 @@ class ContentSizeLimitMiddleware:
                         size=total_size,
                         max_size=self.max_body_size,
                     )
-                    raise _RequestBodyTooLarge()
+                    raise _RequestBodyTooLargeError()
             return message
 
         # [AUDIT FIX 2026-09-18 R3-M19] 原 _sized_receive 抛 RuntimeError 无任何
@@ -370,7 +374,7 @@ class ContentSizeLimitMiddleware:
         # 第二个 http.response.start（连接直接损坏成 500/断连）。
         try:
             await self.app(scope, _sized_receive, _tracking_send)
-        except _RequestBodyTooLarge:
+        except _RequestBodyTooLargeError:
             if response_started:
                 return
             await send(
@@ -402,7 +406,7 @@ app.add_middleware(ContentSizeLimitMiddleware, max_body_size=settings.MAX_BODY_S
 
 
 @app.middleware("http")
-async def sql_query_timeout(request, call_next):
+async def sql_query_timeout(request: Request[State], call_next: RequestResponseEndpoint) -> Response:
     """整请求超时中间件（历史名 sql_query_timeout，实际不只覆盖 SQL）。
 
     [AUDIT 2026-12-10 findings/06 P2] 名称、docstring 与配置项
@@ -452,22 +456,22 @@ async def sql_query_timeout(request, call_next):
 
 # 安全响应头
 @app.middleware("http")
-async def security_headers(request, call_next):
+async def security_headers(request: Request[State], call_next: RequestResponseEndpoint) -> Response:
     return await security_headers_middleware(request, call_next)
 
 
 # 请求追踪
 @app.middleware("http")
-async def request_tracing(request, call_next):
+async def request_tracing(request: Request[State], call_next: RequestResponseEndpoint) -> Response:
     return await request_tracing_middleware(request, call_next)
 
 
 # ==================== 根路由 ====================
-@app.get("/")
+@app.get("/", response_model=None)
 async def root(
     # [LOW Fix #24] 生产环境对根端点添加认证
-    _: str = Depends(get_current_user) if settings.is_production else None,
-):
+    _: str = Depends(get_current_user) if settings.is_production else Query(default=None),
+) -> dict[str, object]:
     """根端点 - API 信息"""
     return {
         "name": "FidesOrigin",
@@ -480,14 +484,14 @@ async def root(
 # ==================== 健康检查 ====================
 
 
-@app.get("/health", tags=["健康检查"])
-async def health_check():
+@app.get("/health", response_model=None, tags=["健康检查"])
+async def health_check() -> dict[str, str]:
     """健康检查端点"""
     return {"status": "healthy", "version": __version__, "timestamp": datetime.now(UTC).isoformat()}
 
 
-@app.get("/ready", tags=["健康检查"])
-async def readiness_check():
+@app.get("/ready", response_model=None, tags=["健康检查"])
+async def readiness_check() -> dict[str, str] | JSONResponse:
     """就绪检查端点"""
     try:
         container = get_container()

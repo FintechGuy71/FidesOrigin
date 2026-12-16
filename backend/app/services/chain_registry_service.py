@@ -18,7 +18,7 @@ import asyncio
 import logging
 import re
 import time
-from typing import Optional
+from contextlib import suppress
 from urllib.parse import urlsplit
 
 import httpx
@@ -61,11 +61,11 @@ class ChainRegistryService:
     def __init__(self) -> None:
         self._cache: dict[str, tuple[float, bool]] = {}
         self._cache_ttl = 60
-        self._client: Optional[httpx.AsyncClient] = None
-        self._client_loop = None
-        self._semaphore: Optional[asyncio.Semaphore] = None
+        self._client: httpx.AsyncClient | None = None
+        self._client_loop: asyncio.AbstractEventLoop | None = None
+        self._semaphore: asyncio.Semaphore | None = None
         self._failure_count = 0
-        self._circuit_opened_at: Optional[float] = None
+        self._circuit_opened_at: float | None = None
         self._half_open_probe_active = False
 
     def _rpc_urls(self) -> list[str]:
@@ -86,10 +86,8 @@ class ChainRegistryService:
             self._client = None
             aclose = getattr(stale, "aclose", None)
             if aclose is not None:
-                try:
+                with suppress(Exception):  # best effort cleanup
                     await aclose()
-                except Exception:  # pragma: no cover - best effort cleanup
-                    pass
 
         if self._client is None:
             self._client = httpx.AsyncClient(
@@ -108,10 +106,8 @@ class ChainRegistryService:
         if client is not None:
             aclose = getattr(client, "aclose", None)
             if aclose is not None:
-                try:
+                with suppress(Exception):  # best effort cleanup
                     await aclose()
-                except Exception:  # pragma: no cover - best effort cleanup
-                    pass
 
     # ==================== 熔断器 ====================
 
@@ -147,17 +143,19 @@ class ChainRegistryService:
         if self._failure_count >= self.CIRCUIT_FAILURE_THRESHOLD:
             self._circuit_opened_at = time.monotonic()
             logger.warning(
-                "chain_registry_circuit_opened",
-                failure_count=self._failure_count,
-                threshold=self.CIRCUIT_FAILURE_THRESHOLD,
+                "chain_registry_circuit_opened failure_count=%s threshold=%s",
+                self._failure_count,
+                self.CIRCUIT_FAILURE_THRESHOLD,
             )
 
     # ==================== 链读 ====================
 
-    async def _rpc_call(self, rpc_url: str, payload: dict, timeout: float) -> bool:
+    async def _rpc_call(self, rpc_url: str, payload: dict[str, object], timeout: float) -> bool:
         """执行一次 eth_call（受共享信号量与 deadline 约束）。"""
         client = await self._get_client()
         semaphore = self._semaphore
+        if semaphore is None:
+            raise RuntimeError("RPC client has been closed")
         async with semaphore:
             response = await asyncio.wait_for(
                 client.post(rpc_url, json=payload), timeout=timeout

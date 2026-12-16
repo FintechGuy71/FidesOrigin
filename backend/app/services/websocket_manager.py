@@ -8,6 +8,7 @@ import math
 from datetime import UTC, datetime, timedelta
 
 from fastapi import WebSocket
+from starlette.datastructures import State
 
 from app.config import get_settings
 from app.core.logging import get_logger
@@ -38,8 +39,8 @@ class WebSocketManager:
     SEND_TIMEOUT_SECONDS = 10.0
     CLOSE_TIMEOUT_SECONDS = 5.0
 
-    def __init__(self):
-        self.active_connections: dict[str, WebSocket] = {}
+    def __init__(self) -> None:
+        self.active_connections: dict[str, WebSocket[State]] = {}
         self.address_subscriptions: dict[str, set[str]] = {}
         self.connection_configs: dict[str, MonitorSubscription] = {}
         self.connection_times: dict[str, datetime] = {}
@@ -49,7 +50,7 @@ class WebSocketManager:
         self.max_connections = _settings.MONITOR_MAX_CONNECTIONS
 
     async def connect(
-        self, websocket: WebSocket, client_id: str, subscription: MonitorSubscription
+        self, websocket: WebSocket[State], client_id: str, subscription: MonitorSubscription
     ) -> bool:
         """
         接受新连接
@@ -269,7 +270,7 @@ class WebSocketManager:
             ),
         )
 
-    def get_stats(self) -> dict:
+    def get_stats(self) -> dict[str, object]:
         """获取连接统计"""
         return {
             "total_connections": len(self.active_connections),

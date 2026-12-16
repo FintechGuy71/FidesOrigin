@@ -4,6 +4,8 @@ import asyncio
 import math
 import secrets
 import time
+from types import TracebackType
+from typing import Self
 
 import redis.asyncio as redis
 from redis.asyncio import Redis
@@ -24,9 +26,9 @@ class DistributedLockManager:
     WATCHDOG_INTERVAL = 10
     RETRY_INTERVAL = 0.5
 
-    def __init__(self, redis_client: Redis | None = None):
+    def __init__(self, redis_client: Redis | None = None) -> None:
         self._redis = redis_client
-        self._watchdog_tasks: dict[str, asyncio.Task] = {}
+        self._watchdog_tasks: dict[str, asyncio.Task[None]] = {}
         self._watchdog_tokens: dict[str, str] = {}
 
     async def _get_redis(self) -> Redis:
@@ -173,7 +175,7 @@ class DistributedLockManager:
         # 短 TTL 也必须至少在到期前续租一次；长 TTL 保持原有 10 秒上限。
         interval = max(0.1, min(float(self.WATCHDOG_INTERVAL), ttl / 3.0))
 
-        async def watchdog():
+        async def watchdog() -> None:
             try:
                 while True:
                     await asyncio.sleep(interval)
@@ -203,7 +205,7 @@ class DistributedLockManager:
 
     def _stop_watchdog(
         self, resource: str, expected_token: str | None = None
-    ) -> asyncio.Task | None:
+    ) -> asyncio.Task[None] | None:
         if expected_token is not None and self._watchdog_tokens.get(resource) != expected_token:
             return None
         task = self._watchdog_tasks.pop(resource, None)
@@ -245,10 +247,10 @@ class DistributedLockManager:
     async def is_chain_write_locked(self) -> bool:
         return await self.is_locked("chain:write")
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None) -> None:
         await self.close()
 
 

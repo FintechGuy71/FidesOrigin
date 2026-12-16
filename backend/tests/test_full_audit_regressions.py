@@ -2,26 +2,40 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 
 import fakeredis.aioredis
 import pytest
 import pytest_asyncio
+from fastapi import Response
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.controllers import auth as auth_controller
 from app.core import security
 from app.core.exceptions import ValidationException
-from app.models import RiskLevel
+from app.models import RiskLevel, RiskRule
+from app.repositories.address_repository import AddressRepository
+from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.schemas import RiskRuleCreate
+from app.services.alert_service import AlertService
+from app.services.blockscout_service import BlockscoutService
 from app.services.cache_service import CacheService
 from app.services.risk_engine_service import RiskEngineService, RiskRuleStrategy
 from app.services.risk_sync_service import RiskSyncService
+from tests.http_support import make_request
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from redis.asyncio import Redis
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True, loop_scope="session")
-async def setup_test_database():
+async def setup_test_database() -> AsyncIterator[None]:
     """These unit tests do not need the shared PostgreSQL fixture."""
     yield
 
@@ -34,45 +48,36 @@ def test_local_rate_limit_uses_custom_limit() -> None:
 
 
 @pytest.mark.asyncio
-async def test_outer_rate_limit_cannot_be_rotated_with_random_api_keys(monkeypatch) -> None:
+async def test_outer_rate_limit_cannot_be_rotated_with_random_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = []
 
     class Limiter:
-        async def is_allowed(self, key):
+        async def is_allowed(self, key: str) -> bool:
             seen.append(key)
             return True
 
-        async def get_remaining(self, _key):
+        async def get_remaining(self, _key: str) -> int:
             return 1
 
     monkeypatch.setattr(security, "get_rate_limiter", lambda: Limiter())
-    request = SimpleNamespace(
-        url=SimpleNamespace(path="/api/v1/auth/login"),
-        headers={"X-API-Key": "attacker-controlled"},
-        client=SimpleNamespace(host="127.0.0.1"),
-    )
+    async def call_next(_: object) -> Response:
+        return Response()
 
-    async def call_next(_):
-        return SimpleNamespace(headers={})
-
-    await security.rate_limit_middleware(request, call_next)
-    request.headers["X-API-Key"] = "different-random-value"
-    await security.rate_limit_middleware(request, call_next)
+    for key in ("attacker-controlled", "different-random-value"):
+        request = make_request({"X-API-Key": key}, path="/api/v1/auth/login")
+        await security.rate_limit_middleware(request, call_next)
     assert seen == ["ip:127.0.0.1", "ip:127.0.0.1"]
 
 
-def test_trusted_proxy_supports_cidr_and_rejects_invalid_forwarded_ip(monkeypatch) -> None:
+def test_trusted_proxy_supports_cidr_and_rejects_invalid_forwarded_ip(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         security,
         "get_settings",
         lambda: SimpleNamespace(TRUSTED_PROXIES=["10.0.0.0/8"]),
     )
-    request = SimpleNamespace(
-        client=SimpleNamespace(host="10.2.3.4"),
-        headers={"X-Forwarded-For": "203.0.113.9, 10.2.3.4"},
-    )
+    request = make_request({"X-Forwarded-For": "203.0.113.9, 10.2.3.4"}, host="10.2.3.4")
     assert security._get_client_ip(request) == "203.0.113.9"
-    request.headers["X-Forwarded-For"] = "not-an-ip"
+    request = make_request({"X-Forwarded-For": "not-an-ip"}, host="10.2.3.4")
     assert security._get_client_ip(request) == "10.2.3.4"
 
 
@@ -102,7 +107,7 @@ async def test_local_cache_is_bounded_and_nx_does_not_overwrite() -> None:
 
 
 @pytest.mark.asyncio
-async def test_login_attempts_are_reserved_atomically_in_memory(monkeypatch) -> None:
+async def test_login_attempts_are_reserved_atomically_in_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         auth_controller,
         "get_settings",
@@ -117,12 +122,12 @@ async def test_login_attempts_are_reserved_atomically_in_memory(monkeypatch) -> 
     assert sum(not allowed for allowed, _ in results) == 15
 
 
-async def _no_redis():
+async def _no_redis() -> None:
     return None
 
 
 @pytest.mark.asyncio
-async def test_login_attempts_are_atomic_with_redis(monkeypatch) -> None:
+async def test_login_attempts_are_atomic_with_redis(monkeypatch: pytest.MonkeyPatch) -> None:
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr(
         auth_controller,
@@ -140,29 +145,34 @@ async def test_login_attempts_are_atomic_with_redis(monkeypatch) -> None:
     assert sum(allowed for allowed, _ in results) == 3
 
 
-async def _redis_cache(redis):
+async def _redis_cache(redis: Redis) -> SimpleNamespace:
     return SimpleNamespace(is_connected=True, redis=redis)
 
 
 @pytest.mark.asyncio
-async def test_rule_score_is_clamped_to_factor_contract(monkeypatch) -> None:
+async def test_rule_score_is_clamped_to_factor_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     class HugeStrategy(RiskRuleStrategy):
-        async def evaluate(self, _address, _chain, _rule, _db, _blockscout):
+        async def evaluate(self, _address: str, _chain: str, _rule: RiskRule, _db: AsyncSession, _blockscout: BlockscoutService) -> tuple[float, str]:
             return 1_000, "overflow"
 
-    engine = RiskEngineService(None, None, None, None, None, None, None)
+    db = AsyncSession()
+    engine = RiskEngineService(
+        db, BlockscoutService(), CacheService(), AlertService(),
+        AddressRepository(db), TransactionRepository(db), RuleRepository(db),
+    )
     # [AUDIT 2026-12-09 P2] 原实现手工构造 pytest.MonkeyPatch() 且从不 undo：
     # STRATEGIES 是 RiskEngineService 的类属性（risk_engine_service.py:383），
     # "test" 条目会一直留在整个会话里，后续任何遍历 STRATEGIES 或评估名为 test
     # 的规则的用例都会被污染。改用内建 monkeypatch fixture（用例结束自动 undo）。
     monkeypatch.setitem(RiskEngineService.STRATEGIES, "test", HugeStrategy)
-    score, _ = await engine._evaluate_rule("0x0", "sepolia", SimpleNamespace(name="test"))
+    score, _ = await engine._evaluate_rule("0x0", "sepolia", RiskRule(name="test"))
     assert score == 100
 
 
 def test_rule_schema_rejects_unknown_db_enum_and_bad_threshold() -> None:
     with pytest.raises(ValidationError):
         RiskRuleCreate(
+            description=None,
             name="sanctioned_list",
             rule_type="sanctions",
             category="compliance",
@@ -170,12 +180,14 @@ def test_rule_schema_rejects_unknown_db_enum_and_bad_threshold() -> None:
         )
     with pytest.raises(ValidationError):
         RiskRuleCreate(
+            description=None,
             name="large_amount_transfer",
             rule_type="THRESHOLD",
             category="amount",
             condition={"threshold_eth": 0},
         )
     rule = RiskRuleCreate(
+            description=None,
         name="large_amount_transfer",
         rule_type="threshold",
         category="amount",
@@ -186,7 +198,7 @@ def test_rule_schema_rejects_unknown_db_enum_and_bad_threshold() -> None:
 
 @pytest.mark.asyncio
 async def test_invalid_transaction_value_is_not_silently_zeroed() -> None:
-    repo = TransactionRepository(None)
+    repo = TransactionRepository(AsyncSession())
     with pytest.raises(ValidationException):
         await repo.create(
             tx_hash="0x" + "1" * 64,
@@ -200,34 +212,23 @@ async def test_invalid_transaction_value_is_not_silently_zeroed() -> None:
 
 @pytest.mark.asyncio
 async def test_sync_confirmation_preserves_analysis_evidence() -> None:
-    calls = []
-
-    class Repo:
-        async def create_or_update(self, **kwargs):
-            calls.append(kwargs)
-
-    class Cache:
-        @staticmethod
-        def risk_key(address, chain):
-            return f"{chain}:{address}"
-
-        async def delete(self, _):
-            return 1
-
-    service = RiskSyncService(None, Cache(), None, Repo(), lock_manager=SimpleNamespace(), message_queue=SimpleNamespace())
+    repo = MagicMock(spec_set=AddressRepository)
+    service = RiskSyncService(AsyncSession(), CacheService(), AlertService(), repo)
     await service.handle_message_queue_update("0x0", 80, RiskLevel.HIGH.value, "sepolia")
-    assert calls[0]["risk_factors"] is None
-    assert calls[0]["status"] is None
+    repo.create_or_update.assert_awaited_once()
+    assert repo.create_or_update.await_args.kwargs["risk_factors"] is None
+    assert repo.create_or_update.await_args.kwargs["status"] is None
 
 
-def test_explicit_database_url_is_honored() -> None:
+def test_explicit_database_url_is_honored(monkeypatch: pytest.MonkeyPatch) -> None:
     url = "postgresql+asyncpg://user:pass@db.example:5432/fides?sslmode=require"
-    settings = Settings(DATABASE_URL=url, _env_file=None)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    settings = Settings.model_validate({"DATABASE_URL": url})
     assert url == settings.DATABASE_URL
 
 
 @pytest.mark.asyncio
-async def test_refresh_family_revocation_is_atomic_with_rotation(monkeypatch) -> None:
+async def test_refresh_family_revocation_is_atomic_with_rotation(monkeypatch: pytest.MonkeyPatch) -> None:
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr(
         security,

@@ -2,8 +2,9 @@
 FidesOrigin 交易 Repository（重构版）
 数据访问层：封装所有交易相关的数据库操作
 """
-from datetime import datetime, timezone
-from typing import List, Optional
+import builtins
+from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -19,28 +20,28 @@ logger = get_logger(__name__)
 class TransactionRepository:
     """
     交易数据访问对象
-    
+
     职责：
     - 交易记录的 CRUD
     - 按地址查询交易
     - 分页列表
     - 风险评分更新
     """
-    
+
     # [AUDIT FIX 2026-12-08 P2] get_new_since 的默认/硬上限
     DEFAULT_NEW_SINCE_LIMIT = 1000
     MAX_NEW_SINCE_LIMIT = 10000
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession) -> None:
         self.db = db
-    
+
     # ==================== CRUD ====================
-    
+
     async def get_by_tx_hash(
         self,
         tx_hash: str,
         chain: str = "ethereum"
-    ) -> Optional[Transaction]:
+    ) -> Transaction | None:
         """根据交易哈希获取记录"""
         result = await self.db.execute(
             select(Transaction).where(
@@ -49,14 +50,14 @@ class TransactionRepository:
             )
         )
         return result.scalar_one_or_none()
-    
-    async def get_by_id(self, tx_id: UUID) -> Optional[Transaction]:
+
+    async def get_by_id(self, tx_id: UUID) -> Transaction | None:
         """根据 ID 获取记录"""
         result = await self.db.execute(
             select(Transaction).where(Transaction.id == tx_id)
         )
         return result.scalar_one_or_none()
-    
+
     async def create(
         self,
         tx_hash: str,
@@ -66,13 +67,13 @@ class TransactionRepository:
         to_address: str,
         value: str,
         block_number: int = 0,
-        block_timestamp: Optional[datetime] = None,
+        block_timestamp: datetime | None = None,
         risk_score: float = 0,
         risk_level: RiskLevel = RiskLevel.LOW,
-        risk_indicators: Optional[list] = None,
+        risk_indicators: list[dict[str, object]] | None = None,
         status: str = "pending",
-        gas_price: Optional[str] = None,
-        gas_used: Optional[int] = None
+        gas_price: str | None = None,
+        gas_used: int | None = None
     ) -> Transaction:
         """创建交易记录
 
@@ -82,10 +83,9 @@ class TransactionRepository:
         此前的类型不匹配会触发驱动绑定错误，且被上游 try/except 静默吞掉，
         表现为交易记录从未入库却无 500。
         """
-        from decimal import Decimal as _Decimal
 
         try:
-            value_decimal = _Decimal(str(value))
+            value_decimal = Decimal(str(value))
             if not value_decimal.is_finite() or value_decimal < 0:
                 raise ValueError("Transaction value must be a finite non-negative integer")
             if value_decimal != value_decimal.to_integral_value():
@@ -102,14 +102,14 @@ class TransactionRepository:
             to_address=to_address,
             value=value_decimal,
             block_number=int(block_number or 0),
-            block_timestamp=block_timestamp or datetime.now(timezone.utc),
+            block_timestamp=block_timestamp or datetime.now(UTC),
             risk_score=risk_score,
             risk_level=risk_level,
             risk_indicators=risk_indicators or [],
             status=status,
             gas_price=gas_price,
             gas_used=gas_used,
-            analyzed_at=datetime.now(timezone.utc)
+            analyzed_at=datetime.now(UTC)
         )
         self.db.add(tx)
         await self.db.flush()
@@ -121,34 +121,34 @@ class TransactionRepository:
             risk_level=risk_level.value
         )
         return tx
-    
+
     async def update_risk(
         self,
         tx_hash: str,
         chain: str,
         risk_score: float,
         risk_level: RiskLevel,
-        risk_indicators: list
+        risk_indicators: list[dict[str, object]]
     ) -> Transaction:
         """更新交易风险评分"""
         tx = await self.get_by_tx_hash(tx_hash, chain)
         if not tx:
             raise NotFoundException("Transaction", tx_hash)
-        
-        tx.risk_score = risk_score
+
+        tx.risk_score = Decimal(str(risk_score))
         tx.risk_level = risk_level
         tx.risk_indicators = risk_indicators
-        tx.analyzed_at = datetime.now(timezone.utc)
+        tx.analyzed_at = datetime.now(UTC)
         await self.db.flush()
         await self.db.refresh(tx)
         return tx
-    
+
     # ==================== 列表查询 ====================
-    
+
     async def list(
         self,
         chain: str = "ethereum",
-        address: Optional[str] = None,
+        address: str | None = None,
         min_risk_score: float = 0.0,
         max_risk_score: float = 100.0,
         page: int = 1,
@@ -156,7 +156,7 @@ class TransactionRepository:
     ) -> tuple[int, list[Transaction]]:
         """
         获取交易列表
-        
+
         Returns:
             (总数, 记录列表)
         """
@@ -165,18 +165,18 @@ class TransactionRepository:
             Transaction.risk_score >= min_risk_score,
             Transaction.risk_score <= max_risk_score
         )
-        
+
         if address:
             query = query.where(
                 (Transaction.from_address == address) |
                 (Transaction.to_address == address)
             )
-        
+
         # 获取总数
         count_query = select(func.count()).select_from(query.subquery())
         total_result = await self.db.execute(count_query)
         total = total_result.scalar() or 0
-        
+
         # 分页
         offset = (page - 1) * page_size
         result = await self.db.execute(
@@ -185,15 +185,15 @@ class TransactionRepository:
             .limit(page_size)
         )
         items = result.scalars().all()
-        
+
         return total, list(items)
-    
+
     async def get_recent_by_address(
         self,
         address: str,
         chain: str = "ethereum",
         limit: int = 50
-    ) -> List[Transaction]:
+    ) -> builtins.list[Transaction]:
         """获取地址的最近交易"""
         result = await self.db.execute(
             select(Transaction)
@@ -206,7 +206,7 @@ class TransactionRepository:
             .limit(limit)
         )
         return list(result.scalars().all())
-    
+
     async def count_by_address(
         self,
         address: str,
@@ -221,13 +221,13 @@ class TransactionRepository:
             )
         )
         return result.scalar() or 0
-    
+
     async def get_new_since(
         self,
         since: datetime,
         chain: str = "ethereum",
         limit: int = DEFAULT_NEW_SINCE_LIMIT,
-    ) -> List[Transaction]:
+    ) -> builtins.list[Transaction]:
         """获取指定时间后的新交易（受 limit 上限保护）
 
         [AUDIT FIX 2026-12-08 P2] 原实现没有上限：时间窗口稍大就会把整段

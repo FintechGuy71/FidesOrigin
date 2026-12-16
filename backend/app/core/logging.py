@@ -7,18 +7,20 @@ import re
 import sys
 import uuid
 from contextvars import ContextVar
-from typing import Any, Optional
-
-# [S-1 Fix] Module-level ContextVar — creating a new instance per call breaks set()/get()
-_request_id_var: ContextVar[Optional[str]] = ContextVar("request_id", default=None)
+from types import TracebackType
+from typing import Any
 
 import structlog
 from fastapi import Request
+from starlette.datastructures import State
 from structlog.processors import TimeStamper
 from structlog.stdlib import BoundLogger, LoggerFactory
 from structlog.types import EventDict
 
 from app.config import get_settings
+
+# [S-1 Fix] Module-level ContextVar — creating a new instance per call breaks set()/get()
+_request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 settings = get_settings()
 
@@ -90,13 +92,13 @@ def _recurse_mask(data: Any) -> Any:
 
 
 def sanitize_event_dict(
-    logger: Any,
-    method_name: str,
+    _logger: object,
+    _method_name: str,
     event_dict: EventDict
 ) -> EventDict:
     """
     [P2-4 Fix] structlog processor: 自动脱敏日志事件中的敏感信息
-    
+
     在日志输出前递归扫描 event_dict，对敏感键和敏感值进行脱敏。
     """
     # 保留原始 event 消息
@@ -122,8 +124,8 @@ def sanitize_event_dict(
 
 
 def add_request_id(
-    logger: Any,
-    method_name: str,
+    _logger: object,
+    _method_name: str,
     event_dict: EventDict
 ) -> EventDict:
     """添加请求 ID 到日志"""
@@ -135,8 +137,8 @@ def add_request_id(
 
 
 def add_service_info(
-    logger: Any,
-    method_name: str,
+    _logger: object,
+    _method_name: str,
     event_dict: EventDict
 ) -> EventDict:
     """添加服务信息到日志"""
@@ -148,14 +150,14 @@ def add_service_info(
 
 def setup_logging() -> None:
     """配置结构化日志"""
-    
+
     # 配置标准库 logging
     logging.basicConfig(
         format="%(message)s",
         stream=sys.stdout,
         level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
     )
-    
+
     # 配置 structlog
     # [P2-4 Fix] 添加 sanitize_event_dict processor 在 JSONRenderer 之前
     structlog.configure(
@@ -179,7 +181,7 @@ def setup_logging() -> None:
         wrapper_class=BoundLogger,
         cache_logger_on_first_use=True,
     )
-    
+
     # 降低第三方库日志级别
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -192,16 +194,16 @@ def configure_logging() -> None:
 
 def get_logger(name: str) -> BoundLogger:
     """获取结构化日志记录器"""
-    return structlog.get_logger(name)
+    return structlog.stdlib.get_logger(name)
 
 
 class RequestContext:
     """请求上下文管理器，自动设置/清除 request_id"""
-    
-    def __init__(self, request: Optional[Request] = None):
+
+    def __init__(self, request: Request[State] | None = None) -> None:
         self.request = request
         self.request_id: str = ""
-    
+
     async def __aenter__(self) -> "RequestContext":
         # 生成或提取 request_id
         if self.request:
@@ -210,15 +212,15 @@ class RequestContext:
         if not self.request_id:
             # 生成新的 request_id
             self.request_id = str(uuid.uuid4())[:8]
-        
+
         # [S-1 Fix] 使用模块级 ContextVar
         _request_id_var.set(self.request_id)
-        
+
         return self
-    
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None) -> None:
         # [S-1 Fix] 清除模块级 ContextVar
         _request_id_var.set(None)
-    
+
     def get_request_id(self) -> str:
         return self.request_id

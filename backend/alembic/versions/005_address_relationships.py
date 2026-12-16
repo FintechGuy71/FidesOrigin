@@ -12,9 +12,10 @@ tests/test_audit2026_services.py::test_migration_chain_matches_orm_models 在 00
 注意：001 已创建 risk_level 枚举类型，因此此处列类型必须 create_type=False。
 """
 
-from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 revision = "005"
 down_revision = "004"

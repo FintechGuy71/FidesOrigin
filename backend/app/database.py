@@ -2,12 +2,18 @@
 FidesOrigin 数据库配置（重构版）
 统一使用 Pydantic Settings 配置，消除 os.getenv 分散读取
 """
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+import logging
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError  # [AUDIT FIX 2026-09-24 B14] 并发 seed 竞态处理
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
-import logging
 
 from app.config import get_settings
 
@@ -18,14 +24,17 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 # 创建基类（用于 Alembic 和模型定义）
-Base = declarative_base()
+
+class Base(DeclarativeBase):
+    """Shared ORM metadata for the application and Alembic."""
+
 
 # [LOW Fix #23] 改为 lazy initialization，避免模块级导入时立即创建引擎
 # 模块级引擎初始化会在 import 时就创建连接池，即使只是导入也消耗资源
-_async_engine = None
+_async_engine: AsyncEngine | None = None
 
 
-def get_async_engine():
+def get_async_engine() -> AsyncEngine:
     """获取或创建异步数据库引擎（lazy initialization）"""
     global _async_engine
     if _async_engine is None:
@@ -54,11 +63,11 @@ async_engine = None
 #（asyncio extra 仅包含 greenlet，不含 aiosqlite）→ 生产镜像在
 # `import app.database` 时就抛 ModuleNotFoundError，容器启动即崩。
 # 现在只有真正取用 test_engine / TestingSessionLocal（测试路径）时才创建。
-_test_engine = None
-_testing_session_local = None
+_test_engine: AsyncEngine | None = None
+_testing_session_local: async_sessionmaker[AsyncSession] | None = None
 
 
-def get_test_engine():
+def get_test_engine() -> AsyncEngine:
     """获取（或惰性创建）测试引擎 —— 仅供测试路径使用。"""
     global _test_engine
     if _test_engine is None:
@@ -70,7 +79,7 @@ def get_test_engine():
     return _test_engine
 
 
-def get_testing_session_local():
+def get_testing_session_local() -> async_sessionmaker[AsyncSession]:
     """获取（或惰性创建）测试会话工厂。"""
     global _testing_session_local
     if _testing_session_local is None:
@@ -82,7 +91,7 @@ def get_testing_session_local():
     return _testing_session_local
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> AsyncEngine | async_sessionmaker[AsyncSession]:
     """模块级惰性属性。
 
     保持 `from app.database import test_engine` / `TestingSessionLocal` 的
@@ -96,10 +105,10 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # 创建会话工厂 - 使用函数以便在测试时可以被覆盖
-_AsyncSessionLocal = None
+_AsyncSessionLocal: async_sessionmaker[AsyncSession] | None = None
 
 
-def get_async_session_maker():
+def get_async_session_maker() -> async_sessionmaker[AsyncSession]:
     """获取或创建异步会话工厂"""
     global _AsyncSessionLocal
     if _AsyncSessionLocal is None:
@@ -115,15 +124,15 @@ def get_async_session_maker():
 
 class _LazyAsyncSessionLocal:
     """Lazy async session factory — defers engine creation until first use."""
-    _factory = None
+    _factory: async_sessionmaker[AsyncSession] | None = None
 
-    def _ensure_factory(self):
+    def _ensure_factory(self) -> async_sessionmaker[AsyncSession]:
         if self._factory is None:
             self._factory = get_async_session_maker()
         return self._factory
 
-    def __call__(self, *args, **kwargs):
-        return self._ensure_factory()(*args, **kwargs)
+    def __call__(self, **kwargs: object) -> AsyncSession:
+        return self._ensure_factory()(**kwargs)
 
 
 # 模块级别兼容 — 惰性初始化，导入时不创建引擎
@@ -153,7 +162,7 @@ async def init_db() -> None:
         logger.error("default_rules_seed_failed: %s", str(e))
 
 
-async def ensure_default_rules():
+async def ensure_default_rules() -> None:
     """幂等 seed 引擎必需的内置规则。
 
     背景：风险引擎按 DB 里的 risk_rules 行驱动（rule.name → STRATEGIES 映射）。

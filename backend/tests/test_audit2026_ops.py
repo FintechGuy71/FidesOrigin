@@ -18,20 +18,30 @@
 注意：这些用例不能使用 noauth 标记 —— 该标记会把签名中间件替换成直通，
 恰好抹掉本文件要验证的控制。
 """
+
+from __future__ import annotations
+
 import json
 import time
 import uuid
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select
 
 from app.models import RiskRule
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from httpx import AsyncClient
+    from sqlalchemy.ext.asyncio import AsyncSession
+
 RULES_PATH = "/api/v1/rules/"
 
 
 @pytest.fixture(autouse=True)
-def _isolate_rate_limit_bucket():
+def _isolate_rate_limit_bucket() -> Iterator[None]:
     """只验证 CSRF / 请求签名 / 写鉴权，不受套件其它用例的限流配额影响。
 
     应用的限流按客户端 IP 分桶，而 ASGI 测试客户端的源 IP 恒为 127.0.0.1，
@@ -65,7 +75,7 @@ def _rule_payload(name: str) -> str:
     )
 
 
-def _signed_headers(method: str, path: str, body: str) -> dict:
+def _signed_headers(method: str, path: str, body: str) -> dict[str, str]:
     """用服务端同一个签名器生成合法签名头（含一次性 nonce）。"""
     from app.core.security import get_request_signer
 
@@ -87,7 +97,7 @@ def _hmac_enabled() -> bool:
     return bool(get_settings().HMAC_ENABLED)
 
 
-async def test_state_change_without_signature_is_rejected(client):
+async def test_state_change_without_signature_is_rejected(client: AsyncClient) -> None:
     """缺签名头的写请求必须被拒绝（401）。"""
     body = _rule_payload("audit-signature-missing")
     response = await client.post(
@@ -99,7 +109,7 @@ async def test_state_change_without_signature_is_rejected(client):
     assert response.json()["message"] == "Request signature required"
 
 
-async def test_state_change_with_invalid_signature_is_rejected(client):
+async def test_state_change_with_invalid_signature_is_rejected(client: AsyncClient) -> None:
     """签名错误的写请求必须被拒绝（401）。"""
     if not _hmac_enabled():
         pytest.skip("HMAC_ENABLED=false：请求签名中间件被全局关闭")
@@ -111,7 +121,7 @@ async def test_state_change_with_invalid_signature_is_rejected(client):
     assert response.json()["message"] == "Invalid request signature"
 
 
-async def test_state_change_without_csrf_token_is_rejected(client):
+async def test_state_change_without_csrf_token_is_rejected(client: AsyncClient) -> None:
     """签名合法但缺 CSRF 双提交凭据 → 401（CSRF token missing）。"""
     if not _hmac_enabled():
         pytest.skip("HMAC_ENABLED=false：签名中间件被全局关闭，签名头无意义")
@@ -124,7 +134,7 @@ async def test_state_change_without_csrf_token_is_rejected(client):
     assert response.json()["message"] == "CSRF token missing"
 
 
-async def test_state_change_with_non_admin_role_is_rejected(client):
+async def test_state_change_with_non_admin_role_is_rejected(client: AsyncClient) -> None:
     """签名合法 + 普通角色 → 401（Admin role required）。"""
     from app.core.security import create_access_token
 
@@ -138,7 +148,7 @@ async def test_state_change_with_non_admin_role_is_rejected(client):
     assert response.json()["message"] == "Admin role required"
 
 
-async def test_state_change_with_valid_credentials_creates_rule(client, db_session):
+async def test_state_change_with_valid_credentials_creates_rule(client: AsyncClient, db_session: AsyncSession) -> None:
     """凭据 + 签名齐全 → 201，规则真的落库，审计主体是用户名而非明文密钥。"""
     from app.core.security import create_access_token
 

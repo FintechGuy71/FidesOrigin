@@ -7,7 +7,7 @@ import os
 import socket
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,7 +16,7 @@ from redis.asyncio import Redis
 
 from app.config import get_settings
 from app.core.logging import get_logger
-from app.core.redis_policy import single_attempt
+from app.core.redis_policy import redis_text, single_attempt
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -104,10 +104,10 @@ class MessageQueue:
     RETRY_STATE_TTL_SECONDS = 24 * 60 * 60
     CONSUMER_NAME = "consumer"
 
-    def __init__(self, redis_client: Redis | None = None):
+    def __init__(self, redis_client: Redis | None = None) -> None:
         self._redis = redis_client
         self._handlers: dict[str, list[Callable[[MessageEnvelope], Awaitable[None]]]] = {}
-        self._subscriber_task: asyncio.Task | None = None
+        self._subscriber_task: asyncio.Task[None] | None = None
         self._running = False
         self._processing_message = False
         self._lifecycle_lock = asyncio.Lock()
@@ -182,7 +182,7 @@ class MessageQueue:
             score=score,
             tier=tier,
         )
-        return stream_id
+        return redis_text(stream_id)
 
     async def publish_custom(
         self,
@@ -212,7 +212,7 @@ class MessageQueue:
             type=message_type,
             source=source,
         )
-        return stream_id
+        return redis_text(stream_id)
 
     def _retry_key(self, stream_id: str) -> str:
         return f"fides:mq:delivery:{self.CONSUMER_GROUP}:{stream_id}"
@@ -243,7 +243,11 @@ class MessageQueue:
             max=stream_id,
             count=1,
         )
-        return any(item.get("message_id") == stream_id for item in pending)
+        for item in pending:
+            message_id = item.get("message_id")
+            if isinstance(message_id, (bytes, str)) and redis_text(message_id) == stream_id:
+                return True
+        return False
 
     async def send_to_dlq(self, message: MessageEnvelope, reason: str) -> None:
         redis_client = await self._get_redis()
@@ -301,7 +305,7 @@ class MessageQueue:
                     maxlen=10000,
                     approximate=True,
                 )
-                removed = await redis_client.lrem(self.DLQ_KEY, 1, msg_data)
+                removed = await redis_client.lrem(self.DLQ_KEY, 1, redis_text(msg_data))
                 if removed != 1:
                     logger.warning("dlq_retry_remove_race", message_id=message_id)
                 logger.info(
@@ -310,7 +314,7 @@ class MessageQueue:
                     new_message_id=message.message_id,
                     stream_id=stream_id,
                 )
-                return stream_id
+                return redis_text(stream_id)
             except (json.JSONDecodeError, KeyError, TypeError, ValueError):
                 logger.warning("dlq_message_invalid")
         return None
@@ -446,11 +450,16 @@ class MessageQueue:
             await self.acknowledge_message(stream_id)
 
     async def _process_with_tracking(
-        self, stream_id: str, fields: dict[str, str], reclaimed: bool = False
+        self,
+        stream_id: bytes | str,
+        fields: Mapping[bytes, bytes] | Mapping[str, str],
+        reclaimed: bool = False,
     ) -> None:
         self._processing_message = True
         try:
-            await self._process_stream_message(stream_id, fields, reclaimed)
+            # XAUTOCLAIM and XREADGROUP follow the client's decode_responses setting.
+            normalized = {redis_text(k): redis_text(v) for k, v in fields.items()}
+            await self._process_stream_message(redis_text(stream_id), normalized, reclaimed)
         finally:
             self._processing_message = False
 
@@ -480,11 +489,16 @@ class MessageQueue:
                     count=self.READ_BATCH_SIZE,
                     block=self.BLOCK_TIMEOUT,
                 )
-                for _stream_name, stream_messages in messages or []:
-                    for stream_id, fields in stream_messages:
+                # RESP2 returns pairs, RESP3 can return a mapping with a nested batch.
+                streams = messages.items() if isinstance(messages, dict) else messages or []
+                for _stream_name, stream_messages in streams:
+                    if stream_messages and isinstance(stream_messages[0], list):
+                        stream_messages = stream_messages[0]
+                    for stream_id, fields, *_ in stream_messages:
                         if not self._running:
                             break
-                        await self._process_with_tracking(stream_id, fields)
+                        if stream_id is not None and fields is not None:
+                            await self._process_with_tracking(stream_id, fields)
                     if not self._running:
                         break
             except asyncio.CancelledError:

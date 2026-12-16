@@ -16,7 +16,7 @@ import asyncio
 import re
 from logging.config import fileConfig
 
-from sqlalchemy import pool
+from sqlalchemy import Connection, pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
@@ -88,7 +88,7 @@ async def run_migrations_online() -> None:
         await connectable.dispose()
 
 
-def do_run_migrations(connection):
+def do_run_migrations(connection: Connection) -> None:
     """执行迁移"""
     context.configure(
         connection=connection,

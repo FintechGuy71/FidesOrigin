@@ -4,22 +4,23 @@
 因此未设置 APP_ENV 的 staging / preview / 灰度环境会把 str(exc) 回显给客户端。
 """
 import json
-from types import SimpleNamespace
 
 import pytest
+from fastapi import Request
+from starlette.datastructures import State
 
 from app.main import general_exception_handler, settings
+from tests.http_support import make_request
 
 
-def _request():
-    return SimpleNamespace(
-        state=SimpleNamespace(trace_id="test-trace"),
-        url=SimpleNamespace(path="/api/v1/boom"),
-    )
+def _request() -> Request[State]:
+    request = make_request(path="/api/v1/boom")
+    request.state.trace_id = "test-trace"
+    return request
 
 
 @pytest.mark.asyncio
-async def test_error_detail_hidden_by_default():
+async def test_error_detail_hidden_by_default() -> None:
     """DEBUG 未开启时，异常文本不得出现在响应体里。"""
     assert settings.DEBUG is False, "DEBUG 默认必须是 False，否则本测试无意义"
     resp = await general_exception_handler(_request(), ValueError("SELECT * FROM secret_table"))
@@ -30,7 +31,7 @@ async def test_error_detail_hidden_by_default():
 
 
 @pytest.mark.asyncio
-async def test_error_detail_shown_only_with_debug(monkeypatch):
+async def test_error_detail_shown_only_with_debug(monkeypatch: pytest.MonkeyPatch) -> None:
     """显式 DEBUG=true 时才回显异常文本。"""
     monkeypatch.setattr(settings, "DEBUG", True)
     resp = await general_exception_handler(_request(), ValueError("boom-detail"))
