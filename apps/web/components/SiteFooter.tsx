@@ -2,9 +2,8 @@ import Link from "next/link";
 import BrandMark from "@/components/BrandMark";
 import { getDictionary } from "@/i18n/dictionaries";
 import { langPrefix, localize, type Locale } from "@/i18n/locales";
-import { isPathAvailable } from "@/i18n/route-availability";
 
-type LinkDef = { label: string; href: string; path?: string; external?: boolean };
+type LinkDef = { label: string; href: string; external?: boolean };
 type Props = { lang: Locale };
 
 /* ================================================================
@@ -34,22 +33,16 @@ export default function SiteFooter({ lang }: Props) {
     { title: d.colCompany, links: [
       { label: d.about, href: localize("/about", lang) },
       { label: d.security, href: localize("/security", lang) },
-      { label: d.caseStudies, href: localize("/case-studies", lang), path: "/case-studies" },
+      { label: d.caseStudies, href: localize("/case-studies", lang) },
       { label: d.blog, href: localize("/blog", lang) },
       { label: d.brand, href: localize("/brand", lang) },
     ] },
     { title: d.colLegal, links: [
-      { label: d.contact, href: "mailto:contact@fidesorigin.com", external: true },
+      { label: d.contact, href: localize("/contact", lang) },
       { label: d.privacy, href: localize("/privacy", lang) },
       { label: d.terms, href: localize("/terms", lang) },
     ] },
   ];
-
-  /* 仅英文存在的路由（case-studies）在非英文站不渲染，避免 404 坏链。 */
-  const visibleColumns = columns.map((column) => ({
-    ...column,
-    links: column.links.filter((link) => !link.path || isPathAvailable(link.path, lang)),
-  }));
 
   const renderLink = (link: LinkDef) => link.external ? (
     <a href={link.href} {...(link.href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{link.label}</a>
@@ -63,11 +56,11 @@ export default function SiteFooter({ lang }: Props) {
             <Link href={home} prefetch={false} className="site-brand"><BrandMark /><span>FidesOrigin<small>PROGRAMMABLE COMPLIANCE</small></span></Link>
             <p>{d.tagline}</p>
           </div>
-          {visibleColumns.map((column) => <nav key={column.title} aria-label={column.title} className="site-footer-column"><h2>{column.title}</h2>{column.links.map((link) => <div key={link.label}>{renderLink(link)}</div>)}</nav>)}
+          {columns.map((column) => <nav key={column.title} aria-label={column.title} className="site-footer-column"><h2>{column.title}</h2>{column.links.map((link) => <div key={link.label}>{renderLink(link)}</div>)}</nav>)}
         </div>
         <div className="site-footer-bottom">
           <p>{d.rights}</p>
-          <p>{d.license}</p>
+          <p><a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">{d.license}</a></p>
         </div>
       </div>
     </footer>

@@ -6,18 +6,11 @@ type RiskBadgeLabels = {
   refresh: string;
 };
 
-/**
- * Website badge driven by the PUBLISHED React entry.
- *
- * The published entry is `src/react/index.ts` (built to dist/react/index.*),
- * and `useRiskCheck(address, options)` is the documented signature.
- *
- * Browser usage must not carry an API key: the client refuses secrets in a
- * browser, so point `baseUrl` at a proxy that injects X-API-Key server-side.
- */
+// Point this at your own server. It adds the read key after authorizing the request.
 export function RiskBadge({ address, labels }: { address: string; labels: RiskBadgeLabels }) {
   const { data, loading, error, refetch } = useRiskCheck(address, {
-    options: { baseUrl: 'https://fidesorigin.com' },
+    options: { baseUrl: 'https://your-app.example' },
+    chain: 'sepolia',
     pollInterval: 30000,
   });
 

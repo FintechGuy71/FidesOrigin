@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentSecurityTW() {
@@ -9,24 +10,24 @@ export default function ContentSecurityTW() {
         <div className="reveal">
           <p className="micro">安全</p>
           <h1 className="display">工程審查，<span>公開證據</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>三輪有記錄的工程審查，並按範圍追蹤發現項。請查閱報告與目前測試證據；任何審查都無法消除全部風險。</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}><a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/docs/audit-history/FINAL_REPORT_2026-07-27.md">2026 年 7 月的報告</a>記錄了三輪內部工程審查。以下數字按輪次統計，涵蓋程式碼、設定及文件等方面的問題。</p>
         </div>
         <div className="audit-stats reveal">
           <div className="audit-stat">
             <div className="num">3</div>
-            <div className="label">審查輪次</div>
+            <div className="label">內部審查輪次</div>
           </div>
           <div className="audit-stat">
-            <div className="num">300+</div>
-            <div className="label">已處理發現項</div>
+            <div className="num">158</div>
+            <div className="label">第一輪發現項</div>
           </div>
           <div className="audit-stat">
-            <div className="num">450</div>
-            <div className="label">合約測試通過</div>
+            <div className="num">117+</div>
+            <div className="label">第二輪發現項</div>
           </div>
           <div className="audit-stat">
-            <div className="num">0</div>
-            <div className="label">嚴重發現未解決</div>
+            <div className="num">28+</div>
+            <div className="label">第三輪發現項</div>
           </div>
         </div>
       </div>
@@ -35,16 +36,17 @@ export default function ContentSecurityTW() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">工程審查記錄</p>
-          <h2 className="h2 section-title">按範圍的工程審查</h2>
+          <p className="micro">2026 年 7 月 · 內部審查</p>
+          <h2 className="h2 section-title">審查範圍與處理範例</h2>
+          <p><Link href="/tw/changelog" prefetch={false}>v3.1.0 發布紀錄</Link>中的 53 項依該版本的修正範圍另行統計，不與以下數字相加。這些內部審查不構成第三方認證。</p>
         </div>
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>第 1 輪——工程審查</h3>
+            <h3>第一輪 · 智慧合約</h3>
             <span className="audit-badge badge-success">已完成</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>智能合約審查涵蓋存取控制、儲存與經濟性故障路徑；本審查範圍記錄了 158 項發現。</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>團隊檢查了合約權限、儲存及例外處理，共記錄 158 項問題。</p>
           <ul className="audit-list">
             <li><span className="severity sev-critical">嚴重</span> BaseFacet 中的 Diamond Storage 衝突 — 透過遷移至 Diamond Storage 模式解決</li>
             <li><span className="severity sev-high">高</span> claimFunds 溢位異常 — 修復時間戳計算中的溢位</li>
@@ -56,10 +58,10 @@ export default function ContentSecurityTW() {
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>第 2 輪——工程審查</h3>
+            <h3>第二輪 · 應用與基礎設施</h3>
             <span className="audit-badge badge-success">已完成</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>前端、後端與基礎設施審查；本範圍記錄了 117+ 項已解決發現。</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>團隊檢查了網站、後端及基礎設施，記錄了至少 117 項問題。</p>
           <ul className="audit-list">
             <li><span className="severity sev-high">高</span> CacheService.get() 崩潰 — 移除無效的 .decode() 呼叫</li>
             <li><span className="severity sev-high">高</span> JWT token 類型驗證 — 新增類型校驗</li>
@@ -71,10 +73,10 @@ export default function ContentSecurityTW() {
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>第 3 輪——最佳實踐審查</h3>
+            <h3>第三輪 · 工程實務</h3>
             <span className="audit-badge badge-success">已完成</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>將檢查映射到 CertiK、OpenZeppelin、Stripe、CNCF 與 NIST 發布的指南；這些機構並未執行本次審查。本範圍內已解決 28+ 項發現。</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>團隊參考業界機構發布的公開指引，記錄了至少 28 項問題。這些機構並未執行本次審查。</p>
           <ul className="audit-list">
             <li><span className="severity sev-medium">中</span> K8s Role 權限 — 限縮為僅可讀取特定 Secret</li>
             <li><span className="severity sev-medium">中</span> 容器映像版本固定 — 新增 BASE_IMAGE build-arg</li>
@@ -119,7 +121,7 @@ export default function ContentSecurityTW() {
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
             </div>
             <h3>可檢查源碼</h3>
-            <p>合約源碼與部署引用公開可查。請在相應區塊瀏覽器核對編譯設定與驗證狀態。</p>
+            <p>可查閱合約原始碼與部署紀錄。請在對應的區塊瀏覽器中核對編譯器設定及驗證狀態。</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">

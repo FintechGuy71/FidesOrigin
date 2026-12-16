@@ -3,5 +3,5 @@ import DemoExperience from "@/components/legacy/DemoExperience";
 import { getDictionary } from "@/i18n/dictionaries";
 
 export default function ContentDemoEN() {
-  return <DemoExperience dict={getDictionary("en").demo} />;
+  return <DemoExperience lang="en" dict={getDictionary("en").demo} />;
 }

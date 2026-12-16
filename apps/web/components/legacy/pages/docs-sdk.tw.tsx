@@ -1,4 +1,4 @@
-/* Auto-generated from public/tw/docs/sdk.html — do not edit by hand. */
+import deployments from "../../../../../packages/config/deployments.json";
 import Link from "next/link";
 import { WEBSITE_REACT_EXAMPLE } from "./docs-sdk-react-example";
 
@@ -22,7 +22,7 @@ export default function ContentDocsSdkTW() {
       <ul className="docs-nav-tree">
         <li><Link href="/tw/blog" prefetch={false}>部落格</Link></li>
         <li><a href="https://github.com/FintechGuy71/FidesOrigin" target="_blank" rel="noopener">GitHub</a></li>
-        <li><Link href="/admin/dashboard" prefetch={false}>控制台</Link></li>
+        <li><Link href="/tw/verification" prefetch={false}>公開驗證</Link></li>
       </ul>
     </aside>
 
@@ -55,6 +55,15 @@ export default function ContentDocsSdkTW() {
       </div>
 
       <h2 id="rest-sdk">安裝</h2>
+      <p className="docs-note"><a href="https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry" target="_blank" rel="noreferrer">GitHub Packages</a> · 先將具備 read:packages 權限且能讀取所需套件的 GitHub 個人存取權杖（classic）設為環境變數 GH_PACKAGES_TOKEN。將以下設定加入使用者目錄的 .npmrc 檔案，再以 npm 安裝。請勿將權杖提交至儲存庫。</p>
+      <div className="docs-code-block">
+        <div className="docs-code-header">
+          <span>~/.npmrc</span>
+          <button className="docs-code-copy" aria-label="複製代碼">複製</button>
+        </div>
+        <pre tabIndex={0}><code>@fintechguy71:registry=https://npm.pkg.github.com
+{"\n"}//npm.pkg.github.com/:_authToken=$&#123;GH_PACKAGES_TOKEN&#125;</code></pre>
+      </div>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>npm</span>
@@ -62,18 +71,10 @@ export default function ContentDocsSdkTW() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
-      <div className="docs-code-block">
-        <div className="docs-code-header">
-          <span>yarn</span>
-          <button className="docs-code-copy" aria-label="複製代碼">複製</button>
-        </div>
-        <pre tabIndex={0}><code>yarn add @fintechguy71/fidesorigin-sdk</code></pre>
-      </div>
-      <p className="docs-note"><strong>套件來源：</strong>SDK 發佈於 <strong>GitHub Packages</strong>。安裝前在 <code>.npmrc</code> 中加入 <code>@fintechguy71:registry=https://npm.pkg.github.com</code> 並以 GitHub token 鑑權，之後上方指令即可安裝。公共 npmjs.org 鏡像是下一步目標。</p>
 
       <h2>快速開始</h2>
 
-      <h3>初始化客戶端</h3>
+      <h3>伺服器端初始化</h3>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
@@ -81,13 +82,15 @@ export default function ContentDocsSdkTW() {
         </div>
         <pre tabIndex={0}><code>import &#123; FidesOriginClient &#125; from '@fintechguy71/fidesorigin-sdk';
 {"\n"}
+{"\n"}const apiKey = process.env.FIDESORIGIN_API_KEY;
+{"\n"}if (!apiKey) throw new Error("Missing FIDESORIGIN_API_KEY");
 {"\n"}const fides = new FidesOriginClient(&#123;
 {"\n  "}baseUrl: 'https://fidesorigin.com',
-{"\n  "}apiKey: 'YOUR_API_KEY',
-{"\n  "}timeout: 30000
+{"\n  "}apiKey,
+{"\n  "}timeoutMs: 30000
 {"\n"}&#125;);</code></pre>
       </div>
-      <p className="docs-note"><strong>注意：</strong>在瀏覽器環境中只允許使用公開 API Key（前綴 <code>pk_</code>）。出於安全考慮，密鑰（secret key）會被嚴格禁止。</p>
+      <p className="docs-note">篩查請求使用 FidesOrigin 唯讀金鑰。GitHub 權杖僅用於安裝。SDK 禁止在瀏覽器中傳入任何 API 金鑰。 <Link href="/tw/docs/api" prefetch={false}>REST API</Link></p>
 
       <h3>檢查地址風險</h3>
       <div className="docs-code-block">
@@ -96,11 +99,11 @@ export default function ContentDocsSdkTW() {
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
         <pre tabIndex={0}><code>const result = await fides.checkRisk(&#123;
-{"\n  "}address: '0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee',
-{"\n  "}chainId: 1  // 或 'ethereum'、'sepolia'、11155111
+{"\n  "}address: '0x0000000000000000000000000000000000000001',
+{"\n  "}chainId: 11155111
 {"\n"}&#125;);
 {"\n"}
-{"\n"}console.log(result.risk_level);   // 'low' | 'medium' | 'high' | 'critical'
+{"\n"}console.log(result.risk_level); // UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL
 {"\n"}console.log(result.risk_score);   // 0-100
 {"\n"}console.log(result.risk_factors); // 風險標記陣列</code></pre>
       </div>
@@ -113,13 +116,13 @@ export default function ContentDocsSdkTW() {
         </div>
         <pre tabIndex={0}><code>const batch = await fides.batchCheckRisk(&#123;
 {"\n  "}addresses: [
-{"\n    "}'0x742d35Cc6634C0532925a3b844Bc9e7595f8dEee',
-{"\n    "}'0xdAC17F958D2ee523a2206206994597C13D831ec7'
+{"\n    "}'0x0000000000000000000000000000000000000001',
+{"\n    "}'0x0000000000000000000000000000000000000002'
 {"\n  "}],
-{"\n  "}chainId: 1
+{"\n  "}chainId: 11155111
 {"\n"}&#125;);
 {"\n"}
-{"\n"}console.log(batch.summary); // &#123; total, highRisk, mediumRisk, lowRisk &#125;</code></pre>
+{"\n"}console.log(batch.summary, batch.failed);</code></pre>
       </div>
 
       <h3>WebSocket 串流</h3>
@@ -129,22 +132,19 @@ export default function ContentDocsSdkTW() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>const ws = fides.createWebSocket(&#123;
-{"\n  "}url: 'wss://your-verified-backend/api/v1/monitor/stream',
-{"\n  "}autoReconnect: true,
-{"\n  "}reconnectInterval: 3000
+        <pre tabIndex={0}><code>const streamKey = process.env.SELF_HOSTED_API_KEY;
+{"\n"}if (!streamKey) throw new Error("Missing SELF_HOSTED_API_KEY");
+{"\n"}const backend = new FidesOriginClient(&#123;
+{"\n  "}baseUrl: 'https://your-backend.example',
+{"\n  "}apiKey: streamKey
 {"\n"}&#125;);
-{"\n"}
-{"\n"}await ws.connect();
-{"\n"}ws.subscribe(['risk.update', 'alert.new', 'rule.match']);
-{"\n"}
-{"\n"}ws.on('risk.update', (msg) =&gt; &#123;
-{"\n  "}console.log('風險已更新:', msg.data.address, msg.data.risk);
+{"\n"}const ws = backend.createWebSocket(&#123;
+{"\n  "}addresses: ['0x0000000000000000000000000000000000000001'],
+{"\n  "}subscriptions: ['risk_alert', 'compliance_alert']
 {"\n"}&#125;);
-{"\n"}
-{"\n"}ws.on('alert.new', (msg) =&gt; &#123;
-{"\n  "}console.log('新告警:', msg.data);
-{"\n"}&#125;);</code></pre>
+{"\n"}ws.on('risk_alert', event =&gt; console.log(event));
+{"\n"}ws.on('compliance_alert', event =&gt; console.log(event));
+{"\n"}await ws.connect();</code></pre>
       </div>
 
       <h2>核心 API</h2>
@@ -157,7 +157,7 @@ export default function ContentDocsSdkTW() {
             <tr><td><code>checkRisk(input)</code></td><td>Promise&lt;RiskCheckResult&gt;</td><td>單地址風險評估</td></tr>
             <tr><td><code>batchCheckRisk(input)</code></td><td>Promise&lt;BatchRiskCheckResult&gt;</td><td>批量地址篩查</td></tr>
             <tr><td><code>getAddressRisk(address)</code></td><td>Promise&lt;AddressRisk&gt;</td><td>取得地址的最新風險快照</td></tr>
-            <tr><td><code>getDashboardStats()</code></td><td>Promise&lt;DashboardStats&gt;</td><td>全域合規統計數據</td></tr>
+
             <tr><td><code>listRules(options?)</code></td><td>Promise&lt;RuleListResponse&gt;</td><td>分頁列出合規規則</td></tr>
             <tr><td><code>createRule(req)</code></td><td>Promise&lt;Rule&gt;</td><td>建立新的合規規則</td></tr>
             <tr><td><code>updateRule(id, req)</code></td><td>Promise&lt;Rule&gt;</td><td>更新既有規則</td></tr>
@@ -177,7 +177,7 @@ export default function ContentDocsSdkTW() {
           <span>npm</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk ethers@6</code></pre>
       </div>
 
       <h3>初始化 On-Chain SDK</h3>
@@ -203,7 +203,7 @@ export default function ContentDocsSdkTW() {
 
       <h3 id="guard">轉帳驗證與 Guard 邊界</h3>
       <p><code>validateTransfer</code> 查詢設定為 <code>complianceEngine</code> 的合約，不會自動部署或啟用 <strong>PreTransactionGuard</strong>。只有所選目標經由 <strong>GuardedComplianceEngine</strong> 或其他相容整合路由時，Guard 才會參與。</p>
-      <p className="docs-note">唯讀決策不會執行轉帳，也不能證明後續交易會成功。目標合約即使在 view 函式中也可能驗證呼叫者權限。請核對呼叫者上下文、後備行為和執行路徑，並在實際整合中測量 gas。</p>
+      <p className="docs-note">僅有 RPC 提供者時，請使用 <code>precheckTransfer</code>。SDK 讀取檔案與限額，不執行 PolicyEngine 規則鉤子。任一方缺少檔案時，預檢預設回傳 BLOCK。預檢不會執行轉帳。在 Sepolia 上，<code>validateTransfer</code> 和 <code>wouldTransferSucceed</code> 僅限發送方或持有 <code>OPERATOR_ROLE</code> 的帳戶呼叫。</p>
 
       <div className="docs-code-block">
         <div className="docs-code-header">
@@ -212,22 +212,18 @@ export default function ContentDocsSdkTW() {
         </div>
         <pre tabIndex={0}><code>import &#123; Decision &#125; from '@fintechguy71/on-chain-sdk';
 {"\n"}
-{"\n"}// 請替換範例帳戶，並確認目標合約的呼叫者授權。
+{"\n"}// 請將範例帳戶替換為待預檢的地址。
 {"\n"}const sender = '0x0000000000000000000000000000000000000001';
 {"\n"}const recipient = '0x0000000000000000000000000000000000000002';
-{"\n"}const asset = '0x34c76eE51f3A063365279f510dA9503dF809D374';
-{"\n"}const amount = 1_000_000n; // 基礎單位；請使用資產的小數精度。
+{"\n"}const asset = '{deployments.networks.sepolia.current.CompliantStableCoin}';
+{"\n"}const amount = 1_000_000n; // 1 fUSD (Sepolia, 6 decimals)
 {"\n"}
-{"\n"}const validation = await sdk.validateTransfer(sender, recipient, amount, asset);
-{"\n"}
-{"\n"}if (validation.decision === Decision.BLOCK) &#123;
-{"\n  "}console.warn('BLOCK 決策:', validation.reason);
-{"\n"}&#125; else if (validation.decision === Decision.FLAG) &#123;
-{"\n  "}console.warn('FLAG 決策:', validation.reason);
-{"\n"}&#125;
+{"\n"}const precheck = await sdk.precheckTransfer(sender, recipient, amount, asset);
+{"\n"}console.log(Decision[precheck.decision], precheck.reason);
+{"\n"}console.log(precheck.unknownProfile, precheck.policyHooksEvaluated);
 {"\n"}
 {"\n"}// 僅 ALLOW 或 FLAG 時為 true；這不是交易模擬。
-{"\n"}const allowedOrFlagged = await sdk.wouldTransferSucceed(sender, recipient, amount, asset);
+{"\n"}const allowedOrFlagged = precheck.decision === Decision.ALLOW || precheck.decision === Decision.FLAG;
 {"\n"}console.log('ALLOW 或 FLAG 評估:', allowedOrFlagged);</code></pre>
       </div>
 
@@ -246,26 +242,24 @@ export default function ContentDocsSdkTW() {
       </div>
 
       <h3>事件監聽</h3>
-      <p className="docs-note">唯讀查詢不會發出事件。依賴這些監聽器前，請確認目標部署會在整合的狀態變更路徑中發出相容的事件簽名。</p>
+      <p className="docs-note">Sepolia 引擎在轉帳後鉤子中發出 <code>TransferRecorded</code> 事件。<code>success</code> 僅表示底層轉帳是否成功，不代表合規結論。SDK 從檔案更新中擷取制裁通知。結束監聽時呼叫 <code>stopListening()</code>。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>// 監聽轉帳驗證事件
-{"\n"}const unsubscribe = sdk.onTransferValidated((asset, from, to, amount, decision, reason) =&gt; &#123;
-{"\n  "}console.log(`Transfer $&#123;decision === Decision.ALLOW ? 'allowed' : 'blocked'&#125;: $&#123;reason&#125;`);
+        <pre tabIndex={0}><code>const unsubscribe = sdk.onTransferRecorded((asset, from, to, amount, success) =&gt; &#123;
+{"\n  "}console.log(&#123; asset, from, to, amount, success &#125;);
 {"\n"}&#125;);
 {"\n"}
-{"\n"}// 監聽制裁新增事件
 {"\n"}const unsubSanction = sdk.onSanctionAdded((account, reason) =&gt; &#123;
-{"\n  "}console.log('新增制裁:', account, reason);
+{"\n  "}console.log(&#123; account, reason &#125;);
 {"\n"}&#125;);
 {"\n"}
-{"\n"}// 清理
-{"\n"}unsubscribe();
-{"\n"}unsubSanction();
-{"\n"}sdk.removeAllListeners();</code></pre>
+{"\n"}function stopListening() &#123;
+{"\n  "}unsubscribe();
+{"\n  "}unsubSanction();
+{"\n"}&#125;</code></pre>
       </div>
 
       <h2>Solidity 整合</h2>
@@ -294,54 +288,9 @@ export default function ContentDocsSdkTW() {
           <span>TypeScript</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>interface RiskCheckResult &#123;
-{"\n  "}address: string;
-{"\n  "}chain: string;
-{"\n  "}risk_score: number;
-{"\n  "}risk_level: 'low' | 'medium' | 'high' | 'critical';
-{"\n  "}risk_factors: RiskFactor[];
-{"\n  "}scores?: RiskScore[];
-{"\n  "}addressType?: 'wallet' | 'contract' | 'exchange' | 'mixer' | 'unknown';
-{"\n  "}timestamp?: string;
-{"\n  "}relatedEntities?: Entity[];
-{"\n  "}transactionStats?: TransactionStats;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface RiskFactor &#123;
-{"\n  "}name: string;
-{"\n  "}category: string;
-{"\n  "}severity: string;
-{"\n  "}description?: string;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface RiskScore &#123;
-{"\n  "}score: number;
-{"\n  "}level: string;
-{"\n  "}confidence: number;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface Rule &#123;
-{"\n  "}id: string;
-{"\n  "}name: string;
-{"\n  "}description?: string;
-{"\n  "}status: 'active' | 'inactive' | 'draft';
-{"\n  "}priority: number;
-{"\n  "}conditions: RuleCondition[];
-{"\n  "}actions: RuleAction[];
-{"\n  "}createdAt: string;
-{"\n  "}updatedAt: string;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface RuleCondition &#123;
-{"\n  "}field: string;
-{"\n  "}operator: 'equals' | 'not_equals' | 'greater_than' | 'less_than' | 'contains' | 'in';
-{"\n  "}value: unknown;
-{"\n"}&#125;
-{"\n"}
-{"\n"}interface RuleAction &#123;
-{"\n  "}type: 'flag' | 'block' | 'review' | 'allow';
-{"\n  "}params?: Record&lt;string, unknown&gt;;
-{"\n"}&#125;
+        <pre tabIndex={0}><code>import type &#123; FidesOriginClient, Rule &#125; from '@fintechguy71/fidesorigin-sdk';
+{"\n"}type RiskCheckResult = Awaited&lt;ReturnType&lt;FidesOriginClient['checkRisk']&gt;&gt;;
+{"\n"}type RiskFactor = RiskCheckResult['risk_factors'][number];
 {"\n"}
 {"\n"}// On-Chain SDK types
 {"\n"}enum Decision &#123; ALLOW = 0, BLOCK = 1, FLAG = 2, HOLD = 3 &#125;
@@ -354,6 +303,7 @@ export default function ContentDocsSdkTW() {
       </div>
 
       <h2>React Hook</h2>
+      <p className="docs-note">將範例網域替換為自己的後端地址。後端驗證訪客身分與地址格式後，僅轉送含 chain 參數的 GET /api/v1/address/&#123;address&#125;/risk 請求，並在伺服器端加入唯讀金鑰。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>React</span>

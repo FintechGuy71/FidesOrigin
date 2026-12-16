@@ -4,7 +4,7 @@ export default function ContentTermsTW() {
       <div className="legal-page">
     <div className="container">
       <h1>服務條款</h1>
-      <p className="last-updated">最後更新：2026年7月</p>
+      <p className="last-updated">更新於 2026 年 12 月 16 日</p>
 
       <section className="legal-section">
         <h2>1. 條款接受</h2>
@@ -13,7 +13,7 @@ export default function ContentTermsTW() {
 
       <section className="legal-section">
         <h2>2. 服務描述</h2>
-        <p>FidesOrigin 為區塊鏈應用提供鏈上合規和風險評估基礎設施。我們的服務包括智能合約、API 和數據分析工具。</p>
+        <p>FidesOrigin 提供鏈下地址篩查 API、資料分析工具及部署於 Sepolia 測試網的智慧合約。</p>
       </section>
 
       <section className="legal-section">
@@ -35,14 +35,15 @@ export default function ContentTermsTW() {
           <li>將我們的服務用於非法活動</li>
           <li>試圖規避或繞過合規檢查</li>
           <li>干擾我們系統的正常運行</li>
-          <li>對我們的智能合約或軟件進行逆向工程</li>
+          <li>在適用法律或相關授權允許的範圍外，對我們的軟體或智慧合約進行逆向工程</li>
           <li>使用我們的服務騷擾或傷害他人</li>
         </ul>
       </section>
 
       <section className="legal-section">
         <h2>6. 知識產權</h2>
-        <p>我們的智能合約根據 MIT 許可證開源。我們的品牌、網站設計和文檔是專有的。未經許可，您不得使用我們的商標。</p>
+        <p><a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/LICENSE">程式碼儲存庫的授權條款</a>為 Business Source License 1.1（BUSL-1.1）。此授權允許將適用的作品用於非正式運作環境，並約定各版本分別轉為 MIT 授權。部署至正式環境前，請核對相應版本的轉換日期及使用條件。</p>
+        <p><a href="https://github.com/FintechGuy71/FidesOrigin/tree/main/apps/contracts/contracts">Solidity 合約原始碼</a>標示 MIT 授權，<a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/packages/sdk/package.json">REST SDK 套件</a>也聲明採用 MIT。請核對所用檔案與版本的授權條款。品牌、網站設計與文件歸我們所有，未經許可不得使用我們的商標。</p>
       </section>
 
       <section className="legal-section">
@@ -52,7 +53,7 @@ export default function ContentTermsTW() {
 
       <section className="legal-section">
         <h2>8. 適用法律</h2>
-        <p>這些條款受香港特別行政區法律管轄。任何爭議應通過香港 binding arbitration 解決。</p>
+        <p>本條款受香港特別行政區法律管轄。任何爭議均應在香港透過具有約束力的仲裁解決。</p>
       </section>
 
       <section className="legal-section">

@@ -3,5 +3,5 @@ import AddressCheck from "@/components/legacy/AddressCheck";
 import { getDictionary } from "@/i18n/dictionaries";
 
 export default function ContentAddressCheckEN() {
-  return <AddressCheck dict={getDictionary("en").addressCheck} />;
+  return <AddressCheck lang="en" dict={getDictionary("en").addressCheck} />;
 }

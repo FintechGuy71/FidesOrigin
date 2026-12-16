@@ -15,6 +15,7 @@ test("admin dashboard requires a session and completes the real login state tran
   await page.route("**/api/v1/dashboard/events", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ events: [] }) }));
   await page.goto("/admin/dashboard", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: "管理员登录" })).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText("登录卡片双语");
   await expect(page.getByLabel("管理员用户名")).toHaveAttribute("required", "");
   await expect(page.getByLabel("管理员密码")).toHaveAttribute("required", "");
   await page.getByLabel("管理员用户名").fill("release-check");
@@ -25,6 +26,8 @@ test("admin dashboard requires a session and completes the real login state tran
   await expect(page.getByText("12", { exact: true })).toBeVisible();
   await expect(page.getByText("98.7%", { exact: true })).toBeVisible();
   await expect(page.getByText("暂无风险事件", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "地址查询" })).toHaveAttribute("href", "/cn/address-check");
+  await expect(page.getByRole("main")).not.toContainText("即将上线");
 });
 
 test("admin login and mocked dashboard stay within a mobile viewport", async ({ page }) => {

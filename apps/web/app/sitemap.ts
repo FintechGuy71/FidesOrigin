@@ -46,7 +46,7 @@ const BLOG_LASTMOD: Record<string, string> = {
   "blog/ofac-sanctions-screening-blockchain": "2026-07-25",
   "blog/travel-rule-on-chain": "2026-08-05",
 };
-const LEGAL_LASTMOD = "2026-01-01";
+const LEGAL_LASTMOD = "2026-12-16";
 
 /* [FOLLOW-UP T3] 非博客/法务页的 lastModified 由「构建时刻 new Date()」改为
    读取对应内容源文件（components/legacy/pages/<slug>.en.tsx）的 mtime。

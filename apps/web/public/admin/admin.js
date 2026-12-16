@@ -151,9 +151,7 @@ let policyContract = null;
 /* ComplianceEngine 策略相关 ABI（与 apps/contracts/contracts/ComplianceEngine.sol
    及 PolicyEngine.sol 的 struct IssuerPolicy 逐字对应）：
    setIssuerPolicy(address token, IssuerPolicy policy)
-   getIssuerPolicy(address issuer) view returns (IssuerPolicy)
-   合约无 rollbackToVersion —— 链上不存在策略版本回滚，原 UI 的回滚按钮
-   调用的是不存在的函数（必然失败），已移除。 */
+   getIssuerPolicy(address issuer) view returns (IssuerPolicy) */
 const POLICY_ABI = [
   'function setIssuerPolicy(address token, tuple(uint256 maxTxAmount, uint256 dailyLimit, bool allowMediumRisk, bool allowHighRisk, bool blockMixer, bool requireDestinationKYC, uint256 cooldownPeriod, address[] blockedTokens) policy)',
   'function getIssuerPolicy(address issuer) view returns (tuple(uint256 maxTxAmount, uint256 dailyLimit, bool allowMediumRisk, bool allowHighRisk, bool blockMixer, bool requireDestinationKYC, uint256 cooldownPeriod, address[] blockedTokens))',
@@ -296,13 +294,13 @@ async function loadSubgraphRiskProfiles() {
         tr.appendChild(_cell(tags, ''));
 
         const tdAction = _create('td');
-        const btnView = _create('button', {
-          text: '查看',
-          className: 'btn btn-sm btn-primary',
-        });
-        btnView.setAttribute('data-action', 'viewProfile');
-        btnView.setAttribute('data-address', profile.id);
-        tdAction.appendChild(btnView);
+        if (/^0x[0-9a-f]{40}$/i.test(profile.id)) {
+          const explorer = _create('a', { text: '在 Sepolia 查看', className: 'btn btn-sm btn-primary' });
+          explorer.href = 'https://sepolia.etherscan.io/address/' + profile.id;
+          explorer.target = '_blank';
+          explorer.rel = 'noopener noreferrer';
+          tdAction.appendChild(explorer);
+        }
 
         if (profile.isSanctioned) {
           tdAction.appendChild(document.createTextNode(' '));
@@ -570,10 +568,6 @@ document.addEventListener('DOMContentLoaded', () => {
       case 'connectMetaMask':
         connectMetaMask();
         break;
-      // [AUDIT FIX 2026-09-18 R3] viewProfile 原无 dispatch 分支 → 死按钮
-      case 'viewProfile':
-        viewProfile(el.dataset.address || '');
-        break;
       case 'loadBlockedTransfers':
         loadBlockedTransfers();
         break;
@@ -731,10 +725,6 @@ function initCharts() {
     options: chartConfig,
   });
 
-  /* [AUDIT FIX 2026-09-17 R1-006/B2-003] 「实时TPS」图表原由 Math.random()
-     伪随机数驱动（每 2 秒编造一条曲线）——合规产品的运营后台不得展示虚构
-     实时指标（同仓 M-15 修复原则）。无真实 TPS 数据源，图表与定时器整体移除，
-     HTML 侧替换为「暂无实时数据源」说明。 */
 }
 
 async function connectWallet() {
@@ -967,18 +957,7 @@ async function loadQuarantineRecordsFromSubgraph(statusFilter = '') {
         );
 
         const tdActions = _create('td');
-        if (!record.released) {
-          const btnRelease = _create('button', {
-            text: '释放',
-            className: 'btn btn-sm btn-success',
-          });
-          btnRelease.onclick = function () {
-            releaseFunds(record.id);
-          };
-          tdActions.appendChild(btnRelease);
-        } else {
-          tdActions.appendChild(_cell('-', ''));
-        }
+        tdActions.textContent = record.released ? '已完成' : '仅供查看，请通过多签流程处理';
         tr.appendChild(tdActions);
         tbody2.appendChild(tr);
       });
@@ -1002,17 +981,6 @@ async function loadQuarantineRecordsFromSubgraph(statusFilter = '') {
   }
 }
 
-async function releaseFunds(recordId) {
-  /* [AUDIT FIX 2026-09-17 R1-011] 原为演示桩：confirm 后仅 alert 假成功，
-     不产生任何链上交易——运营人员会得到虚假反馈。隔离资金释放在
-     QuarantineVault 合约上，当前后台未接入该合约写路径；在接入前明确
-     拒绝操作并说明，不再伪装成功。 */
-  alert(
-    '释放功能尚未接入链上执行路径（QuarantineVault 写操作未接通）。\n记录 ' +
-      recordId +
-      ' 未被修改，请通过合约多签流程处理。'
-  );
-}
 
 /* [R1-011] freezePermanently 已删除：同样是无链上交易的演示桩，且全站
    无任何按钮引用（死代码）。 */
@@ -1813,7 +1781,3 @@ function removeSigner(addr) {
 
 /* [AUDIT FIX 2026-09-17 B2-004] openAddCustomerModal / saveLimits / exportLogs
    三个 alert 占位桩已随按钮禁用一并移除（见 index.html 对应按钮的 disabled 标注）。 */
-
-function viewProfile(id) {
-  alert('查看地址: ' + id);
-}

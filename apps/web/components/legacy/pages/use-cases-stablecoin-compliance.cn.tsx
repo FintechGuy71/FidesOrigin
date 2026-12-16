@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentUseCasesStablecoinComplianceCN() {
@@ -90,7 +91,7 @@ export default function ContentUseCasesStablecoinComplianceCN() {
           <p>核对代币源码、已启用的策略开关、数据来源，以及发行模式所需的链下证据。</p>
           <div className="cta-buttons">
             <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantStableCoin.sol" target="_blank" rel="noreferrer" className="btn btn-primary">查看合约源码</a>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">联系技术团队</a>
+            <Link href="/cn/contact" className="btn btn-secondary" prefetch={false}>联系技术团队</Link>
           </div>
         </div>
       </div>

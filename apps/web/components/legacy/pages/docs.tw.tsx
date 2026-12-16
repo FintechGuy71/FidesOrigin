@@ -1,6 +1,5 @@
 import { StudioImage } from "@/components/art/Studio";
 import Link from "next/link";
-import { siteMetrics } from "@/i18n/metrics.generated";
 
 export default function ContentDocsTW() {
   return (
@@ -23,14 +22,14 @@ export default function ContentDocsTW() {
       <ul className="docs-nav-tree">
         <li><Link href="/tw/blog" prefetch={false}>部落格</Link></li>
         <li><a href="https://github.com/FintechGuy71/FidesOrigin" target="_blank" rel="noopener">GitHub</a></li>
-        <li><Link href="/admin/dashboard" prefetch={false}>控制台</Link></li>
+        <li><Link href="/tw/verification" prefetch={false}>公開驗證</Link></li>
       </ul>
     </aside>
 
 
     <div className="docs-content">
       <div className="docs-study"><StudioImage subject="manual" compact priority /></div>
-      <h1>文件 <span className="docs-version">協議 v3.1.0</span></h1>
+      <h1>文件 <span className="docs-version">Sepolia 部署 v3.1.0</span></h1>
       <p className="docs-lead">整合明確的鏈上風險檢查，查閱目前 Sepolia 部署，並理解每項控制的執行邊界。</p>
 
       <div className="docs-cards">
@@ -39,7 +38,7 @@ export default function ContentDocsTW() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
           </div>
           <h2>API 參考</h2>
-          <p>地址風險檢查、規則管理和風險評估的 REST API 端點。</p>
+          <p>透過 REST 介面查詢單一或多個地址風險、讀取公開統計及管理規則。</p>
         </Link>
         <Link href="/tw/docs/sdk" className="docs-card" prefetch={false}>
           <div className="docs-card-icon">
@@ -53,7 +52,7 @@ export default function ContentDocsTW() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           </div>
           <h2>Demo</h2>
-          <p>Sepolia 測試網上的互動式演示。篩查地址、檢視風險分數，並體驗 Guard 的實際效果。</p>
+          <p>透過公開 API 篩查地址，查看風險分數與依據。</p>
         </Link>
         <a href="https://github.com/FintechGuy71/FidesOrigin" className="docs-card" target="_blank" rel="noopener">
           <div className="docs-card-icon">
@@ -67,6 +66,7 @@ export default function ContentDocsTW() {
       <h2>快速開始</h2>
 
       <h3>1. 檢查地址</h3>
+      <p className="docs-note">請在伺服器端填入完整地址與唯讀金鑰。沒有金鑰時可試用<Link href="/tw/docs/api#public" prefetch={false}>公開介面</Link>。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>cURL</span>
@@ -77,6 +77,7 @@ export default function ContentDocsTW() {
       </div>
 
       <h3>2. 安裝 SDK</h3>
+      <p className="docs-note">SDK 透過 GitHub Packages 分發。執行安裝指令前，請在 <Link href="/tw/docs/sdk#rest-sdk" prefetch={false}>SDK 安裝指南</Link>中設定註冊表與存取權杖。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>Shell</span>
@@ -84,7 +85,6 @@ export default function ContentDocsTW() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
-      <p className="docs-note">SDK 透過 GitHub Packages 分發。執行安裝指令前，請在 <Link href="/tw/docs/sdk#rest-sdk" prefetch={false}>SDK 安裝指南</Link>中設定註冊表與存取權杖。</p>
 
       <h3>3. Solidity 整合</h3>
       <div className="docs-code-block">
@@ -124,7 +124,7 @@ export default function ContentDocsTW() {
         </div>
         <div className="docs-concept">
           <h3>合規規則</h3>
-          <p>透過 REST API 建立、更新與管理可程式化合規規則。基於優先級的評估，支援條件—動作邏輯。</p>
+          <p>獲授權人員可透過 REST API 設定已註冊的風險策略。鏈上轉帳策略需另行設定。</p>
         </div>
       </div>
 
@@ -181,7 +181,7 @@ export default function ContentDocsTW() {
           <div className="docs-arch-icon"><svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg></div>
           <div>
             <h3>RiskRegistry</h3>
-            <p>鏈上存儲 {siteMetrics.riskAddresses} 風險檔案、制裁名單和實體標籤。UUPS 可升級代理位於 <code>0x953f...E896</code>。</p>
+            <p>Sepolia 子圖以 <code>onchain_profiles_total</code> 統計已索引的鏈上風險檔案。<code>risk_addresses_total</code> 另計鏈下資料庫中的地址紀錄。 <Link href="/tw/verification" prefetch={false}>公開驗證</Link></p>
           </div>
         </div>
         <div className="docs-arch-item">

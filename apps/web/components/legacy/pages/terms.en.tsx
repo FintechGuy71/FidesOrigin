@@ -4,7 +4,7 @@ export default function ContentTermsEN() {
       <div className="legal-page">
     <div className="container">
       <h1>Terms of Service</h1>
-      <p className="last-updated">Last updated: July 2026</p>
+      <p className="last-updated">Updated 16 December 2026</p>
 
       <section className="legal-section">
         <h2>1. Acceptance of Terms</h2>
@@ -13,7 +13,7 @@ export default function ContentTermsEN() {
 
       <section className="legal-section">
         <h2>2. Service Description</h2>
-        <p>FidesOrigin provides on-chain compliance and risk assessment infrastructure for blockchain applications. Our services include smart contracts, APIs, and data analytics tools.</p>
+        <p>FidesOrigin offers address screening through an off-chain API, analytics tools and smart contracts on the Sepolia test network.</p>
       </section>
 
       <section className="legal-section">
@@ -35,14 +35,15 @@ export default function ContentTermsEN() {
           <li>Use our services for illegal activities</li>
           <li>Attempt to circumvent or bypass compliance checks</li>
           <li>Interfere with the proper functioning of our systems</li>
-          <li>Reverse engineer our smart contracts or software</li>
+          <li>Reverse engineer our software or contracts beyond what applicable law or the relevant license permits</li>
           <li>Use our services to harass or harm others</li>
         </ul>
       </section>
 
       <section className="legal-section">
         <h2>6. Intellectual Property</h2>
-        <p>Our smart contracts are open-source under the MIT License. Our branding, website design, and documentation are proprietary. You may not use our trademarks without permission.</p>
+        <p>The <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/LICENSE">repository license</a> is Business Source License 1.1 (BUSL-1.1). It permits non-production use of the work it covers and specifies a change to MIT for each version. Check the applicable change date and production-use terms before deploying.</p>
+        <p>The <a href="https://github.com/FintechGuy71/FidesOrigin/tree/main/apps/contracts/contracts">Solidity source files</a> carry MIT identifiers, and the <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/packages/sdk/package.json">REST SDK package</a> declares MIT. Check the license for the files and version you use. Our branding, website design and documentation remain proprietary. You need our permission to use our trademarks.</p>
       </section>
 
       <section className="legal-section">

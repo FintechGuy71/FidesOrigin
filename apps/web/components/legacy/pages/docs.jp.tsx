@@ -1,6 +1,5 @@
 import { StudioImage } from "@/components/art/Studio";
 import Link from "next/link";
-import { siteMetrics } from "@/i18n/metrics.generated";
 
 export default function ContentDocsJP() {
   return (
@@ -23,14 +22,14 @@ export default function ContentDocsJP() {
       <ul className="docs-nav-tree">
         <li><Link href="/jp/blog" prefetch={false}>ブログ</Link></li>
         <li><a href="https://github.com/FintechGuy71/FidesOrigin" target="_blank" rel="noopener">GitHub</a></li>
-        <li><Link href="/admin/dashboard" prefetch={false}>ダッシュボード</Link></li>
+        <li><Link href="/jp/verification" prefetch={false}>公開検証</Link></li>
       </ul>
     </aside>
 
 
     <div className="docs-content">
       <div className="docs-study"><StudioImage subject="manual" compact priority /></div>
-      <h1>ドキュメント <span className="docs-version">プロトコル v3.1.0</span></h1>
+      <h1>ドキュメント <span className="docs-version">Sepolia デプロイ v3.1.0</span></h1>
       <p className="docs-lead">明示的なオンチェーンリスクチェックの統合、現在の Sepolia デプロイの確認、各制御の実行境界の理解に必要な情報をまとめています。</p>
 
       <div className="docs-cards">
@@ -39,7 +38,7 @@ export default function ContentDocsJP() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
           </div>
           <h2>API リファレンス</h2>
-          <p>アドレスリスクチェック、ルール管理、一括スクリーニング、リアルタイムモニタリングの REST API エンドポイント。</p>
+          <p>REST API では、単一・一括のアドレス照会、公開統計の取得、ルール管理が可能です。</p>
         </Link>
         <Link href="/jp/docs/sdk" className="docs-card" prefetch={false}>
           <div className="docs-card-icon">
@@ -53,7 +52,7 @@ export default function ContentDocsJP() {
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           </div>
           <h2>デモ</h2>
-          <p>Sepolia テストネットでのインタラクティブデモ。アドレスのスクリーニング、リスクスコアの確認、Guard の動作を体験できます。</p>
+          <p>公開 API でアドレスを照会し、リスクスコアと根拠を確認できます。</p>
         </Link>
         <a href="https://github.com/FintechGuy71/FidesOrigin" className="docs-card" target="_blank" rel="noopener">
           <div className="docs-card-icon">
@@ -67,6 +66,7 @@ export default function ContentDocsJP() {
       <h2>クイックスタート</h2>
 
       <h3>1. アドレスをチェック</h3>
+      <p className="docs-note">サーバー側でアドレスと読み取り用のキーを指定します。キーなしで試す場合は<Link href="/jp/docs/api#public" prefetch={false}>公開 API をご利用ください</Link>。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>cURL</span>
@@ -77,6 +77,7 @@ export default function ContentDocsJP() {
       </div>
 
       <h3>2. SDK をインストール</h3>
+      <p className="docs-note">SDK は GitHub Packages で配布されています。インストールコマンドを実行する前に、<Link href="/jp/docs/sdk#rest-sdk" prefetch={false}>SDK インストールガイド</Link>でレジストリとアクセストークンを設定してください。</p>
       <div className="docs-code-block">
         <div className="docs-code-header">
           <span>Shell</span>
@@ -84,7 +85,6 @@ export default function ContentDocsJP() {
         </div>
         <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
       </div>
-      <p className="docs-note">SDK は GitHub Packages で配布されています。インストールコマンドを実行する前に、<Link href="/jp/docs/sdk#rest-sdk" prefetch={false}>SDK インストールガイド</Link>でレジストリとアクセストークンを設定してください。</p>
 
       <h3>3. Solidity 統合</h3>
       <div className="docs-code-block">
@@ -124,7 +124,7 @@ export default function ContentDocsJP() {
         </div>
         <div className="docs-concept">
           <h3>コンプライアンスルール</h3>
-          <p>REST API 経由でプログラマブルなコンプライアンスルールの作成・更新・管理が可能。条件-アクションロジックによる優先度ベースの評価。</p>
+          <p>権限のある担当者は REST API で登録済みのリスク判定ルールを設定できます。オンチェーンの送金ポリシーは別途設定します。</p>
         </div>
       </div>
 
@@ -181,7 +181,7 @@ export default function ContentDocsJP() {
           <div className="docs-arch-icon"><svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg></div>
           <div>
             <h3>RiskRegistry</h3>
-            <p>{siteMetrics.riskAddresses} リスクプロファイル、制裁リスト、エンティティタグのオンチェーン・ストレージ。UUPS アップグレード可能プロキシ（<code>0x953f...E896</code>）。</p>
+            <p>Sepolia のサブグラフが索引化したオンチェーンのリスクプロファイル数は <code>onchain_profiles_total</code>、オフチェーンのデータベースにあるアドレスの件数は <code>risk_addresses_total</code> で確認できます。 <Link href="/jp/verification" prefetch={false}>公開検証</Link></p>
           </div>
         </div>
         <div className="docs-arch-item">

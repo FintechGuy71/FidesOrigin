@@ -4,7 +4,7 @@ export default function ContentTermsJP() {
       <div className="legal-page">
     <div className="container">
       <h1>利用規約</h1>
-      <p className="last-updated">最終更新日：2026年7月</p>
+      <p className="last-updated">2026年12月16日 更新</p>
 
       <section className="legal-section">
         <h2>1. 規約の同意</h2>
@@ -13,7 +13,7 @@ export default function ContentTermsJP() {
 
       <section className="legal-section">
         <h2>2. サービスの説明</h2>
-        <p>FidesOrigin はブロックチェーンアプリケーション向けのオンチェーン・コンプライアンスおよびリスク評価インフラストラクチャを提供します。サービスにはスマートコントラクト、API、およびデータ分析ツールが含まれます。</p>
+        <p>FidesOrigin は、オフチェーンのアドレス照会 API、データ分析ツール、Sepolia テストネット上のスマートコントラクトを提供します。</p>
       </section>
 
       <section className="legal-section">
@@ -35,14 +35,15 @@ export default function ContentTermsJP() {
           <li>違法活動へのサービス利用</li>
           <li>コンプライアンス・チェックの回避または迂回の試み</li>
           <li>システムの適切な機能への干渉</li>
-          <li>スマートコントラクトまたはソフトウェアのリバースエンジニアリング</li>
+          <li>適用法令または各ライセンスが認める範囲を超えて、当社のソフトウェアやスマートコントラクトをリバースエンジニアリングすること</li>
           <li>サービスを使用した他者への嫌がらせまたは害</li>
         </ul>
       </section>
 
       <section className="legal-section">
         <h2>6. 知的財産権</h2>
-        <p>スマートコントラクトは MIT ライセンスの下でオープンソースです。ブランド、ウェブサイトデザイン、およびドキュメントは所有物です。許可なく商標を使用することはできません。</p>
+        <p><a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/LICENSE">リポジトリのライセンス</a>は Business Source License 1.1（BUSL-1.1）です。対象の著作物は本番環境以外で利用でき、バージョンごとに MIT ライセンスへの移行が定められています。本番環境で利用する前に、該当の移行日と利用条件をご確認ください。</p>
+        <p><a href="https://github.com/FintechGuy71/FidesOrigin/tree/main/apps/contracts/contracts">Solidity のソースファイル</a>には MIT の識別子があり、<a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/packages/sdk/package.json">REST SDK パッケージ</a>も MIT と明記しています。使用するファイルとバージョンのライセンスをご確認ください。ブランド、ウェブサイトのデザイン、ドキュメントに関する権利は当社に帰属し、商標の使用には当社の許可が必要です。</p>
       </section>
 
       <section className="legal-section">
@@ -52,7 +53,7 @@ export default function ContentTermsJP() {
 
       <section className="legal-section">
         <h2>8. 準拠法</h2>
-        <p>本規約は香港特別行政区の法律に準拠します。紛争は香港での binding arbitration を通じて解決されます。</p>
+        <p>本規約には香港特別行政区の法律が適用されます。すべての紛争は香港で法的拘束力のある仲裁により解決するものとします。</p>
       </section>
 
       <section className="legal-section">

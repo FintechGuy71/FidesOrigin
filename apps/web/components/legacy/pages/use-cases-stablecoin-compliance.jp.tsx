@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentUseCasesStablecoinComplianceJP() {
@@ -90,7 +91,7 @@ export default function ContentUseCasesStablecoinComplianceJP() {
           <p>トークンソース、有効なポリシースイッチ、データソース、発行モデルに必要なオフチェーン証拠を確認してください。</p>
           <div className="cta-buttons">
             <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/apps/contracts/contracts/examples/CompliantStableCoin.sol" target="_blank" rel="noreferrer" className="btn btn-primary">コントラクトソースを確認</a>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">技術チームに相談</a>
+            <Link href="/jp/contact" className="btn btn-secondary" prefetch={false}>技術チームに相談</Link>
           </div>
         </div>
       </div>

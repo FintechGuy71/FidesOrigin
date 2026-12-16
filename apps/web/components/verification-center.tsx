@@ -91,6 +91,15 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
                 <span style={{ color: metrics.status === "live" ? "var(--success)" : undefined }}>{statusLabel}</span>
                 <time dateTime={metrics.updatedAt}>{metrics.updatedAt.slice(0, 16).replace("T", " ")} UTC</time>
               </div>
+              <details className="mt-4 text-sm leading-relaxed">
+                <summary className="cursor-pointer py-3 font-medium">{d.countTitle}</summary>
+                <p>{d.countBody}</p>
+                <div className="mt-2 flex flex-wrap gap-x-5">
+                  <a className="py-3 underline" target="_blank" rel="noopener noreferrer" href="https://fidesorigin.com/api/v1/public/stats">{d.databaseLink}</a>
+                  <a className="py-3 underline" target="_blank" rel="noopener noreferrer" href="https://fidesorigin.com/api/v1/public/onchain-profiles">{d.registryLink}</a>
+                  <a className="py-3 underline" href="/studio/feed-snapshot.json">{d.snapshotLink}</a>
+                </div>
+              </details>
             </div>
 
             <div className="reveal">

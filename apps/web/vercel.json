@@ -8,12 +8,6 @@
   "redirects": [
     { "source": "/whitepaper", "destination": "/docs", "permanent": true },
     { "source": "/whitepaper.html", "destination": "/docs", "permanent": true },
-    { "source": "/cn/contact", "destination": "/contact", "permanent": true },
-    { "source": "/tw/contact", "destination": "/contact", "permanent": true },
-    { "source": "/jp/contact", "destination": "/contact", "permanent": true },
-    { "source": "/cn/case-studies", "destination": "/case-studies", "permanent": true },
-    { "source": "/tw/case-studies", "destination": "/case-studies", "permanent": true },
-    { "source": "/jp/case-studies", "destination": "/case-studies", "permanent": true },
     { "source": "/:path*.html", "destination": "/:path*", "permanent": true },
     { "source": "/((?!admin|_next|brand|api|chart|ethers).*)/", "destination": "/$1", "permanent": false }
   ],

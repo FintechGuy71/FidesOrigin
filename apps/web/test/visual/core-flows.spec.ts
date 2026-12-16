@@ -82,7 +82,7 @@ test("demo tabs are keyboard operable and both queries render API results", asyn
   const screenTab = page.getByRole("tab", { name: "Address Screening" });
   await expect(screenTab).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "Screen Address" }).click();
-  await expect(page.locator("#demo-panel-screen")).toContainText("HIGH RISK");
+  await expect(page.locator("#demo-panel-screen")).toContainText("CRITICAL");
   await expect(page.locator("#demo-panel-screen")).toContainText("OFAC_SDN_ADVANCED");
   await screenTab.focus();
   await page.keyboard.press("ArrowRight");
@@ -96,7 +96,7 @@ test("demo tabs are keyboard operable and both queries render API results", asyn
   await expect(page.locator("#demo-panel-risk .demo-result")).toHaveAttribute("role", "status");
 });
 
-for (const [verdict, score] of [["COMPLIANT", 5], ["HIGH RISK", 95]] as const) {
+for (const [verdict, score] of [["LOW", 5], ["HIGH", 95]] as const) {
   test(`demo ${verdict} result keeps the entire address readable on phones`, async ({ page }) => {
     const address = "0x" + "abc123".repeat(6) + "def4";
     await page.setViewportSize({ width: 320, height: 844 });

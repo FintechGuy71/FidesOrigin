@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentSecurityEN() {
@@ -9,24 +10,24 @@ export default function ContentSecurityEN() {
         <div className="reveal">
           <p className="micro">Security</p>
           <h1 className="display">Security review. <span>Public evidence.</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>Three documented engineering review rounds with findings tracked by scope. Review the reports and current test evidence; no review eliminates all risk.</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>Our <a href="https://github.com/FintechGuy71/FidesOrigin/blob/main/docs/audit-history/FINAL_REPORT_2026-07-27.md">July 2026 report</a> records three internal engineering reviews. Each round has its own scope. The figures below count observations from each round, including documentation and configuration issues.</p>
         </div>
         <div className="audit-stats reveal">
           <div className="audit-stat">
             <div className="num">3</div>
-            <div className="label">Review Rounds</div>
+            <div className="label">Internal reviews</div>
           </div>
           <div className="audit-stat">
-            <div className="num">300+</div>
-            <div className="label">Findings Addressed</div>
+            <div className="num">158</div>
+            <div className="label">Round 1 findings</div>
           </div>
           <div className="audit-stat">
-            <div className="num">450</div>
-            <div className="label">Contract Tests</div>
+            <div className="num">117+</div>
+            <div className="label">Round 2 findings</div>
           </div>
           <div className="audit-stat">
-            <div className="num">0</div>
-            <div className="label">Critical Findings Open</div>
+            <div className="num">28+</div>
+            <div className="label">Round 3 findings</div>
           </div>
         </div>
       </div>
@@ -35,16 +36,17 @@ export default function ContentSecurityEN() {
     <section className="section bg-secondary">
       <div className="container">
         <div className="reveal section-intro">
-          <p className="micro">Engineering review history</p>
-          <h2 className="h2 section-title">Scoped engineering reviews</h2>
+          <p className="micro">July 2026 · Internal review</p>
+          <h2 className="h2 section-title">Review scope and examples</h2>
+          <p>The <Link href="/changelog" prefetch={false}>v3.1.0 release notes</Link> track 53 separate release items. Combining these figures would count different scopes together. These reviews provide no third-party certification.</p>
         </div>
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>Round 1 — Engineering review</h3>
+            <h3>Round 1 · Contracts</h3>
             <span className="audit-badge badge-success">Completed</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>Smart-contract review covering access control, storage, and economic failure paths; 158 findings were logged in this review scope.</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>The first round covered contract permissions, storage and failure handling. The team recorded 158 findings.</p>
           <ul className="audit-list">
             <li><span className="severity sev-critical">Critical</span> Diamond Storage collision in BaseFacet — resolved by migrating to Diamond Storage pattern</li>
             <li><span className="severity sev-high">High</span> claimFunds overflow panic — fixed overflow in timestamp calculation</li>
@@ -56,10 +58,10 @@ export default function ContentSecurityEN() {
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>Round 2 — Engineering review</h3>
+            <h3>Round 2 · Application and infrastructure</h3>
             <span className="audit-badge badge-success">Completed</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>Frontend, backend, and infrastructure review; 117+ findings were logged as resolved in this scope.</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>The second round covered the website, backend and infrastructure. The team recorded at least 117 findings.</p>
           <ul className="audit-list">
             <li><span className="severity sev-high">High</span> CacheService.get() crash — removed invalid .decode() calls</li>
             <li><span className="severity sev-high">High</span> JWT token type validation — added type verification</li>
@@ -71,10 +73,10 @@ export default function ContentSecurityEN() {
 
         <div className="audit-card reveal">
           <div className="audit-card-header">
-            <h3>Round 3 — Best-practice review</h3>
+            <h3>Round 3 · Engineering practices</h3>
             <span className="audit-badge badge-success">Completed</span>
           </div>
-          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>Checks mapped to published CertiK, OpenZeppelin, Stripe, CNCF, and NIST guidance. These organizations did not perform this review; 28+ findings were resolved in this scope.</p>
+          <p style={{ "color": "var(--text-secondary)", "fontSize": "0.875rem", "marginBottom": "16px" }}>The team used guidance published by industry organizations and recorded at least 28 findings. These organizations did not perform this review.</p>
           <ul className="audit-list">
             <li><span className="severity sev-medium">Medium</span> K8s Role permissions — restricted to specific Secret get</li>
             <li><span className="severity sev-medium">Medium</span> Container image pinning — added BASE_IMAGE build-arg</li>
@@ -119,7 +121,7 @@ export default function ContentSecurityEN() {
               <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
             </div>
             <h3>Inspectable source</h3>
-            <p>Open-source contracts and deployment references are available for review. Confirm compiler settings and verification status on the relevant block explorer.</p>
+            <p>You can inspect the Solidity source and deployment records. Check the compiler settings and verification status on the block explorer.</p>
           </div>
           <div className="security-item reveal">
             <div className="security-icon">

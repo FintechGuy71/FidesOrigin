@@ -5,7 +5,7 @@ import CountUp from "@/components/CountUp";
 import HeroScreen from "@/components/HeroScreen";
 import OriginField from "@/components/OriginField";
 import type { Dict } from "@/i18n/dictionaries/en";
-import type { Locale } from "@/i18n/locales";
+import { localize, type Locale } from "@/i18n/locales";
 import { useLiveMetrics } from "@/lib/live-metrics";
 
 export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: Locale }) {
@@ -27,13 +27,13 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
             </h1>
             <p className="origin-lead">{d.sub}</p>
             <div className="origin-actions">
-              <Link href="/contact" prefetch={false} className="fio-btn fio-btn-primary">
+              <Link href={localize("/contact", lang)} prefetch={false} className="fio-btn fio-btn-primary">
                 {d.ctaPrimary}
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M4 10h11M11 5l5 5-5 5" stroke="currentColor" strokeWidth="1.5" />
                 </svg>
               </Link>
-              <Link href="/admin/dashboard" prefetch={false} className="origin-secondary">
+              <Link href={localize("/verification", lang)} prefetch={false} className="origin-secondary">
                 {d.ctaGhost}
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M5 15 15 5M5 5h10v10" stroke="currentColor" strokeWidth="1.5" />

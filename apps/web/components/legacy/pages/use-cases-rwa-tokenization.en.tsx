@@ -1,3 +1,4 @@
+import { RwaExample } from "./rwa-example";
 import Image from "@/components/ArtImage";
 import Link from "next/link";
 
@@ -38,39 +39,9 @@ export default function ContentUseCasesRwaTokenizationEN() {
                 <span>RWAToken.sol</span>
                 <span>Illustrative interface</span>
               </div>
-              <pre tabIndex={0}><span className="comment">// Illustrative policy checks for covered token transfers</span>
-{"\n"}<span className="kw">contract</span> <span className="type">RWAToken</span> <span className="kw">is</span> <span className="type">CompliantERC20</span> &#123;
-{"\n"}
-{"\n    "}<span className="kw">constructor</span>()
-{"\n        "}<span className="type">CompliantERC20</span>(
-{"\n            "}<span className="str">"Real Estate Token"</span>,
-{"\n            "}<span className="str">"RET"</span>,
-{"\n            "}<span className="num">18</span>,
-{"\n            "}<span className="num">1_000_000</span> * <span className="num">1e18</span>
-{"\n        "})
-{"\n    "}&#123;&#125;
-{"\n"}
-{"\n    "}<span className="kw">function</span> <span className="func">_beforeTokenTransfer</span>(
-{"\n        "}<span className="kw">address</span> from,
-{"\n        "}<span className="kw">address</span> to,
-{"\n        "}<span className="kw">uint256</span> amount
-{"\n    "}) <span className="kw">internal override</span> &#123;
-{"\n        "}<span className="comment">// Verify accredited investor status</span>
-{"\n        "}<span className="kw">require</span>(
-{"\n            "}fides.<span className="func">isAccredited</span>(to),
-{"\n            "}<span className="str">"Recipient not accredited"</span>
-{"\n        "});
-{"\n"}
-{"\n        "}<span className="comment">// Enforce jurisdiction restrictions</span>
-{"\n        "}<span className="kw">require</span>(
-{"\n            "}fides.<span className="func">isJurisdictionAllowed</span>(to),
-{"\n            "}<span className="str">"Jurisdiction restricted"</span>
-{"\n        "});
-{"\n"}
-{"\n        "}<span className="kw">super</span>.<span className="func">_beforeTokenTransfer</span>(from, to, amount);
-{"\n    "}&#125;
-{"\n"}&#125;</pre>
+              <RwaExample />
             </div>
+            <p className="body-sm" style={{ marginTop: "16px" }}>This example inherits six decimals and the OpenZeppelin 5 transfer hook from CompliantStableCoin. The issuer supplies IEligibility. The example checks recipients on mint and transfer, and skips the recipient check on burn.</p>
           </div>
         </div>
       </div>
@@ -125,7 +96,7 @@ export default function ContentUseCasesRwaTokenizationEN() {
           <p>Review the testnet contracts, attestation interfaces, and policy evidence required for your asset and jurisdiction.</p>
           <div className="cta-buttons">
             <Link href="/docs" className="btn btn-primary" prefetch={false}>Read Documentation</Link>
-            <a href="mailto:contact@fidesorigin.com" className="btn btn-secondary">Contact Sales</a>
+            <Link href="/contact" className="btn btn-secondary" prefetch={false}>Contact Sales</Link>
           </div>
         </div>
       </div>

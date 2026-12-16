@@ -3,6 +3,7 @@ import deployments from "../../../packages/config/deployments.json";
 const sepolia = deployments.networks.sepolia;
 
 export const SEPOLIA_CHAIN_ID = sepolia.chainId;
+export const FIDES_COMPLIANCE_ADDRESS = sepolia.current.FidesCompliance;
 export const RISK_REGISTRY_ADDRESS = sepolia.current.RiskRegistry;
 export const MERKLE_RISK_REGISTRY_ADDRESS = sepolia.current.MerkleRiskRegistry;
 export const POLICY_ENGINE_ADDRESS = sepolia.current.PolicyEngine;

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "@/components/ArtImage";
 
 export default function ContentAboutJP() {
@@ -9,7 +10,7 @@ export default function ContentAboutJP() {
         <div className="reveal">
           <p className="micro">私たちについて</p>
           <h1 className="display">オンチェーンで <span>信頼を構築</span></h1>
-          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>コンプライアンスは、サードパーティ API が管理するブラックボックスではなく、プログラマブルで決定論的、かつ透明であるべきだと私たちは考えます。</p>
+          <p className="lead" style={{ "maxWidth": "600px", "margin": "20px auto 0" }}>FidesOrigin はオフチェーンのアドレス照会と、Sepolia テストネットでのオンチェーンルールの検証を支援します。</p>
         </div>
       </div>
     </section>
@@ -18,25 +19,25 @@ export default function ContentAboutJP() {
       <div className="container">
         <div className="about-mission reveal">
           <h2>私たちのミッション</h2>
-          <p>オンチェーンコンプライアンスを、インターネットにおける SSL のように Web3 の基盤にすること。すべての取引がスクリーニングされ、すべてのポリシーが決定論的であり、すべてのルールが監査可能であること——分散性を犠牲にすることなく。</p>
+          <p>開発者が判定の根拠となるデータやルールを確認できるよう、コントラクトのアドレス、テスト記録、<Link href="/jp/security" prefetch={false}>社内レビューの範囲</Link>を公開しています。</p>
         </div>
 
         <div className="stats-grid reveal">
           <div className="stat-item">
             <div className="num">3</div>
-            <div className="label">セキュリティ監査ラウンド</div>
+            <div className="label">2026年7月の社内レビュー</div>
           </div>
           <div className="stat-item">
-            <div className="num">300+</div>
-            <div className="label">指摘事項を解決済み</div>
+            <div className="num">1</div>
+            <div className="label">公開テストネット</div>
           </div>
           <div className="stat-item">
             <div className="num">4</div>
-            <div className="label">対応言語</div>
+            <div className="label">サイトの対応言語</div>
           </div>
           <div className="stat-item">
-            <div className="num">0</div>
-            <div className="label">重大な依存関係の問題</div>
+            <div className="num">4</div>
+            <div className="label">上図のコントラクト</div>
           </div>
         </div>
       </div>
@@ -50,16 +51,16 @@ export default function ContentAboutJP() {
         </div>
         <div className="values-grid">
           <div className="value-card reveal">
-            <h3>信頼より決定論</h3>
-            <p>コンプライアンスルールは、どの取引に対しても毎回同じように実行されるべきです。隠れたロジックも手動の例外処理もありません。</p>
+            <h3>再現できる判定</h3>
+            <p>入力、コントラクトの状態、ポリシーのバージョンが同じなら、同じルールから同じ結果が得られるようにします。</p>
           </div>
           <div className="value-card reveal">
-            <h3>不透明より透明性</h3>
-            <p>すべてのポリシー、リスクプロファイル、スクリーニング判定はオンチェーンに記録され、誰でも監査できます。規制当局は検証でき、ユーザーは信頼できます。</p>
+            <h3>検証できる根拠</h3>
+            <p>照会 API はオフチェーンの記録を参照します。Sepolia に公開されたプロファイルは誰でもレジストリで確認できます。</p>
           </div>
           <div className="value-card reveal">
-            <h3>管理より分散化</h3>
-            <p>私たちはユーザーの秘密鍵を預かりません。ポリシーは、明示的なプロトコルロールと検証可能なオンチェーンルールによって実行されます。</p>
+            <h3>秘密鍵の管理</h3>
+            <p>利用者が自分の秘密鍵を管理します。コントラクトのロールによってポリシーを更新できる権限を定めます。</p>
           </div>
         </div>
       </div>

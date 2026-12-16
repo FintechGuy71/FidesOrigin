@@ -158,12 +158,13 @@ test("mobile audit evidence can be read and verified outside the SVG in every lo
         animations: "disabled",
       });
     }
+    await expect(page.locator("#risk-receipts dt").last()).toContainText(shortHash(rootUpdate.root));
     for (const [i, record] of [...receipts, rootUpdate].entries()) {
       const link = links.nth(i);
       await expect(link).toBeVisible();
       await expect(link).toHaveAttribute("href", "https://eth-sepolia.blockscout.com/tx/" + record.tx);
       await expect(link).toContainText("#" + record.block);
-      await expect(link).toContainText(shortHash("root" in record ? record.root : record.tx));
+      await expect(link).toContainText(shortHash(record.tx));
       const bounds = await link.evaluate(a => {
         const rect = a.getBoundingClientRect();
         return { left: rect.left, right: rect.right, font: parseFloat(getComputedStyle(a).fontSize) };
