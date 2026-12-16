@@ -56,6 +56,12 @@ import { readSanctionStatus, OFAC_RISK_SCORE, OFAC_RISK_TIER } from './sanctions
 export { OFAC_RISK_SCORE, OFAC_RISK_TIER };
 export { verifyMerkleMembership } from './sanctions';
 export type { CompleteSet, SanctionStatus } from './sanctions';
+export { buildPilotIntent, buildPilotPermit, buildPilotRelease, PILOT_ASSET_ABI, PILOT_TRANSFER_SELECTOR } from './pilot-data';
+export type { PilotDomain, PilotIntent, PilotInteger, PilotRelease, PilotPermit } from './pilot-data';
+export { verifyPilotEvidence } from './pilot-evidence';
+export type { PilotAuthoritySnapshot, PilotBalances, PilotEvidence, PilotReceipt, PilotVerification } from './pilot-evidence';
+export { assessTransferEffect } from './transfer-effect';
+export type { TransferEvidence, TransferEffect } from './transfer-effect';
 
 /** CompliantStableCoin.simulateTransfer 在引擎不可达/未授权时返回的 reason */
 export const ENGINE_CHECK_SKIPPED_REASON = 'engine check skipped (unauthorized or unavailable)';
