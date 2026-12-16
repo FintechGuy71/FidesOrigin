@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models import REVIEW_DECISIONS
-from app.validators import validate_address, validate_email
+from app.validators import SUPPORTED_CHAINS, validate_address, validate_email
 
 # ==================== 基础响应模型 ====================
 
@@ -504,9 +504,30 @@ class RiskEventResponse(BaseResponse):
 # ==================== 监控相关模型 ====================
 
 
+class MonitorScope(BaseModel):
+    """Versioned topic selected by the client. The server owns tenant identity."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    chain: str
+    asset: str = Field(pattern=r"^(native|0x[0-9a-f]{40})$")
+    purpose: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    policy_version: str = Field(pattern=r"^[a-f0-9]{64}$")
+    data_version: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @field_validator("chain")
+    @classmethod
+    def supported_chain(cls, chain: str) -> str:
+        if chain not in SUPPORTED_CHAINS:
+            raise ValueError("Unsupported chain")
+        return chain
+
+
 class MonitorStreamMessage(BaseModel):
     """监控流消息"""
 
+    model_config = ConfigDict(extra="forbid")
+    scope: MonitorScope | None = None
+    tenant_id: int | None = Field(default=None, gt=0, strict=True, exclude=True)
     type: str = Field(..., description="消息类型: transaction/risk_alert/system")
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     data: dict[str, Any] = Field(..., description="消息数据")
@@ -515,6 +536,8 @@ class MonitorStreamMessage(BaseModel):
 class MonitorSubscription(BaseModel):
     """监控订阅配置"""
 
+    scope: MonitorScope | None = None
+    tenant_id: int | None = Field(default=None, gt=0, strict=True, exclude=True)
     addresses: list[str] = Field(default_factory=list, description="订阅的地址")
     min_risk_score: float = Field(default=0.0, ge=0, le=100, description="最小风险评分")
     event_types: list[str] = Field(

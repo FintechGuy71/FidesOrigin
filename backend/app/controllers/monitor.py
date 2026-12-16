@@ -13,8 +13,8 @@ from app.config import get_settings
 from app.controllers.request_types import WebSocketConnection
 from app.core.di import get_container, get_db, get_ws_manager
 from app.core.logging import get_logger
-from app.core.security import get_current_user
-from app.schemas import MonitorStreamMessage, MonitorSubscription
+from app.core.security import get_current_user, oauth2_scheme
+from app.schemas import MonitorScope, MonitorStreamMessage, MonitorSubscription
 from app.services.websocket_manager import WebSocketManager
 from app.validators import validate_address
 
@@ -114,6 +114,9 @@ async def monitor_stream(
             auth_msg = json.loads(auth_data)
             if not isinstance(auth_msg, dict):
                 raise ValueError("Authentication message must be an object")
+            if "tenant_id" in auth_msg or "principal" in auth_msg:
+                raise ValueError("Tenant is determined by authentication")
+            scope = MonitorScope.model_validate(auth_msg["scope"]) if "scope" in auth_msg else None
             api_key = auth_msg.get("api_key")
             if auth_msg.get("type") != "auth" or not isinstance(api_key, str) or not api_key:
                 await websocket.close(code=4001, reason="Authentication required")
@@ -130,10 +133,14 @@ async def monitor_stream(
         except WebSocketDisconnect:
             return
 
-        from app.core.security import verify_api_key
+        from app.core.security import verify_api_key_record
 
         try:
-            verified = await verify_api_key(api_key, db)
+            verified = await verify_api_key_record(api_key, db)
+            if verified is not None:
+                tenant_id = verified.id
+                # Do not hold a database connection or quota update for a stream's lifetime.
+                await db.commit()
         except Exception as exc:
             logger.warning("websocket_auth_unavailable", error_type=type(exc).__name__)
             await websocket.close(code=1011, reason="Authentication unavailable")
@@ -142,11 +149,12 @@ async def monitor_stream(
             # 字符串无法保证安全擦除；仅解除本地引用，且不记录密钥。
             del auth_msg, auth_data, api_key
 
-        if not verified:
+        if verified is None:
             await asyncio.sleep(secrets.randbelow(400) / 1000 + 0.1)
             await websocket.close(code=4001, reason="Invalid API key")
             return
 
+        del verified
         await _release_pending_auth()
         pending_auth = False
     finally:
@@ -154,7 +162,9 @@ async def monitor_stream(
             await _release_pending_auth()
 
     client_id = f"ws_{secrets.token_urlsafe(16)}"
-    subscription = MonitorSubscription(addresses=address_list, min_risk_score=min_risk_score)
+    subscription = MonitorSubscription(
+        addresses=address_list, min_risk_score=min_risk_score, tenant_id=tenant_id, scope=scope
+    )
     if not await manager.connect(websocket, client_id, subscription):
         return
 
@@ -170,6 +180,7 @@ async def monitor_stream(
                     "client_id": client_id,
                     "monitored_addresses": address_list,
                     "min_risk_score": min_risk_score,
+                    **({"subscribed_scope": scope.model_dump()} if scope else {}),
                 },
             ),
             bypass_rate_limit=True,
@@ -177,8 +188,12 @@ async def monitor_stream(
         if not connected:
             return
 
-        addr_repo = get_container().get_address_repository(db)
+        # The original address table has no tenant, asset, purpose or release version.
+        # Only legacy subscribers can receive its unversioned Ethereum snapshot.
+        addr_repo = get_container().get_address_repository(db) if scope is None else None
         for index, address in enumerate(address_list):
+            if addr_repo is None:
+                break
             addr_risk = await addr_repo.get_by_address(address)
             if not addr_risk:
                 continue
@@ -204,11 +219,12 @@ async def monitor_stream(
                 logger.warning(
                     "websocket_initial_snapshot_aborted",
                     client_id=client_id,
-                    failed_address=address,
                     remaining=len(address_list) - index - 1,
                 )
                 break
 
+        if db.in_transaction():
+            await db.rollback()
         while True:
             try:
                 data = await asyncio.wait_for(
@@ -228,6 +244,8 @@ async def monitor_stream(
                     message = json.loads(data)
                     if not isinstance(message, dict):
                         raise ValueError("Message must be an object")
+                    if any(name in message for name in ("tenant_id", "principal", "scope")):
+                        raise ValueError("Scope changes require a new authenticated subscription")
                     msg_type = message.get("type")
 
                     if msg_type == "ping":
@@ -303,6 +321,8 @@ async def monitor_stream(
                             addresses=new_addresses,
                             min_risk_score=new_min_score,
                             event_types=new_event_types,
+                            scope=current.scope,
+                            tenant_id=current.tenant_id,
                         )
                         if not await manager.connect(websocket, client_id, new_subscription):
                             return
@@ -343,7 +363,10 @@ async def monitor_stream(
                             client_id,
                             MonitorStreamMessage(
                                 type="system",
-                                data={"event": "stats", "stats": manager.get_stats()},
+                                data={
+                                    "event": "stats",
+                                    "stats": manager.get_stats(principal=f"apikey:{tenant_id}"),
+                                },
                             ),
                         )
                 except (json.JSONDecodeError, ValueError):
@@ -360,7 +383,7 @@ async def monitor_stream(
     except WebSocketDisconnect:
         logger.info("websocket_client_disconnected", client_id=client_id)
     except Exception as exc:
-        logger.error("websocket_error", client_id=client_id, error=str(exc))
+        logger.error("websocket_error", client_id=client_id, error_type=type(exc).__name__)
     finally:
         manager.disconnect(client_id)
 
@@ -375,5 +398,7 @@ async def monitor_stream(
 async def get_monitor_stats(
     manager: WebSocketManager = Depends(get_ws_manager),
     _current_user: str = Depends(get_current_user),
+    _token: str | None = Depends(oauth2_scheme),
 ) -> dict[str, object]:
-    return manager.get_stats()
+    # A JWT subject string cannot stand in for an authenticated API key record.
+    return manager.get_stats(principal="" if _token else _current_user)
