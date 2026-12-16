@@ -48,6 +48,8 @@ async def test_fifty_first_mandatory_rule_cannot_be_published(
         ("custom_rule", {"pattern": "0xdeadbeef"}),
         ("custom_rule", {"always_apply": "false"}),
         ("custom_rule", {"always_apply": True, "unsupported": True}),
+        ("registry_risk_signal", {"always_apply": True}),
+        ("database_risk_signal", {"always_apply": True}),
         ("new_address", {"min_days": False}),
         ("large_amount_transfer", {"threshold_eth": -1}),
         ("reported_address", {"min_reports": 0}),
@@ -75,6 +77,18 @@ async def test_unexecutable_rule_may_be_a_draft_but_cannot_be_activated(
     with pytest.raises(ValidationException, match="executable"):
         await repo.update(draft.id, is_active=True)
     assert draft.is_active is False
+
+
+@pytest.mark.parametrize("reserved", ["registry_risk_signal", "database_risk_signal"])
+async def test_active_custom_rule_cannot_be_renamed_to_a_reserved_signal(
+    db_session: AsyncSession, reserved: str
+) -> None:
+    repo = RuleRepository(db_session)
+    name = f"{reserved}_internal"
+    rule = await repo.create(name=name, condition={"always_apply": True}, risk_score_impact=4)
+    with pytest.raises(ValidationException, match="executable"):
+        await repo.update(rule.id, name=reserved)
+    assert rule.is_active and rule.name == name
 
 
 async def test_only_one_concurrent_activation_can_take_the_final_slot(
