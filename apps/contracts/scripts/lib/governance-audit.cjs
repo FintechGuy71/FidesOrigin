@@ -75,9 +75,10 @@ async function readRole(reader, inventory, role, report, events, allowlist, curr
   )
     ? roleId('ADMIN_ROLE')
     : null;
-  // FidesCompliance self-administers ADMIN_ROLE and manages OPERATOR_ROLE via ADMIN_ROLE.
+  // These two contracts assign explicit role administrators at initialization.
   const requiredAdmin =
-    inventory.name === 'FidesCompliance' && role !== 'DEFAULT_ADMIN_ROLE'
+    (inventory.name === 'FidesCompliance' && role !== 'DEFAULT_ADMIN_ROLE') ||
+    (inventory.name === 'TestUSD' && ['OPERATOR_ROLE', 'VIEWER_ROLE'].includes(role))
       ? roleId('ADMIN_ROLE')
       : ethers.ZeroHash;
   const grantAuthorities =
@@ -99,6 +100,10 @@ async function readRole(reader, inventory, role, report, events, allowlist, curr
     role,
     id,
     admin,
+    requiredAdmin,
+    missingDependencies: mandatory
+      .filter((account) => !members.includes(account))
+      .map((account) => Object.keys(current).find((name) => current[name] === account)),
     additionalAdmin,
     grantAuthorities,
     safeHasRole,
