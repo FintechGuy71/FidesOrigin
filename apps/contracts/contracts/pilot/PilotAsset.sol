@@ -292,13 +292,18 @@ contract PilotAsset is EIP712 {
             intent.deadline - intent.validAfter > MAX_INTENT_AGE ||
             intent.deadline > active.validUntil
         ) revert InvalidWindow();
+        // Credential administrators can rotate independently of this asset's authorities.
+        address verifier = ELIGIBILITY.verifier();
         if (
             issuer == address(0) ||
             intent.issuer != issuer ||
             intent.issuerEpoch != issuerEpoch ||
             intent.from == issuer ||
             intent.to == issuer ||
-            issuer == ELIGIBILITY.verifier()
+            issuer == verifier ||
+            verifier == PAUSER ||
+            verifier == GOVERNOR ||
+            isWitness[verifier]
         ) revert InvalidIssuer();
         if (nonceUsed[intent.from][intent.nonce]) revert NonceUnavailable();
         bytes32 digest = _hashTypedDataV4(keccak256(abi.encode(INTENT_TYPEHASH, intent)));
