@@ -1,7 +1,8 @@
 'use strict';
 
 const { StandardMerkleTree } = require('@openzeppelin/merkle-tree');
-const { id, TypedDataEncoder } = require('ethers');
+const { id, TypedDataEncoder, AbiCoder, keccak256 } = require('ethers');
+const assert = require('node:assert/strict');
 const fields = (definition) =>
   definition.split(',').map((field) => {
     const [type, name] = field.split(' ');
@@ -49,20 +50,37 @@ async function deployPilot({ ethers, upgrades, network }) {
   }
   const registry = await proxy('RiskRegistry', governor.address);
   const policy = await proxy('PolicyEngine', governor.address, registry.target);
-  const adminFacet = await deploy('AdminFacet');
-  const assetFacet = await deploy('AssetComplianceFacet');
-  const route = (facet, methods) => ({
-    facetAddress: facet.target,
-    action: 0,
-    functionSelectors: methods.map((name) => facet.interface.getFunction(name).selector),
-  });
+  const facets = {};
+  const cuts = [];
+  const seen = new Set();
+  for (const name of [
+    'DiamondCutFacet',
+    'DiamondLoupeFacet',
+    'ComplianceCoreFacet',
+    'AssetComplianceFacet',
+    'WalletComplianceFacet',
+    'AdminFacet',
+  ]) {
+    const facet = await deploy(name);
+    facets[name] = facet.target;
+    const functionSelectors = [];
+    for (const fragment of facet.interface.fragments) {
+      if (
+        fragment.type !== 'function' ||
+        fragment.name === 'initialize' ||
+        seen.has(fragment.selector)
+      )
+        continue;
+      seen.add(fragment.selector);
+      functionSelectors.push(fragment.selector);
+    }
+    cuts.push({ facetAddress: facet.target, action: 0, functionSelectors });
+  }
+  const adminFacet = await ethers.getContractAt('AdminFacet', facets.AdminFacet);
   const diamond = await deploy(
     'DiamondComplianceEngine',
     governor.address,
-    [
-      route(adminFacet, ['paused', 'pause', 'unpause', 'riskRegistry', 'setBlockUnknownProfiles']),
-      route(assetFacet, ['preTransferHook', 'getAddressRisk', 'getDailySpent']),
-    ],
+    cuts,
     adminFacet.target,
     adminFacet.interface.encodeFunctionData('initialize', [
       registry.target,
@@ -71,8 +89,16 @@ async function deployPilot({ ethers, upgrades, network }) {
     ])
   );
   const admin = adminFacet.attach(diamond.target);
-  const hook = assetFacet.attach(diamond.target);
+  const hook = await ethers.getContractAt('AssetComplianceFacet', diamond.target);
   await (await admin.setBlockUnknownProfiles(true)).wait();
+  await (await policy.setComplianceEngine(diamond.target)).wait();
+  const compliance = await proxy('FidesCompliance', diamond.target, registry.target, policy.target);
+  const guard = await deploy('PreTransactionGuard', registry.target);
+  const vault = await deploy('QuarantineVault');
+  await (await compliance.enableGuard(guard.target)).wait();
+  await (
+    await admin.grantRoleWithReason(id('OPERATOR_ROLE'), compliance.target, 'isolated comparison')
+  ).wait();
 
   const roots = await deploy('MerkleRiskRegistry', ethers.id('frozen-synthetic-genesis'));
   const eligibility = await deploy('PilotEligibility', verifier.address);
@@ -104,6 +130,10 @@ async function deployPilot({ ethers, upgrades, network }) {
     witnesses,
     registry,
     policy,
+    facets,
+    compliance,
+    guard,
+    vault,
     diamond,
     admin,
     hook,
@@ -152,7 +182,6 @@ async function signRelease(
     dataVersion: 1,
     policyVersion: 1,
     root: await roots.merkleRoot(),
-    manifestHash: id('synthetic-v1:single-transfer:120-per-day'),
     profileUpdatedAt: await registry.lastGlobalUpdate(),
     profileCount: await registry.totalProfiles(),
     rootIndex: await roots.historyIndex(),
@@ -161,6 +190,34 @@ async function signRelease(
     round: await asset.round(),
     ...overrides,
   };
+  release.manifestHash = keccak256(
+    AbiCoder.defaultAbiCoder().encode(
+      [
+        'string',
+        'address',
+        'uint64',
+        'uint64',
+        'bytes32',
+        'uint256',
+        'uint256',
+        'uint256',
+        'uint256',
+        'uint256',
+      ],
+      [
+        'fidesorigin-synthetic-v1',
+        asset.target,
+        release.dataVersion,
+        release.policyVersion,
+        release.root,
+        release.rootIndex,
+        release.profileUpdatedAt,
+        release.profileCount,
+        await asset.DAILY_LIMIT(),
+        await asset.COOLDOWN(),
+      ]
+    )
+  );
   const approvals = witnesses.slice(0, 2);
   return [
     release,
@@ -178,7 +235,9 @@ async function preparePilot(pilot) {
       await eligibility.connect(verifier).setValidity(asset.target, party.address, now + 86400)
     ).wait();
   }
-  await (await asset.activate(...(await signRelease(pilot)))).wait();
+  const approvals = await signRelease(pilot);
+  await (await asset.activate(...approvals)).wait();
+  return approvals;
 }
 
 async function signTransfer(pilot, overrides = {}) {
@@ -212,7 +271,70 @@ async function signTransfer(pilot, overrides = {}) {
   ];
 }
 
+async function rehearsePilot(pilot) {
+  const { asset, domain, executor, governor, eligibility, hook } = pilot;
+  const [release, witnesses, approvals] = await preparePilot(pilot);
+  const args = await signTransfer(pilot);
+  const [intent, payerSignature, issuerSignature] = args;
+  const intentHash = TypedDataEncoder.hash(domain, intentTypes, intent);
+  const read = async (blockTag) => ({
+    payer: await asset.balanceOf(intent.from, { blockTag }),
+    receiver: await asset.balanceOf(intent.to, { blockTag }),
+    remaining: await asset.remaining(intent.from, { blockTag }),
+    used: await asset.nonceUsed(intent.from, intent.nonce, { blockTag }),
+    hookSpent: await hook.getDailySpent(intent.from, asset.target, { blockTag }),
+  });
+  const submit = asset.connect(executor).executeTransfer;
+  await submit.staticCall(...args);
+  const tx = await submit(...args);
+  const receipt = await tx.wait();
+  const block = await governor.provider.getBlock(receipt.blockNumber);
+  // This local EDR fixture automines one transaction per block. No external finality is implied.
+  assert.deepEqual(block.transactions, [tx.hash]);
+  assert.equal(block.hash, receipt.blockHash);
+  assert.equal(receipt.status, 1);
+  assert.equal(receipt.to, asset.target);
+  assert.equal(receipt.from, intent.executor);
+  assert.equal(receipt.logs.length, 2);
+  const [movement, consumed] = receipt.logs.map((log) => {
+    assert.equal(log.address, asset.target);
+    return asset.interface.parseLog(log);
+  });
+  assert.equal(movement.name, 'Transfer');
+  assert.deepEqual([...movement.args], [intent.from, intent.to, intent.amount]);
+  assert.equal(consumed.name, 'IntentConsumed');
+  const before = await read(block.number - 1);
+  const after = await read(block.number);
+  assert.deepEqual([...consumed.args], [intentHash, intent.from, intent.nonce, after.remaining]);
+  assert.equal(before.payer - after.payer, intent.amount);
+  assert.equal(after.receiver - before.receiver, intent.amount);
+  assert.equal(before.remaining - after.remaining, intent.amount);
+  assert.equal(before.hookSpent, after.hookSpent);
+  assert.equal(before.used, false);
+  assert.equal(after.used, true);
+  return {
+    chainId: domain.chainId,
+    finality: 'local-only',
+    domain,
+    release,
+    witnesses,
+    approvals,
+    intent,
+    intentHash,
+    payerSignature,
+    issuerSignature,
+    fromRevision: await eligibility.qualification(asset.target, intent.from),
+    toRevision: await eligibility.qualification(asset.target, intent.to),
+    calldata: tx.data,
+    blockTime: block.timestamp,
+    before,
+    after,
+    receipt: receipt.toJSON(),
+  };
+}
+
 module.exports = {
+  rehearsePilot,
   deployPilot,
   publishProfiles,
   signRelease,
