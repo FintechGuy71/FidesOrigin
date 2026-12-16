@@ -13,6 +13,10 @@ on:
       confirm:
         description: 'Type DEPLOY to confirm'
         required: true
+      chain_id:
+        description: 'Enter the Sepolia chain ID 11155111 to confirm the destination'
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -27,6 +31,15 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.network }}
     steps:
+      # GitHub expressions compare strings case-insensitively. A retry needs a new dispatch.
+      - name: Check destination and one-time confirmation
+        env:
+          REQUESTED_NETWORK: ${{ github.event.inputs.network }}
+          REQUESTED_CHAIN_ID: ${{ github.event.inputs.chain_id }}
+          CONFIRMATION: ${{ github.event.inputs.confirm }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && "$REQUESTED_NETWORK" == sepolia && "$CONFIRMATION" == DEPLOY && "$REQUESTED_CHAIN_ID" == 11155111 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
@@ -48,32 +61,44 @@ jobs:
       - name: Run tests
         run: pnpm --dir apps/contracts test
 
+      - name: Test source verification offline
+        run: python3 apps/contracts/scripts/test_verify_etherscan_direct.py
+
       # Only the explicitly confirmed deployment step receives the testnet signer.
       - name: Deploy
-        if: github.event.inputs.confirm == 'DEPLOY'
+        id: deploy
+        if: >-
+          github.run_attempt == '1' &&
+          github.ref == 'refs/heads/main' &&
+          github.event.inputs.network == 'sepolia' &&
+          github.event.inputs.confirm == 'DEPLOY' &&
+          github.event.inputs.chain_id == '11155111'
         env:
+          CONFIRM_DEPLOY: ${{ github.event.inputs.chain_id }}
           ADMIN_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
           SEPOLIA_RPC: ${{ secrets.SEPOLIA_RPC }}
-        run: pnpm --dir apps/contracts exec hardhat run scripts/deploy-full.js --network ${{ github.event.inputs.network }}
+        run: pnpm --dir apps/contracts exec hardhat run scripts/deploy-full.js --network sepolia
 
       # Source verification is optional; deployment state is checked by the script
       # and subsequent read-only acceptance checks, not inferred from this step.
       - name: Verify on Etherscan
-        if: success()
+        if: steps.deploy.outcome == 'success'
         continue-on-error: true
         env:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
         run: |
           cd apps/contracts
           if [ -n "$ETHERSCAN_API_KEY" ]; then
-            python3 scripts/verify_etherscan_direct.py
+            python3 scripts/verify_etherscan_direct.py --submit --deployment deployments/sepolia-latest.json
           else
             echo "ETHERSCAN_API_KEY is not configured; skipping source verification"
           fi
 
       - name: Upload deployment artifacts
+        if: steps.deploy.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 [pin]
         with:
           name: deployment-${{ github.event.inputs.network }}
-          path: apps/contracts/deployments/
+          path: apps/contracts/deployments/sepolia-latest.json
+          if-no-files-found: error
           retention-days: 7

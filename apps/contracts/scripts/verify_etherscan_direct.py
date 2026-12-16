@@ -1,181 +1,258 @@
-"""
-FidesOrigin v3.1.0 — Etherscan V2 直接验证（Python 版，走系统代理）
+"""Prepare Sepolia source verification offline. Only --submit contacts Etherscan."""
 
-原理：
-  1. build-info 的 input 即标准 JSON 输入（与链上编译设置逐位一致）
-  2. 构造参数从链上合约创建交易提取（initcode 之后的字节）
-  3. 提交 solidity-standard-json-input 验证，轮询结果
-
-用法：
-  python scripts/verify_etherscan_direct.py   （需设置 ETHERSCAN_API_KEY 环境变量）
-"""
-
+import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
 import urllib.request
+from functools import lru_cache
+from pathlib import Path
 
-# [AUDIT FIX 2026-09-24] 原代码把真实 Etherscan API Key 硬编码为默认值（已泄露，应立即轮换）。
-# 改为必须从环境变量读取，缺失时直接报错退出。
-API_KEY = os.environ.get("ETHERSCAN_API_KEY")
-if not API_KEY:
-    print("错误：请先设置 ETHERSCAN_API_KEY 环境变量。", file=sys.stderr)
-    sys.exit(1)
 V2 = "https://api.etherscan.io/v2/api"
 CHAIN_ID = "11155111"
-ROOT = os.path.join(os.path.dirname(__file__), "..")
+ROOT = Path(__file__).resolve().parents[1]
+REGISTRY_PATH = ROOT.parents[1] / "packages" / "config" / "deployments.json"
 
-REGISTRY_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "packages", "config", "deployments.json")
+
+def read_json(path):
+    with path.open(encoding="utf-8") as f:
+        return json.load(f)
 
 
-def build_targets():
-    """Derive the verification targets from the single authoritative registry.
+PROXIES = ("RiskRegistry", "PolicyEngine", "FidesCompliance")
+FACETS = (
+    "DiamondCutFacet", "DiamondLoupeFacet", "ComplianceCoreFacet",
+    "AssetComplianceFacet", "WalletComplianceFacet", "AdminFacet",
+)
+DIRECT = ("QuarantineVault", "MerkleRiskRegistry", "TestUSD", "CompliantStableCoin", "PreTransactionGuard")
 
-    [AUDIT FIX 2026-12-07] The previous hardcoded list targeted seven pre-R3 addresses
-    (FidesCompliance_impl_preR3, RiskRegistry_impl_preR3, PolicyEngine_impl_preR3,
-    DiamondLoupeFacet_preR3, AssetComplianceFacet_preR3, WalletComplianceFacet_preR3 and
-    QuarantineVault_preR3), so a run could report success against contracts that are no
-    longer the deployment of record. It also omitted FidesOriginTimelock entirely.
-    """
-    with open(REGISTRY_PATH, encoding="utf-8") as f:
-        sepolia = json.load(f)["networks"]["sepolia"]
-    current = sepolia["current"]
-    proxies = sepolia.get("proxies", {})
-    diamond = sepolia.get("diamond", {})
+
+def build_targets(deployment=None):
+    """Use one address source exclusively. A new deployment has no timelock."""
+    if deployment is None:
+        record = read_json(REGISTRY_PATH)["networks"]["sepolia"]
+        current = record["current"]
+        proxies = record["proxies"]
+        diamond = record["diamond"]
+        if (diamond["diamond"] != current["ComplianceEngine"]
+                or any(proxies[n]["proxy"] != current[n] for n in PROXIES)):
+            raise ValueError("inconsistent Sepolia address registry")
+        diamond_address = diamond["diamond"]
+        direct = (*DIRECT, "FidesOriginTimelock")
+    else:
+        record = read_json(deployment)
+        contracts = record["contracts"]
+        if record["network"] != "sepolia" or set(contracts) != {*PROXIES, *DIRECT, "DiamondComplianceEngine"}:
+            raise ValueError("expected a complete deploy-full.js Sepolia record")
+        current = {name: entry["address"] for name, entry in contracts.items()}
+        proxies = contracts
+        diamond = contracts["DiamondComplianceEngine"]
+        diamond_address = diamond["address"]
+        direct = DIRECT
+
+    if str(record["chainId"]) != CHAIN_ID or set(diamond["facets"]) != set(FACETS):
+        raise ValueError("wrong chain or incomplete Diamond facet list")
 
     targets = []
+    seen = set()
 
-    def add(address, contract):
-        if not address:
-            raise RuntimeError(f"registry has no address for {contract}")
-        targets.append((address, contract))
+    def check_address(address, name):
+        if not isinstance(address, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", address) or int(address, 16) == 0:
+            raise ValueError(f"invalid address for {name}")
+        if address.lower() in seen:
+            raise ValueError(f"duplicate address for {name}")
+        seen.add(address.lower())
 
-    for name in ("RiskRegistry", "PolicyEngine", "FidesCompliance"):
-        add(proxies.get(name, {}).get("implementation"), f"contracts/{name}.sol:{name}")
+    def add(address, name, folder=""):
+        check_address(address, name)
+        targets.append((address, f"contracts/{folder}{name}.sol:{name}"))
 
-    add(diamond.get("diamond"), "contracts/DiamondComplianceEngine.sol:DiamondComplianceEngine")
-    for facet_name, facet_address in diamond.get("facets", {}).items():
-        add(facet_address, f"contracts/facets/{facet_name}.sol:{facet_name}")
-
-    add(current.get("QuarantineVault"), "contracts/QuarantineVault.sol:QuarantineVault")
-    add(current.get("MerkleRiskRegistry"), "contracts/MerkleRiskRegistry.sol:MerkleRiskRegistry")
-    add(current.get("TestUSD"), "contracts/TestUSD.sol:TestUSD")
-    add(current.get("CompliantStableCoin"), "contracts/examples/CompliantStableCoin.sol:CompliantStableCoin")
-    add(current.get("FidesOriginTimelock"), "contracts/FidesOriginTimelock.sol:FidesOriginTimelock")
+    for name in PROXIES:
+        check_address(current[name], f"{name} proxy")
+        add(proxies[name]["implementation"], name)
+    add(diamond_address, "DiamondComplianceEngine")
+    for name in FACETS:
+        add(diamond["facets"][name], name, "facets/")
+    folders = {"PreTransactionGuard": "layer1/", "CompliantStableCoin": "examples/"}
+    for name in direct:
+        add(current[name], name, folders.get(name, ""))
     return targets
 
 
-TARGETS = build_targets()
+# verify-timelock.py sets a single-contract override for its independent preview.
+TARGETS = None
+
 
 def es(params, method="GET"):
-    # V2 API：chainid 与 apikey 必须在 URL 查询串（POST 的验证接口亦然）
-    qs = urllib.parse.urlencode({"chainid": CHAIN_ID, "apikey": API_KEY})
-    if method == "GET":
-        req = urllib.request.Request(f"{V2}?{qs}&" + urllib.parse.urlencode(params))
+    # Etherscan V2 routes POST requests by the query string, not the form.
+    fields = dict(params)
+    query = {
+        "chainid": CHAIN_ID,
+        "apikey": os.environ["ETHERSCAN_API_KEY"],
+        "module": fields.pop("module"),
+        "action": fields.pop("action"),
+    }
+    body = None
+    if method == "POST":
+        body = urllib.parse.urlencode(fields).encode()
     else:
-        body = urllib.parse.urlencode(params).encode()
-        req = urllib.request.Request(f"{V2}?{qs}", data=body, method="POST")
-    with urllib.request.urlopen(req, timeout=120) as r:
-        out = json.load(r)
-    time.sleep(0.3)  # 免费档 5 req/s
+        query.update(fields)
+    req = urllib.request.Request(f"{V2}?{urllib.parse.urlencode(query)}", data=body, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            out = json.load(r)
+    except Exception as error:
+        # The original exception can include the API key from the query string.
+        raise RuntimeError(f"Etherscan request failed ({type(error).__name__})") from None
+    time.sleep(0.3)
     return out
 
 
+@lru_cache(maxsize=2)
+def read_build(path):
+    """Hardhat 3 splits solc input and output. Hardhat 2 stores both together."""
+    info = read_json(path)
+    if info["id"] != path.stem:
+        raise ValueError("build ID does not match the filename")
+    if info.get("_format") == "hh3-sol-build-info-1":
+        paired = read_json(path.with_suffix(".output.json"))
+        if paired["_format"] != "hh3-sol-build-info-output-1" or paired["id"] != info["id"]:
+            raise ValueError("mismatched Hardhat output")
+        return info, paired["output"]
+    return info, info["output"]
+
+
+def compiled_contract(artifacts, contract):
+    source, name = contract.split(":")
+    artifact_path = artifacts / source / f"{name}.json"
+    artifact = read_json(artifact_path)
+    if (artifact["sourceName"], artifact["contractName"]) != (source, name):
+        raise ValueError("artifact refers to a different contract")
+    build_id = artifact.get("buildInfoId")
+    if not build_id:
+        # Older Hardhat artifacts link to a combined build through a debug file.
+        build_id = Path(read_json(artifact_path.with_suffix(".dbg.json"))["buildInfo"]).stem
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", build_id):
+        raise ValueError("invalid build ID")
+    info, output = read_build(artifacts / "build-info" / f"{build_id}.json")
+    solc_source = info.get("userSourceNameMap", {}).get(source, source)
+    if solc_source != artifact.get("inputSourceName", source) or solc_source not in info["input"]["sources"]:
+        raise ValueError("source name does not match compiler input")
+    compiled = output["contracts"][solc_source][name]
+    code = compiled["evm"]["bytecode"]["object"]
+    if not re.fullmatch(r"[0-9a-fA-F]+", code) or len(code) % 2 or artifact["bytecode"] != "0x" + code:
+        raise ValueError("creation bytecode missing, unlinked or mismatched")
+    version = info["solcLongVersion"]
+    metadata = json.loads(compiled["metadata"])
+    if version != metadata["compiler"]["version"] or version.partition("+")[0] != info["solcVersion"]:
+        raise ValueError("compiler version mismatch")
+    return f"{solc_source}:{name}", version, info["input"], code
+
+
 def get_creation_input(address):
-    c = es({"module": "contract", "action": "getcontractcreation", "contractaddresses": address})
-    if c.get("status") != "1" or not c.get("result") or not c["result"][0].get("txHash"):
-        raise RuntimeError(f"creation tx 未找到: {json.dumps(c)[:120]}")
-    tx = es({"module": "proxy", "action": "eth_getTransactionByHash", "txhash": c["result"][0]["txHash"]})
-    return tx["result"]["input"]
+    response = es({"module": "contract", "action": "getcontractcreation", "contractaddresses": address})
+    rows = response.get("result")
+    if response.get("status") != "1" or not isinstance(rows, list) or len(rows) != 1:
+        raise RuntimeError("missing creation record")
+    record = rows[0]
+    if record["contractAddress"].lower() != address.lower():
+        raise RuntimeError("creation record address mismatch")
+    code = record.get("creationBytecode")
+    if not code:
+        tx = es({"module": "proxy", "action": "eth_getTransactionByHash", "txhash": record["txHash"]})["result"]
+        if tx["hash"].lower() != record["txHash"].lower() or tx["to"] is not None:
+            raise RuntimeError("not a direct creation transaction")
+        code = tx["input"]
+    if not re.fullmatch(r"0x(?:[a-fA-F0-9]{2})+", code):
+        raise RuntimeError("invalid creation data")
+    return code[2:]
 
 
-def find_build_info():
-    """自动发现 build-info：标准 artifacts 目录（CI）或本地时间戳目录"""
-    root = os.path.join(os.path.dirname(__file__), "..")
-    candidates = []
-    std = os.path.join(root, "artifacts", "build-info")
-    if os.path.isdir(std):
-        candidates += [os.path.join(std, f) for f in os.listdir(std)]
-    # 本地沙箱用时间戳目录（artifacts-v*/）
-    for d in sorted(os.listdir(root)):
-        if d.startswith("artifacts-v"):
-            p = os.path.join(root, d, "build-info")
-            if os.path.isdir(p):
-                candidates += [os.path.join(p, f) for f in os.listdir(p)]
-    if not candidates:
-        raise RuntimeError("未找到 build-info（先 npx hardhat compile）")
-    return max(candidates, key=os.path.getmtime)
+def verify_source(address, full_name, version, standard_input, bytecode):
+    creation = get_creation_input(address)
+    if not creation.lower().startswith(bytecode.lower()):
+        raise RuntimeError("creation bytecode mismatch")
+    settings = standard_input["settings"]
+    optimizer = settings.get("optimizer", {})
+    response = es({
+        "module": "contract", "action": "verifysourcecode",
+        "codeformat": "solidity-standard-json-input",
+        "contractaddress": address, "contractname": full_name,
+        "compilerversion": "v" + version,
+        "optimizationUsed": "1" if optimizer.get("enabled") else "0",
+        "runs": str(optimizer.get("runs", 200)),
+        "evmVersion": settings.get("evmVersion", "default"),
+        "constructorArguments": creation[len(bytecode):],
+        "sourceCode": json.dumps(standard_input, separators=(",", ":")),
+    }, method="POST")
+    result = str(response.get("result", ""))
+    already = "already verified" in result.lower()
+    if not already:
+        if response.get("status") != "1" or not re.fullmatch(r"[A-Za-z0-9]{30,}", result):
+            raise RuntimeError("submission rejected")
+        for _ in range(12):
+            time.sleep(10)
+            status = es({"module": "contract", "action": "checkverifystatus", "guid": result})
+            if status.get("status") == "1" and status.get("result") == "Pass - Verified":
+                break
+            if "pending" not in str(status.get("result", "")).lower():
+                raise RuntimeError("verification failed")
+        else:
+            raise RuntimeError("verification timed out")
+
+    # A submission GUID or an "already verified" response alone is insufficient.
+    source = es({"module": "contract", "action": "getsourcecode", "address": address})
+    if source.get("status") != "1" or len(source.get("result", [])) != 1:
+        raise RuntimeError("cannot confirm public source")
+    row = source["result"][0]
+    if (not row.get("SourceCode", "").strip() or row.get("ContractName") != full_name.split(":")[1]
+            or row.get("CompilerVersion") != "v" + version
+            or (row.get("SimilarMatch") and row["SimilarMatch"].lower() != address.lower())):
+        raise RuntimeError("public source missing or contract/compiler mismatch")
+    return "already" if already else "pass"
 
 
-def main(out_path=None):
-    bi_file = find_build_info()
-    with open(bi_file, encoding="utf-8") as f:
-        bi = json.load(f)
-    solc = bi["solcLongVersion"]
-    standard_input = json.dumps(bi["input"])
-    print(f"build-info: {os.path.basename(bi_file)}")
-    print(f"solc: v{solc} | 源文件: {len(bi['input']['sources'])} | input {len(standard_input) // 1024}KB\n")
+def main(out_path=None, *, argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--artifacts", type=Path, default=ROOT / "artifacts")
+    parser.add_argument("--deployment", type=Path, help="use only this deploy-full.js Sepolia record")
+    parser.add_argument("--submit", action="store_true", help="submit matching contracts to Etherscan")
+    args = parser.parse_args(argv)
+    if TARGETS is not None and args.deployment is not None:
+        parser.error("a single-contract preview cannot select a deployment")
+    if args.submit and args.deployment is None:
+        parser.error("--submit requires --deployment from this deploy-full.js run")
+    if args.submit and not os.environ.get("ETHERSCAN_API_KEY"):
+        parser.error("--submit requires ETHERSCAN_API_KEY")
+    targets = TARGETS if TARGETS is not None else build_targets(args.deployment)
+    if not args.submit:
+        for address, contract in targets:
+            full_name, version, _, _ = compiled_contract(args.artifacts, contract)
+            print(f"[offline] {address} {full_name} v{version}")
+        return
+    submit_targets(args.artifacts, targets, out_path)
 
+
+def submit_targets(artifacts, targets, out_path):
     results = {}
-    for address, contract_name in TARGETS:
-        label = f"{contract_name.split(':')[1]} ({address[:10]}...)"
+    for address, contract in targets:
+        label = f"{contract.split(':')[1]} ({address})"
         try:
-            src_path, contract = contract_name.split(":")
-            artifact = bi["output"]["contracts"].get(src_path, {}).get(contract)
-            if not artifact:
-                raise RuntimeError("build-info 无此合约")
-            creation_code = artifact["evm"]["bytecode"]["object"]
-
-            tx_input = get_creation_input(address)
-            if not tx_input.lower().startswith("0x" + creation_code.lower()):
-                raise RuntimeError("链上创建码与 build-info 不一致")
-            ctor_args = tx_input[2 + len(creation_code):]
-
-            resp = es({
-                "module": "contract", "action": "verifysourcecode",
-                "codeFormat": "solidity-standard-json-input",
-                "contractaddress": address, "contractname": contract_name,
-                "compilerversion": "v" + solc, "optimizationUsed": "1", "runs": "1",
-                "constructorArguements": ctor_args, "sourceCode": standard_input,
-            }, method="POST")
-            result = resp.get("result")
-            # V2 成功返回 50 位 base32 风格 GUID（非 0x 前缀）
-            guid_ok = isinstance(result, str) and len(result) >= 30 and " " not in result
-            if resp.get("status") != "1" or not guid_ok:
-                msg = result if isinstance(result, str) else json.dumps(resp)
-                if "already verified" in msg.lower():
-                    print(f"⏭️  {label}: 已验证")
-                    results[label] = "already"
-                    continue
-                raise RuntimeError("提交失败: " + msg[:150])
-            guid = result
-
-            verdict = "timeout"
-            for _ in range(12):
-                time.sleep(10)
-                st = es({"module": "contract", "action": "checkverifystatus", "guid": guid})
-                r = st.get("result", "") if isinstance(st.get("result"), str) else ""
-                if "pass" in r.lower():
-                    verdict = "pass"; break
-                if "fail" in r.lower():
-                    verdict = "fail: " + r[:120]; break
-            print(("✅ " if verdict == "pass" else "❌ ") + f"{label}: {verdict}")
-            results[label] = verdict
-        except Exception as e:
-            print(f"❌ {label}: {str(e)[:120]}")
-            results[label] = "error: " + str(e)[:80]
-
-    ok = sum(1 for v in results.values() if v in ("pass", "already"))
-    print(f"\n═══ 验证完成: {ok}/{len(results)} 通过 ═══")
-    # [AUDIT FIX 2026-12-07] 允许调用方指定输出文件。verify-timelock.py 复用 main() 时
-    # 原本会把只含 timelock 的结果覆盖写进 etherscan-verify-v3.1.0.json，抹掉完整验证的结果。
-    out = out_path or os.path.join(ROOT, "deployments", "etherscan-verify-v3.1.0.json")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"), "results": results}, f, ensure_ascii=False, indent=2)
-    print("结果已存:", out)
+            results[label] = verify_source(address, *compiled_contract(artifacts, contract))
+        except RuntimeError as error:
+            results[label] = f"error: {error}"
+        except Exception as error:
+            results[label] = f"error: {type(error).__name__}"
+        print(f"{label} {results[label]}")
+    path = Path(out_path) if out_path else ROOT / "deployments" / "etherscan-verify-v3.1.0.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    report = {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"), "results": results}
+    path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if not results or any(status not in ("pass", "already") for status in results.values()):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

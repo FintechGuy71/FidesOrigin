@@ -152,6 +152,18 @@ test('a contract listed as notDeployed fails loudly', () => {
   assert.throws(() => resolveRegistryAddress('CompliantSmartWallet'), /notDeployed/);
 });
 
+test('the active Sepolia guard resolves and no current contract is listed as notDeployed', () => {
+  const { registry } = loadAddressRegistry();
+  assert.equal(
+    resolveRegistryAddress('PreTransactionGuard').source,
+    'registry:networks.sepolia.current.PreTransactionGuard'
+  );
+  for (const [network, { current, notDeployed = {} }] of Object.entries(registry.networks)) {
+    const overlap = Object.keys(current).filter(name => name !== '$comment' && Object.hasOwn(notDeployed, name));
+    assert.deepEqual(overlap, [], `${network} contracts with conflicting deployment status: ${overlap}`);
+  }
+});
+
 test('an unknown contract name fails loudly', () => {
   assert.throws(
     () => resolveRegistryAddress('NoSuchContract'),

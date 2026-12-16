@@ -189,7 +189,9 @@ node scripts/verify-sepolia-batch.cjs 0x0e9dac35fcaea14f0c1f26ec4eab17621b50eaaf
 | 确认 | 交易进入规范区块，回执成功，目标和事件与预演一致，达到最终确认，再读合约业务状态 | 缺回执、事件缺失、读取失败、最终差异非零 |
 | 对外生效 | 核对注册表、代理与实现、ABI、子图地址和 startBlock、SDK、网关、四语网站及区块浏览器 | 任一消费者仍使用旧地址或索引未追平 |
 
-[Deploy Contracts](../.github/workflows/deploy-contracts.yml) 调用 `deploy-full.js`，用于新部署，不能当成测试旧系统的按钮。确认输入不符时部署步骤会跳过，必须检查该步骤和产物。Etherscan 验证允许单独失败，报告里需单列源码验证结果。部署产物保留期为 7 天。对已有 Diamond、代理或权限做治理变更时单独核对提案、时间锁、当前实现和角色。链上写入没有 Git 式撤销，修正需要另一次获批操作。
+[Deploy Contracts](../.github/workflows/deploy-contracts.yml) 调用 `deploy-full.js` 创建全新合约。仅在获批后从 `main` 手动选择 `sepolia`，填写 `DEPLOY` 和链 ID `11155111`。输入不一致或重跑同一任务会在签名前失败。中断时先查原始交易、回执和已部署地址，确认影响范围后再决定是否发起新的部署。
+
+成功后只上传本次的 `sepolia-latest.json`，保留 7 天。Etherscan 验证允许单独失败，报告里需单列源码验证结果。对已有 Diamond、代理或权限做治理变更时单独核对提案、时间锁、当前实现和角色。链上写入没有 Git 式撤销，修正需要另一次获批操作。
 
 ## 8. 故障与回退
 
