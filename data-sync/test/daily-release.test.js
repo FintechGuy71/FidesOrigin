@@ -1,0 +1,88 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { buildMerkleTree } = require('../src/merkleBuilder');
+const { planDailyRelease, partitionListings, digest, publicEvidence } = require('../src/dailyRelease');
+
+const address = n => '0x' + String(n).repeat(40);
+const [a, b, c, d, e] = [1, 2, 3, 4, 5].map(address);
+const ofac = 'OFAC_SDN_ADVANCED';
+const hmt = 'HMT_OFSI';
+const open = 'OPEN_SANCTIONS';
+const row = (address, ...sources) => ({
+  address, riskScore: 100, tier: 4, sources, tags: [...sources, 'sanctioned'].sort(),
+});
+
+test('aggregate-only discoveries await review without clearing historical restrictions', () => {
+  const entries = [row(a, ofac, open), row(b, hmt), row(c, open), row(d, open)];
+  const { listings, review } = partitionListings(entries, [d]);
+  assert.deepEqual(listings.map(r => r.address), [a, b, d]);
+  assert.deepEqual(review, [c]);
+});
+
+const observedAt = '2026-12-16T10:00:00.000Z';
+function plan(entries, options = {}) {
+  return planDailyRelease({
+    entries, root: buildMerkleTree(entries).root,
+    evidenceAt: observedAt, runId: '1234', commit: 'a'.repeat(40),
+    changed: [], initialProfiles: new Map(), review: [], removed: [], pending: [],
+    riskOnly: [], online: { ofac: true, hmt: true, openSanctions: true }, ...options,
+  });
+}
+
+test('equal counts still reveal per-source withdrawals, introductions and relisting', () => {
+  const yesterday = plan([row(a, ofac, hmt), row(b, ofac), row(c, hmt), row(d, open)]);
+  const today = plan([row(a, hmt), row(b, ofac), row(c, hmt, ofac), row(d, open)], { previous: yesterday });
+  const sameRoot = yesterday.manifest.root;
+  assert.equal(today.manifest.root, sameRoot);
+  assert.notEqual(today.version, yesterday.version);
+  assert.equal(today.manifest.previous_version, yesterday.version);
+  assert.deepEqual(today.manifest.sources.ofac.added, [c]);
+  assert.deepEqual(today.manifest.sources.ofac.withdrawn, [a]);
+  assert.deepEqual(today.manifest.members[a].sources, ['hmt']);
+  assert.equal(today.manifest.members[d].review, true);
+  assert.equal(today.manifest.members[b].review, false);
+  assert.equal(today.manifest.complete, true);
+  assert.deepEqual(today.manifest.removed, []);
+  assert.equal(today.version, digest(today.manifest));
+  assert.equal(digest({ z: [{ b: 2, a: 1 }] }), digest({ z: [{ a: 1, b: 2 }] }));
+  const tomorrow = plan([row(a, ofac, hmt), row(b, ofac), row(c, hmt), row(d, open)], { previous: today });
+  assert.deepEqual(tomorrow.manifest.sources.ofac.added, [a]);
+});
+
+const { planRemovals, databaseChanges, checkRelease } = require('../src/dailyRelease');
+
+test('a verified on-chain removal missing in the database is repaired without another transaction', async () => {
+  const now = Date.parse(observedAt) / 1000;
+  const entries = [row(a, ofac), row(b, hmt, open)];
+  const contract = { getRiskProfile: async address => address === d
+    ? [100, 4, [], now - 60, true] : [0, 0, [], now - 7200, false] };
+  const result = await planRemovals(contract, entries, [a, b, d], [c, d], now);
+  assert.deepEqual(result, { removed: [c], pending: [d], repair: [c] });
+  const release = plan(entries, { ...result, riskOnly: [d, e] });
+  assert.equal(release.manifest.complete, false);
+  assert.deepEqual(release.manifest.pending_removals, [d]);
+  const db = databaseChanges(release.manifest);
+  assert.deepEqual(db.removed, [c]);
+  assert.deepEqual(db.entries.map(r => r.address), [a, b, e]);
+  assert.deepEqual(db.entries[2].tags, ['SCAM_SNIFFER', 'scam']);
+  const relisted = await planRemovals(contract, [...entries, row(c, ofac)], [a, b], [c], now);
+  assert.deepEqual(relisted, { removed: [], pending: [], repair: [] });
+});
+
+test('a missing source, a stale release or a conflicting list cannot activate', () => {
+  const entries = [row(a, ofac), row(b, hmt, open)];
+  assert.throws(() => plan(entries, { online: { ofac: true, hmt: true } }), /missing live/);
+  assert.throws(() => plan(entries, { pending: [a] }), /duplicate/);
+  const release = plan(entries);
+  checkRelease(release, Date.parse(observedAt));
+  assert.throws(() => checkRelease(release, Date.parse(release.manifest.expires_at)), /expired/);
+  const bad = structuredClone(release);
+  bad.manifest.members[a].tags = [];
+  assert.throws(() => checkRelease(bad, Date.parse(observedAt)), /digest/);
+  const report = publicEvidence(release, 'prepared');
+  assert.equal(report.version, release.version);
+  assert.equal(report.status, 'prepared');
+  assert.ok(!JSON.stringify(report).includes(a));
+});

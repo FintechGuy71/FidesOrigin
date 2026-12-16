@@ -4,7 +4,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
-const { Interface, Transaction, getAddress, isHexString, keccak256 } = require('ethers');
+const { Interface, Transaction, getAddress, isHexString, keccak256, toQuantity } = require('ethers');
+const { digest } = require('../src/dailyRelease');
 const { OWNER, RISK, MERKLE } = require('../src/sepoliaPermissions');
 
 const { readPair, readOnly: rpc } = require('../src/sepoliaRead');
@@ -153,6 +154,7 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
   const results = await readPair(async (url) => {
     check(BigInt(await read(url, 'eth_chainId', [])) === 11155111n, 'chain');
     let highest = 0;
+    const first = new Map();
     for (const row of rows) {
       const r = await read(url, 'eth_getTransactionReceipt', [row.hash]);
       check(
@@ -160,6 +162,7 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
         'receipt'
       );
       highest = Math.max(highest, Number(r.blockNumber));
+      first.set(row.hash, { number: r.blockNumber, hash: r.blockHash });
     }
     while (true) {
       const final = await read(url, 'eth_getBlockByNumber', ['finalized', false]);
@@ -171,7 +174,9 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
     for (const row of rows) {
       const tx = await read(url, 'eth_getTransactionByHash', [row.hash]);
       const receipt = await read(url, 'eth_getTransactionReceipt', [row.hash]);
-      check(Number(receipt.blockNumber) <= highest, 'receipt moved beyond checked height');
+      const seen = first.get(row.hash);
+      check(receipt.blockNumber === seen.number && receipt.blockHash === seen.hash &&
+        isHexString(seen.hash, 32), 'receipt moved before finality');
       const block = await read(url, 'eth_getBlockByNumber', [receipt.blockNumber, false]);
       verified.push(verifyTransaction(row, tx, receipt, block));
     }
@@ -179,6 +184,78 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
   });
   check(JSON.stringify(results[0]) === JSON.stringify(results[1]), 'public nodes disagree');
   return results[0];
+}
+
+const state = new Interface([
+  'function merkleRoot() view returns(bytes32)',
+  'function getSanctionedAddresses() view returns(address[])',
+  'function getRiskProfile(address) view returns(uint8,uint8,bytes32[],uint256,bool)',
+]);
+
+// Both readers must cover the same finalized height. Bracket the numbered
+// eth_calls with canonical hash checks, including on a replacement reader.
+async function verifySnapshot(manifest, verified, read = rpc) {
+  const finalized = async url => {
+    check(BigInt(await read(url, 'eth_chainId', [])) === 11155111n, 'chain');
+    const block = await read(url, 'eth_getBlockByNumber', ['finalized', false]);
+    const number = Number(block.number);
+    check(Number.isSafeInteger(number) && number > 0, 'finalized height');
+    return number;
+  };
+  const height = Math.min(...await readPair(finalized));
+  check(verified.every(row => row.finalized && row.block <= height), 'snapshot predates receipt');
+  const at = toQuantity(height);
+  const members = Object.keys(manifest.members);
+  const expected = [...members, ...manifest.pending_removals].sort();
+  const accounts = [...expected, ...manifest.removed];
+  const [a, b] = await readPair(async url => {
+    check(await finalized(url) >= height, 'finalized height regressed');
+    const blockAt = async number => {
+      const block = await read(url, 'eth_getBlockByNumber', [number, false]);
+      check(block.number === number && isHexString(block.hash, 32), 'block header');
+      return block.hash;
+    };
+    const hash = await blockAt(at);
+    for (const row of verified) {
+      check(await blockAt(toQuantity(row.block)) === row.blockHash, 'receipt block changed');
+    }
+    async function call(name, args = []) {
+      const data = state.encodeFunctionData(name, args);
+      const to = name === 'merkleRoot' ? MERKLE : RISK;
+      const response = await read(url, 'eth_call', [{ to, data }, at]);
+      return state.decodeFunctionResult(name, response);
+    }
+    check((await call('merkleRoot'))[0] === manifest.root, 'finalized root');
+    const [listed] = await call('getSanctionedAddresses');
+    check(digest(listed.map(a => a.toLowerCase()).sort()) === digest(expected), 'sanction membership');
+    const pending = new Set(manifest.pending_removals);
+    const profiles = [];
+    for (let i = 0; i < accounts.length; i += 5) {
+      const rows = await Promise.all(accounts.slice(i, i + 5).map(async address => {
+        const [score, tier, tags, updated, sanctioned] = await call('getRiskProfile', [address]);
+        const target = manifest.members[address];
+        const tagDigest = digest([...tags].sort());
+        check(updated > 0n, 'missing profile');
+        if (target) {
+          check(sanctioned && Number(score) === target.score && Number(tier) === target.tier &&
+            tagDigest === target.tag_digest, 'profile values or tags');
+        } else if (pending.has(address)) {
+          check(sanctioned, 'pending removal unexpectedly cleared');
+        } else {
+          check(!sanctioned && score === 0n && tier === 0n && tags.length === 0, 'removal');
+        }
+        return [address, Number(score), Number(tier), tagDigest, String(updated), sanctioned];
+      }));
+      profiles.push(...rows);
+    }
+    check(await blockAt(at) === hash, 'snapshot moved');
+    return { hash, digest: digest(profiles), reader: new URL(url).hostname };
+  });
+  check(a.hash === b.hash && a.digest === b.digest && a.reader !== b.reader, 'public nodes disagree');
+  return {
+    block_number: height, block_hash: a.hash, profile_digest: a.digest,
+    verified_profiles: accounts.length, readers: [a.reader, b.reader],
+  };
 }
 
 function submissions(records, { requireSigned = false } = {}) {
@@ -259,4 +336,4 @@ if (require.main === module)
     );
     process.exitCode = 1;
   });
-module.exports = { verifyTransaction, verifyAll, submissions };
+module.exports = { verifyTransaction, verifyAll, submissions, verifySnapshot };
