@@ -13,6 +13,7 @@ import {
   Chain,
   RiskLevel,
   RiskCheckOptions,
+  ScreeningScope,
   BatchRiskCheckRequest,
   BatchRiskCheckResponse,
   AddressRisk,
@@ -25,6 +26,7 @@ import {
 import { FidesOriginWebSocket } from "./websocket";
 import { sanitizeApiKey } from "./utils";
 import { toAddressRisk, toBatchRiskCheckResponse } from "./risk-mapper";
+import { scopedBatch, scopedResult } from './screening';
 import { normalizeRule, normalizeRuleList } from "./rule-mapper";
 
 import { FidesOriginError } from "./error";
@@ -395,6 +397,27 @@ export function validateAddress(address: string): string {
   return getAddress(address);
 }
 
+function screeningParams({ asset, operation }: ScreeningScope): ScreeningScope {
+  if (operation !== undefined && operation !== 'transfer' && operation !== 'screen') {
+    throw new FidesOriginError('Unsupported screening operation', 'BAD_REQUEST');
+  }
+  if (operation === 'transfer' && !asset) {
+    throw new FidesOriginError('Transfer screening requires an explicit asset', 'BAD_REQUEST');
+  }
+  return {
+    ...(asset !== undefined ? { asset: asset === 'native' ? asset : validateAddress(asset) } : {}),
+    ...(operation !== undefined ? { operation } : {}),
+  };
+}
+
+/** Preserve the Ethereum default only for the original convenience methods. */
+function convenienceChain({ chain, operation, asset }: RiskCheckOptions): number | string {
+  if (chain === undefined && (operation !== undefined || asset !== undefined)) {
+    throw new FidesOriginError('Scoped screening requires an explicit chain', 'INVALID_CHAIN_ID');
+  }
+  return chain ?? 1;
+}
+
 /**
  * [M-03 修复] 严格校验 chainId：
  * - 字符串必须为纯数字串（拒绝 "1evil"、"1e5" 等被 parseInt 截断的输入）
@@ -426,12 +449,12 @@ const CHAIN_ID_TO_NAME = Object.fromEntries(
   Object.entries(CHAIN_NAME_TO_ID).map(([name, id]) => [id, name]),
 ) as Record<number, string>;
 
-function getChainName(chainId: number): string {
+function getChainName(chainId: number): Chain {
   const name = CHAIN_ID_TO_NAME[chainId];
   if (!name) {
     throw new FidesOriginError(`Unsupported chain ID: ${chainId}`, "INVALID_CHAIN_ID");
   }
-  return name;
+  return name as Chain;
 }
 
 export function isValidChainId(chainId: number | string): boolean {
@@ -636,14 +659,16 @@ export class FidesOriginClient {
     const account = validateAddress(input.address);
     const chainId = validateChainId(input.chainId);
 
-    const params: Record<string, string> = {
+    const scope = {
       chain: getChainName(chainId),
+      ...screeningParams(input),
     };
+    const params: Record<string, string> = { ...scope };
     if (input.amount !== undefined && input.amount !== null) {
       params.amount = validateAmount(input.amount);
     }
 
-    return requireBody(
+    const result = requireBody(
       await fetchWithRetry<RiskCheckResult>(
         buildUrl(this.baseUrl, '/api/v1/address/' + account + '/risk', params),
         { method: 'GET', signal: input.signal },
@@ -657,6 +682,7 @@ export class FidesOriginClient {
       ),
       'address risk'
     );
+    return scopedResult(result, account, scope);
   }
 
   /**
@@ -665,16 +691,18 @@ export class FidesOriginClient {
   async batchCheckRisk(input: BatchRiskCheckInput): Promise<BatchRiskCheckResult> {
     const addresses = input.addresses.map(validateAddress);
     const chainId = validateChainId(input.chainId);
+    const scope = screeningParams(input);
 
     const body: BatchRiskCheckRequest = {
       chainId,
       addresses,
+      ...scope,
       ...(input.amount ? { amount: validateAmount(input.amount) } : {}),
     };
 
     const path = '/api/v1/address/batch-check';
     const serializedBody = JSON.stringify(body);
-    return requireBody(
+    const result = requireBody(
       await fetchWithRetry<BatchRiskCheckResult>(
         buildUrl(this.baseUrl, path),
         { method: 'POST', body: serializedBody, signal: input.signal },
@@ -688,6 +716,7 @@ export class FidesOriginClient {
       ),
       'batch risk'
     );
+    return scopedBatch(result, addresses, { chain: getChainName(chainId), ...scope });
   }
 
   /**
@@ -698,13 +727,9 @@ export class FidesOriginClient {
    */
   async getAddressRisk(
     address: string,
-    options?: { signal?: AbortSignal; chain?: Chain }
+    options?: RiskCheckOptions
   ): Promise<AddressRisk> {
-    return toAddressRisk(await this.checkRisk({
-      address,
-      chainId: options?.chain ?? 1,
-      signal: options?.signal,
-    }));
+    return this.checkAddress(address, options);
   }
 
   // ─── Dashboard / Stats ───────────────────────────────────────────────────
@@ -899,20 +924,25 @@ export class FidesOriginClient {
   async checkAddress(address: string, options: RiskCheckOptions = {}): Promise<AddressRisk> {
     return toAddressRisk(await this.checkRisk({
       address,
-      chainId: options.chain || 1,
+      chainId: convenienceChain(options),
+      asset: options.asset,
+      operation: options.operation,
       signal: options.signal,
     }));
   }
 
   /** Check multiple addresses (alias for batchCheckRisk) */
-  async checkBatchAddresses(input: { addresses: string[]; chain?: import('./types').Chain; detailed?: boolean }): Promise<BatchRiskCheckResponse> {
+  async checkBatchAddresses(input: RiskCheckOptions & { addresses: string[]; detailed?: boolean }): Promise<BatchRiskCheckResponse> {
     /* [D2 Fix] 既有类型不一致：batchCheckRisk 返回 BatchRiskCheckResult，
        而本别名对外契约是 BatchRiskCheckResponse（同一后端 /address/search
        载荷的两种命名视图）。旧构建用 noEmitOnError:false 容忍了这个错误，
        tsup 的严格 dts 构建会拦截。此处显式调和，不改运行时行为。 */
     const result = await this.batchCheckRisk({
       addresses: input.addresses,
-      chainId: input.chain || 'ethereum',
+      chainId: convenienceChain(input),
+      asset: input.asset,
+      operation: input.operation,
+      signal: input.signal,
     });
     return toBatchRiskCheckResponse(result);
   }

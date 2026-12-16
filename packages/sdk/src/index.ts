@@ -73,10 +73,16 @@ export {
 
 export type {
   AddressRisk,
+  BatchRiskCheckInput,
+  BatchRiskCheckResult,
   BatchRiskCheckResponse,
   Chain,
   CreateRuleRequest,
   RiskCheckOptions,
+  RiskCheckInput,
+  RiskCheckResult,
+  Screening,
+  ScreeningScope,
   RiskLevel,
   Rule,
   RuleListOptions,
