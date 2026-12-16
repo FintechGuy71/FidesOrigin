@@ -253,6 +253,93 @@ describe('PilotAsset / isolated transfer', function () {
     expect(await asset.remaining(payer.address)).to.equal(120n);
   });
 
+  describe('17 legacy whitelist and pilot hard denials', function () {
+    let signed;
+    let firstBlock;
+
+    function legacyPreview(amount = 100n) {
+      const { compliance, asset, payer, receiver } = pilot;
+      return compliance
+        .connect(payer)
+        .previewTransaction(payer.address, receiver.address, amount, asset.target, 0);
+    }
+
+    beforeEach(async function () {
+      const { compliance, asset, receiver, registry } = pilot;
+      // Tighten only the legacy quarantine threshold. Keep the Guard and Diamond unchanged.
+      await compliance.proposeMinRiskScoreForQuarantine(15);
+      await compliance.proposeWhitelist(receiver.address, true);
+      await time.increase(await compliance.SETTER_DELAY());
+      await compliance.executeMinRiskScoreForQuarantine();
+      await preparePilot(pilot);
+      expect(await compliance.guardEnabled()).to.equal(true);
+      expect(await compliance.minRiskScoreForQuarantine()).to.equal(15n);
+      expect(await compliance.isWhitelisted(receiver.address)).to.equal(false);
+      expect(await legacyPreview()).to.deep.equal([false, 15n]);
+      await expect(compliance.executeWhitelistUpdate()).to.emit(compliance, 'WhitelistUpdated');
+      expect(await compliance.isWhitelisted(receiver.address)).to.equal(true);
+      expect(await legacyPreview()).to.deep.equal([true, 15n]);
+      await time.increase(await registry.MIN_UPDATE_INTERVAL());
+      signed = await signTransfer(pilot);
+      await asset.connect(pilot.executor).executeTransfer.staticCall(...signed);
+      firstBlock = (await ethers.provider.getBlockNumber()) + 1;
+    });
+
+    async function rejected(args, contract, error, caller = pilot.executor) {
+      const { compliance, asset, payer, receiver, hook } = pilot;
+      await expect(
+        asset.connect(caller).executeTransfer(...args, { gasLimit: 500000 })
+      ).to.be.revertedWithCustomError(contract, error);
+      expect(await compliance.isWhitelisted(receiver.address)).to.equal(true);
+      expect(await asset.balanceOf(payer.address)).to.equal(1000n);
+      expect(await asset.balanceOf(receiver.address)).to.equal(0n);
+      expect(await asset.remaining(payer.address)).to.equal(120n);
+      expect(await asset.nonceUsed(payer.address, args[0].nonce)).to.equal(false);
+      expect(await asset.lastTransferAt(payer.address)).to.equal(0n);
+      expect(await hook.getDailySpent(payer.address, asset.target)).to.equal(0n);
+      expect(await asset.queryFilter(asset.filters.Transfer(), firstBlock)).to.be.empty;
+      expect(await asset.queryFilter(asset.filters.IntentConsumed(), firstBlock)).to.be.empty;
+    }
+
+    it('blocks a newly sanctioned receiver even when its score stays low', async function () {
+      const { registry, receiver, hook } = pilot;
+      await registry.updateRiskProfile(receiver.address, 10, 1, [], true);
+      expect(await registry.getProfileLight(receiver.address)).to.deep.equal([10n, 1n, true, true]);
+      const [allowed] = await legacyPreview();
+      expect(allowed).to.equal(false);
+      await rejected(signed, hook, 'RiskBlocked');
+    });
+
+    it('respects a Diamond pause and an independent pilot freeze', async function () {
+      const { admin, asset, executor, pauser } = pilot;
+      await admin.pause();
+      expect(await admin.paused()).to.equal(true);
+      expect(await legacyPreview()).to.deep.equal([true, 15n]);
+      await rejected(signed, asset, 'SnapshotChanged');
+      await admin.unpause();
+      await asset.connect(executor).executeTransfer.staticCall(...signed);
+      await asset.connect(pauser).freeze();
+      expect(await asset.frozen()).to.equal(true);
+      await rejected(signed, asset, 'Inactive');
+    });
+
+    it('requires the named executor, payer signature and issuer permit separately', async function () {
+      const { asset, receiver, executor } = pilot;
+      const [intent, signature, permit] = signed;
+      await rejected(signed, asset, 'InvalidIntent', receiver);
+      await rejected([intent, '0x', permit], asset, 'InvalidPayerSignature');
+      await rejected([intent, signature, '0x'], asset, 'InvalidPermit');
+      await asset.connect(executor).executeTransfer.staticCall(...signed);
+    });
+
+    it('enforces the pilot daily limit on a signed amount allowed by the legacy preview', async function () {
+      const { asset } = pilot;
+      const amount = (await asset.DAILY_LIMIT()) + 1n;
+      expect(await legacyPreview(amount)).to.deep.equal([true, 15n]);
+      await rejected(await signTransfer(pilot, { amount }), asset, 'DailyLimitExceeded');
+    });
+  });
+
   it('18 invalidates an in-flight approval at freeze, again at activation and on a root replacement', async function () {
     const { asset, executor, roots, payer } = pilot;
     await preparePilot(pilot);
