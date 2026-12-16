@@ -501,6 +501,7 @@ class RiskEngineService:
         asset: str | None = None,
         operation: Literal["screen", "transfer"] = "screen",
         principal: str = "",
+        read_only: bool = False,
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
         address = address.lower()
         policy = ScreeningPolicy.from_active(await self.rule_repo.get_active_rules(include_overflow=True))
@@ -510,18 +511,20 @@ class RiskEngineService:
             refresh=force_refresh or operation == "transfer",
         )
         return await self._screen(
-            address, chain, asset, operation, principal, policy, evidence, force_refresh,
+            address, chain, asset, operation, principal, policy, evidence, force_refresh, read_only,
         )
 
     async def _screen(
         self, address: str, chain: str, asset: str | None, operation: Literal["screen", "transfer"],
         principal: str, policy: ScreeningPolicy, evidence: ScreeningEvidence, force_refresh: bool,
+        read_only: bool = False,
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
         scope = digest([policy.version, evidence.data_version, evidence.block_hash, operation, asset, principal,
                         evidence.registry_flag, evidence.quality])
         cache_key = f"{self.cache.risk_key(address, chain)}:v2:{scope}"
         score, level, factors, evaluated_at = await self._score(
-            address, chain, policy, cache_key, force_refresh or operation == "transfer", evidence
+            address, chain, policy, cache_key, force_refresh or operation == "transfer" or read_only,
+            evidence, read_only,
         )
         return score, level, factors, policy.decide(
             address, chain, asset, operation, evidence, score, factors, evaluated_at
@@ -612,6 +615,7 @@ class RiskEngineService:
     async def _score(
         self, address: str, chain: str, policy: ScreeningPolicy, cache_key: str, force_refresh: bool,
         evidence: ScreeningEvidence,
+        read_only: bool,
     ) -> tuple[float, RiskLevel, list[RiskFactor], datetime]:
 
         # 检查缓存（非强制刷新）
@@ -639,7 +643,8 @@ class RiskEngineService:
                 except (KeyError, ValueError, TypeError) as e:
                     logger.warning("risk_cache_entry_invalid", address=address, error=str(e))
 
-        logger.info("risk_calculation_started", address=address, chain=chain)
+        if not read_only:
+            logger.info("risk_calculation_started", address=address, chain=chain)
 
         try:
             # 计算各项风险因子（累加制）
@@ -689,6 +694,8 @@ class RiskEngineService:
                 if not risk_factors
                 else self._calculate_risk_level(total_score)
             )
+            if read_only:
+                return total_score, risk_level, risk_factors, datetime.now(UTC)
 
             # 如果发生封顶，记录被截断的原始分数和规则
             if raw_total_score > 100:
@@ -743,6 +750,8 @@ class RiskEngineService:
             return total_score, risk_level, risk_factors, evaluated_at
 
         except Exception as e:
+            if read_only:
+                raise RiskCalculationException(message="Read-only risk calculation unavailable") from e
             await self.alert.send_alert(
                 alert_type="address_risk_calculation_failed",
                 message=f"地址风险计算失败: {address}",

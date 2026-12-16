@@ -1,0 +1,55 @@
+# 地址筛查与内部复核
+
+## 发布与兼容
+
+启动时沿用 `init_db` 的建表锁和 SQLAlchemy `create_all`。Alembic 009 增加日更版本表和 outbox，010 增加复核日志。两次升级都能兼容已经自动建好的对应表。对使用迁移管理的数据库，先核对环境、备份、当前修订和建表权限，再按现有流程升级到 010。应用启动不执行降级。已有记录时降级脚本会拒绝删表，回滚应用可保留新表和日志。
+
+旧库没有版本表、没有已激活版本、链未覆盖、处于日更中、来源不完整、证据过期、同一区块的链上读取失败或证据冲突时，名单结果为 `unknown`。保留历史风险分及其兼容字段。单次请求中的 `screening` 对象给出本次实际证据及结论。生产启用明确结果需要已确认的 Sepolia 日更版本、完整来源、有效策略，以及能按区块哈希读取注册表并校验规范链的 RPC。不可用时查看 `reason_codes`，不能用零分推定通过。
+
+## 查询
+
+- `GET /api/v1/address/{address}/risk?chain=sepolia&operation=screen`。旧请求省略链时沿用 ethereum。
+- `POST /api/v1/address/batch-check` 的请求体使用 `addresses`、`chainId`、`operation`、`asset`。旧请求省略链时沿用 11155111。每批最多 100 项，同一批共用链、资产、用途和快照。默认后端预算 8 秒。超时项保留输入顺序和从 0 开始的 `index`，其 `error_code` 为 `timeout`。
+- 使用 `operation=transfer` 时，必须同时显式提供链和 `asset`。资产可为合约地址或 `native`。该用途只返回 `block` 或 `review`。
+- `list_status` 为 `match`、`no_match` 或 `unknown`。检查 `quality`、`degraded`、`sources`、`covered_sources`、`evidence_at`、`expires_at`、`registry_read_at`、`block_hash`、`policy_version` 和 `data_version`。版本限于所述快照，不证明其后发生的变化。即使 `action=allow` 也只代表本次只读筛查通过，`transaction_authorized` 永远为 false。
+- `screening.v1` 的 `decision_digest` 是移除该字段后，保留 null、递归按键排序、无多余空格、UTF-8 JSON 的 SHA-256 小写十六进制。摘要可用于复算和核对内容，不证明签发人身份。复核需要保留原始响应、规则定义和日更版本。
+
+## 规则
+
+激活时检查可执行条件和最多 50 条的容量。只读筛查也检测历史超限、必备规则缺失或无法执行的条件。必备规则为 `sanctioned_list`、`scam_list`，条件均为空对象。`reported_address`、`high_frequency_transactions`、`new_address`、`large_amount_transfer` 分别接受单个正阈值 `min_reports`、`max_transactions_per_hour`、`min_days`、`threshold_eth`，也可用空对象沿用各自默认值。其他名称仅支持 `{"always_apply":true}`。启用时权重范围为 (0,1]，影响分范围为 (0,100]，最多两位小数。
+
+创建停用草稿走管理员认证的 `POST /api/v1/rules/drafts`，必须显式传 `is_active=false`。旧部署未提供该端点时应停止，禁止自动改投旧创建端点。
+
+## 内部复核命令
+
+在 backend 目录运行 `python -m app.monitor_reviews`。通过进程私有环境注入有效的管理员 JWT `FIDES_MONITOR_ADMIN_TOKEN` 和租户 API 密钥 `FIDES_MONITOR_API_KEY`，以及与服务一致的安全配置和数据库连接。不要把凭证放进命令行、样本或日志。标准输入接收单个 JSON 对象，最多 16 KiB。成功返回一个 JSON 回执，失败在标准错误中写入固定错误代码并返回非零退出码。
+
+以下是合成观察样本。接入方每次需提供当前已确认的持仓区块、最小单位整数余额，以及经可信凭证源核验的最新状态和时间。命令相信该人工或上游断言，不独立验证持仓终局性或凭证签发。
+
+```json
+{
+  "request_id": "70eaa97e-6fb1-495f-a2cf-0632687dcdfd",
+  "action": "observe",
+  "chain": "sepolia",
+  "asset": "native",
+  "address": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "purpose": "fund_a",
+  "observation": {
+    "finalized": true,
+    "block_number": 200,
+    "block_hash": "0x5656565656565656565656565656565656565656565656565656565656565656",
+    "balance": "50",
+    "credential_version": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "credential_status": "valid",
+    "credential_checked_at": "2026-12-16T12:00:00Z",
+    "credential_valid_until": "2026-12-16T12:30:00Z",
+    "review_due_at": "2026-12-16T16:00:00Z"
+  }
+}
+```
+
+- 观察需要该链的已激活版本和对应 outbox 记录。每个范围独立核对版本，不改动其他消费者的 `delivered_at`。外部接入方应在余额变化、名单或规则换版、凭证状态变化和定期复核时为相关持有人提交新的观察。系统按调用重评，不会后台遍历持有人或补发历史批次。
+- 同一范围内，相同输入、操作人和请求 ID 返回原回执。新操作更换请求 ID。租户标识绑定已验证的 API 密钥记录 ID，范围还包括链、资产、用途和持有人地址。回执链用服务端密钥派生的 HMAC 核验，日志不保存明文地址、操作人或余额。轮换密钥或服务端密钥前需安排历史记录的访问与迁移。
+- 将 `action` 改为 `history` 并去掉 `observation`，可取最近 100 条回执和到期标记。人审动作同样不传观察，另传最新的 `expected_event_id` 和外部依据的 `evidence_digest`（64 位小写十六进制摘要）。保留外部依据供复核。
+- 支持 `review`、`escalate`、`appeal`、`request_correction`、`confirm_correction`、`acknowledge_notice` 和 `close`。申请更正后先提交新的观察，确认更正后需记录已通知的依据才能结案。人审通过、确认更正和结案前重新筛查并核对版本及凭证新鲜度。`MONITOR_CREDENTIAL_MAX_AGE_SECONDS` 默认 3600 秒，另受凭证自身有效期限制。
+- 命令记录人工处置过程，不发通知、不放行交易、不冻结或转移资产。没有新的公开写接口。

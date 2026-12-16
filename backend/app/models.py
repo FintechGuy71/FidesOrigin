@@ -223,6 +223,24 @@ class DailySyncOutbox(Base):
     )
 
 
+class MonitorReviewEvent(Base):
+    """Append-only review receipts. Scope identifiers are keyed, never public addresses."""
+
+    __tablename__ = "monitor_review_events"
+
+    sequence: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    scope_id: Mapped[str] = mapped_column(String(64))
+    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    input_digest: Mapped[str] = mapped_column(String(64))
+    receipt: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("scope_id", "request_id", name="uq_review_scope_request"),
+        Index("ix_review_scope_sequence", "scope_id", "sequence"),
+    )
+
+
 class AddressRisk(Base):
     """地址风险记录（兼容 AddressRepository）"""
     __tablename__ = "address_risks"
