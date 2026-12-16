@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
 
-test("localized headings never leave a character on its own line", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.route("**/api/v1/public/**", route => route.abort());
-  for (const locale of ["cn", "tw", "jp"]) {
+// Give each locale its own browser context and navigation budget on slow runners.
+for (const locale of ["cn", "tw", "jp"]) {
+  test(`localized headings never leave a character on its own line (${locale})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/v1/public/**", route => route.abort());
     for (const route of ["verification", "pricing", "security", "docs", "blog/why-on-chain-compliance"]) {
       await page.goto(`/${locale}/${route}`);
       await page.evaluate(() => document.fonts.ready);
@@ -46,8 +47,8 @@ test("localized headings never leave a character on its own line", async ({ page
         expect.soft(orphans, `/${locale}/${route} at ${width}px`).toEqual([]);
       }
     }
-  }
-});
+  });
+}
 
 test("verification query and public metrics align with room around their controls", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
