@@ -11,6 +11,7 @@ const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 // [FIX 2026-12-09 P2-15] 重定向每一跳复用共享的 SSRF 判定（与 ofacAdapter 同一份实现）。
 const { validateUrl, isPrivateIp } = require('../validators');
+const ofac = require('./ofacArchive');
 
 const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
 // [FIX 2026-12-09 P2-13] 文本下载的内存上限：旧实现允许 512MB 文件被 readFileSync(..., 'utf8')
@@ -173,13 +174,42 @@ function acquireDestinationLock(destination) {
   }
 }
 
+function storeDownload(destination, details) {
+  const part = `${destination}.part`;
+  const partMeta = `${part}.json`;
+  // [FIX 2026-12-09 P3-9] rename 跨文件系统会抛 EXDEV（destination 指向符号链接 /
+  // bind mount 指向别处时）。旧实现直接失败 → 进入重试循环，.part 被反复重下。
+  try {
+    fs.renameSync(part, destination);
+  } catch (renameError) {
+    if (!renameError || renameError.code !== 'EXDEV') throw renameError;
+    fs.copyFileSync(part, destination);
+    fs.rmSync(part, { force: true });
+  }
+  // [FIX 2026-12-09 P3-7] 成功后清理断点元数据：旧实现只把 part rename 成 destination，
+  // `${destination}.part.json` 永远留在磁盘上（只有「断点不可复用」分支才会删它）。
+  fs.rmSync(partMeta, { force: true });
+  const metadata = {
+    ...details,
+    destination,
+    size: fs.statSync(destination).size,
+    fetchedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(`${destination}.meta.json`, JSON.stringify(metadata, null, 2));
+  return metadata;
+}
+
 async function downloadWithResume(sourceUrl, destination, options = {}) {
   const allowHttp = options.allowHttp === true;
   let url = assertUrl(sourceUrl, allowHttp);
   const attempts = options.attempts === undefined ? 3 : options.attempts;
-  const maxBytes = options.maxBytes === undefined ? DEFAULT_MAX_BYTES : options.maxBytes;
+  const requestedBytes = options.maxBytes === undefined ? DEFAULT_MAX_BYTES : options.maxBytes;
   if (!Number.isSafeInteger(attempts) || attempts < 1) throw new Error('attempts must be a positive integer');
-  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error('maxBytes must be a positive integer');
+  if (!Number.isSafeInteger(requestedBytes) || requestedBytes <= 0) throw new Error('maxBytes must be a positive integer');
+  // Enforce the text cap before replacing a verified file, including on resume.
+  const maxBytes = Math.min(requestedBytes, sourceUrl === ofac.xmlUrl ? ofac.maxXmlBytes : Infinity,
+    Number.isSafeInteger(options.maxTextBytes) && options.maxTextBytes > 0 ? options.maxTextBytes : Infinity);
+  const limitError = `Download exceeds ${maxBytes} byte limit` + (options.maxTextBytes ? ` (maxTextBytes=${options.maxTextBytes})` : '');
 
   const part = `${destination}.part`;
   fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -202,11 +232,32 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
       let reusable = false;
       try {
         const meta = JSON.parse(fs.readFileSync(partMeta, 'utf8'));
-        reusable = meta.sourceUrl === sourceUrl && (!expectedDigest || meta.expectedDigest === expectedDigest);
+        reusable = fs.statSync(part).size <= maxBytes && meta.sourceUrl === sourceUrl &&
+          (!expectedDigest || meta.expectedDigest === expectedDigest);
       } catch { /* legacy/invalid partial files are discarded */ }
       if (!reusable) {
         fs.unlinkSync(part);
         fs.rmSync(partMeta, { force: true });
+      }
+    }
+
+    // Only the standard OFAC feed can use its matching ZIP. Respect partial
+    // transfers, alternate endpoints, caller-supplied headers and digest overrides.
+    if (sourceUrl === ofac.xmlUrl && options.requireDigest === true &&
+        !options.headers && !options.expectedSha256 && !fs.existsSync(part) && /^[a-f0-9]{64}$/.test(expectedDigest)) {
+      let verified = false;
+      try {
+        await ofac.downloadArchive(request, expectedDigest, options, maxBytes, part);
+        verified = true;
+      } catch (error) {
+        if (fs.existsSync(part)) throw error;
+        console.warn('[resilientDownload] OFAC archive unavailable or unverified, retrying the XML directly');
+      }
+      if (verified) {
+        return storeDownload(destination, {
+          sourceUrl, archiveUrl: ofac.archiveUrl, sha256: expectedDigest,
+          digestVerified: true, digestSource: 'xml-head', resumed: false,
+        });
       }
     }
 
@@ -235,7 +286,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         const declaredLength = Number(response.headers['content-length']);
         if (Number.isFinite(declaredLength) && declaredLength >= 0 && declaredLength + (append ? offset : 0) > maxBytes) {
           response.resume();
-          throw new Error(`Download exceeds ${maxBytes} byte limit`);
+          throw new Error(limitError);
         }
         const responseDigest = digestFromHeader(response.headers.digest);
         // [FIX 2026-12-09 P2-14] requireDigest 仍为显式 opt-in（默认值不改）。
@@ -269,7 +320,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           transform(chunk, _encoding, callback) {
             downloaded += chunk.length;
             if (downloaded + (append ? offset : 0) > maxBytes) {
-              callback(new Error(`Download exceeds ${maxBytes} byte limit`));
+              callback(new Error(limitError));
             } else {
               callback(null, chunk);
             }
@@ -284,31 +335,12 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         if (authoritativeDigest && sha256.toLowerCase() !== authoritativeDigest.toLowerCase()) {
           throw new Error(`SHA-256 mismatch for ${path.basename(destination)}`);
         }
-        // [FIX 2026-12-09 P3-9] rename 跨文件系统会抛 EXDEV（destination 指向符号链接 /
-        // bind mount 指向别处时）。旧实现直接失败 → 进入重试循环，.part 被反复重下。
-        try {
-          fs.renameSync(part, destination);
-        } catch (renameError) {
-          if (!renameError || renameError.code !== 'EXDEV') throw renameError;
-          fs.copyFileSync(part, destination);
-          fs.rmSync(part, { force: true });
-        }
-        // [FIX 2026-12-09 P3-7] 成功后清理断点元数据：旧实现只把 part rename 成 destination，
-        // `${destination}.part.json` 永远留在磁盘上（只有「断点不可复用」分支才会删它）。
-        fs.rmSync(partMeta, { force: true });
-        const metadata = {
-          sourceUrl,
-          destination,
-          size: fs.statSync(destination).size,
-          sha256,
+        return storeDownload(destination, {
+          sourceUrl, sha256,
           digestVerified: Boolean(authoritativeDigest),
-          // [FIX 2026-12-09 P2-14] 明确摘要来源；null 表示本次完全没有校验。
           digestSource: responseDigest ? 'response-digest' : (expectedDigest ? 'head-or-expected-digest' : null),
           resumed: offset > 0,
-          fetchedAt: new Date().toISOString(),
-        };
-        fs.writeFileSync(`${destination}.meta.json`, JSON.stringify(metadata, null, 2));
-        return metadata;
+        });
       } catch (error) {
         lastError = error;
         if (fs.existsSync(part)) {
@@ -334,16 +366,16 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
 }
 
 async function downloadTextWithResume(sourceUrl, destination, options = {}) {
-  const metadata = await downloadWithResume(sourceUrl, destination, options);
   // [FIX 2026-12-09 P2-13] 旧实现无条件 readFileSync(..., 'utf8')：
   // 512MB 上限的文件会被整体读成 JS 字符串（UTF-16 内存再翻倍），期间与磁盘文件并存 →
   // 瞬时 1–1.5GB，CI / 容器容易 OOM；也让下载阶段的 maxBytes 限流只保护磁盘、不保护内存。
   // 调用方（daily-sync.js）确实需要字符串（text.split / text.match），
   // 因此改为显式上限 + fail-loud：超过 maxTextBytes 直接抛错，而不是静默 OOM。
-  const maxTextBytes = Number.isSafeInteger(options.maxTextBytes) && options.maxTextBytes > 0
-    ? options.maxTextBytes
-    : DEFAULT_MAX_TEXT_BYTES;
-  const size = Number(metadata && metadata.size) || 0;
+  const requestedTextBytes = Number.isSafeInteger(options.maxTextBytes) && options.maxTextBytes > 0
+    ? options.maxTextBytes : DEFAULT_MAX_TEXT_BYTES;
+  const maxTextBytes = sourceUrl === ofac.xmlUrl ? Math.min(requestedTextBytes, ofac.maxXmlBytes) : requestedTextBytes;
+  const metadata = await downloadWithResume(sourceUrl, destination, { ...options, maxTextBytes });
+  const size = fs.statSync(destination).size;
   if (size > maxTextBytes) {
     throw new Error(
       `Refusing to load ${path.basename(destination)} (${size} bytes) into memory as text: ` +

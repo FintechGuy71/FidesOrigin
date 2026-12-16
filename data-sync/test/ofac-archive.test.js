@@ -1,0 +1,190 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const https = require('node:https');
+const { createHash } = require('node:crypto');
+const { crc32, deflateRawSync } = require('node:zlib');
+const { Readable } = require('node:stream');
+const { EventEmitter } = require('node:events');
+const { downloadTextWithResume } = require('../src/services/resilientDownload');
+
+const official = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
+const archive = official.replace('.XML', '.ZIP');
+// Synthetic .NET ZipArchive with the same single-entry layout as OFAC's public file.
+const zipped = Buffer.from(
+  'UEsDBBQAAAAIAAAAj108m01ffgAAANAAAAAQAAAAU0ROX0FEVkFOQ0VELlhNTLOxr8jNUShLLSrOzM+zVTLUM1BSSM1Lzk/JzEu3VSotSdO1ULK3'
+  + 'swlOzEsuyczPK7azcUtNLCktSg2pLEhV8HSxVTI2MVWyc8lMzyxJzFFwLi0qSs1LrlRwTEkpSi0uVtBVcA3xsNFH0gQ3QQFJEG6QQUUikQBuqJ2N'
+  + 'PsJ5AFBLAQIUABQAAAAIAAAAj108m01ffgAAANAAAAAQAAAAAAAAAAAAAAAAAAAAAABTRE5fQURWQU5DRUQuWE1MUEsFBgAAAAABAAEAPgAAAKwAAAAAAA==',
+  'base64',
+);
+const xml = '<?xml version="1.0" encoding="utf-8"?><Sanctions><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+  + '<Feature FeatureTypeID="345">0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</Feature></Sanctions>';
+const digest = 'sha-2567facdc0a7141c1edfef4bd59fa2c3c7609952ff9674dfe9cfa99ec1294e4054c';
+
+function downloader(t, responses) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ofac-archive-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'local.xml');
+  const requests = [];
+  t.mock.method(https, 'request', (url, { method }, callback) => {
+    requests.push([method, url.href]);
+    const req = new EventEmitter();
+    req.setTimeout = () => {};
+    req.end = () => {
+      const { body, headers, status } = responses(method, url.href);
+      callback(Object.assign(Readable.from(body || []), { statusCode: status ?? 200, headers: headers ?? {} }));
+    };
+    return req;
+  });
+  const run = (options = {}) => downloadTextWithResume(official, file,
+    { attempts: 1, requireDigest: true, ...options });
+  return { file, requests, run };
+}
+
+test('the official compressed XML must match the digest of the uncompressed OFAC feed', async t => {
+  const { file, requests, run } = downloader(t, (method, url) => {
+    if (method === 'HEAD') return { headers: { digest } };
+    return url === archive ? { body: zipped } : { status: 503 };
+  });
+  const { text, metadata } = await run();
+  assert.equal(text, xml);
+  assert.equal(metadata.digestVerified, true);
+  assert.equal(metadata.sha256, digest.slice(7));
+  assert.equal(metadata.archiveUrl, archive);
+  assert.equal(fs.readFileSync(file, 'utf8'), xml);
+  assert.deepEqual(requests, [['HEAD', official], ['GET', archive]]);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['local.xml', 'local.xml.meta.json']);
+});
+
+test('large XML is written incrementally, with XML markers spanning inflate chunks', async t => {
+  const marker = 64 * 1024;
+  const text = '<Sanctions>'.padEnd(marker - 7) + 'Digital Currency Address'.padEnd(marker + 4) +
+    '<Feature ID="345">' + 'a'.repeat(marker) + '</Feature></Sanctions>';
+  const expected = 'sha-256' + createHash('sha256').update(text).digest('hex');
+  // Store deflate blocks without compression so this synthetic example stays under the ratio limit.
+  const body = deflateRawSync(text, { level: 0 });
+  const data = Buffer.concat([zipped.subarray(0, 46), body, zipped.subarray(-84)]);
+  const directory = 46 + body.length;
+  for (const offset of [14, directory + 16]) {
+    data.writeUInt32LE(crc32(text), offset);
+    data.writeUInt32LE(body.length, offset + 4);
+    data.writeUInt32LE(Buffer.byteLength(text), offset + 8);
+  }
+  data.writeUInt32LE(directory, data.length - 6);
+  const { file, run } = downloader(t, (method, url) => {
+    if (method === 'HEAD') return { headers: { digest: expected } };
+    return url === archive ? { body: data } : { status: 503 };
+  });
+  const { writeFileSync } = fs;
+  t.mock.method(fs, 'writeFileSync', (target, bytes, ...args) => {
+    if (target === file + '.part') assert.ok(bytes.length <= marker, 'must not write a full XML buffer');
+    return writeFileSync(target, bytes, ...args);
+  });
+  assert.equal((await run()).text, text);
+});
+
+test('oversized direct XML cannot replace an earlier verified file, with or without Content-Length', async t => {
+  let headers;
+  const { file, run } = downloader(t, (method, url) => {
+    if (method === 'HEAD') return { headers: { digest } };
+    return url === archive ? { status: 503 } : { headers, body: Buffer.from(xml) };
+  });
+  fs.writeFileSync(file, 'previous XML');
+  for (headers of [{ 'content-length': Buffer.byteLength(xml) }, {}]) {
+    await assert.rejects(run({ maxTextBytes: 100 }), /maxTextBytes/);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'previous XML');
+  }
+  headers = { 'content-length': 256 * 1024 * 1024 + 1 };
+  await assert.rejects(run({ maxTextBytes: 512 * 1024 * 1024 }), /byte limit/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'previous XML');
+});
+
+test('the daily fallback checks the local XML size before reading it', async t => {
+  const { DailySyncService } = require('../scripts/daily-sync');
+  const service = new DailySyncService();
+  const isRaw = name => path.basename(name) === 'ofac-sdn-advanced.xml';
+  const { readFileSync, statSync } = fs;
+  let reads = 0;
+  t.mock.method(require('../src/services/resilientDownload'), 'downloadTextWithResume', async () => { throw Error('offline'); });
+  t.mock.method(fs, 'existsSync', isRaw);
+  t.mock.method(fs, 'statSync', (name, ...args) => isRaw(name)
+    ? { size: 256 * 1024 * 1024 + 1, mtimeMs: Date.now() - 1000 } : statSync(name, ...args));
+  t.mock.method(fs, 'readFileSync', (name, ...args) => {
+    if (!isRaw(name)) return readFileSync(name, ...args);
+    reads++;
+    return xml;
+  });
+  assert.deepEqual(await service.fetchOFAC(), []);
+  assert.equal(reads, 0);
+  assert.equal(service.primarySourceOk, false);
+});
+
+test('unexpected archive layouts, bad checksums and size violations preserve the last XML', async t => {
+  const directory = zipped.length - 84;
+  function altered(offset, value) {
+    const data = Buffer.from(zipped);
+    data.writeUInt32LE(value, offset);
+    if (offset < 26) data.writeUInt32LE(value, directory + offset + 2);
+    return data;
+  }
+  let response;
+  const { file, run } = downloader(t, (method, url) => {
+    if (method === 'HEAD') return { headers: { digest } };
+    return url === archive ? response : { status: 503 };
+  });
+  fs.writeFileSync(file, 'last verified XML');
+  for (response of [
+    { body: zipped, status: 206 },
+    { body: zipped, headers: { 'content-length': 17 * 1024 * 1024 } },
+    { body: zipped.subarray(1) },
+    { body: altered(30, 0x2f2e2e2e) }, // unexpected local name
+    { body: altered(directory + 46, 0x2f2e2e2e) }, // mismatched central name
+    { body: altered(zipped.length - 14, 0x00020002) }, // multiple entries
+    { body: altered(14, 0) }, // bad CRC, consistent across both headers
+    { body: altered(22, 2) }, // actual output exceeds declared size
+    { body: altered(22, 126 * 65) }, // suspicious expansion ratio
+    { body: Buffer.alloc(16 * 1024 * 1024 + 1) },
+  ]) {
+    await assert.rejects(run(), /HTTP 503/);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'last verified XML');
+  }
+  response = { body: zipped };
+  await assert.rejects(run({ maxTextBytes: 80 }), /HTTP 503/);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['local.xml']);
+});
+
+test('a different official XML digest forces a direct digest-verified XML download', async t => {
+  const newer = xml.replace('ETH', 'BSC');
+  const newDigest = 'sha-256' + createHash('sha256').update(newer).digest('hex');
+  const { file, requests, run } = downloader(t, (method, url) => {
+    if (method === 'HEAD') return { headers: { digest: newDigest } };
+    return url === archive ? { body: zipped } : { body: Buffer.from(newer), headers: { digest: newDigest } };
+  });
+  const { metadata } = await run();
+  assert.equal(metadata.digestSource, 'response-digest');
+  assert.equal(metadata.archiveUrl, undefined);
+  assert.deepEqual(requests, [['HEAD', official], ['GET', archive], ['GET', official]]);
+  assert.equal(fs.readFileSync(file, 'utf8'), newer);
+});
+
+test('the downloader never accepts the archive as its own proof of integrity', async t => {
+  const { file, requests, run } = downloader(t, () => ({ body: zipped }));
+  await assert.rejects(run(), /Digest is required/);
+  assert.deepEqual(requests, [['HEAD', official], ['GET', official]]);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('an interrupted XML transfer resumes without switching formats', async t => {
+  const { file, requests, run } = downloader(t, method => method === 'HEAD'
+    ? { headers: { digest } } : { status: 206, body: Buffer.from(xml.slice(80)) });
+  fs.writeFileSync(file + '.part', xml.slice(0, 80));
+  fs.writeFileSync(file + '.part.json', JSON.stringify({ sourceUrl: official, expectedDigest: digest.slice(7) }));
+  const { text, metadata } = await run();
+  assert.equal(text, xml);
+  assert.equal(metadata.resumed, true);
+  assert.deepEqual(requests, [['HEAD', official], ['GET', official]]);
+});

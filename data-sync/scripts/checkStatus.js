@@ -16,11 +16,12 @@ async function main() {
   
   try {
     // 1. 数据源状态
-    console.log('【数据源状态】');
+    console.log('【数据源配置，未执行在线查询】');
     const service = new RiskDataSyncService();
     const dsStatus = await service.getDataSourceStatus();
     for (const [name, status] of Object.entries(dsStatus)) {
-      console.log(`  ${name}: ${status.available ? '✅ 可用' : '❌ 不可用'} ${status.hasApiKey ? '(有API Key)' : ''}`);
+      const configuration = status.hasApiKey ? '已配置密钥' : status.available ? '无需密钥' : '缺少有效配置';
+      console.log(`  ${name}  ${configuration}`);
     }
     
     // 2. 数据库统计

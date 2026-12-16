@@ -1,0 +1,170 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const axios = require('axios');
+const { DailySyncService } = require('../scripts/daily-sync');
+const { SOURCE_REGISTRY, getSource } = require('../src/provenance');
+
+const address = '0x' + 'a'.repeat(40);
+const rules = getSource('scamSniffer');
+const list = [address, ...Array.from({ length: 299 }, (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0'))];
+const raw = 'https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json';
+const api = 'https://api.github.com/repos/scamsniffer/scam-database/contents/blacklist/address.json?ref=main';
+
+function isolatedService(t) {
+  const { join } = path;
+  const cache = path.resolve(__dirname, '../cache');
+  const dir = fs.mkdtempSync(join(os.tmpdir(), 'sniffer-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(path, 'join', (...args) => {
+    const file = join(...args);
+    return file.startsWith(cache + path.sep) ? join(dir, path.relative(cache, file)) : file;
+  });
+  fs.mkdirSync(join(dir, 'provenance'));
+  delete process.env.SCAM_SNIFFER_URL;
+  return {
+    service: new DailySyncService(),
+    snapshot: join(dir, rules.snapshot),
+    baseline: join(dir, 'provenance', 'provenance-scamSniffer.json'),
+  };
+}
+
+// Exercise the daily import through its database boundary, with external writes and chain work stubbed.
+function daily(t, service) {
+  for (const source of SOURCE_REGISTRY) {
+    if (source.id !== rules.id) service[source.method] = async () => source.id === 'ofac'
+      ? [{ address, source: 'OFAC_SDN_ADVANCED', riskScore: 100 }] : [];
+  }
+  Object.assign(service, {
+    primarySourceOk: false, hmtSourceOk: true, openSanctionsOk: true, chainalysisOk: true,
+    init: async () => {}, loadChainalysisCache: () => [],
+    loadLocalCache: () => [{ address: list[1], source: 'STATIC_CACHE', riskScore: 100 }],
+    buildMerkleTree: () => ({ count: 2 }), saveDatabase: () => {}, writeLog: () => {},
+    syncToChain: async () => ({ ok: true }), syncMerkleRoot: async () => ({ unchanged: true }),
+    syncDelisted: async () => ({ addresses: [] }),
+  });
+  t.mock.method(require('../src/services/chainWriteLock').ChainWriteLock.prototype, 'runExclusive', fn => fn());
+  t.mock.method(require('../src/alertManager'), 'sendAlert', async () => {});
+  t.mock.method(require('../scripts/verify-daily-runtime'), 'verifyDailyRuntime', async () => ({ pass: true }));
+  const batches = [];
+  t.mock.method(require('../scripts/push-to-backend-db'), 'pushToBackendDb', async entries => {
+    batches.push(entries);
+    return { upserted: entries.length, delisted: 0 };
+  });
+  return batches;
+}
+
+test('live and cached sanctions both keep priority over matching phishing records', async t => {
+  const { service } = isolatedService(t);
+  const batches = daily(t, service);
+  t.mock.method(axios, 'get', async () => ({ status: 200, data: JSON.stringify(list) }));
+  const result = await service.run(false);
+  assert.equal(result.backendDb.status, 'success');
+  assert.equal(result.sourceHealth.scamSniffer, true);
+  assert.equal(batches.length, 2);
+  assert.deepEqual(batches[0].map(row => row.riskScore), [100, 100]);
+  assert.deepEqual(batches[1].map(row => row.address), list.slice(2));
+});
+
+test('the same official GitHub file can supply risk data during a raw content outage', async t => {
+  const { service } = isolatedService(t);
+  t.mock.method(axios, 'get', async (url, options) => {
+    if (url === raw) throw Error('read ECONNRESET');
+    assert.equal(url, api);
+    assert.equal(options.headers.Accept, 'application/vnd.github.raw+json');
+    return { status: 200, data: JSON.stringify([...list.slice(0, rules.expectMin), address]) };
+  });
+  const rows = service.validateSource(rules.id, await service.fetchScamSniffer());
+  assert.equal(rows.length, rules.expectMin);
+  assert.equal(rows[0].address, address);
+  assert.equal(rows[0].riskScore, 75);
+  assert.deepEqual(rows[0].sources, ['SCAM_SNIFFER']);
+  assert.equal(service.scamSnifferOk, true);
+});
+
+test('invalid lists and failed downloads never retain live status or overwrite the previous snapshot', async t => {
+  const { service, snapshot, baseline } = isolatedService(t);
+  const batches = daily(t, service);
+  let reply = { status: 200, data: JSON.stringify(list) };
+  t.mock.method(axios, 'get', async () => reply);
+  assert.equal((await service.run(false)).sourceHealth.scamSniffer, true);
+  const previous = fs.readFileSync(snapshot, 'utf8');
+  const history = fs.readFileSync(baseline, 'utf8');
+  for (reply of [
+    { status: 206, data: JSON.stringify(['0x' + 'b'.repeat(40)]) },
+    { status: 200, data: JSON.stringify([address, '0x' + 'b'.repeat(64)]) },
+    { status: 200, data: `<html>error ${address}</html>` },
+    { status: 200, data: '[]' },
+    { status: 200, data: JSON.stringify(list.slice(0, rules.expectMin - 1)) },
+    { status: 200, data: JSON.stringify(list.slice(0, list.length / 2)) },
+  ]) {
+    batches.length = 0;
+    const result = await service.run(false);
+    assert.equal(result.sourceHealth.scamSniffer, false);
+    assert.equal(result.provenance.scamSniffer.consistencyOk, false);
+    assert.equal(result.sources.scamSniffer, 0);
+    assert.equal(batches.length, 1, 'only sanctions may be written');
+    assert.equal(fs.readFileSync(snapshot, 'utf8'), previous);
+    assert.equal(fs.readFileSync(baseline, 'utf8'), history);
+  }
+});
+
+test('legacy, undated, expired, future or truncated snapshots with fresh mtimes are discarded', async t => {
+  const { service, snapshot } = isolatedService(t);
+  t.mock.method(axios, 'get', async () => { throw Error('offline'); });
+  const now = Date.now();
+  const dated = (ms, addresses = list) => JSON.stringify({ fetchedAt: new Date(ms).toISOString(), addresses });
+  for (const data of [
+    list.join('\n'), JSON.stringify({ addresses: list }), dated(now - (rules.maxAgeHours + 1) * 3600000),
+    dated(now + 3600000), dated(now, list.slice(0, rules.expectMin - 1)),
+  ]) {
+    fs.writeFileSync(snapshot, data);
+    assert.equal((await service.fetchScamSniffer()).length, 0);
+    assert.equal(service.scamSnifferOk, false);
+  }
+  fs.writeFileSync(snapshot, dated(now));
+  const cached = await service.fetchScamSniffer();
+  assert.equal(cached.length, list.length);
+  assert.equal(cached[0].fetchedAt, new Date(now).toISOString());
+  assert.deepEqual(cached[0].sources, ['SCAM_SNIFFER_STATIC']);
+  assert.deepEqual(service.validateSource(rules.id, cached), []);
+  assert.equal(service.scamSnifferOk, false);
+});
+
+test('a truncated first fetch cannot bootstrap a snapshot or baseline', async t => {
+  const { service, snapshot, baseline } = isolatedService(t);
+  t.mock.method(axios, 'get', async () => ({ status: 200, data: JSON.stringify([address]) }));
+  assert.deepEqual(service.validateSource(rules.id, await service.fetchScamSniffer()), []);
+  assert.equal(service.scamSnifferOk, false);
+  assert.equal(fs.existsSync(snapshot), false);
+  assert.equal(fs.existsSync(baseline), false);
+});
+
+test('a delayed or undated online batch cannot be redated on validation', async t => {
+  const { service, snapshot } = isolatedService(t);
+  t.mock.method(axios, 'get', async () => ({ status: 200, data: JSON.stringify(list) }));
+  const rows = await service.fetchScamSniffer();
+  const later = Date.now() + (rules.maxAgeHours + 1) * 3600000;
+  t.mock.method(Date, 'now', () => later);
+  assert.equal(service.validateSource(rules.id, rows).length, 0);
+  delete rows[0].fetchedAt;
+  assert.equal(service.validateSource(rules.id, rows).length, 0);
+  assert.equal(service.scamSnifferOk, false);
+  assert.equal(fs.existsSync(snapshot), false);
+});
+
+test('a configured data endpoint does not fail over to a different endpoint', async t => {
+  const { service } = isolatedService(t);
+  const url = 'https://example.test/approved.json';
+  process.env.SCAM_SNIFFER_URL = url;
+  t.after(() => { delete process.env.SCAM_SNIFFER_URL; });
+  const requests = [];
+  t.mock.method(axios, 'get', async endpoint => { requests.push(endpoint); throw Error('offline'); });
+  assert.deepEqual(await service.fetchScamSniffer(), []);
+  assert.deepEqual(requests, [url]);
+  assert.equal(service.scamSnifferOk, false);
+});

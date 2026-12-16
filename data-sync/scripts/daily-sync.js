@@ -2,7 +2,10 @@
 const { ethers } = require('ethers');
 const fs = require('fs');
 const path = require('path');
-const axios = require('axios');
+const {
+  fetchScamSnifferAddresses, isCurrentScamSnifferBatch, parseScamSnifferSnapshot,
+} = require('../src/adapters/scamSniffer');
+const { writeJsonAtomic } = require('../src/utils/atomicWrite');
 const xml2js = require('xml2js');
 const { scoreToTier } = require('../src/merkleBuilder');
 const { syncProfilesToChain } = require('../src/chainProfileSync');
@@ -235,7 +238,7 @@ class DailySyncService {
     // [OpenSanctions 接入] 聚合源健康位，同上理由（独有 13 个以色列 NBCTF 地址）。
     this.openSanctionsOk = false;
     // [Scam Sniffer 接入] 风险源健康位。风险地址不写链、不参与下架 diff，
-    // 故无需纳入 SECONDARY_SOURCES 保留集；健康位仅用于快照新鲜度告警。
+    // 故无需纳入 SECONDARY_SOURCES 保留集；健康位控制独立风险批次入库。
     this.scamSnifferOk = false;
     
     // 确保目录存在
@@ -348,6 +351,7 @@ class DailySyncService {
     const advUrl = process.env.OFAC_ADVANCED_URL
       || 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
     const rawCache = path.join(CONFIG.cacheDir, 'ofac-sdn-advanced.xml');
+    const { maxXmlBytes } = require('../src/services/ofacArchive');
     const parsePrimary = (xml, sourceLabel, source = 'OFAC_SDN_ADVANCED') => {
       const unique = extractEvmAddresses(xml);
       if (unique.length === 0) {
@@ -364,6 +368,7 @@ class DailySyncService {
       const { text, metadata } = await downloadTextWithResume(advUrl, rawCache, {
         inactivityMs: Number(process.env.OFAC_DOWNLOAD_INACTIVITY_MS) || 60000,
         maxDurationMs: Number(process.env.OFAC_DOWNLOAD_MAX_DURATION_MS) || 15 * 60 * 1000,
+        maxTextBytes: maxXmlBytes,
         attempts: 3,
         requireDigest: true,
       });
@@ -372,9 +377,10 @@ class DailySyncService {
       console.log(`   ⚠️ SDN_ADVANCED fetch failed: ${e.message} — checking fresh raw cache`);
       let recovered = false;
       if (fs.existsSync(rawCache)) {
-        const ageMs = Date.now() - fs.statSync(rawCache).mtimeMs;
+        const { size, mtimeMs } = fs.statSync(rawCache);
+        const ageMs = Date.now() - mtimeMs;
         const maxAge = Number(process.env.OFAC_CACHE_MAX_AGE_MS) || 24 * 60 * 60 * 1000;
-        if (ageMs <= maxAge) {
+        if (size > 0 && size <= maxXmlBytes && ageMs >= 0 && ageMs <= maxAge) {
           try {
             parsePrimary(fs.readFileSync(rawCache, 'utf8'),
               `fresh raw cache, age=${Math.round(ageMs / 60000)}m`, 'OFAC_SDN_ADVANCED_STATIC');
@@ -667,75 +673,30 @@ class DailySyncService {
    */
   async fetchScamSniffer() {
     console.log('📥 Loading Scam Sniffer phishing/scam blacklist...');
-    let addresses = [];
-    const snapshotFile = path.join(CONFIG.cacheDir, 'scam-sniffer-source.txt');
-    const url = process.env.SCAM_SNIFFER_URL
-      || 'https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json';
+    this.scamSnifferOk = false;
+    this.scamSnifferFetchedAt = null;
+    const rules = getSource('scamSniffer');
+    const makeRows = (addresses, fetchedAt, source) => Array.from(addresses, address => ({
+      address, fetchedAt, sources: [source], riskScore: 75,
+      reason: 'Scam Sniffer phishing/scam blacklist',
+    }));
     try {
-      const response = await axios.get(url, {
-        timeout: 120000,
-        responseType: 'text',
-        maxContentLength: 50 * 1024 * 1024,
-        maxBodyLength: 50 * 1024 * 1024,
-      });
-
-      // address.json 是 JSON 字符串数组，元素即 0x 地址；直接正则提取兜底（防格式变化）
-      // [FIX 2026-12-09 P2] exec 循环 + token 边界（同 extractOpenSanctionsAddresses）。
-      const seen = new Set();
-      const addrRe = new RegExp(EVM_ADDRESS_RE.source, 'g');
-      let rawMatch;
-      while ((rawMatch = addrRe.exec(String(response.data))) !== null) {
-        const addr = rawMatch[0].toLowerCase();
-        if (seen.has(addr)) continue;
-        seen.add(addr);
-        addresses.push({
-          address: addr,
-          // 注意：必须用复数 sources（与 mergeData 输出一致）——push-to-backend-db
-          // 读的是 e.sources；若用单数 source 会读不到，兜底成 ['OFAC'] 被误判为制裁。
-          sources: ['SCAM_SNIFFER'],
-          riskScore: 75,
-          reason: 'Scam Sniffer phishing/scam blacklist',
-        });
-      }
-
-      if (addresses.length > 0) {
-        this.scamSnifferOk = true;
-        try {
-          fs.writeFileSync(snapshotFile, addresses.map(a => a.address).join('\n') + '\n');
-        } catch (e) {
-          console.log(`   ⚠️ Scam Sniffer snapshot write failed: ${e.message}`);
-        }
-      }
+      const addresses = await fetchScamSnifferAddresses();
+      this.scamSnifferFetchedAt = new Date().toISOString();
+      return makeRows(addresses, this.scamSnifferFetchedAt, 'SCAM_SNIFFER');
     } catch (e) {
-      // 风险源失败不阻断主源（制裁管道独立运行），回退静态快照
-      console.log(`   ⚠️ Scam Sniffer fetch failed: ${e.message} — falling back to static snapshot`);
-      try {
-        if (fs.existsSync(snapshotFile)) {
-          const lines = fs.readFileSync(snapshotFile, 'utf8').split('\n')
-            .map(l => l.trim().toLowerCase())
-            .filter(l => /^0x[a-f0-9]{40}$/.test(l));
-          console.log(`   📦 Scam Sniffer static snapshot: ${lines.length} addresses`);
-          for (const addr of lines) {
-            addresses.push({
-              address: addr,
-              sources: ['SCAM_SNIFFER_STATIC'],
-              riskScore: 75,
-              reason: 'Scam Sniffer phishing/scam blacklist (static snapshot)',
-            });
-          }
-          const ageMs = Date.now() - fs.statSync(snapshotFile).mtimeMs;
-          if (lines.length > 0 && ageMs <= 48 * 60 * 60 * 1000) {
-            this.scamSnifferOk = true;
-          }
-        } else {
-          console.log('   ⚠️ No Scam Sniffer snapshot available');
-        }
-      } catch (e2) {
-        console.log(`   ⚠️ Scam Sniffer snapshot load failed: ${e2.message}`);
-      }
+      console.warn(`   ⚠️ Scam Sniffer fetch failed: ${e.message}`);
     }
-    console.log(`   ✅ Scam Sniffer: ${addresses.length} addresses`);
-    return addresses;
+    // A restored snapshot can have a new mtime. Keep its original timestamp for
+    // diagnostics only. Never treat a snapshot as a successful online fetch.
+    try {
+      const snapshot = fs.readFileSync(path.join(CONFIG.cacheDir, rules.snapshot), 'utf8');
+      const { addresses, fetchedAt } = parseScamSnifferSnapshot(snapshot, rules);
+      return makeRows(addresses, fetchedAt, 'SCAM_SNIFFER_STATIC');
+    } catch (e) {
+      console.warn(`   ⚠️ Scam Sniffer snapshot unavailable: ${e.message}`);
+      return [];
+    }
   }
 
   extractCryptoAddress(str) {
@@ -771,9 +732,12 @@ class DailySyncService {
     //   旧实现里失败源照样走校验/比对/落盘 → accepted=0 写进 provenance 基线 →
     //   下一轮 previous=0 → 跌落检测被永久禁用；下架 diff 也会误判成大面积下架。
     const opts = options || {};
-    const fetchOk = opts.fetchOk !== false;
     const def = getSource(sourceId) || {};
     const fetchedAt = new Date().toISOString();
+    const isScamSniffer = sourceId === 'scamSniffer';
+    if (isScamSniffer) this.scamSnifferOk = false;
+    const fetchOk = opts.fetchOk !== false &&
+      (!isScamSniffer || isCurrentScamSnifferBatch(items, this.scamSnifferFetchedAt, def));
 
     if (!fetchOk) {
       console.error(`   ❌ ${sourceId}: 抓取失败 —— 本轮结果不可信，跳过校验与基线比对（不写入 accepted=0 的基线）`);
@@ -814,6 +778,22 @@ class DailySyncService {
       for (const w of warnings.slice(0, 3)) console.log(`      - ${w.msg}`);
     }
 
+    this.lastProvenanceSummary = this.lastProvenanceSummary || {};
+    this.lastProvenanceSummary[sourceId] = {
+      input: stats.input,
+      accepted: stats.accepted,
+      rejected: stats.rejected,
+      duplicates: stats.duplicates,
+      warnings: stats.warnings,
+      previousCount: cmp.previous,
+      consistencyOk: cmp.ok,
+    };
+    // Never replace a healthy count baseline or snapshot with a truncated feed.
+    if (isScamSniffer && (!cmp.ok || rejected.length || stats.duplicates)) {
+      this.lastProvenanceSummary[sourceId].consistencyOk = false;
+      return [];
+    }
+
     // 落盘溯源记录（供下一轮比对 + 审计）
     // [FIX 2026-12-08 P1] 写入结果必须被检查：返回值此前被直接丢弃 →
     //   审计缺口在日志里毫无痕迹（跨轮次比对也随之失效）。
@@ -831,17 +811,18 @@ class DailySyncService {
       console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：${provenanceResult.error} —— 跨轮次比对与审计不可用`);
     }
 
-    // 累积到本轮汇总（summary.provenance 消费，审计"不遗漏/不重复"）
-    this.lastProvenanceSummary = this.lastProvenanceSummary || {};
-    this.lastProvenanceSummary[sourceId] = {
-      input: stats.input,
-      accepted: stats.accepted,
-      rejected: stats.rejected,
-      duplicates: stats.duplicates,
-      warnings: stats.warnings,
-      previousCount: cmp.previous,
-      consistencyOk: cmp.ok,
-    };
+    if (isScamSniffer) {
+      if (!provenanceResult || provenanceResult.error) return [];
+      try {
+        writeJsonAtomic(path.join(CONFIG.cacheDir, def.snapshot), {
+          fetchedAt: this.scamSnifferFetchedAt, addresses: accepted.map(row => row.address),
+        });
+      } catch (e) {
+        console.warn(`   ⚠️ Scam Sniffer snapshot write failed: ${e.message}`);
+        return [];
+      }
+      this.scamSnifferOk = true;
+    }
 
     console.log(`   🔏 ${sourceId}: ${accepted.length} validated / ${stats.input} fetched` +
       ` (rejected ${rejected.length}, dup ${stats.duplicates}, warn ${warnings.length})`);
@@ -1320,9 +1301,6 @@ class DailySyncService {
     // 并入会让已下架地址自我复活；主源故障时它才作为后备参与。
     const localData = this.primarySourceOk ? [] : this.loadLocalCache();
 
-    // 风险源（scam/phishing）不写链、不进 merged，单独走后端库
-    const scamSnifferData = fetched.scamSniffer || [];
-
     // 2. 合并（只合并制裁源；scam 数据不进 merged，避免被写链/下架 diff 误处理）
     //    按注册表 category 动态选取，新增制裁源自动纳入。
     const sanctionSources = SOURCE_REGISTRY
@@ -1331,6 +1309,10 @@ class DailySyncService {
     // Chainalysis 仅补充本轮名单的交叉核验归因，不能单独增加地址或提高分数。
     const chainalysisData = this.loadChainalysisCache(sanctionSources);
     const merged = this.mergeData([...sanctionSources, localData, chainalysisData]);
+    // A later risk-only upsert must never replace a sanction or its attribution.
+    const sanctioned = new Set(merged.map(row => row.address.toLowerCase()));
+    const scamSnifferData = this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk
+      ? (fetched.scamSniffer || []).filter(row => !sanctioned.has(row.address.toLowerCase())) : [];
     
     if (merged.length === 0) {
       // [AUDIT-FIX] 0 条数据不再静默成功：主源 SDN_ADVANCED.XML 常态应有百余个
@@ -1419,7 +1401,9 @@ class DailySyncService {
       console.log(`   🗄️  Backend DB URL source: ${backendUrlSource}`);
       const { pushToBackendDb } = require('./push-to-backend-db');
       try {
-        for (const [batch, removed] of [[merged, delistResult.addresses || []], [scamSnifferData, []]]) {
+        const batches = [[merged, delistResult.addresses || []]];
+        if (scamSnifferData.length) batches.push([scamSnifferData, []]);
+        for (const [batch, removed] of batches) {
           const receipt = await pushToBackendDb(batch, removed);
           backendDbResults.push(receipt);
           if (!receipt || (!receipt.skipped &&

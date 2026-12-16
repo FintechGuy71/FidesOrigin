@@ -19,6 +19,7 @@ const { OpenSourceEnhancedAdapter } = require('../src/adapters/openSourceEnhance
 const { EtherscanAdapter } = require('../src/adapters/etherscanAdapter');
 const { OFACAdapter } = require('../src/adapters/ofacAdapter');
 const { ChainalysisAdapter } = require('../src/adapters/chainalysisAdapter');
+const { toRiskAddress } = require('../src/adapters/chainalysisScreening');
 require('dotenv').config();
 
 const prisma = createPrismaClient();
@@ -70,7 +71,7 @@ class ComprehensiveDataImporter {
     // 3. 导入OFAC数据（结构化 XML 适配器，失败即抛错）
     await this.importOFAC();
     
-    // 4. 导入Chainalysis数据（备用地址）
+    // 4. 仅在已配置时筛查 Chainalysis 候选地址
     await this.importChainalysis();
     
     // 打印统计（同时写审计日志并返回真实状态）
@@ -141,13 +142,18 @@ class ComprehensiveDataImporter {
   }
 
   async importChainalysis() {
-    console.log('\n📦 数据源 4/4: Chainalysis（备用）');
+    console.log('\n📦 数据源 4/4: Chainalysis');
     console.log('─────────────────────────────────');
+    if (!this.adapters.chainalysis.isAvailable()) {
+      console.warn('   跳过 Chainalysis，未配置 API 密钥');
+      this.skipped.push({ source: 'Chainalysis', reason: 'API key not configured' });
+      return;
+    }
     
     try {
       // [FIX 2026-12-08 P1] chainalysisAdapter 失败即抛错（不再静默返回空名单）
-      const addresses = await this.adapters.chainalysis.fetchSanctions();
-      const result = await this.saveToDatabase(addresses, 'Chainalysis');
+      const addresses = await this.adapters.chainalysis.fetchSanctions({ requireComplete: true });
+      const result = await this.saveToDatabase(addresses.map(toRiskAddress), 'Chainalysis');
       
       this.stats.bySource['Chainalysis'] = result;
       console.log(`   ✅ 完成: 新增 ${result.newCount}, 更新 ${result.updatedCount}`);

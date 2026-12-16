@@ -48,7 +48,7 @@ ETHERSCAN_API_KEY="你的api_key"
 node scripts/checkStatus.js
 ```
 
-如果显示 `etherscan: ✅ 可用`，则配置成功。
+显示 `etherscan  已配置密钥` 代表本地配置符合适配器的基本要求。此命令不验证远程权限或服务健康。
 
 ---
 
@@ -64,9 +64,4 @@ Etherscan适配器会自动：
 
 ## 备选数据源
 
-如果暂时无法申请Etherscan API Key，系统已配置：
-- ✅ OFAC SDN - 官方制裁名单
-- ✅ 开源社区 - Tornado Cash等风险地址
-- ✅ Chainalysis - 备用地址列表
-
-总计已有 **19个风险地址** 可用。
+OFAC SDN 官方名单和开源社区数据可以独立导入。实际覆盖以当次抓取及校验结果为准。[Chainalysis](CHAINALYSIS_API_GUIDE.md) 需要单独授权，缺少密钥时不会把本地候选地址记为该供应商的命中。

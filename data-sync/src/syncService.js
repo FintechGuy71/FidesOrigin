@@ -44,12 +44,24 @@ class RiskDataSyncService {
    */
   async fetchAddresses(adapter) {
     if (!adapter) throw new Error('适配器不存在');
+    if (adapter === this.adapters?.chainalysis) return adapter.fetchSanctions({ requireComplete: true });
     if (typeof adapter.fetchSanctions === 'function') return adapter.fetchSanctions();
     if (typeof adapter.fetchAllRiskAddresses === 'function') return adapter.fetchAllRiskAddresses();
     if (typeof adapter.fetchKnownRiskAddresses === 'function') return adapter.fetchKnownRiskAddresses();
     throw new Error(
       '适配器未实现任何抓取入口（fetchSanctions / fetchAllRiskAddresses / fetchKnownRiskAddresses）'
     );
+  }
+
+  async saveBatch(addresses, source) {
+    // saveAddresses reports per-row failures even when its transaction resolves.
+    const result = await this.db.saveAddresses(addresses, source);
+    const { newCount, updatedCount, errors } = result || {};
+    if (errors !== 0 || !Number.isSafeInteger(newCount) || newCount < 0 ||
+        !Number.isSafeInteger(updatedCount) || updatedCount < 0 || newCount + updatedCount !== addresses.length) {
+      throw new Error(`Incomplete database write for ${source}`);
+    }
+    return result;
   }
 
   /**
@@ -68,21 +80,26 @@ class RiskDataSyncService {
       console.log('【数据源 1/3】OFAC SDN 官方制裁名单');
       const ofacAddresses = await this.fetchAddresses(this.adapters.ofac);
       if (ofacAddresses.length > 0) {
-        results.ofac = await this.db.saveAddresses(ofacAddresses, 'OFAC_SDN');
+        results.ofac = await this.saveBatch(ofacAddresses, 'OFAC_SDN');
       }
 
       // 2. Chainalysis 数据
       console.log('\n【数据源 2/3】Chainalysis Sanctions');
-      const chainalysisAddresses = await this.fetchAddresses(this.adapters.chainalysis);
-      if (chainalysisAddresses.length > 0) {
-        results.chainalysis = await this.db.saveAddresses(chainalysisAddresses, 'Chainalysis');
+      if (this.adapters.chainalysis.isAvailable()) {
+        const chainalysisAddresses = await this.fetchAddresses(this.adapters.chainalysis);
+        if (chainalysisAddresses.length > 0) {
+          results.chainalysis = await this.saveBatch(chainalysisAddresses, 'Chainalysis');
+        }
+      } else {
+        console.warn('  跳过 Chainalysis，未配置 API 密钥');
+        results.chainalysis = { skipped: true, reason: 'API key not configured' };
       }
 
       // 3. 开源社区数据
       console.log('\n【数据源 3/3】开源社区');
       const openSourceAddresses = await this.fetchAddresses(this.adapters.opensource);
       if (openSourceAddresses.length > 0) {
-        results.opensource = await this.db.saveAddresses(openSourceAddresses, 'OpenSource');
+        results.opensource = await this.saveBatch(openSourceAddresses, 'OpenSource');
       }
 
       // 打印统计
@@ -100,7 +117,7 @@ class RiskDataSyncService {
 
       console.log('\n各数据源导入详情:');
       for (const [source, result] of Object.entries(results)) {
-        if (result) {
+        if (result && !result.skipped) {
           console.log(`  ${source}: 新增 ${result.newCount}, 更新 ${result.updatedCount}`);
         }
       }
@@ -139,7 +156,7 @@ class RiskDataSyncService {
       return { success: true, count: 0 };
     }
 
-    const result = await this.db.saveAddresses(addresses, sourceName);
+    const result = await this.saveBatch(addresses, sourceName);
     console.log(`  完成: 新增 ${result.newCount}, 更新 ${result.updatedCount}`);
 
     return { success: true, ...result };
@@ -152,10 +169,9 @@ class RiskDataSyncService {
     const status = {};
 
     for (const [name, adapter] of Object.entries(this.adapters)) {
-      status[name] = {
-        available: true,
-        hasApiKey: !!process.env.CHAINALYSIS_API_KEY || name !== 'chainalysis',
-      };
+      const keyed = typeof adapter.isAvailable === 'function';
+      const available = !keyed || adapter.isAvailable();
+      status[name] = { available, hasApiKey: keyed && available };
     }
 
     return status;
