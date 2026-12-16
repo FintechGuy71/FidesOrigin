@@ -399,4 +399,13 @@ describe('Read-only governance inventory', function () {
     expect(report.checks.find((c) => c.name === 'diamond:owner').status).to.equal('unknown');
     expect(report.status).to.equal('blocked');
   });
+
+  it('separates direct ownership from a timelock-only mandate and never approves an unverified Safe', async function () {
+    const strict = await inspect({ policy: { diamondOwnerPolicy: 'timelock-only' } });
+    expect(strict.diamond.ownerIsTimelock).to.equal(false);
+    expect(strict.checks.find((c) => c.name === 'diamond:owner').status).to.equal('blocked');
+    const claimed = await inspect({ policy: { safe: pilot.governor.address } });
+    expect(claimed.checks.find((c) => c.name === 'diamond:owner').status).to.equal('blocked');
+    expect(claimed.writeAuthorized).to.equal(false);
+  });
 });

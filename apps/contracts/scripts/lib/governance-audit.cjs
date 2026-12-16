@@ -226,6 +226,9 @@ function checkPins(report, policy, check) {
 }
 
 async function auditGovernance({ send, deployment, policy = {} }) {
+  const ownerPolicy = policy.diamondOwnerPolicy ?? 'safe-or-timelock';
+  if (!['timelock-only', 'safe-or-timelock'].includes(ownerPolicy))
+    throw new Error('Invalid Diamond owner policy');
   if (policy.threshold !== undefined && !Number.isSafeInteger(policy.threshold))
     throw new Error('Invalid threshold');
   const reader = await finalizedReader(send, deployment.chainId);
@@ -235,6 +238,7 @@ async function auditGovernance({ send, deployment, policy = {} }) {
     network: deployment.chainId === 31337 ? 'hardhat' : 'sepolia',
     chainId: deployment.chainId,
     block: reader.block,
+    diamondOwnerPolicy: ownerPolicy,
     readOnly: true,
     transactionSubmitted: false,
     writeAuthorized: false,
@@ -308,9 +312,9 @@ async function auditGovernance({ send, deployment, policy = {} }) {
     }
   }
   await readProxies(reader, deployment, report, check);
+  await inspectSafe(reader, report, check);
   await readDiamond(reader, deployment, report, check);
   await readControls(reader, deployment, report, check);
-  await inspectSafe(reader, report, check);
   checkSeparation(report, current, check);
   checkPins(report, policy, check);
   await reader.confirm();

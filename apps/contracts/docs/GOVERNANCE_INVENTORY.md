@@ -13,6 +13,8 @@ The report is stored in ignored `deployments/sepolia-governance-preflight-latest
 
 ## Interpretation
 
+Set `diamondOwnerPolicy` to `timelock-only` when the owner must be the registered Timelock. The default `safe-or-timelock` accepts direct Safe ownership only after checking the configured Safe identity, owners and threshold. Without an approved Safe, an unidentified direct owner stays unknown. The report records `diamond.ownerIsTimelock` separately from the Diamond cut delay.
+
 The tool anchors current reads at one finalized block and rechecks its hash and chain. It replays standard and detailed grant and revoke events and emergency operator changes in 2,000-block pages. The first grant must coincide with code creation and include the initial default administrator. It compares candidates against current membership and records regular role administrators alongside direct grant helpers. A missing archive page, unrecognized role, missing build artifact or unmatched state prevents acceptance.
 
 | Scope | Checked authority or condition |
