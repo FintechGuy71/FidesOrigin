@@ -1,0 +1,65 @@
+name: Weekly FATF verification
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/weekly-fatf.yml'
+      - 'data-publisher/src/**'
+      - 'data-publisher/package*.json'
+      - 'data-sync/package*.json'
+      - 'data-sync/src/sepolia*.js'
+      - 'data-publisher/scripts/weekly-input.ts'
+      - 'data-sync/src/weeklyFatf.js'
+      - 'data-sync/scripts/weekly-fatf.js'
+      - 'data-sync/test/weekly-fatf.test.js'
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.repository == 'FintechGuy71/FidesOrigin'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test the collector and batch constraints
+        run: |
+          cd data-publisher
+          npm ci --ignore-scripts --no-audit
+          node node_modules/typescript/bin/tsc
+          node node_modules/jest/bin/jest.js --runInBand --runTestsByPath tests/fatf-collector.test.js
+          cd ../data-sync
+          npm ci --ignore-scripts --no-audit --omit=dev
+          node --test test/weekly-fatf.test.js
+      - name: Verify current jurisdictions and OFAC at source
+        working-directory: data-publisher
+        env:
+          NODE_ENV: production
+          PUBLISHER_FATF_ONLY: 'true'
+          FATF_ENABLED: 'true'
+          FATF_READ_ONLY: 'true'
+          FATF_DRY_RUN: 'true'
+          DRY_RUN: 'true'
+          RPC_URL: https://ethereum-sepolia-rpc.publicnode.com
+          RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
+          FATF_RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
+        run: node dist/scripts/weekly-input.js "$RUNNER_TEMP/weekly-input.json"
+      - name: Compare two independent Sepolia readers and simulate changes
+        working-directory: data-sync
+        run: node scripts/weekly-fatf.js "$RUNNER_TEMP/weekly-input.json"
+      - name: Archive counts, input commitment, approval digest and gas ceilings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: weekly-preview-${{ github.run_number }}
+          path: data-sync/logs/weekly-preview.json
+          retention-days: 30
+          if-no-files-found: error
