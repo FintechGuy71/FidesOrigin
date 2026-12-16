@@ -36,13 +36,13 @@ function isolatedService(t) {
 // Exercise the daily import through its database boundary, with external writes and chain work stubbed.
 function daily(t, service) {
   for (const source of SOURCE_REGISTRY) {
-    if (source.id !== rules.id) service[source.method] = async () => source.id === 'ofac'
-      ? [{ address, source: 'OFAC_SDN_ADVANCED', riskScore: 100 }] : [];
+    if (source.id === 'ofac') service[source.method] = async () => [{ address, source: 'OFAC_SDN_ADVANCED', riskScore: 100 }];
+    if (source.id === 'hmt') service[source.method] = async () => [{ address: list[1], source: 'HMT_OFSI_STATIC', riskScore: 100 }];
+    if (source.id === 'openSanctions') service[source.method] = async () => [];
   }
   Object.assign(service, {
-    primarySourceOk: false, hmtSourceOk: true, openSanctionsOk: true, chainalysisOk: true,
+    primarySourceOk: true, hmtSourceOk: true, openSanctionsOk: true, chainalysisOk: true,
     init: async () => {}, loadChainalysisCache: () => [],
-    loadLocalCache: () => [{ address: list[1], source: 'STATIC_CACHE', riskScore: 100 }],
     buildMerkleTree: () => ({ count: 2 }), saveDatabase: () => {}, writeLog: () => {},
     syncToChain: async () => ({ ok: true }), syncMerkleRoot: async () => ({ unchanged: true }),
     syncDelisted: async () => ({ addresses: [] }),

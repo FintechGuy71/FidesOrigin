@@ -5,12 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 const https = require('node:https');
 const { createHash } = require('node:crypto');
 const { crc32, deflateRawSync } = require('node:zlib');
 const { Readable } = require('node:stream');
 const { EventEmitter } = require('node:events');
-const { downloadTextWithResume } = require('../src/services/resilientDownload');
+const { downloadTextWithResume, downloadWithResume } = require('../src/services/resilientDownload');
 
 const official = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
 const archive = official.replace('.XML', '.ZIP');
@@ -60,6 +61,51 @@ test('the official compressed XML must match the digest of the uncompressed OFAC
   assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['local.xml', 'local.xml.meta.json']);
 });
 
+test('OFAC shares one deadline across HEAD, ZIP, XML and Retry-After without publishing partial files', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ofac-deadline-'));
+  const file = path.join(dir, 'local.xml');
+  fs.writeFileSync(file, 'previous verified XML');
+  let stage, attempts;
+  const server = http.createServer((req, res) => {
+    const later = (ms, send) => {
+      const timer = setTimeout(send, ms);
+      res.on('close', () => clearTimeout(timer));
+    };
+    if (req.method === 'HEAD') {
+      res.setHeader('Digest', digest);
+      return later(stage === 'HEAD' ? 400 : stage === 'combined' ? 120 : 0, () => res.end());
+    }
+    if (req.url.endsWith('.ZIP')) {
+      if (stage === 'ZIP' || stage === 'combined') return later(stage === 'ZIP' ? 400 : 120, () => res.end(zipped));
+      return res.writeHead(503).end();
+    }
+    attempts++;
+    if (stage === 'retry' && attempts === 1) return res.writeHead(429, { 'Retry-After': '1' }).end();
+    if (stage === 'XML') {
+      res.write(xml.slice(0, 80));
+      return later(400, () => res.end(xml.slice(80)));
+    }
+    res.end(xml);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  t.mock.method(https, 'request', (url, options, cb) =>
+    http.request(`http://127.0.0.1:${server.address().port}${url.pathname}`, options, cb));
+  for (stage of ['HEAD', 'ZIP', 'combined', 'retry', 'XML']) {
+    attempts = 0;
+    await assert.rejects(downloadWithResume(official, file, {
+      requireDigest: true, maxDurationMs: 180, attempts: 2,
+    }), /timeout/i, stage);
+    assert.ok(attempts <= 1, stage);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'previous verified XML');
+    assert.equal(fs.existsSync(file + '.lock'), false);
+  }
+});
+
 test('large XML is written incrementally, with XML markers spanning inflate chunks', async t => {
   const marker = 64 * 1024;
   const text = '<Sanctions>'.padEnd(marker - 7) + 'Digital Currency Address'.padEnd(marker + 4) +
@@ -85,6 +131,33 @@ test('large XML is written incrementally, with XML markers spanning inflate chun
     return writeFileSync(target, bytes, ...args);
   });
   assert.equal((await run()).text, text);
+});
+
+test('redirect DNS validation cannot hold the OFAC destination lock past the deadline', async t => {
+  const { file, run, requests } = downloader(t, () => ({
+    status: 302, headers: { location: 'https://mirror.example.test/SDN_ADVANCED.XML' },
+  }));
+  const lookup = Promise.withResolvers();
+  let expired = false;
+  const watchdog = setTimeout(() => { expired = true; lookup.resolve([]); }, 500);
+  t.after(() => { clearTimeout(watchdog); lookup.resolve([]); });
+  t.mock.method(require('node:dns').promises, 'lookup', () => lookup.promise);
+  await assert.rejects(run({ maxDurationMs: 60 }), /timeout/i);
+  assert.equal(expired, false);
+  assert.equal(fs.existsSync(file + '.lock'), false);
+  assert.deepEqual(requests, [['HEAD', official]]);
+});
+
+test('the ZIP deadline rejects late headers even when the transport ignores cancellation', async t => {
+  const { downloadArchive } = require('../src/services/ofacArchive');
+  const response = Object.assign(Readable.from([]), { statusCode: 503, headers: {} });
+  const pending = Promise.withResolvers();
+  const watchdog = setTimeout(() => pending.resolve(response), 500);
+  t.after(() => clearTimeout(watchdog));
+  await assert.rejects(downloadArchive(() => pending.promise, '', { maxDurationMs: 40 }), /timeout/i);
+  pending.resolve(response);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(response.destroyed, true);
 });
 
 test('oversized direct XML cannot replace an earlier verified file, with or without Content-Length', async t => {

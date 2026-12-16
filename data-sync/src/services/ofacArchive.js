@@ -2,7 +2,9 @@
 
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
+const { addAbortSignal } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const { aborted } = require('node:util');
 const { crc32, createInflateRaw } = require('node:zlib');
 
 const xmlUrl = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
@@ -16,7 +18,7 @@ const endRecordSize = 22;
 
 // OFAC currently publishes one deflated entry, no descriptors, extensions or comments.
 // Accept only this fixed layout. No paths from the response are ever used on disk.
-async function unpack(bytes, sha256, maxBytes, part) {
+async function unpack(bytes, sha256, maxBytes, part, signal) {
   const start = localHeaderSize + filename.length;
   const end = bytes.length - endRecordSize;
   const directory = end - directoryHeaderSize - filename.length;
@@ -74,7 +76,7 @@ async function unpack(bytes, sha256, maxBytes, part) {
   // Never resume an unverified ZIP extraction as a direct XML transfer.
   const output = fs.createWriteStream(part, { fd: fs.openSync(part, 'wx') });
   try {
-    await pipeline([bytes.subarray(start, directory)], inflater, verifyXml, output);
+    await pipeline([bytes.subarray(start, directory)], inflater, verifyXml, output, { signal });
   } catch (error) {
     fs.rmSync(part, { force: true });
     throw error;
@@ -82,9 +84,16 @@ async function unpack(bytes, sha256, maxBytes, part) {
 }
 
 async function downloadArchive(request, sha256, options, maxBytes, part) {
-  const response = await request(new URL(archiveUrl), { inactivityMs: options.inactivityMs });
-  const timer = setTimeout(() => response.destroy(new Error('OFAC archive timeout')),
-    Math.min(options.maxDurationMs || 180000, 180000));
+  const timeout = AbortSignal.timeout(Math.min(options.maxDurationMs || 180000, 180000));
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const headers = request(new URL(archiveUrl), { inactivityMs: options.inactivityMs, signal })
+    .then(response => {
+      if (signal.aborted) response.destroy();
+      return response;
+    });
+  const response = await Promise.race([headers, aborted(signal, headers)]);
+  signal.throwIfAborted();
+  addAbortSignal(signal, response);
   try {
     if (response.statusCode !== 200 || Number(response.headers['content-length']) > maxArchiveBytes) {
       throw new Error('Invalid OFAC archive response');
@@ -96,9 +105,9 @@ async function downloadArchive(request, sha256, options, maxBytes, part) {
       archive.set(chunk, total);
       total += chunk.length;
     }
-    return unpack(archive.subarray(0, total), sha256, maxBytes, part);
+    signal.throwIfAborted();
+    return unpack(archive.subarray(0, total), sha256, maxBytes, part, signal);
   } finally {
-    clearTimeout(timer);
     response.destroy();
   }
 }

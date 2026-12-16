@@ -6,20 +6,30 @@ const { maxXmlBytes } = require('./ofacArchive');
 
 function reader() {
   const xml = sax.parser(true, { strictEntities: true });
-  const types = new Set();
+  const types = new Map();
   const addresses = new Set();
   let field, text = '';
   let depth = 0;
+  let rootSeen = false;
+  // SAX resets its error state at close. Surface end-of-stream errors immediately.
+  xml.onerror = error => { throw error; };
   xml.ondoctype = () => { throw Error('Unexpected DOCTYPE in OFAC XML'); };
   xml.onopentag = ({ name, attributes }) => {
+    if (!depth) {
+      if (rootSeen) throw Error('Multiple roots in OFAC XML');
+      rootSeen = true;
+    }
     if (++depth > 128) throw Error('OFAC XML nesting limit exceeded');
     if (field) {
       if (name === 'Feature' || name === 'FeatureType') throw Error('Nested OFAC feature');
       text += ' ';
-    } else if (name === 'FeatureType' && attributes.ID) {
+    } else if (name === 'FeatureType') {
+      if (!attributes.ID || types.has(attributes.ID)) throw Error('Invalid or duplicate OFAC feature type');
       field = { name, id: attributes.ID };
-    } else if (name === 'Feature' && types.has(attributes.FeatureTypeID)) {
-      field = { name };
+    } else if (name === 'Feature') {
+      // Never certify a partial list when the dictionary is incomplete or out of order.
+      if (!types.has(attributes.FeatureTypeID)) throw Error('Unknown OFAC feature type');
+      if (types.get(attributes.FeatureTypeID)) field = { name };
     }
   };
   xml.ontext = xml.oncdata = value => {
@@ -35,7 +45,7 @@ function reader() {
       return;
     }
     if (name === 'FeatureType') {
-      if (text.trim().startsWith('Digital Currency Address')) types.add(field.id);
+      types.set(field.id, text.trim().startsWith('Digital Currency Address'));
     } else {
       // The suffix prevents a 64-digit hash from being truncated to an address.
       for (const match of text.matchAll(/0x[a-fA-F0-9]{40}(?=0x|[^a-fA-F0-9]|$)/g)) {
@@ -49,7 +59,7 @@ function reader() {
     write: part => xml.write(part),
     finish() {
       xml.close();
-      if (depth !== 0 || field) throw Error('Unclosed OFAC XML element');
+      if (!rootSeen || depth !== 0 || field) throw Error('Missing or unclosed OFAC XML element');
       return [...addresses];
     },
   };

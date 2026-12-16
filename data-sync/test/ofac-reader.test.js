@@ -30,3 +30,17 @@ test('feed values outside features never extend the final currency entry', async
   assert.deepEqual(await readOfacAddresses(chunks(doc + feature(good) + other + '</root>')),
     [good.toLowerCase()]);
 });
+
+test('late, missing and duplicate feature types cannot certify a partial currency list', async () => {
+  const late = '<Feature FeatureTypeID="887">' + other + '</Feature>';
+  const definition = '<FeatureType ID="887">Digital Currency Address - USDC</FeatureType>';
+  for (const section of [late + definition, late, definition + definition, '<Feature/>']) {
+    await assert.rejects(readOfacAddresses(chunks(doc + feature(good) + section + '</root>')), /feature type/i);
+  }
+});
+
+test('malformed trailing XML is fatal even when the last address was complete', async () => {
+  for (const suffix of ['<', '<!--broken', '<?xml', '<another/>']) {
+    await assert.rejects(readOfacAddresses(chunks(doc + feature(good) + '</root>' + suffix)));
+  }
+});

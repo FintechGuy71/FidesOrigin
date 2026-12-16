@@ -9,6 +9,8 @@ const dns = require('dns');
 const crypto = require('crypto');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { aborted } = require('node:util');
 // [FIX 2026-12-09 P2-15] 重定向每一跳复用共享的 SSRF 判定（与 ofacAdapter 同一份实现）。
 const { validateUrl, isPrivateIp } = require('../validators');
 const ofac = require('./ofacArchive');
@@ -27,7 +29,7 @@ const LOCK_STALE_MS = 60 * 60 * 1000;
  * @param {URL} url
  * @returns {Promise<boolean>}
  */
-async function isInternalUrl(url) {
+async function isInternalUrl(url, signal) {
   try {
     validateUrl(url.toString());
   } catch {
@@ -38,11 +40,16 @@ async function isInternalUrl(url) {
   if (net.isIP(hostname)) return isPrivateIp(hostname);
   let records = [];
   try {
-    records = await dns.promises.lookup(hostname, { all: true, verbatim: true });
+    // dns.lookup has no signal option. Stop waiting and never issue the next
+    // HTTP request if the shared budget expires during redirect checks.
+    const lookup = dns.promises.lookup(hostname, { all: true, verbatim: true });
+    records = await (signal ? Promise.race([lookup, aborted(signal, url)]) : lookup);
   } catch {
+    signal?.throwIfAborted();
     // 解析失败 → 交由后续真实请求自然失败；此处不额外拦截。
     return false;
   }
+  signal?.throwIfAborted();
   for (const record of records) {
     if (record && isPrivateIp(record.address)) return true;
   }
@@ -69,8 +76,8 @@ function parseRetryAfterMs(value) {
  */
 async function followRedirect(url, next, nextOptions, redirects, initialPublic) {
   let publicStart = initialPublic;
-  if (publicStart === null) publicStart = !(await isInternalUrl(url));
-  if (publicStart && await isInternalUrl(next)) {
+  if (publicStart === null) publicStart = !(await isInternalUrl(url, nextOptions.signal));
+  if (publicStart && await isInternalUrl(next, nextOptions.signal)) {
     throw new Error(`Blocked redirect to internal/private address: ${next.hostname}`);
   }
   return request(next, nextOptions, redirects + 1, publicStart);
@@ -84,15 +91,23 @@ function assertUrl(value, allowHttp = false) {
   return url;
 }
 
+function discardResponse(response, signal) {
+  // Rejected OFAC bodies must not continue downloading after the next attempt starts.
+  if (signal) response.destroy();
+  else response.resume();
+}
+
 function request(url, options, redirects = 0, initialPublic = null) {
   return new Promise((resolve, reject) => {
+    options.signal?.throwIfAborted();
     const client = url.protocol === 'https:' ? https : http;
     const req = client.request(url, {
+      signal: options.signal,
       method: options.method || 'GET',
       headers: { 'User-Agent': 'FidesOrigin-Sync/3.1', ...(options.headers || {}) },
     }, response => {
       if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
-        response.resume();
+        discardResponse(response, options.signal);
         if (redirects >= 5) return reject(new Error('Too many download redirects'));
         if (!response.headers.location) return reject(new Error('Redirect without Location'));
         const next = assertUrl(new URL(response.headers.location, url).toString(), options.allowHttp);
@@ -127,10 +142,10 @@ function digestFromHeader(value) {
   return hexadecimal ? hexadecimal[1].toLowerCase() : null;
 }
 
-async function sha256File(file) {
+async function sha256File(file, signal) {
   const hash = crypto.createHash('sha256');
   await new Promise((resolve, reject) => {
-    fs.createReadStream(file).on('data', chunk => hash.update(chunk)).on('end', resolve).on('error', reject);
+    fs.createReadStream(file, { signal }).on('data', chunk => hash.update(chunk)).on('end', resolve).on('error', reject);
   });
   return hash.digest('hex');
 }
@@ -212,6 +227,10 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
   const limitError = `Download exceeds ${maxBytes} byte limit` + (options.maxTextBytes ? ` (maxTextBytes=${options.maxTextBytes})` : '');
 
   const part = `${destination}.part`;
+  // One budget for OFAC, including custom mirrors. Other feeds retain per-GET limits.
+  const durationMs = options.maxDurationMs || 15 * 60 * 1000;
+  const signal = sourceUrl === ofac.xmlUrl || options.sharedDeadline
+    ? AbortSignal.timeout(durationMs) : undefined;
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const lock = acquireDestinationLock(destination);
   try {
@@ -220,11 +239,13 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
 
     if (!expectedDigest && options.verifyDigest !== false) {
       try {
-        const head = await request(url, { method: 'HEAD', allowHttp, inactivityMs: options.inactivityMs });
+        const head = await request(url, { method: 'HEAD', allowHttp, inactivityMs: options.inactivityMs, signal });
         head.resume();
         if (head.statusCode < 200 || head.statusCode >= 300) throw new Error(`HEAD failed with HTTP ${head.statusCode}`);
         expectedDigest = digestFromHeader(head.headers.digest);
-      } catch { /* GET Digest remains an optional verification source */ }
+      } catch {
+        signal?.throwIfAborted(); // GET Digest remains an option only within the same budget.
+      }
     }
 
     const partMeta = `${part}.json`;
@@ -247,13 +268,15 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         !options.headers && !options.expectedSha256 && !fs.existsSync(part) && /^[a-f0-9]{64}$/.test(expectedDigest)) {
       let verified = false;
       try {
-        await ofac.downloadArchive(request, expectedDigest, options, maxBytes, part);
+        await ofac.downloadArchive(request, expectedDigest, { ...options, signal }, maxBytes, part);
         verified = true;
       } catch (error) {
+        signal?.throwIfAborted();
         if (fs.existsSync(part)) throw error;
         console.warn('[resilientDownload] OFAC archive unavailable or unverified, retrying the XML directly');
       }
       if (verified) {
+        signal.throwIfAborted();
         return storeDownload(destination, {
           sourceUrl, archiveUrl: ofac.archiveUrl, sha256: expectedDigest,
           digestVerified: true, digestSource: 'xml-head', resumed: false,
@@ -271,21 +294,21 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           ...(options.headers || {}),
           ...(offset > 0 ? { Range: `bytes=${offset}-` } : {}),
         };
-        const response = await request(url, { method: 'GET', headers, allowHttp, inactivityMs: options.inactivityMs });
+        const response = await request(url, { method: 'GET', headers, allowHttp, inactivityMs: options.inactivityMs, signal });
         retryAfterHeader = response.headers['retry-after'] || null;
         if (response.statusCode === 416 && offset > 0) {
-          response.resume();
+          discardResponse(response, signal);
           fs.unlinkSync(part);
           throw new Error('Server rejected resume range; retrying from zero');
         }
         if (![200, 206].includes(response.statusCode)) {
-          response.resume();
+          discardResponse(response, signal);
           throw new Error(`Download failed with HTTP ${response.statusCode}`);
         }
         const append = response.statusCode === 206 && offset > 0;
         const declaredLength = Number(response.headers['content-length']);
         if (Number.isFinite(declaredLength) && declaredLength >= 0 && declaredLength + (append ? offset : 0) > maxBytes) {
-          response.resume();
+          discardResponse(response, signal);
           throw new Error(limitError);
         }
         const responseDigest = digestFromHeader(response.headers.digest);
@@ -301,7 +324,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           ? process.env.DOWNLOAD_REQUIRE_DIGEST === 'true'
           : Boolean(options.requireDigest);
         if (requireDigest && !responseDigest && !expectedDigest) {
-          response.resume();
+          discardResponse(response, signal);
           throw new Error(`SHA-256 Digest is required for ${path.basename(destination)}`);
         }
         if (!responseDigest && !expectedDigest) {
@@ -311,7 +334,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           );
         }
         if (responseDigest && expectedDigest && responseDigest.toLowerCase() !== expectedDigest.toLowerCase()) {
-          response.resume();
+          discardResponse(response, signal);
           throw new Error(`Digest changed between HEAD and GET for ${path.basename(destination)}`);
         }
 
@@ -326,11 +349,12 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
             }
           },
         });
-        const timer = setTimeout(() => response.destroy(new Error('Download total duration timeout')), options.maxDurationMs || 15 * 60 * 1000);
+        const timer = signal ? undefined : setTimeout(() => response.destroy(new Error('Download total duration timeout')), durationMs);
         const output = fs.createWriteStream(part, { flags: append ? 'a' : 'w' });
-        await pipeline(response, limiter, output).finally(() => clearTimeout(timer));
+        await pipeline(response, limiter, output, { signal }).finally(() => clearTimeout(timer));
 
-        const sha256 = await sha256File(part);
+        const sha256 = await sha256File(part, signal);
+        signal?.throwIfAborted();
         const authoritativeDigest = responseDigest || expectedDigest;
         if (authoritativeDigest && sha256.toLowerCase() !== authoritativeDigest.toLowerCase()) {
           throw new Error(`SHA-256 mismatch for ${path.basename(destination)}`);
@@ -346,6 +370,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         if (fs.existsSync(part)) {
           fs.writeFileSync(partMeta, JSON.stringify({ sourceUrl, expectedDigest, updatedAt: new Date().toISOString() }));
         }
+        signal?.throwIfAborted();
         if (attempt < attempts) {
           // [FIX 2026-12-09 P3-6] 旧实现退避是线性的（1s / 2s / 3s）且完全忽略 Retry-After：
           // 对 429 / 503 的源，每轮只等 1–3 秒就重试，很容易在限流窗口内连续失败三次直接放弃。
@@ -354,11 +379,14 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           const exponential = Math.min(60000, 1000 * Math.pow(2, attempt));
           const jitter = Math.floor(Math.random() * 500);
           const waitMs = retryAfterMs !== null ? Math.min(retryAfterMs, 120000) : exponential + jitter;
-          await new Promise(resolve => setTimeout(resolve, waitMs));
+          await sleep(waitMs, undefined, { signal });
         }
       }
     }
     throw lastError;
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
   } finally {
     fs.closeSync(lock.fd);
     fs.rmSync(lock.path, { force: true });

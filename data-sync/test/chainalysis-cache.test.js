@@ -133,7 +133,7 @@ test('a successful primary OFAC collection excludes addresses found only in old 
   const text = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
     + '<Feature FeatureTypeID="345">' + address + '</Feature></root>';
   t.mock.method(downloader, 'downloadWithResume', async () => ({
-    sha256: require('node:crypto').createHash('sha256').update(text).digest('hex'), resumed: false,
+    sha256: require('node:crypto').createHash('sha256').update(text).digest('hex'), digestVerified: true, resumed: false,
   }));
   t.mock.method(fs, 'createReadStream', () => require('node:stream').Readable.from([Buffer.from(text)]));
   const exists = fs.existsSync;
@@ -178,6 +178,22 @@ test('the static OFAC import cannot impersonate an online source or relabel vend
   assert.deepEqual(service.loadChainalysisCache([accepted], file), []);
   assert.deepEqual(accepted.map(item => [item.address, item.sources]), [[address, ['STATIC_CACHE']]]);
   assert.equal(accepted[0].provenance.degraded, true);
+});
+
+test('a downloaded OFAC XML with a mismatched or missing digest cannot become its own fallback', async t => {
+  const service = new DailySyncService();
+  const xml = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+    + `<Feature FeatureTypeID="345">${address}</Feature></root>`;
+  const metadata = { sha256: '0'.repeat(64), digestVerified: true, resumed: false };
+  t.mock.method(require('../src/services/resilientDownload'), 'downloadWithResume', async () => metadata);
+  t.mock.method(fs, 'existsSync', name => path.basename(name) === 'ofac-sdn-advanced.xml');
+  t.mock.method(fs, 'statSync', () => ({ mtimeMs: Date.now() - 1000, size: Buffer.byteLength(xml) }));
+  t.mock.method(fs, 'createReadStream', () => require('node:stream').Readable.from([Buffer.from(xml)]));
+  await assert.rejects(service.fetchOFAC(), /digest/i);
+  assert.equal(service.primarySourceOk, false);
+  delete metadata.sha256;
+  await assert.rejects(service.fetchOFAC(), /digest/i);
+  assert.equal(service.primarySourceOk, false);
 });
 
 test('a fresh local XML fallback still requires independent online evidence for corroboration', async t => {

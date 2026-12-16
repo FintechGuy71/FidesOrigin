@@ -11,6 +11,7 @@ const { dailyEvidence, recordEvidence } = require('../src/dailyEvidence');
 function complete() {
   return {
     dryRun: false,
+    sourceHealth: { ofac: true },
     stats: { merged: 125 },
     backendDb: { status: 'success' },
     chainDiff: { finalStateDiffCount: 0, finalStateReadErrors: 0 },
@@ -27,14 +28,17 @@ test('records scheduled and manual evidence separately without raw data', () => 
   const scheduled = dailyEvidence(input, 'schedule');
   assert.equal(scheduled.verified, true);
   assert.match(scheduled.markdown, /Trigger \| scheduled/);
+  assert.match(scheduled.markdown, /OFAC primary feed \| online/);
   assert.doesNotMatch(scheduled.markdown, /not-for-publication/);
   const manual = dailyEvidence(input, 'workflow_dispatch');
   assert.match(manual.markdown, /Trigger \| manual/);
   assert.doesNotMatch(manual.markdown, /scheduled/);
 });
 
-test('a skipped database, missing check, or incomplete readback cannot verify a live run', () => {
+test('a cached or unknown OFAC feed, skipped database or incomplete readback cannot verify a live run', () => {
   for (const change of [
+    r => { r.sourceHealth.ofac = false; },
+    r => { delete r.sourceHealth; },
     r => { r.backendDb.status = 'skipped'; },
     r => { r.backendDb.status = 'failed'; },
     r => { r.runtimeVerification.checks[0].skipped = true; },
@@ -50,18 +54,30 @@ test('a skipped database, missing check, or incomplete readback cannot verify a 
   }
 });
 
-test('a required manual live run exits nonzero if the actual upsert failed after preflight', () => {
-  const result = complete();
-  result.backendDb.status = 'failed';
-  const child = spawnSync(process.execPath, ['-e', `
+function runLive(result, env) {
+  return spawnSync(process.execPath, ['-e', `
     const { DailySyncService, main } = require('./scripts/daily-sync');
     DailySyncService.prototype.run = async () => (${JSON.stringify(result)});
     main();
   `], {
     cwd: path.join(__dirname, '..'),
-    env: { GITHUB_EVENT_NAME: 'workflow_dispatch', BACKEND_SYNC_REQUIRED: 'true' },
+    env,
     encoding: 'utf8',
   });
+}
+
+test('a required manual live run exits nonzero if the actual upsert failed after preflight', () => {
+  const result = complete();
+  result.backendDb.status = 'failed';
+  const child = runLive(result, { GITHUB_EVENT_NAME: 'workflow_dispatch', BACKEND_SYNC_REQUIRED: 'true' });
+  assert.equal(child.status, 1);
+  assert.match(child.stderr, /Daily sync incomplete/);
+});
+
+test('a local live run cannot report success without an online OFAC feed', () => {
+  const result = complete();
+  result.sourceHealth.ofac = false;
+  const child = runLive(result, {});
   assert.equal(child.status, 1);
   assert.match(child.stderr, /Daily sync incomplete/);
 });

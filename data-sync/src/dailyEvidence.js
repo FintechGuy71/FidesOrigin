@@ -10,15 +10,17 @@ function dailyEvidence(result, event) {
   const checks = Array.isArray(verification?.checks) ? verification.checks : [];
   const checked = name => checks.some(c => c.name === name && c.pass === true && c.skipped === false);
   const live = result.dryRun === false;
+  const onlineOfac = result.sourceHealth?.ofac === true;
   const database = ['success', 'failed', 'skipped', 'not_run'].includes(result.backendDb?.status)
     ? result.backendDb.status : 'unknown';
-  const verified = live && database === 'success' && verification?.pass === true
+  const verified = live && onlineOfac && database === 'success' && verification?.pass === true
     && checked('chain') && checked('public')
     && result.chainDiff?.finalStateDiffCount === 0 && result.chainDiff.finalStateReadErrors === 0;
   const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 'unknown';
   const rows = [
     ['Trigger', trigger],
     ['Mode', live ? 'live' : 'dry run'],
+    ['OFAC primary feed', onlineOfac ? 'online' : 'unverified'],
     ['Merged addresses', count(result.stats?.merged)],
     ['Backend database', database],
     ['Chain verification', checked('chain') ? 'passed' : 'unverified'],

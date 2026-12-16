@@ -12,10 +12,6 @@ const { syncProfilesToChain } = require('../src/chainProfileSync');
 const { checkContracts, checkSources, createDailyRunner } = require('../src/sepoliaPermissions');
 const { tagsForEntry } = require('../src/riskGrading');
 const { corroborate, withoutChainalysis } = require('../src/chainalysisCache');
-// [FIX 2026-12-09 P2] 提取/去重逻辑抽成模块级纯函数并导出，
-//   使 test/csv.test.js 能直接断言产品代码（此前测试在用例内复刻了一份实现，
-//   产品代码完全坏掉测试也照样绿）。sanctions-sync 无顶层副作用，可安全模块级引入。
-const { extractCryptoAddresses } = require('../sanctions-sync');
 const {
   SOURCE_REGISTRY,
   getSource,
@@ -52,15 +48,16 @@ const EVM_ADDRESS_SINGLE_RE = /0x[a-fA-F0-9]{40}(?![0-9a-fA-F])|0x[a-fA-F0-9]{40
  * 原实现对 ~200MB 全文正则，任何 40 位 hex（参考编号/哈希）都会被当作制裁地址写链。
  */
 const { extractEvmAddresses, readOfacAddresses } = require('../src/services/ofacReader');
+const { downloadSanctionsCsv, InvalidSanctionsCsv } = require('../src/services/sanctionsCsv');
 
 /**
- * 从 OpenSanctions targets.simple.csv 全文提取 EVM 地址（正则 + 大小写归一 + 去重）。
+ * 从 OpenSanctions targets.simple.csv 提取 EVM 地址，日常同步逐条传入完整 CSV 记录。
  *
  * [FIX 2026-12-09 P2] 原实现内联在 fetchOpenSanctions() 里，测试只能在用例内
  *   复刻同一份正则与 Set 去重逻辑 —— 产品代码坏掉测试也照样通过。
  *   现抽为纯函数并导出，测试直接断言它。
  *
- * @param {string} text CSV 全文
+ * @param {string} text 一条或多条完整 CSV 记录
  * @returns {string[]} 全小写、首次出现顺序、去重后的地址
  */
 function extractOpenSanctionsAddresses(text) {
@@ -86,7 +83,7 @@ function extractOpenSanctionsAddresses(text) {
  *
  * [FIX 2026-12-09 P2] 同上：原实现内联在 fetchHMT() 里，测试复刻了一份 seen 去重。
  *
- * 只消费 crypto.ethereum：本管道是 EVM 链上数据管道，链上 RiskRegistry / Merkle leaf
+ * 本管道仅消费 EVM 地址，链上 RiskRegistry / Merkle leaf
  * 只编码 0x 地址；OFSI 名单里的 BTC / TRON / LTC 地址不在管辖范围内（有意为之）。
  *
  * @param {Array<Record<string,string>>} records parseCSV 解析出的行
@@ -94,7 +91,6 @@ function extractOpenSanctionsAddresses(text) {
  */
 function extractHmtAddresses(records) {
   const seen = new Set();
-  const out = [];
   for (const r of records) {
     const remarks = r['Other Information'] || '';
     const fullAddress = [
@@ -104,15 +100,17 @@ function extractHmtAddresses(records) {
       r['Address Postal Code'] || r['Post/Zip Code'], r['Address Country'] || r['Country'],
     ].filter(Boolean).join(', ');
 
-    const crypto = extractCryptoAddresses(`${remarks} ${fullAddress}`);
-    for (const raw of (crypto.ethereum || [])) {
-      const addr = raw.toLowerCase();
-      if (seen.has(addr)) continue;
-      seen.add(addr);
-      out.push(addr);
+    // A complete adjacent 0x token terminates the preceding wallet. The last
+    // candidate still needs its own boundary to exclude hashes and partial tails.
+    const text = `${remarks} ${fullAddress}`;
+    for (const match of text.matchAll(/(?<![a-zA-Z0-9])(?:0x[a-fA-F0-9]{40})+/g)) {
+      const run = match[0];
+      const suffix = text[match.index + run.length] || '';
+      const end = /[a-zA-Z0-9]/.test(suffix) ? run.length - 42 : run.length;
+      for (let i = 0; i < end; i += 42) seen.add(run.slice(i, i + 42).toLowerCase());
     }
   }
-  return out;
+  return [...seen];
 }
 
 // Load environment variables from .env file
@@ -311,7 +309,7 @@ class DailySyncService {
 
   // ========== 1. 加载 OFAC 加密货币制裁地址 ==========
   // Only the current structured feed can establish a fresh OFAC listing.
-  async fetchOFAC() {
+  async fetchOFAC({ allowFallback = true } = {}) {
     console.log('📥 Loading OFAC crypto sanctions...');
     this.primarySourceOk = false;
     let addresses = [];
@@ -331,18 +329,27 @@ class DailySyncService {
         addresses.push({ address: addr, source, riskScore: 100, reason: 'OFAC Sanctioned' });
       }
     };
+    let downloaded = false;
     try {
       const { downloadWithResume } = require('../src/services/resilientDownload');
       const metadata = await downloadWithResume(advUrl, rawCache, {
         inactivityMs: Number(process.env.OFAC_DOWNLOAD_INACTIVITY_MS) || 60000,
         maxDurationMs: Number(process.env.OFAC_DOWNLOAD_MAX_DURATION_MS) || 15 * 60 * 1000,
+        sharedDeadline: true,
         maxTextBytes: maxXmlBytes,
         attempts: 3,
         requireDigest: true,
       });
+      downloaded = true;
+      if (metadata?.digestVerified !== true || !/^[0-9a-f]{64}$/.test(metadata.sha256)) {
+        throw new Error('Missing verified OFAC XML digest');
+      }
       const rows = await readOfacAddresses(fs.createReadStream(rawCache), metadata.sha256);
       parsePrimary(rows, `official, sha256=${metadata.sha256.slice(0, 12)}…, resumed=${metadata.resumed}`);
     } catch (e) {
+      // Once the download replaced rawCache, retrying it without its digest would
+      // trust the exact file that just failed integrity or structural validation.
+      if (downloaded || !allowFallback) throw e;
       console.log(`   ⚠️ SDN_ADVANCED fetch failed: ${e.message} — checking fresh raw cache`);
       let recovered = false;
       if (fs.existsSync(rawCache)) {
@@ -428,19 +435,9 @@ class DailySyncService {
   }
 
   // ========== 1b. 加载英国 OFSI（HMT）制裁名单 ==========
-  /**
-   * @dev OFSI ConList.csv 是英国综合制裁名单（约 2 万条记录），加密钱包地址写在
-   *      Other Information 自由文本中。三个必须注意的点：
-   *      ① 首行是元数据（"Last Updated","<date>"），真表头在其后 —— 用
-   *         findHeaderLine 按列名定位，不硬编码行号（OFSI 改版会静默失效，
-   *         这正是原 HMTAdapter 产出 0 条的根因）。
-   *      ② 真实列名是 Address 1..6 / Other Information / Name 1..6 / Group ID，
-   *         不是 Address / Remarks。
-   *      ③ 地址提取复用 sanctions-sync 的 extractCryptoAddresses（带格式校验、去重）。
-   *      当前产量小（6 个 EVM 地址，其中 2 个为 OFAC 未覆盖的净新增），
-   *      但它是每日更新的官方源，OFSI 后续新增的加密地址会自动进入。
-   */
+  // UKSL and legacy OFSI both include metadata before the true header.
   async fetchHMT() {
+    this.hmtSourceOk = false;
     console.log('📥 Loading HMT/OFSI (UK) crypto sanctions...');
     let addresses = [];
     // 静态后备快照路径：与 OFAC 的 ofac-eth-source.txt 同模式。
@@ -451,34 +448,12 @@ class DailySyncService {
     const url = process.env.HMT_URL
       || 'https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.csv';
     try {
-      const { downloadTextWithResume } = require('../src/services/resilientDownload');
-      const { text } = await downloadTextWithResume(url, path.join(CONFIG.cacheDir, 'uk-sanctions-list.csv'), {
-        inactivityMs: 60000, maxDurationMs: 15 * 60 * 1000, attempts: 3,
-      });
-
-      const {
-        parseCSV, findHeaderLine, HMT_KNOWN_COLUMNS,
-      } = require('../sanctions-sync');
-
-      const headerLine = findHeaderLine(text.split('\n'), HMT_KNOWN_COLUMNS);
-      const records = parseCSV(text, { headerLine });
-      console.log(`   📄 HMT records: ${records.length} (header line ${headerLine})`);
-
-      // 只有成功解析出记录才置健康位。0 条记录意味着 CSV 结构变了或抓到了空内容
-      // （这正是原实现的静默失败形态），此时必须让下架 diff 停摆，不能放行。
-      if (records.length > 0) this.hmtSourceOk = true;
-
-      // OFSI 用别名行重复同一实体（如 AYASH / AYYASH 两行都列了同一批钱包），
-      // 同一地址会被多行重复命中 —— 先去重再入列，否则 hmt 统计虚高（10 vs 实际 6）。
-      //
-      // [Q14 说明·有意为之] 只消费 crypto.ethereum：本管道是 EVM 链上数据管道，
-      // 链上 RiskRegistry / Merkle leaf 只编码 0x 地址（合约地址语义=以太坊地址）。
-      // OFSI 名单里的 BTC / TRON / LTC 地址（extractCryptoAddresses 也能提取，但属
-      // 非 EVM 形态）不在本管道的管辖范围内，故按设计不接入。若未来需要多链，
-      // 应走独立的非 EVM 通道，而非复用这里的 EVM 抓取器。
-      // [FIX 2026-12-09 P2] 提取 + 列名兼容 + 别名行去重统一走模块级纯函数
-      //   extractHmtAddresses()（测试直接断言该函数，不再复刻实现）。
-      for (const addr of extractHmtAddresses(records)) {
+      const { addresses: unique, records, headerLine } = await downloadSanctionsCsv(
+        url, path.join(CONFIG.cacheDir, 'uk-sanctions-list.csv'), 'hmt', extractHmtAddresses
+      );
+      console.log(`   📄 HMT records: ${records} (header line ${headerLine})`);
+      this.hmtSourceOk = true;
+      for (const addr of unique) {
         addresses.push({
           address: addr,
           source: 'HMT_OFSI',
@@ -496,6 +471,7 @@ class DailySyncService {
         }
       }
     } catch (e) {
+      if (e instanceof InvalidSanctionsCsv) throw e;
       // 端点故障 → 回退静态后备快照，避免其独有地址当天完全消失。
       // [Q13 FIX] 快照无时间戳语义上的"新鲜度"保证 —— 陈旧快照若照常置健康位，
       // 会放行下架 diff、掩盖"OFSI 今天真删了某地址"。故加年龄上限：超龄快照
@@ -557,6 +533,7 @@ class DailySyncService {
    *      链上登记，原始制裁事实源仍是各司法辖区官方名单。
    */
   async fetchOpenSanctions() {
+    this.openSanctionsOk = false;
     console.log('📥 Loading OpenSanctions aggregated sanctions...');
     let addresses = [];
     // 静态后备快照路径：与 HMT 的 hmt-eth-source.txt 同模式，供端点故障时兜底。
@@ -564,14 +541,10 @@ class DailySyncService {
     const url = process.env.OPEN_SANCTIONS_URL
       || 'https://data.opensanctions.org/datasets/latest/sanctions/targets.simple.csv';
     try {
-      const { downloadTextWithResume } = require('../src/services/resilientDownload');
-      const { text } = await downloadTextWithResume(url, path.join(CONFIG.cacheDir, 'open-sanctions-targets.csv'), {
-        inactivityMs: 60000, maxDurationMs: 15 * 60 * 1000, attempts: 3,
-      });
-
-      // [FIX 2026-12-09 P2] 正则提取 + 大小写归一 + 去重统一走模块级纯函数
-      //   extractOpenSanctionsAddresses()（测试直接断言该函数，不再复刻实现）。
-      for (const addr of extractOpenSanctionsAddresses(text)) {
+      const { addresses: unique } = await downloadSanctionsCsv(
+        url, path.join(CONFIG.cacheDir, 'open-sanctions-targets.csv'), 'openSanctions', extractOpenSanctionsAddresses
+      );
+      for (const addr of unique) {
         addresses.push({
           address: addr,
           source: 'OPEN_SANCTIONS',
@@ -590,6 +563,7 @@ class DailySyncService {
         }
       }
     } catch (e) {
+      if (e instanceof InvalidSanctionsCsv) throw e;
       // 聚合源失败不阻断主源：OFAC/HMT 仍是事实源，OpenSanctions 只是增量补充。
       // 回退静态快照，保住其独有地址当天的筛查覆盖（不置健康位 → 下架保护介入）。
       console.log(`   ⚠️ OpenSanctions fetch failed: ${e.message} — falling back to static snapshot`);
@@ -1240,26 +1214,24 @@ class DailySyncService {
     const fetched = {};   // sourceId → 校验通过的记录
     for (const src of SOURCE_REGISTRY) {
       const fn = this[src.method];
-      if (typeof fn !== 'function') {
-        // 注册表声明了不存在的方法：明确报错而非静默跳过（否则"漏采"不可见）
-        console.error(`   ❌ SOURCE_REGISTRY 声明的方法不存在: ${src.id}.${src.method}`);
-        fetched[src.id] = this.validateSource(src.id, [], {
-          fetchOk: false,
-          error: `method not found: ${src.method}`,
-        });
-        continue;
-      }
       let raw = [];
       // [FIX 2026-12-08 P1] 记录抓取是否成功：失败源不能被当成「抓到了 0 条」
       let fetchOk = true;
       let fetchError = null;
       try {
-        raw = (await fn.call(this)) || [];
+        if (typeof fn !== 'function') throw new Error(`method not found: ${src.method}`);
+        raw = (await (src.primary ? fn.call(this, { allowFallback: dryRun }) : fn.call(this))) || [];
       } catch (e) {
+        if (e instanceof InvalidSanctionsCsv) throw e;
         // 单源抓取异常不阻断其余源（各 fetcher 内部已多有兜底，此处为最外层防线）
         fetchOk = false;
         fetchError = e.message;
         console.error(`   ❌ ${src.id} fetch threw: ${e.message}`);
+      }
+      // Cached sanctions can support a preview, never a live baseline, root or write.
+      if (!dryRun && src.primary && (!fetchOk || this.primarySourceOk !== true ||
+          !raw.length || raw.some(row => row.source !== 'OFAC_SDN_ADVANCED'))) {
+        throw new Error('Live sync requires a verified online OFAC feed');
       }
       // 1b. 逐源可信度校验（来源标识/时间戳/字段完整性/分级一致/标签规范 + 跨轮次比对）
       //     校验不通过的条目在此被剔除并计入 provenance.rejected，不进入后续写链/入库。
@@ -1573,8 +1545,8 @@ async function main() {
     // Preflight cannot guarantee that the subsequent database writes succeeded.
     const requireVerification = process.env.BACKEND_SYNC_REQUIRED === 'true'
       || ['schedule', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME);
-    if (!dryRun && requireVerification && !verified) {
-      console.error('Daily sync incomplete. See database, chain and public checks in the run summary.');
+    if (!dryRun && (result?.sourceHealth?.ofac !== true || (requireVerification && !verified))) {
+      console.error('Daily sync incomplete. See OFAC, database, chain and public checks in the run summary.');
       process.exit(1);
     }
     if (result?.runtimeVerification?.pass === false) {
