@@ -5,11 +5,13 @@ const assert = require('node:assert/strict');
 const { readHistory, prepare, appendRecord, activate } = require('../src/dailyStore');
 const { digest } = require('../src/dailyRelease');
 
+const observedAt = new Date().toISOString();
 const manifest = {
   schema: 'fidesorigin.daily.v1', chain: 'sepolia', chain_id: 11155111,
-  evidence_at: new Date().toISOString(), expires_at: new Date(Date.now() + 3600000).toISOString(),
+  evidence_at: observedAt, expires_at: new Date(Date.now() + 3600000).toISOString(),
   members: {}, pending_removals: [], removed: [], review_candidates: [], repair: [], recovered: [],
   previous_version: null, storage: 'postgres',
+  risk_only: [], community: { healthy: false, count: 0, digest: digest([]), observed_at: observedAt },
 };
 const release = { version: digest(manifest), manifest, storage: 'postgres' };
 const snapshot = { block_number: 45, block_hash: '0x' + 'a'.repeat(64) };

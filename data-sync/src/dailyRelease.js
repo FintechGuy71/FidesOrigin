@@ -5,6 +5,7 @@ const { ZeroAddress } = require('ethers');
 const { normalizeTarget, tagToBytes32, fingerprint } = require('./chainProfileSync');
 const { TAG_BY_STRING } = require('./riskGrading');
 const { buildMerkleTree } = require('./merkleBuilder');
+const evidenceWindow = 26 * 3600000;
 
 const sources = {
   ofac: { tag: 'OFAC_SDN_ADVANCED', authority: 'official' },
@@ -129,16 +130,33 @@ function planDailyRelease(input) {
       added: current.filter(a => !before.has(a)), withdrawn: last.filter(a => !after.has(a)).sort(),
     };
   }
+  // Community risk is independently verified. On failure, carry the previous
+  // set only as historical evidence. Never advance its observation time or
+  // upsert it as a newly confirmed risk. Official listings always take priority.
+  const eligible = a => !members[a] && !pending.includes(a);
+  const priorRisk = addresses(previous?.manifest.risk_only ?? []).filter(eligible);
+  const freshRisk = addresses(riskOnly).filter(eligible);
+  const observed = Date.parse(input.communityObservedAt);
+  const now = Date.parse(evidenceAt);
+  const healthy = online.scamSniffer === true && freshRisk.length * 2 > priorRisk.length &&
+    observed <= now && now < observed + evidenceWindow;
+  const risk = healthy ? freshRisk : priorRisk;
+  if (healthy) oldest = Math.min(oldest, observed);
+  const community = {
+    healthy, count: risk.length, digest: digest(risk),
+    observed_at: healthy ? new Date(observed).toISOString() :
+      previous?.manifest.community?.observed_at ?? previous?.manifest.evidence_at ?? evidenceAt,
+  };
   const manifest = {
     schema: 'fidesorigin.daily.v1', chain: 'sepolia', chain_id: 11155111,
     storage: input.storage ?? 'postgres',
     run_id: runId, commit, previous_version: previous?.version ?? null,
-    evidence_at: evidenceAt, expires_at: new Date(oldest + 26 * 3600000).toISOString(),
+    evidence_at: evidenceAt, expires_at: new Date(oldest + evidenceWindow).toISOString(),
     root, sources: sourceEvidence, members, facts, review_candidates: addresses(review),
     changed: addresses(changed), removed: addresses(removed),
     pending_removals: addresses(pending), complete: pending.length === 0,
     repair: addresses(repair), recovered: input.recovered ?? [],
-    risk_only: addresses(riskOnly.filter(a => !members[a] && !pending.includes(a))),
+    risk_only: risk, community,
   };
   return { manifest, version: digest(manifest), storage: manifest.storage };
 }
@@ -151,6 +169,14 @@ function checkRelease(release, now = Date.now()) {
   insist(Date.parse(m.evidence_at) <= now && now < Date.parse(m.expires_at), 'future or expired release');
   insist(m.repair.every(a => m.removed.includes(a)), 'unexpected removal repair');
   addresses([...Object.keys(m.members), ...m.removed, ...m.pending_removals, ...m.review_candidates]);
+  const risk = addresses(m.risk_only);
+  const evidence = m.community;
+  const observed = Date.parse(evidence?.observed_at);
+  insist(typeof evidence?.healthy === 'boolean' && evidence.count === risk.length &&
+    evidence.digest === digest(risk) && observed <= Date.parse(m.evidence_at) &&
+    risk.every(a => !m.members[a] && !m.pending_removals.includes(a)) &&
+    (!evidence.healthy || (risk.length > 0 && Date.parse(m.expires_at) <= observed + evidenceWindow)),
+  'invalid community evidence');
 }
 
 function validateFinality(release, journal, proof, now) {
@@ -181,8 +207,10 @@ function databaseChanges(manifest) {
     tags: row.tags.filter(tag => Object.hasOwn(TAG_BY_STRING, tag)),
   }));
   const risk = new Set(manifest.risk_only);
-  for (const address of risk) {
-    entries.push({ address, riskScore: 75, tags: ['SCAM_SNIFFER', 'scam'] });
+  if (manifest.community.healthy) {
+    for (const address of risk) {
+      entries.push({ address, riskScore: 75, tags: ['SCAM_SNIFFER', 'scam'] });
+    }
   }
   return { entries, removed: manifest.removed.filter(address => !risk.has(address)) };
 }
@@ -194,6 +222,10 @@ function publicEvidence({ version, manifest: m }, status) {
     schema: m.schema, chain_id: m.chain_id, run_id: m.run_id, commit: m.commit,
     version, previous_version: m.previous_version, root: m.root, status,
     evidence_at: m.evidence_at, expires_at: m.expires_at, complete: m.complete,
+    community: {
+      healthy: m.community.healthy, count: m.community.count, digest: m.community.digest,
+      observed_at: m.community.observed_at,
+    },
     sources: Object.fromEntries(Object.entries(m.sources).map(([id, s]) => [id, {
       digest: s.digest, document_sha256: s.document_sha256, count: s.count, observed_at: s.observed_at,
       added: s.added.length, withdrawn: s.withdrawn.length, healthy: s.healthy,

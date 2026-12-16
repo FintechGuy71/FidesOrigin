@@ -1348,9 +1348,17 @@ class DailySyncService {
               observed: Object.fromEntries(Object.entries(this.lastProvenanceSummary)
                 .map(([id, source]) => [id, source.fetchedAt])),
               riskOnly: scamSnifferData.map(row => row.address),
-              online: { ofac: this.primarySourceOk, hmt: this.hmtSourceOk, openSanctions: this.openSanctionsOk },
+              communityObservedAt: this.scamSnifferFetchedAt,
+              online: {
+                ofac: this.primarySourceOk, hmt: this.hmtSourceOk, openSanctions: this.openSanctionsOk,
+                scamSniffer: this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk,
+              },
               documents: this.documents, facts: this.sourceFacts,
             });
+            this.scamSnifferOk = this.publication.release.manifest.community.healthy;
+            if (!this.scamSnifferOk) {
+              console.warn('::warning::Community feed not confirmed. Historical risks retained without refreshing their age.');
+            }
             this.permissions.setPlan(merged, tree.root, profiles, this.publication.release.manifest.calls);
           }
         });
