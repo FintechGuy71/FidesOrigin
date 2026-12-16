@@ -6,10 +6,9 @@ import hashlib
 import os
 import secrets as _secrets
 import time
-from typing import Dict, Optional, Tuple
+from typing import TYPE_CHECKING
 
 import bcrypt
-
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel, Field
@@ -23,9 +22,12 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_access_token,
-    rotate_refresh_token,
     revoke_refresh_token,
+    rotate_refresh_token,
 )
+
+if TYPE_CHECKING:
+    from app.services.cache_service import CacheService
 
 logger = get_logger(__name__)
 
@@ -34,13 +36,13 @@ router = APIRouter(prefix="/api/v1/auth", tags=["认证"])
 _oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 # [CRITICAL Fix #3] Admin 密码哈希缓存，带 TTL（避免每次重新计算，同时允许热更新）
-_admin_password_hash: Optional[bytes] = None
+_admin_password_hash: bytes | None = None
 _admin_password_cache_time: float = 0.0
 _ADMIN_PASSWORD_CACHE_TTL_SECONDS = 300  # 5 分钟 TTL
 
 # [HIGH-2 FIX] 登录失败计数器已迁移至 Redis。
 # 保留内存级 fallback 仅用于开发/单实例场景。
-_login_attempts_fallback: Dict[str, Tuple[int, float, Optional[float]]] = {}
+_login_attempts_fallback: dict[str, tuple[int, float, float | None]] = {}
 
 LOGIN_LOCKOUT_PREFIX = "fidesorigin:login_lockout"
 
@@ -50,7 +52,7 @@ def _get_lockout_key(username: str) -> str:
     return f"{LOGIN_LOCKOUT_PREFIX}:{username}"
 
 
-async def _get_redis_client():
+async def _get_redis_client() -> "CacheService | None":
     """获取 Redis 客户端（如可用）"""
     try:
         from app.core.di import get_container
@@ -59,7 +61,7 @@ async def _get_redis_client():
         return None
 
 
-async def _check_account_lockout(username: str) -> Optional[str]:
+async def _check_account_lockout(username: str) -> str | None:
     """
     [HIGH-2 FIX] 检查账户是否被锁定。
     使用 Redis 实现分布式锁定，多 worker 场景下共享状态。
@@ -117,20 +119,20 @@ async def _check_account_lockout(username: str) -> Optional[str]:
     if not record:
         return None
 
-    failed_count, first_failure_time, locked_until = record
+    failed_count, first_failure_time, local_locked_until = record
 
-    if locked_until and now < locked_until:
-        remaining = int(locked_until - now)
+    if local_locked_until and now < local_locked_until:
+        remaining = int(local_locked_until - now)
         return f"Account locked due to too many failed attempts. Try again in {remaining} seconds."
 
-    if locked_until and now >= locked_until:
+    if local_locked_until and now >= local_locked_until:
         _login_attempts_fallback.pop(username, None)
         return None
 
     return None
 
 
-async def _record_login_failure(username: str):
+async def _record_login_failure(username: str) -> None:
     """
     [HIGH-2 FIX] 记录登录失败。
     使用 Redis 实现分布式计数，多 worker 场景下共享状态。
@@ -190,11 +192,11 @@ async def _record_login_failure(username: str):
         _login_attempts_fallback[username] = (1, now, None)
         return
 
-    failed_count, first_failure_time, locked_until = record
+    failed_count, first_failure_time, local_locked_until = record
     failed_count += 1
 
     if failed_count >= max_attempts:
-        locked_until = now + lockout_seconds
+        local_locked_until = now + lockout_seconds
         logger.warning(
             "account_locked",
             username=username[:16],
@@ -202,10 +204,10 @@ async def _record_login_failure(username: str):
             lockout_minutes=lockout_minutes
         )
 
-    _login_attempts_fallback[username] = (failed_count, first_failure_time, locked_until)
+    _login_attempts_fallback[username] = (failed_count, first_failure_time, local_locked_until)
 
 
-async def _record_login_success(username: str):
+async def _record_login_success(username: str) -> None:
     """
     [HIGH-2 FIX] 登录成功后清除失败记录。
     """
@@ -380,7 +382,7 @@ class UserInfo(BaseModel):
         423: {"description": "账户已锁定"},
     }
 )
-async def login(body: LoginRequest):
+async def login(body: LoginRequest) -> Token:
     """
     管理员登录
 
@@ -485,7 +487,7 @@ async def login(body: LoginRequest):
         401: {"description": "refresh token 无效、过期或已被撤销"},
     }
 )
-async def refresh(body: RefreshRequest):
+async def refresh(body: RefreshRequest) -> Token:
     """
     刷新 access token
 
@@ -519,7 +521,7 @@ async def refresh(body: RefreshRequest):
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(body: RefreshRequest):
+async def logout(body: RefreshRequest) -> None:
     """Revoke the complete refresh-token family on the server side."""
     try:
         await revoke_refresh_token(body.refresh_token)
@@ -541,7 +543,7 @@ async def logout(body: RefreshRequest):
         401: {"description": "未认证"},
     }
 )
-async def get_me(token: Optional[str] = Depends(_oauth2_scheme)):
+async def get_me(token: str | None = Depends(_oauth2_scheme)) -> UserInfo:
     """获取当前登录用户信息"""
     if not token:
         raise HTTPException(

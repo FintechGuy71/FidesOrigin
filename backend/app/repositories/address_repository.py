@@ -2,22 +2,22 @@
 FidesOrigin 地址 Repository（重构版）
 数据访问层：封装所有地址相关的数据库操作
 """
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictException, NotFoundException, ValidationException
 from app.core.logging import get_logger
 from app.models import (
-    AddressReport,
-    AddressRisk,
     REPORT_STATUS_PENDING,
     REPORT_STATUSES,
     REVIEW_DECISIONS,
+    AddressReport,
+    AddressRisk,
     RiskEvent,
     RiskLevel,
     RiskStatus,
@@ -49,24 +49,24 @@ def _normalize_address(address: str) -> str:
 class AddressRepository:
     """
     地址数据访问对象
-    
+
     职责：
     - 地址风险记录的 CRUD
     - 举报记录管理
     - 风险事件查询
     - 分页搜索
     """
-    
-    def __init__(self, db: AsyncSession):
+
+    def __init__(self, db: AsyncSession) -> None:
         self.db = db
-    
+
     # ==================== 地址风险 ====================
-    
+
     async def get_by_address(
         self,
         address: str,
         chain: str = "ethereum"
-    ) -> Optional[AddressRisk]:
+    ) -> AddressRisk | None:
         """根据地址获取风险记录"""
         address = _normalize_address(address)
         result = await self.db.execute(
@@ -76,22 +76,22 @@ class AddressRepository:
             )
         )
         return result.scalar_one_or_none()
-    
-    async def get_by_id(self, risk_id: UUID) -> Optional[AddressRisk]:
+
+    async def get_by_id(self, risk_id: UUID) -> AddressRisk | None:
         """根据 ID 获取风险记录"""
         result = await self.db.execute(
             select(AddressRisk).where(AddressRisk.id == risk_id)
         )
         return result.scalar_one_or_none()
-    
+
     async def create_or_update(
         self,
         address: str,
         chain: str,
         risk_score: float,
         risk_level: RiskLevel,
-        risk_factors: Optional[List[RiskFactor]] = None,
-        status: Optional[RiskStatus] = None
+        risk_factors: list[RiskFactor] | None = None,
+        status: RiskStatus | None = None
     ) -> AddressRisk:
         """Create or update analysis without erasing evidence on sync confirmations."""
         address = _normalize_address(address)
@@ -104,9 +104,9 @@ class AddressRepository:
             existing.status if existing is not None and status is None
             else status or RiskStatus.PENDING
         )
-        
+
         if existing:
-            existing.risk_score = risk_score
+            existing.risk_score = Decimal(str(risk_score))
             existing.risk_level = risk_level
             existing.risk_factors = updated_factors
             existing.status = updated_status
@@ -119,7 +119,7 @@ class AddressRepository:
                 risk_level=risk_level.value
             )
             return existing
-        
+
         new_record = AddressRisk(
             address=address,
             chain=chain,
@@ -143,7 +143,7 @@ class AddressRepository:
         except IntegrityError:
             existing = await self.get_by_address(address, chain)
             if existing:
-                existing.risk_score = risk_score
+                existing.risk_score = Decimal(str(risk_score))
                 existing.risk_level = risk_level
                 existing.risk_factors = updated_factors
                 existing.status = updated_status
@@ -159,28 +159,28 @@ class AddressRepository:
             risk_level=risk_level.value
         )
         return new_record
-    
+
     async def update_risk_score(
         self,
         address: str,
         chain: str,
         risk_score: float,
         risk_level: RiskLevel,
-        risk_factors: List[RiskFactor]
+        risk_factors: list[RiskFactor]
     ) -> AddressRisk:
         """更新风险评分"""
         address = _normalize_address(address)
         record = await self.get_by_address(address, chain)
         if not record:
             raise NotFoundException("AddressRisk", f"{address}:{chain}")
-        
-        record.risk_score = risk_score
+
+        record.risk_score = Decimal(str(risk_score))
         record.risk_level = risk_level
         record.risk_factors = [f.model_dump() for f in risk_factors]
         await self.db.flush()
         await self.db.refresh(record)
         return record
-    
+
     async def increment_report_count(
         self,
         address: str,
@@ -205,11 +205,11 @@ class AddressRepository:
         address = _normalize_address(address)
         record = await self.get_by_address(address, chain)
         if record:
-            record.report_count += 1
+            record.report_count = (record.report_count or 0) + 1
             await self.db.flush()
             await self.db.refresh(record)
             return record
-        
+
         # 创建新记录：风险字段保持中性（无证据），仅累加举报计数
         new_record = AddressRisk(
             address=address,
@@ -223,13 +223,13 @@ class AddressRepository:
         await self.db.flush()
         await self.db.refresh(new_record)
         return new_record
-    
+
     # ==================== 搜索 ====================
-    
+
     async def search(
         self,
-        query: Optional[str] = None,
-        risk_level: Optional[str] = None,
+        query: str | None = None,
+        risk_level: str | None = None,
         min_score: float = 0.0,
         max_score: float = 100.0,
         page: int = 1,
@@ -237,7 +237,7 @@ class AddressRepository:
     ) -> tuple[int, list[AddressRisk]]:
         """
         搜索地址风险记录
-        
+
         Returns:
             (总数, 记录列表)
         """
@@ -245,7 +245,7 @@ class AddressRepository:
             AddressRisk.risk_score >= min_score,
             AddressRisk.risk_score <= max_score
         )
-        
+
         if query:
             # [P2-005 FIX] 前缀匹配利用索引，query 参数已做 LIKE 通配符转义
             safe_query = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -253,7 +253,7 @@ class AddressRepository:
             base_query = base_query.where(
                 AddressRisk.address.ilike(pattern, escape="\\")
             )
-        
+
         if risk_level:
             try:
                 level = RiskLevel(risk_level.upper())  # [AUDIT FIX 2026-09-18 R3-M2] 枚举值为大写
@@ -262,14 +262,14 @@ class AddressRepository:
                 # [H-3 Fix] 无效的风险等级不再静默忽略，而是抛出验证异常
                 raise ValidationException(
                     message=f"Invalid risk_level: '{risk_level}'. "
-                            f"Allowed values: {', '.join(l.value for l in RiskLevel)}"
+                            f"Allowed values: {', '.join(level.value for level in RiskLevel)}"
                 ) from exc
-        
+
         # 获取总数
         count_query = select(func.count()).select_from(base_query.subquery())
         total_result = await self.db.execute(count_query)
         total = total_result.scalar() or 0
-        
+
         # 分页
         offset = (page - 1) * page_size
         result = await self.db.execute(
@@ -278,20 +278,20 @@ class AddressRepository:
             .limit(page_size)
         )
         items = result.scalars().all()
-        
+
         return total, list(items)
-    
+
     # ==================== 举报 ====================
-    
+
     async def create_report(
         self,
         address: str,
         chain: str,
         report_type: str,
         description: str,
-        evidence: Optional[dict] = None,
-        reporter_email: Optional[str] = None,
-        reporter_wallet: Optional[str] = None
+        evidence: dict[str, object] | None = None,
+        reporter_email: str | None = None,
+        reporter_wallet: str | None = None
     ) -> AddressReport:
         """创建举报记录"""
         address = _normalize_address(address)
@@ -309,13 +309,13 @@ class AddressRepository:
         await self.db.flush()
         await self.db.refresh(report)
         return report
-    
+
     async def get_pending_report_by_wallet(
         self,
         address: str,
-        reporter_wallet: Optional[str] = None,
+        reporter_wallet: str | None = None,
         chain: str = "ethereum",
-    ) -> Optional[AddressReport]:
+    ) -> AddressReport | None:
         """Return one pending report by the same reporter on the same chain."""
         address = _normalize_address(address)
         query = select(AddressReport).where(
@@ -331,8 +331,8 @@ class AddressRepository:
             query = query.where(AddressReport.reporter_wallet.is_(None))
         result = await self.db.execute(query.limit(1))
         return result.scalar_one_or_none()
-    
-    async def get_report_by_id(self, report_id: UUID) -> Optional[AddressReport]:
+
+    async def get_report_by_id(self, report_id: UUID) -> AddressReport | None:
         """按主键取单条举报记录（不做状态过滤，审核路径需要看到当前状态）。"""
         result = await self.db.execute(
             select(AddressReport).where(AddressReport.id == report_id)
@@ -341,12 +341,12 @@ class AddressRepository:
 
     async def list_reports(
         self,
-        status: Optional[str] = None,
-        address: Optional[str] = None,
-        chain: Optional[str] = None,
+        status: str | None = None,
+        address: str | None = None,
+        chain: str | None = None,
         page: int = 1,
         page_size: int = 20,
-    ) -> tuple[int, List[AddressReport]]:
+    ) -> tuple[int, list[AddressReport]]:
         """管理员分页列出举报记录（按创建时间倒序，同秒按 id 稳定排序）。
 
         [AUDIT FIX 2026-12-08 P1] 举报此前没有任何查询入口：审核员看不到待审队列，
@@ -384,7 +384,7 @@ class AddressRepository:
         report_id: UUID,
         decision: str,
         reviewer: str,
-        note: Optional[str] = None,
+        note: str | None = None,
     ) -> AddressReport:
         """把一条 pending 举报审核为 confirmed / rejected。
 
@@ -399,7 +399,7 @@ class AddressRepository:
                         f"Allowed values: {', '.join(REVIEW_DECISIONS)}"
             )
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         result = await self.db.execute(
             update(AddressReport)
             .where(
@@ -413,8 +413,9 @@ class AddressRepository:
                 review_note=note,
                 updated_at=now,
             )
+            .returning(AddressReport.id)
         )
-        if result.rowcount == 0:
+        if result.scalar_one_or_none() is None:
             existing = await self.get_report_by_id(report_id)
             if existing is None:
                 raise NotFoundException("AddressReport", str(report_id))
@@ -433,19 +434,19 @@ class AddressRepository:
         return report
 
     # ==================== 风险事件 ====================
-    
+
     async def get_events(
         self,
         address: str,
         limit: int = 20,
-        severity: Optional[str] = None
-    ) -> List[RiskEvent]:
+        severity: str | None = None
+    ) -> list[RiskEvent]:
         """获取地址风险事件"""
         address = _normalize_address(address)
         query = select(RiskEvent).where(
             RiskEvent.address == address
         ).order_by(RiskEvent.created_at.desc()).limit(limit)
-        
+
         if severity:
             try:
                 level = RiskLevel(severity.upper())  # [R3-M2] 同上
@@ -454,21 +455,21 @@ class AddressRepository:
                 # [H-3 Fix] 无效的严重程度不再静默忽略，而是抛出验证异常
                 raise ValidationException(
                     message=f"Invalid severity: '{severity}'. "
-                            f"Allowed values: {', '.join(l.value for l in RiskLevel)}"
+                            f"Allowed values: {', '.join(level.value for level in RiskLevel)}"
                 ) from exc
-        
+
         result = await self.db.execute(query)
         return list(result.scalars().all())
-    
+
     async def create_event(
         self,
         event_type: str,
         severity: RiskLevel,
         address: str,
         description: str,
-        tx_hash: Optional[str] = None,
-        details: Optional[dict] = None,
-        triggered_rules: Optional[list] = None
+        tx_hash: str | None = None,
+        details: dict[str, object] | None = None,
+        triggered_rules: list[str] | None = None
     ) -> RiskEvent:
         """创建风险事件"""
         address = _normalize_address(address)
@@ -486,12 +487,12 @@ class AddressRepository:
         await self.db.flush()
         await self.db.refresh(event)
         return event
-    
+
     async def get_recent_events(
         self,
         address: str,
         limit: int = 5
-    ) -> List[RiskEvent]:
+    ) -> list[RiskEvent]:
         """获取最近的风险事件"""
         address = _normalize_address(address)
         result = await self.db.execute(

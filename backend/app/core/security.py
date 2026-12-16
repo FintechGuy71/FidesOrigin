@@ -6,21 +6,29 @@ import hashlib
 import hmac
 import secrets
 import time
-from datetime import datetime, timezone
-from typing import Callable, Optional
+import uuid
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import jwt
-from fastapi import Depends, Request, Security
+from fastapi import Depends, Request, Response, Security
 from fastapi.security import APIKeyHeader, HTTPBearer, OAuth2PasswordBearer
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import State
+from starlette.middleware.base import RequestResponseEndpoint
 
 from app.config import get_settings
 from app.core.di import get_db
-from app.core.exceptions import AuthenticationException, RateLimitException, error_envelope
+from app.core.exceptions import AuthenticationException, error_envelope
 from app.core.logging import get_logger
 from app.models import APIKey
+
+if TYPE_CHECKING:
+    from redis.asyncio import Redis
+
+    from app.services.cache_service import CacheService
 
 logger = get_logger(__name__)
 # [CRITICAL Fix #1] 不缓存 settings 单例在模块级别，每次通过 get_settings() 获取（已缓存）
@@ -54,8 +62,6 @@ class Token(BaseModel):
     expires_in: int = JWT_EXPIRE_MINUTES * 60
 
 
-import uuid
-
 # [MEDIUM-1 FIX] Refresh Token 旋转配置
 REFRESH_TOKEN_FAMILY_PREFIX = "fidesorigin:refresh_family:"
 REFRESH_TOKEN_JTI_PREFIX = "fidesorigin:refresh_jti:"
@@ -69,7 +75,7 @@ def _hash_jti(jti: str, secret: str) -> str:
     return hmac.new(secret.encode(), jti.encode(), hashlib.sha256).hexdigest()
 
 
-def _get_redis_refresh_client():
+def _get_redis_refresh_client() -> "CacheService | None":
     """获取 Redis 连接用于 refresh token 管理"""
     try:
         from app.core.di import get_container
@@ -79,7 +85,14 @@ def _get_redis_refresh_client():
         return None
 
 
-def _build_refresh_token(username: str, family_id: str = None) -> dict:
+class IssuedRefreshToken(TypedDict):
+    token: str
+    family_id: str
+    jti: str
+    username: str
+
+
+def _build_refresh_token(username: str, family_id: str | None = None) -> IssuedRefreshToken:
     """Build a signed token without persisting its one-time-use state."""
     secret = get_settings().SECRET_KEY
     if not secret:
@@ -102,7 +115,7 @@ def _build_refresh_token(username: str, family_id: str = None) -> dict:
     }
 
 
-def _require_refresh_store():
+def _require_refresh_store() -> "Redis":
     """Refresh rotation is fail-closed when its authoritative store is unavailable."""
     cache = _get_redis_refresh_client()
     if not cache or not getattr(cache, "is_connected", False):
@@ -115,7 +128,7 @@ def _require_refresh_store():
         raise AuthenticationException("Refresh token store unavailable") from exc
 
 
-async def create_refresh_token(username: str, family_id: str = None) -> dict:
+async def create_refresh_token(username: str, family_id: str | None = None) -> IssuedRefreshToken:
     """Issue and persist a refresh token; no token is returned on storage failure."""
     issued = _build_refresh_token(username, family_id)
     redis = _require_refresh_store()
@@ -137,7 +150,7 @@ async def create_refresh_token(username: str, family_id: str = None) -> dict:
     return issued
 
 
-def _decode_refresh_token(token: str) -> dict:
+def _decode_refresh_token(token: str) -> dict[str, Any]:
     try:
         payload = jwt.decode(token, get_settings().SECRET_KEY, algorithms=[JWT_ALGORITHM])
     except jwt.ExpiredSignatureError as exc:
@@ -178,7 +191,7 @@ async def revoke_refresh_token(token: str) -> None:
     await _revoke_refresh_family(payload["family"])
 
 
-async def rotate_refresh_token(old_token: str) -> dict:
+async def rotate_refresh_token(old_token: str) -> IssuedRefreshToken:
     """Atomically consume the old JTI and issue its replacement."""
     payload = _decode_refresh_token(old_token)
     redis = _require_refresh_store()
@@ -253,11 +266,11 @@ def decode_access_token(token: str) -> TokenData:
         raise AuthenticationException("SECRET_KEY is not configured")
     try:
         payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
-        username: str = payload.get("sub")
+        username = payload.get("sub")
         role = payload.get("role")
         if payload.get("type") != "access":
             raise AuthenticationException("Invalid token type: expected access token")
-        if not username or not isinstance(role, str) or not role:
+        if not isinstance(username, str) or not username or not isinstance(role, str) or not role:
             raise AuthenticationException("Invalid token: missing subject or role")
         return TokenData(username=username, role=role)
     except jwt.ExpiredSignatureError as exc:
@@ -267,8 +280,8 @@ def decode_access_token(token: str) -> TokenData:
 
 
 async def get_current_user(
-    token: Optional[str] = Depends(oauth2_scheme),
-    api_key: Optional[str] = Security(api_key_header),
+    token: str | None = Depends(oauth2_scheme),
+    api_key: str | None = Security(api_key_header),
     db: AsyncSession = Depends(get_db),
 ) -> str:
     """
@@ -298,7 +311,7 @@ async def get_current_user(
 
 
 async def get_current_admin_user(
-    token: Optional[str] = Depends(oauth2_scheme),
+    token: str | None = Depends(oauth2_scheme),
 ) -> str:
     """Require a JWT with an explicit admin role for operator-only endpoints."""
     if not token:
@@ -319,10 +332,10 @@ def generate_csrf_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-async def rotate_csrf_token(request: Request, response) -> str:
+async def rotate_csrf_token(request: Request[State], response: Response) -> str:
     """
     旋转 CSRF Token
-    
+
     [HIGH Fix #2] 仅在需要时旋转 Token（如登录后、会话创建时），
     不在每个状态改变请求后旋转，避免竞态条件。
     """
@@ -343,20 +356,20 @@ async def rotate_csrf_token(request: Request, response) -> str:
 
 
 async def csrf_protection_middleware(
-    request: Request,
-    call_next: Callable
-):
+    request: Request[State],
+    call_next: RequestResponseEndpoint
+) -> Response:
     """
     CSRF 保护中间件（双重 Cookie 模式）
-    
+
     [HIGH Fix #2] 使用会话级 CSRF Token，不在每个请求后旋转，
     避免并发请求导致的 Token 竞态失效。
-    
+
     对状态改变请求（POST/PUT/PATCH/DELETE）验证 CSRF Token
     安全请求（GET/HEAD/OPTIONS）设置新的 CSRF Token Cookie
     """
     _settings = get_settings()
-    
+
     # 安全方法：设置 CSRF Cookie（如果还没有的话）
     if request.method in ("GET", "HEAD", "OPTIONS", "TRACE"):
         response = await call_next(request)
@@ -374,7 +387,7 @@ async def csrf_protection_middleware(
                 max_age=86400  # 24小时
             )
         return response
-    
+
     # 状态改变方法：验证 CSRF Token
     # [HIGH Fix #7] 仅对携带 Authorization header（API Key / Bearer token 模式）的请求跳过 CSRF
     # JWT cookie 请求仍需 CSRF 检查
@@ -382,11 +395,11 @@ async def csrf_protection_middleware(
     if request.headers.get("authorization") or request.headers.get("x-api-key"):
         response = await call_next(request)
         return response
-    
+
     # 验证 CSRF Token
     cookie_token = request.cookies.get(CSRF_TOKEN_COOKIE)
     header_token = request.headers.get(CSRF_TOKEN_HEADER)
-    
+
     if not cookie_token or not header_token:
         logger.warning("csrf_token_missing", path=request.url.path, method=request.method)
         # 返回 401 响应而不是抛出异常
@@ -395,21 +408,21 @@ async def csrf_protection_middleware(
             status_code=401,
             content=error_envelope({"code": "UNAUTHORIZED", "message": "CSRF token missing"})
         )
-    
+
     # 常数时间比较防止时序攻击
     if not secrets.compare_digest(cookie_token, header_token):
         logger.warning("csrf_token_mismatch", path=request.url.path, method=request.method)
         # [AUDIT FIX 2026-12-08 P1] 同 rate limit：user middleware 在
         # ExceptionMiddleware 之外，raise 只会变成 500。这里直接返回 401。
         from fastapi.responses import JSONResponse
-        
+
         return JSONResponse(
             status_code=401,
             content=error_envelope(
                 {"code": "UNAUTHORIZED", "message": "CSRF token mismatch"}
             ),
         )
-    
+
     # [HIGH Fix #2] 验证通过，继续处理请求 — 不再每个请求后旋转 Token
     # Token 只在会话创建/登录时旋转一次，避免竞态条件
     response = await call_next(request)
@@ -425,17 +438,17 @@ async def csrf_protection_middleware(
 
 class RequestSigner:
     """请求签名验证器"""
-    
-    def __init__(self, secret: str):
+
+    def __init__(self, secret: str) -> None:
         self.secret = secret.encode()
-    
+
     def sign_request(
         self,
         method: str,
         path: str,
         timestamp: str,
         body: str = "",
-        nonce: Optional[str] = None
+        nonce: str | None = None
     ) -> str:
         """生成请求签名
         [R3-L2] path 参数可携带 query string（path?query），签名覆盖面含 query。
@@ -454,7 +467,7 @@ class RequestSigner:
             hashlib.sha256
         ).hexdigest()
         return signature
-    
+
     def verify(
         self,
         method: str,
@@ -463,11 +476,11 @@ class RequestSigner:
         signature: str,
         body: str = "",
         max_age_seconds: int = 300,  # 5分钟有效期
-        nonce: Optional[str] = None,
+        nonce: str | None = None,
     ) -> bool:
         """
         验证请求签名
-        
+
         同时检查时间戳防止重放攻击
         """
         # 检查时间戳
@@ -481,7 +494,7 @@ class RequestSigner:
         except ValueError:
             logger.warning("request_signature_invalid_timestamp", timestamp=timestamp)
             return False
-        
+
         # 验证签名
         expected = self.sign_request(method, path, timestamp, body, nonce)
         return secrets.compare_digest(expected, signature)
@@ -531,12 +544,12 @@ async def _claim_request_nonce(nonce: str) -> bool:
 
 
 async def request_signature_middleware(
-    request: Request,
-    call_next: Callable
-):
+    request: Request[State],
+    call_next: RequestResponseEndpoint
+) -> Response:
     """
     请求签名验证中间件
-    
+
     [M-6 Fix] 扩展保护范围：所有写操作端点（POST/PUT/PATCH/DELETE）到 /api/v1/* 路径
     以及原有敏感端点，均需验证请求签名以防止重放攻击
     """
@@ -574,7 +587,7 @@ async def request_signature_middleware(
         signature = request.headers.get("X-Request-Signature")
         # [AUDIT FIX 2026-12-08 P2] nonce 纳入签名串 + 服务端去重（防重放）
         nonce = request.headers.get("X-Request-Nonce")
-        
+
         if not timestamp or not signature:
             logger.warning("request_signature_missing", path=request.url.path, method=request.method)
             from fastapi.responses import JSONResponse
@@ -584,7 +597,7 @@ async def request_signature_middleware(
                     {"code": "UNAUTHORIZED", "message": "Request signature required"}
                 ),
             )
-        
+
         # 读取请求体
         body = ""
         try:
@@ -592,7 +605,7 @@ async def request_signature_middleware(
             body = body_bytes.decode("utf-8")
         except Exception:
             pass
-        
+
         signer = get_request_signer()
         # [AUDIT FIX 2026-09-18 R3-L2] 原签名消息不含 query string → 可篡改 query
         path_with_query = request.url.path + (("?" + request.url.query) if request.url.query else "")
@@ -607,7 +620,7 @@ async def request_signature_middleware(
                     {"code": "UNAUTHORIZED", "message": "Invalid request signature"}
                 ),
             )
-        
+
         # [AUDIT FIX 2026-12-08 P2] 重放去重：同一 nonce 在 300s 窗口内只允许
         # 使用一次（Redis SET NX EX 300）。
         if nonce and not await _claim_request_nonce(nonce):
@@ -619,7 +632,7 @@ async def request_signature_middleware(
                     {"code": "UNAUTHORIZED", "message": "Request replay detected"}
                 ),
             )
-    
+
     response = await call_next(request)
     return response
 
@@ -644,27 +657,27 @@ SENSITIVE_PATTERNS = [
 ]
 
 
-def mask_sensitive_data(data: dict) -> dict:
+def mask_sensitive_data(data: dict[str, object]) -> dict[str, object]:
     """
     递归脱敏敏感数据
-    
+
     [MEDIUM Fix #4] 使用精确键名匹配，避免子串匹配导致的误脱敏。
     例如 "user_password" 匹配 "password" 是合理的，但 "api" 不应匹配 "api_key"。
     """
     if not isinstance(data, dict):
         return data
-    
-    masked = {}
+
+    masked: dict[str, object] = {}
     for key, value in data.items():
         key_lower = key.lower().replace("-", "_")
-        
+
         # [MEDIUM Fix #4] 精确键名匹配：键名本身或下划线分隔的部分匹配敏感字段
         is_sensitive = key_lower in SENSITIVE_FIELDS
         if not is_sensitive:
             # 也检查下划线前缀/后缀形式，如 user_password、api_key_value
             parts = key_lower.split("_")
             is_sensitive = any(part in SENSITIVE_FIELDS for part in parts)
-        
+
         if is_sensitive:
             if isinstance(value, str) and len(value) > 4:
                 masked[key] = value[:2] + "***" + value[-2:]
@@ -679,18 +692,18 @@ def mask_sensitive_data(data: dict) -> dict:
             ]
         else:
             masked[key] = value
-    
+
     return masked
 
 
 def sanitize_log_message(message: str) -> str:
     """清理日志消息中的敏感信息"""
     import re
-    
+
     # 替换敏感模式
     for pattern in SENSITIVE_PATTERNS:
         message = re.sub(pattern, r"\1***", message, flags=re.IGNORECASE)
-    
+
     return message
 
 
@@ -703,19 +716,19 @@ RATE_LIMIT_RETRY_AFTER_SECONDS = 60
 class RateLimiter:
     """
     速率限制器（基于 Redis）
-    
+
     实现滑动窗口计数器算法
     """
-    
-    def __init__(self):
+
+    def __init__(self) -> None:
         _settings = get_settings()
         self.requests_per_minute = _settings.RATE_LIMIT_REQUESTS_PER_MINUTE
-        self._local_cache: dict = {}  # 本地缓存（Redis 不可用时降级）
+        self._local_cache: dict[str, list[int]] = {}  # 本地缓存（Redis 不可用时降级）
         # [MEDIUM-2 FIX] 记录上次全局清理时间，防止攻击者用大量唯一 key 撑爆内存
         self._last_local_cleanup: int = 0
         self._local_cleanup_interval: int = 60  # 每 60 秒触发一次全局清理
-    
-    async def is_allowed(self, key: str, limit: int = None) -> bool:
+
+    async def is_allowed(self, key: str, limit: int | None = None) -> bool:
         """
         检查是否允许请求
 
@@ -751,16 +764,14 @@ class RateLimiter:
             # [AUDIT FIX 2026-09-24 B4] 原实现 INCR 与 EXPIRE 为两步：
             # 进程在两步之间崩溃/EXPIRE 失败 → 计数 key 无 TTL 永久累积，
             # 该限流键一旦达到上限即被永久封锁。改用 Lua 脚本原子化执行。
-            _INCR_EXPIRE_LUA = (
+            incr_expire_lua = (
                 "local c = redis.call('INCR', KEYS[1]) "
                 "if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end "
                 "return c"
             )
-            count = await cache.redis.eval(_INCR_EXPIRE_LUA, 1, cache_key, 60)
+            count = await cache.redis.eval(incr_expire_lua, 1, cache_key, 60)
 
-            if count > effective_limit:
-                return False
-            return True
+            return int(count) <= effective_limit
 
         except Exception as e:
             # Redis 不可用时降级到本地内存
@@ -768,8 +779,8 @@ class RateLimiter:
             now = int(time.time())
             window_start = now - 60
             return self._local_check(key, now, window_start, effective_limit)
-    
-    def _cleanup_local_cache(self, now: int, window_start: int):
+
+    def _cleanup_local_cache(self, now: int, window_start: int) -> None:
         """[MEDIUM-2 FIX] 全局清理本地缓存中所有过期条目"""
         expired_keys = []
         for k, timestamps in self._local_cache.items():
@@ -779,8 +790,8 @@ class RateLimiter:
         for k in expired_keys:
             del self._local_cache[k]
         self._last_local_cleanup = now
-    
-    def _local_check(self, key: str, now: int, window_start: int, limit: int = None) -> bool:
+
+    def _local_check(self, key: str, now: int, window_start: int, limit: int | None = None) -> bool:
         """本地滑动窗口降级；使用与 Redis 分支相同的有效配额。"""
         effective_limit = self.requests_per_minute if limit is None else limit
         logger.warning(
@@ -798,23 +809,23 @@ class RateLimiter:
             return False
         self._local_cache[key].append(now)
         return True
-    
-    def cleanup_local_cache(self):
+
+    def cleanup_local_cache(self) -> None:
         """清理本地缓存中的过期记录"""
         now = int(time.time())
         window_start = now - 60
         expired_keys = []
-        
+
         for key, timestamps in self._local_cache.items():
             self._local_cache[key] = [
                 ts for ts in timestamps if ts > window_start
             ]
             if not self._local_cache[key]:
                 expired_keys.append(key)
-        
+
         for key in expired_keys:
             del self._local_cache[key]
-    
+
     async def get_remaining(self, key: str) -> int:
         """获取剩余请求次数"""
         try:
@@ -833,26 +844,26 @@ class RateLimiter:
             # → L1 副本陈旧或缺失，X-RateLimit-Remaining 长期不准（已被限流时
             # 仍可能显示满额）。这里直读 Redis，绕开 L1。
             count = await cache.redis.get(cache_key)
-            
+
             if count is None:
                 return self.requests_per_minute
-            
+
             return max(0, self.requests_per_minute - int(count))
-            
+
         except Exception:
             # 降级
             now = int(time.time())
             window_start = now - 60
-            
+
             if key in self._local_cache:
-                count = len([ts for ts in self._local_cache[key] if ts > window_start])
-                return max(0, self.requests_per_minute - count)
-            
+                local_count = sum(ts > window_start for ts in self._local_cache[key])
+                return max(0, self.requests_per_minute - local_count)
+
             return self.requests_per_minute
 
 
 # 全局速率限制器实例
-_rate_limiter: Optional[RateLimiter] = None
+_rate_limiter: RateLimiter | None = None
 
 def get_rate_limiter() -> RateLimiter:
     """获取速率限制器"""
@@ -865,28 +876,28 @@ def get_rate_limiter() -> RateLimiter:
 async def verify_api_key_record(
     api_key: str,
     db: AsyncSession
-) -> Optional[APIKey]:
+) -> APIKey | None:
     """
     验证 API Key 并返回对应的 APIKey 记录（失败返回 None）。
 
     [AUDIT FIX 2026-12-08 P1] 新增返回记录版本：调用方需要一个稳定、非机密的
     身份标识（apikey:<id>），而不是原始密钥本身。
-    
+
     [CRITICAL Fix #5] 使用 HMAC-SHA256(pepper + key) 作为查找哈希，
     替代无盐 SHA-256，防止彩虹表攻击。
-    
+
     [HIGH Fix #5] 使用 secrets.compare_digest() 进行常数时间比较，
     防止时序攻击。
     """
     if not api_key:
         return None
-    
+
     _settings = get_settings()
     pepper = _settings.API_KEY_PEPPER or _settings.SECRET_KEY
     if not pepper:
         logger.error("api_key_pepper_not_configured")
         return None
-    
+
     try:
         # [CRITICAL Fix #5] 计算 HMAC-SHA256(pepper, api_key) 作为查找哈希
         key_lookup_hash = hmac.new(
@@ -894,32 +905,34 @@ async def verify_api_key_record(
             api_key.encode(),
             hashlib.sha256
         ).hexdigest()
-        
+
         # 查询数据库：使用 key_lookup_hash 查找
         result = await db.execute(
             select(APIKey).where(
                 APIKey.key_lookup_hash == key_lookup_hash,
-                APIKey.is_active == True
+                APIKey.is_active.is_(True)
             )
         )
         key_record = result.scalar_one_or_none()
-        
+
         if not key_record:
             logger.warning("api_key_invalid", api_key_prefix=api_key[:8] if len(api_key) > 8 else "")
             return None
-        
+
         # [MEDIUM-1 FIX] key_hash 已废弃（原 unsalted SHA-256 存在安全风险），
         # 仅保留 key_lookup_hash（HMAC-SHA256）进行安全查找。
         # 不再对 key_hash 做二次验证。
 
         # 检查是否过期
-        if key_record.expires_at and key_record.expires_at < datetime.now(timezone.utc):
+        if key_record.expires_at and key_record.expires_at < datetime.now(UTC):
             logger.warning("api_key_expired", api_key_id=str(key_record.id))
             return None
-        
+
         # [AUDIT FIX 2026-09-18 R3-H5] 原实现 request_count 终身单调递增却与
         # rate_limit（每分钟配额语义）比较 → 累计第 1001 次调用后 key 永久失效。
         # 改为滑动窗口限流（复用 RateLimiter 的 Redis 原子 INCR，每分钟窗口）。
+        if key_record.request_count is None or key_record.rate_limit is None:
+            raise RuntimeError("Missing API key quota configuration")
         key_record.request_count += 1  # 仅作统计用途，不再参与配额判定
         if key_record.rate_limit > 0:
             # [AUDIT FIX 2026-12-08 P2] 必须用共享单例 get_rate_limiter()。
@@ -934,15 +947,15 @@ async def verify_api_key_record(
                     rate_limit=key_record.rate_limit
                 )
                 return None
-        
+
         # [S-4 Fix] 更新最后使用时间 — 不调用 db.commit()，
         # 让请求级事务统一处理，避免破坏原子性
-        key_record.last_used_at = datetime.now(timezone.utc)
+        key_record.last_used_at = datetime.now(UTC)
         # await db.commit()  # REMOVED — 请求级事务负责提交
-        
+
         logger.info("api_key_verified", api_key_id=str(key_record.id), request_count=key_record.request_count)
         return key_record
-        
+
     except Exception as e:
         # [M-EH-1 Fix] 不再捕获所有异常并返回 False（会掩盖系统错误如数据库连接失败）。
         # 所有"密钥无效"的业务场景（未找到、过期、超限）均已在上文显式处理。
@@ -967,24 +980,24 @@ async def verify_api_key(
 
 
 async def get_current_api_key(
-    api_key: Optional[str] = Security(api_key_header),
+    api_key: str | None = Security(api_key_header),
     db: AsyncSession = Depends(get_db)
 ) -> str:
     """
     获取当前 API Key（依赖注入）
-    
+
     用于需要认证的端点
     """
     if not api_key:
         raise AuthenticationException("Missing API key")
-    
+
     if not await verify_api_key(api_key, db):
         raise AuthenticationException("Invalid or expired API key")
-    
+
     return api_key
 
 
-def _get_client_ip(request: Request) -> str:
+def _get_client_ip(request: Request[State]) -> str:
     """Resolve XFF only through exact-IP or CIDR trusted proxies."""
     import ipaddress
 
@@ -1025,12 +1038,12 @@ def _get_client_ip(request: Request) -> str:
 
 
 async def rate_limit_middleware(
-    request: Request,
-    call_next: Callable
-):
+    request: Request[State],
+    call_next: RequestResponseEndpoint
+) -> Response:
     """
     速率限制中间件
-    
+
     基于客户端 IP 和 API Key 的组合限流
     跳过健康检查端点
     """
@@ -1044,35 +1057,35 @@ async def rate_limit_middleware(
     # 跳过健康检查端点
     if request.url.path in ("/health", "/ready", "/"):
         return await call_next(request)
-    
+
     # [HIGH Fix #1] 安全获取客户端 IP，防止 X-Forwarded-For 伪造
     client_ip = _get_client_ip(request)
-    
+
     api_key = request.headers.get("X-API-Key", "")
-    
+
     # The outer request budget is always per client IP. Including any part of
     # the caller-controlled API key lets attackers mint a fresh bucket per request.
     # Valid API keys have a separate, authenticated quota in verify_api_key().
     rate_key = f"ip:{client_ip}"
-    
+
     limiter = get_rate_limiter()
-    
+
     # 检查限流
     if not await limiter.is_allowed(rate_key):
         remaining = await limiter.get_remaining(rate_key)
-        
+
         logger.warning(
             "rate_limit_exceeded",
             client_ip=client_ip,
             api_key_prefix=api_key[:8] if api_key else None,
             path=request.url.path
         )
-        
+
         # [AUDIT FIX 2026-12-08 P1] 不能在这里 raise：user middleware 位于
         # ExceptionMiddleware 之外，异常只会命中 ServerErrorMiddleware →
         # 客户端收到 500 而不是 429，且丢失 Retry-After 头。
         from fastapi.responses import JSONResponse
-        
+
         return JSONResponse(
             status_code=429,
             content=error_envelope(
@@ -1080,31 +1093,31 @@ async def rate_limit_middleware(
             ),
             headers={"Retry-After": str(RATE_LIMIT_RETRY_AFTER_SECONDS)},
         )
-    
+
     # 继续处理请求
     response = await call_next(request)
-    
+
     # 添加限流响应头
     remaining = await limiter.get_remaining(rate_key)
     _settings = get_settings()
     response.headers["X-RateLimit-Limit"] = str(_settings.RATE_LIMIT_REQUESTS_PER_MINUTE)
     response.headers["X-RateLimit-Remaining"] = str(remaining)
-    
+
     return response
 
 
 async def request_tracing_middleware(
-    request: Request,
-    call_next: Callable
-):
+    request: Request[State],
+    call_next: RequestResponseEndpoint
+) -> Response:
     """
     请求追踪中间件
-    
+
     为每个请求生成唯一追踪 ID，并记录请求/响应信息
     注意：不记录敏感信息（API Key、密码等）
     """
-    import uuid
-    
+
+
     # Accept only bounded, printable trace IDs; arbitrary client headers must not
     # become response-header or log-injection vectors.
     candidate = request.headers.get("X-Request-ID", "")
@@ -1124,7 +1137,7 @@ async def request_tracing_middleware(
 
     # 脱敏 URL 查询参数
     safe_url = str(request.url)
-    from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
     parsed = urlsplit(safe_url)
     query_params = parse_qsl(parsed.query)
     safe_params = []
@@ -1135,7 +1148,7 @@ async def request_tracing_middleware(
             safe_params.append((param_name, param_value))
     safe_query = urlencode(safe_params)
     safe_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, safe_query, parsed.fragment))
-    
+
     logger.info(
         "request_started",
         trace_id=trace_id,
@@ -1145,14 +1158,14 @@ async def request_tracing_middleware(
         client_ip=request.client.host if request.client else "unknown",
         user_agent=user_agent
     )
-    
+
     # 处理请求
     try:
         response = await call_next(request)
-        
+
         # 计算耗时
         duration_ms = (time.time() - start_time) * 1000
-        
+
         # 记录请求完成
         logger.info(
             "request_completed",
@@ -1162,16 +1175,16 @@ async def request_tracing_middleware(
             status_code=response.status_code,
             duration_ms=round(duration_ms, 2)
         )
-        
+
         # 添加追踪 ID 到响应头
         response.headers["X-Request-ID"] = trace_id
         response.headers["X-Response-Time"] = f"{duration_ms:.2f}ms"
-        
+
         return response
-        
+
     except Exception as e:
         duration_ms = (time.time() - start_time) * 1000
-        
+
         # 不记录异常的具体内容到日志，避免泄露敏感信息
         logger.error(
             "request_failed",
@@ -1181,21 +1194,21 @@ async def request_tracing_middleware(
             error_type=type(e).__name__,
             duration_ms=round(duration_ms, 2)
         )
-        
+
         raise
 
 
 async def security_headers_middleware(
-    request: Request,
-    call_next: Callable
-):
+    request: Request[State],
+    call_next: RequestResponseEndpoint
+) -> Response:
     """
     安全响应头中间件
-    
+
     添加安全相关的 HTTP 响应头
     """
     response = await call_next(request)
-    
+
     # 安全响应头
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -1208,20 +1221,20 @@ async def security_headers_middleware(
     response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
-    
+
     return response
 
 
 class HMACValidator:
     """
     HMAC 签名验证器
-    
+
     用于 Webhook 和敏感 API 的签名验证
     """
-    
-    def __init__(self, secret: str):
+
+    def __init__(self, secret: str) -> None:
         self.secret = secret.encode()
-    
+
     def generate_signature(self, payload: str, timestamp: str) -> str:
         """生成 HMAC 签名"""
         message = f"{timestamp}.{payload}"
@@ -1231,11 +1244,11 @@ class HMACValidator:
             hashlib.sha256
         ).hexdigest()
         return signature
-    
+
     def verify(self, payload: str, timestamp: str, signature: str) -> bool:
         """
         验证 HMAC 签名
-        
+
         使用 secrets.compare_digest 防止时序攻击
         """
         expected = self.generate_signature(payload, timestamp)

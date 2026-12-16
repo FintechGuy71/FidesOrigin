@@ -6,17 +6,20 @@ FidesOrigin 业务仪表盘 Controller
 连接统计。本控制器基于数据库真实表（address_risks / risk_events / transactions）
 做 COUNT/聚合，绝不返回硬编码假数据；无法从现有表计算的指标如实返回 null。
 """
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.di import get_db
 from app.core.logging import get_logger
 from app.core.security import get_current_admin_user
 from app.models import AddressRisk, RiskEvent, RiskLevel, Transaction
+
+if TYPE_CHECKING:
+    from app.services.cache_service import CacheService
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/dashboard", tags=["dashboard"])
@@ -27,12 +30,12 @@ _HIGH_RISK_LEVELS = ("HIGH", "CRITICAL")
 _HIGH_RISK_SEVERITIES = (RiskLevel.HIGH, RiskLevel.CRITICAL)
 
 
-def _metric(value: Any, change: Optional[float] = None) -> Dict[str, Any]:
+def _metric(value: Any, change: float | None = None) -> dict[str, Any]:
     """统一指标响应结构：value + change（与前一日差值，不可比时为 null）"""
     return {"value": value, "change": change}
 
 
-async def _count(db: AsyncSession, stmt) -> int:
+async def _count(db: AsyncSession, stmt: Select[tuple[int]]) -> int:
     """执行 COUNT 查询并返回整数（SQLAlchemy 参数化，禁止字符串拼接 SQL）"""
     result = await db.execute(stmt)
     return int(result.scalar() or 0)
@@ -45,7 +48,7 @@ _SUMMARY_CACHE_TTL_SECONDS = 30
 _SUMMARY_CACHE_KEY = "fidesorigin:dashboard:summary:v1"
 
 
-def _get_cache():
+def _get_cache() -> "CacheService | None":
     """取共享 CacheService；容器未就绪时返回 None，调用方降级为直查。"""
     try:
         from app.core.di import get_container
@@ -56,6 +59,7 @@ def _get_cache():
 
 @router.get(
     "/summary",
+    response_model=None,
     summary="仪表盘汇总统计",
     description="返回真实业务统计：今日拦截、风险地址、合规通过率、监控交易数",
     responses={
@@ -65,8 +69,8 @@ def _get_cache():
 )
 async def get_dashboard_summary(
     db: AsyncSession = Depends(get_db),
-    current_user: str = Depends(get_current_admin_user),
-):
+    _current_user: str = Depends(get_current_admin_user),
+) -> dict[str, object]:
     """
     仪表盘汇总统计（需鉴权）
 
@@ -88,7 +92,7 @@ async def get_dashboard_summary(
         except Exception as e:  # 缓存读失败不应让端点 500
             logger.warning("dashboard_summary_cache_read_failed", error=str(e))
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday_start = today_start - timedelta(days=1)
 
@@ -110,7 +114,7 @@ async def get_dashboard_summary(
 
     # ---- 合规通过率：非高危地址占比（address_risks），无数据时为 null ----
     total_addresses = await _count(db, select(func.count(AddressRisk.id)))
-    compliance_rate: Optional[float] = None
+    compliance_rate: float | None = None
     if total_addresses > 0:
         compliance_rate = round(
             (total_addresses - risk_addresses) / total_addresses * 100, 2
@@ -126,7 +130,7 @@ async def get_dashboard_summary(
         Transaction.created_at < today_start,
     ))
 
-    payload = {
+    payload: dict[str, object] = {
         "today_blocked": _metric(blocked_today, change=blocked_today - blocked_yesterday),
         "risk_addresses": _metric(risk_addresses, change=None),
         "compliance_rate": _metric(compliance_rate, change=None),
@@ -143,6 +147,7 @@ async def get_dashboard_summary(
 
 @router.get(
     "/events",
+    response_model=None,
     summary="近期风险事件",
     description="返回最近的 20 条风险事件（risk_events），金额取自关联交易（transactions.value_usd）",
     responses={
@@ -152,8 +157,8 @@ async def get_dashboard_summary(
 )
 async def get_dashboard_events(
     db: AsyncSession = Depends(get_db),
-    current_user: str = Depends(get_current_admin_user),
-):
+    _current_user: str = Depends(get_current_admin_user),
+) -> dict[str, object]:
     """
     近期风险事件列表（需鉴权）
 
@@ -163,11 +168,11 @@ async def get_dashboard_events(
     result = await db.execute(
         select(RiskEvent).order_by(RiskEvent.detected_at.desc()).limit(20)
     )
-    events: List[RiskEvent] = list(result.scalars().all())
+    events: list[RiskEvent] = list(result.scalars().all())
 
     # 批量查询关联交易的 USD 金额（避免 N+1）
     tx_hashes = [e.tx_hash for e in events if e.tx_hash]
-    amount_by_hash: Dict[str, Any] = {}
+    amount_by_hash: dict[str, Any] = {}
     if tx_hashes:
         tx_result = await db.execute(
             select(Transaction.tx_hash, Transaction.value_usd).where(
@@ -180,8 +185,8 @@ async def get_dashboard_events(
 
     items = []
     for e in events:
-        severity = e.severity.value if hasattr(e.severity, "value") else str(e.severity)
-        status_value = e.status.value if hasattr(e.status, "value") else str(e.status)
+        severity = e.severity.value if e.severity is not None else str(e.severity)
+        status_value = e.status.value if e.status is not None else str(e.status)
         items.append({
             "id": e.id,
             "type": e.event_type,

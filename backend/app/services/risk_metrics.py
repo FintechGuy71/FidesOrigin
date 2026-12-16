@@ -10,10 +10,9 @@
 
 import threading
 from collections import Counter
-from typing import Dict
 
 _lock = threading.Lock()
-_counters: Counter = Counter()
+_counters: Counter[str] = Counter()
 
 
 def increment(name: str, value: int = 1) -> None:
@@ -22,7 +21,7 @@ def increment(name: str, value: int = 1) -> None:
         _counters[name] += value
 
 
-def snapshot() -> Dict[str, int]:
+def snapshot() -> dict[str, int]:
     """返回当前所有计数器的快照。"""
     with _lock:
         return dict(_counters)

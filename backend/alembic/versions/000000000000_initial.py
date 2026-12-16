@@ -15,7 +15,7 @@ branch_labels = None
 depends_on = None
 
 
-def upgrade():
+def upgrade() -> None:
     """初始迁移 - 空操作。
 
     历史说明曾写「数据库结构已通过 scripts/init-db.sql 创建」，但该脚本已停用
@@ -25,6 +25,6 @@ def upgrade():
     pass
 
 
-def downgrade():
+def downgrade() -> None:
     """回滚 - 无操作"""
     pass

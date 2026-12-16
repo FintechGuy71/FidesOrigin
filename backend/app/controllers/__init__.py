@@ -3,6 +3,7 @@ FidesOrigin Controller 包初始化
 """
 from app.controllers.addresses import router as address_router
 from app.controllers.auth import router as auth_router
+
 # [AUDIT 2026-12-10 findings/07 P3-1] 原导出表只含 5 个 router，缺 contact /
 # dashboard / public。main.py 按模块直接导入并 include_router 全部 8 个，因此功能
 # 不受影响，但按 __all__ 编程的调用方拿不到这 3 个 router，包层面回答「有哪些

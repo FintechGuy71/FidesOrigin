@@ -6,7 +6,7 @@ import json
 import logging
 import os
 from functools import cached_property, lru_cache
-from typing import Annotated, Any, List, Optional
+from typing import Annotated, Any
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -15,7 +15,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 logger = logging.getLogger(__name__)
 
 
-def _parse_list_setting(value: Any) -> List[str]:
+def _parse_list_setting(value: Any) -> list[str]:
     """把逗号分隔字符串 / JSON 数组 / 序列统一归一化成字符串列表。
 
     [AUDIT FIX 2026-12-08 P0] pydantic-settings 对 complex 字段默认走
@@ -94,19 +94,18 @@ class Settings(BaseSettings):
     # DATABASE_URL_VALUE（同步库同理）。原实现 validation_alias 只认
     # DATABASE_URL_SYNC，而 .env.example 写的是 DATABASE_URL_SYNC_VALUE
     # → 该变量被静默忽略，Alembic 会连到与应用不同的库。
-    DATABASE_URL_VALUE: Optional[str] = Field(
+    DATABASE_URL_VALUE: str | None = Field(
         default=None,
         validation_alias=AliasChoices("DATABASE_URL", "DATABASE_URL_VALUE"),
         description="异步数据库URL",
     )
-    DATABASE_URL_SYNC_VALUE: Optional[str] = Field(
+    DATABASE_URL_SYNC_VALUE: str | None = Field(
         default=None,
         validation_alias=AliasChoices("DATABASE_URL_SYNC", "DATABASE_URL_SYNC_VALUE"),
         description="同步数据库URL",
     )
 
-    @cached_property
-    def DATABASE_URL(self) -> str:
+    def _database_url(self) -> str:
         """异步数据库 URL（首次访问后缓存）"""
         if self.DATABASE_URL_VALUE:
             return self.DATABASE_URL_VALUE
@@ -127,8 +126,9 @@ class Settings(BaseSettings):
             database=self.DB_NAME,
         ).render_as_string(hide_password=False)
 
-    @cached_property
-    def DATABASE_URL_SYNC(self) -> str:
+    DATABASE_URL = cached_property(_database_url)
+
+    def _database_url_sync(self) -> str:
         """同步数据库 URL（用于 Alembic，首次访问后缓存）"""
         if self.DATABASE_URL_SYNC_VALUE:
             return self.DATABASE_URL_SYNC_VALUE
@@ -143,11 +143,13 @@ class Settings(BaseSettings):
             database=self.DB_NAME,
         ).render_as_string(hide_password=False)
 
+    DATABASE_URL_SYNC = cached_property(_database_url_sync)
+
     # ==================== Redis 配置 ====================
-    REDIS_URL: Optional[str] = Field(default=None, description="Redis URL (e.g. redis://localhost:6379)")
+    REDIS_URL: str | None = Field(default=None, description="Redis URL (e.g. redis://localhost:6379)")
     REDIS_HOST: str = Field(default="localhost", description="Redis主机")
     REDIS_PORT: int = Field(default=6379, description="Redis端口")
-    REDIS_PASSWORD: Optional[str] = Field(default=None, description="Redis密码")
+    REDIS_PASSWORD: str | None = Field(default=None, description="Redis密码")
     REDIS_DB: int = Field(default=0, description="Redis数据库")
     REDIS_SSL: bool = Field(default=False, description="Redis SSL")
     REDIS_POOL_SIZE: int = Field(default=50, description="Redis连接池大小")
@@ -158,14 +160,14 @@ class Settings(BaseSettings):
         default="https://eth.blockscout.com/api/v2",
         description="Blockscout API 基础 URL"
     )
-    BLOCKSCOUT_API_KEY: Optional[str] = Field(default=None, description="Blockscout API Key")
+    BLOCKSCOUT_API_KEY: str | None = Field(default=None, description="Blockscout API Key")
     BLOCKSCOUT_TIMEOUT: int = Field(default=30, description="请求超时")
     BLOCKSCOUT_RATE_LIMIT: int = Field(default=5, description="并发请求限制")
 
     # ==================== CORS 配置 ====================
     # [AUDIT FIX 2026-12-08 P0] NoDecode：settings source 不再对这些字段做
     # json.loads()，改由 _parse_list_setting 同时接受逗号分隔与 JSON 数组。
-    CORS_ORIGINS: Annotated[List[str], NoDecode] = Field(
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
             "https://fidesorigin.com",
             "https://www.fidesorigin.com",
@@ -176,11 +178,11 @@ class Settings(BaseSettings):
         description="允许的 CORS 来源（逗号分隔或 JSON 数组）"
     )
     CORS_ALLOW_CREDENTIALS: bool = Field(default=True, description="允许携带凭证")
-    CORS_ALLOW_METHODS: Annotated[List[str], NoDecode] = Field(
+    CORS_ALLOW_METHODS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
         description="允许的 HTTP 方法（逗号分隔或 JSON 数组）"
     )
-    CORS_ALLOW_HEADERS: Annotated[List[str], NoDecode] = Field(
+    CORS_ALLOW_HEADERS: Annotated[list[str], NoDecode] = Field(
         # [MEDIUM Fix #21] 将默认值从 ["*"] 改为具体的头列表
         default_factory=lambda: [
             "Accept",
@@ -198,7 +200,7 @@ class Settings(BaseSettings):
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
-    def validate_cors_origins(cls, v):
+    def validate_cors_origins(cls, v: object) -> list[str]:
         """归一化 CORS 来源：逗号分隔或 JSON 数组都接受。
 
         [AUDIT FIX 2026-12-08 P0] 生产环境的规则（原 os.environ 判定 +
@@ -210,7 +212,7 @@ class Settings(BaseSettings):
 
     @field_validator("CORS_ALLOW_METHODS", "CORS_ALLOW_HEADERS", "TRUSTED_PROXIES", mode="before")
     @classmethod
-    def validate_list_settings(cls, v):
+    def validate_list_settings(cls, v: object) -> list[str]:
         """逗号分隔 / JSON 数组统一的列表字段解析。"""
         return _parse_list_setting(v)
 
@@ -246,7 +248,7 @@ class Settings(BaseSettings):
     # [AUDIT FIX 2026-12-08 P0/P1] NoDecode：支持逗号分隔与 JSON 数组两种写法。
     # [AUDIT FIX 2026-12-08 P1] 默认为空 → nginx→backend 拓扑下所有用户共用
     # 一个 60 req/min 桶；生产环境必须在 .env 中配置（见 .env.example）。
-    TRUSTED_PROXIES: Annotated[List[str], NoDecode] = Field(
+    TRUSTED_PROXIES: Annotated[list[str], NoDecode] = Field(
         default_factory=list,
         description="可信代理 IP 列表（CIDR 或精确 IP），用于解析 X-Forwarded-For"
     )
@@ -281,7 +283,7 @@ class Settings(BaseSettings):
         default="https://ethereum-sepolia-rpc.publicnode.com",
         description="Sepolia 只读 RPC",
     )
-    SEPOLIA_RPC_URLS: Optional[str] = Field(default=None, description="逗号分隔的备用 Sepolia RPC")
+    SEPOLIA_RPC_URLS: str | None = Field(default=None, description="逗号分隔的备用 Sepolia RPC")
     CHAIN_READ_TIMEOUT: int = Field(default=10, description="链上回读超时（秒）")
 
     # ==================== 监控配置 ====================
@@ -290,12 +292,12 @@ class Settings(BaseSettings):
 
     # ==================== 告警配置 ====================
     ALERT_ENABLED: bool = Field(default=False, description="是否启用告警")
-    ALERT_WEBHOOK_URL: Optional[str] = Field(default=None, description="告警 Webhook URL")
+    ALERT_WEBHOOK_URL: str | None = Field(default=None, description="告警 Webhook URL")
     ALERT_COOLDOWN_MINUTES: int = Field(default=5, description="告警冷却时间")
 
     # ==================== 联系表单邮件通知配置 ====================
     # [Contact Fix] 可选：配置 RESEND_API_KEY 后，contact 收单会同时发送邮件通知
-    RESEND_API_KEY: Optional[str] = Field(default=None, description="Resend 邮件服务 API Key（可选）")
+    RESEND_API_KEY: str | None = Field(default=None, description="Resend 邮件服务 API Key（可选）")
     CONTACT_NOTIFY_EMAIL: str = Field(
         default="contact@fidesorigin.com",
         description="联系表单通知收件邮箱"
@@ -406,12 +408,12 @@ class Settings(BaseSettings):
                 )
 
 
-@lru_cache()
+@lru_cache
 def get_settings() -> Settings:
     """获取配置单例（缓存）"""
     return Settings()
 
 
-def reset_settings():
+def reset_settings() -> None:
     """重置配置缓存（用于测试）"""
     get_settings.cache_clear()

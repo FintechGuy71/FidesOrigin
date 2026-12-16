@@ -14,6 +14,9 @@ FidesOrigin 审查单元 06（backend 核心与安全）回归测试。
 - [P3] TokenData.role 不再默认 admin
 - [契约] 错误响应同时含顶层 code/message 与 error.code/error.message 且相等
 """
+
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import hmac
@@ -24,43 +27,61 @@ import textwrap
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from types import SimpleNamespace
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 
 import pytest
+from pydantic_settings import SettingsConfigDict
+from redis.asyncio import Redis
 
+from app.config import Settings
+from tests.http_support import transport_for
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from fastapi import FastAPI
+    from httpx import AsyncClient
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import APIKey
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
+
+
+class IsolatedSettings(Settings):
+    model_config = SettingsConfigDict(env_file=None)
 
 
 class _AllowAllLimiter:
     """放行所有请求的限流器（让测试不受共享限流桶状态影响）。"""
 
-    async def is_allowed(self, key, limit=None):
+    async def is_allowed(self, _key: str, _limit: int | None = None) -> bool:
         return True
 
-    async def get_remaining(self, key):
+    async def get_remaining(self, _key: str) -> int:
         return 100
 
 
 class _DenyAllLimiter:
     """拒绝所有请求的限流器。"""
 
-    async def is_allowed(self, key, limit=None):
+    async def is_allowed(self, _key: str, _limit: int | None = None) -> bool:
         return False
 
-    async def get_remaining(self, key):
+    async def get_remaining(self, _key: str) -> int:
         return 0
 
 
 @asynccontextmanager
-async def asgi_client(app=None):
+async def asgi_client(app: FastAPI | None = None) -> AsyncIterator[AsyncClient]:
     """真实 ASGI 栈（httpx + ASGITransport + asgi_lifespan）。
 
     raise_app_exceptions=False → 未处理异常会变成 500 响应而不是抛出，
     这样「异常绕过 ExceptionMiddleware」这类缺陷能被状态码直接观测到。
     """
     from asgi_lifespan import LifespanManager
-    from httpx import ASGITransport, AsyncClient
+    from httpx import AsyncClient
 
     if app is None:
         from app.main import app as fastapi_app
@@ -68,13 +89,13 @@ async def asgi_client(app=None):
         app = fastapi_app
 
     async with LifespanManager(app) as manager:
-        transport = ASGITransport(app=manager.app, raise_app_exceptions=False)
+        transport = transport_for(manager.app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             yield client
 
 
 @pytest.fixture
-def allow_all_rate_limit(monkeypatch):
+def allow_all_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     """默认放行限流，避免共享限流桶影响与限流无关的断言。"""
     from app.core import security
 
@@ -84,27 +105,25 @@ def allow_all_rate_limit(monkeypatch):
 # ==================== P0: 配置解析 ====================
 
 
-def test_settings_accepts_comma_separated_list_settings(monkeypatch):
+def test_settings_accepts_comma_separated_list_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """逗号分隔写法必须能构造 Settings()（.env.example 的原始格式）。"""
-    from app.config import Settings
 
     monkeypatch.setenv("CORS_ORIGINS", "https://a,https://b")
     monkeypatch.setenv("TRUSTED_PROXIES", "172.16.0.0/12,10.0.0.0/8")
 
-    settings = Settings(_env_file=None)
+    settings = IsolatedSettings()
 
     assert settings.CORS_ORIGINS == ["https://a", "https://b"]
     assert settings.TRUSTED_PROXIES == ["172.16.0.0/12", "10.0.0.0/8"]
 
 
-def test_settings_accepts_json_array_list_settings(monkeypatch):
+def test_settings_accepts_json_array_list_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """JSON 数组写法同样必须可用（两种写法都支持）。"""
-    from app.config import Settings
 
     monkeypatch.setenv("CORS_ORIGINS", '["https://a","https://b"]')
     monkeypatch.setenv("TRUSTED_PROXIES", '["172.16.0.0/12"]')
 
-    settings = Settings(_env_file=None)
+    settings = IsolatedSettings()
 
     assert settings.CORS_ORIGINS == ["https://a", "https://b"]
     assert settings.TRUSTED_PROXIES == ["172.16.0.0/12"]
@@ -113,7 +132,7 @@ def test_settings_accepts_json_array_list_settings(monkeypatch):
 # ==================== P0: 生产镜像 import ====================
 
 
-def test_import_app_database_does_not_require_aiosqlite():
+def test_import_app_database_does_not_require_aiosqlite() -> None:
     """屏蔽 aiosqlite 后 import app.database 必须仍然成功。
 
     生产镜像只安装 requirements.txt（不含 aiosqlite）；原实现在模块导入期就
@@ -159,7 +178,7 @@ def test_import_app_database_does_not_require_aiosqlite():
 
 
 @pytest.mark.asyncio
-async def test_rate_limited_request_returns_429_with_retry_after(monkeypatch):
+async def test_rate_limited_request_returns_429_with_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
     """被限流的请求必须返回 429 + Retry-After，而不是 500。
 
     回归 2026-12-08 P1：rate_limit 是 user middleware，位于 ExceptionMiddleware
@@ -182,7 +201,7 @@ async def test_rate_limited_request_returns_429_with_retry_after(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_csrf_mismatch_returns_401_not_500(monkeypatch):
+async def test_csrf_mismatch_returns_401_not_500(monkeypatch: pytest.MonkeyPatch) -> None:
     """CSRF token 不匹配必须返回 401，而不是 500。"""
     from app.core import security
 
@@ -206,7 +225,8 @@ async def test_csrf_mismatch_returns_401_not_500(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_error_envelope_exposes_matching_top_level_code_and_message(allow_all_rate_limit):
+@pytest.mark.usefixtures("allow_all_rate_limit")
+async def test_error_envelope_exposes_matching_top_level_code_and_message() -> None:
     """FidesException 响应必须同时含顶层 code/message 与 error.code/error.message。
 
     apps/api 网关的错误信封是顶层 { code, message }，backend 原本只有嵌套的
@@ -224,7 +244,8 @@ async def test_error_envelope_exposes_matching_top_level_code_and_message(allow_
 
 
 @pytest.mark.asyncio
-async def test_production_error_response_hides_internal_message(allow_all_rate_limit, monkeypatch):
+@pytest.mark.usefixtures("allow_all_rate_limit")
+async def test_production_error_response_hides_internal_message(monkeypatch: pytest.MonkeyPatch) -> None:
     """生产环境不得回显内部异常文案（顶层与嵌套字段都必须是通用文案）。"""
     from app.config import get_settings
 
@@ -246,7 +267,7 @@ async def test_production_error_response_hides_internal_message(allow_all_rate_l
 # ==================== P1: API Key 不再作为身份 ====================
 
 
-async def _create_api_key(db_session, raw_key: str):
+async def _create_api_key(db_session: AsyncSession, raw_key: str) -> APIKey:
     from app.config import get_settings
     from app.models import APIKey
 
@@ -268,7 +289,7 @@ async def _create_api_key(db_session, raw_key: str):
 
 
 @pytest.mark.asyncio
-async def test_get_current_user_returns_non_secret_api_key_identity(db_session):
+async def test_get_current_user_returns_non_secret_api_key_identity(db_session: AsyncSession) -> None:
     """API Key 认证必须返回稳定非机密标识，不能回显原始密钥。"""
     from app.core.security import get_current_user
 
@@ -282,7 +303,20 @@ async def test_get_current_user_returns_non_secret_api_key_identity(db_session):
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_keeps_boolean_contract(db_session):
+@pytest.mark.parametrize("field", ["rate_limit", "request_count"])
+async def test_missing_quota_is_a_system_error(db_session: AsyncSession, field: str) -> None:
+    from app.core.security import verify_api_key_record
+
+    raw_key = "missing-quota-example"
+    record = await _create_api_key(db_session, raw_key)
+    setattr(record, field, None)
+    await db_session.flush()
+    with pytest.raises(RuntimeError, match="quota"):
+        await verify_api_key_record(raw_key, db_session)
+
+
+@pytest.mark.asyncio
+async def test_verify_api_key_keeps_boolean_contract(db_session: AsyncSession) -> None:
     """verify_api_key 保持布尔语义（既有调用方不受影响）。"""
     from app.core.security import verify_api_key, verify_api_key_record
 
@@ -300,12 +334,10 @@ async def test_verify_api_key_keeps_boolean_contract(db_session):
 # ==================== P1: 生产环境要求 TRUSTED_PROXIES ====================
 
 
-def test_production_requires_trusted_proxies():
+def test_production_requires_trusted_proxies() -> None:
     """生产环境 TRUSTED_PROXIES 为空必须被拒绝启动。"""
-    from app.config import Settings
 
-    settings = Settings(
-        _env_file=None,
+    settings = IsolatedSettings(
         APP_ENV="production",
         SECRET_KEY="s" * 40,
         DB_PASSWORD="a-strong-db-password",
@@ -322,7 +354,7 @@ def test_production_requires_trusted_proxies():
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_enabled_flag_disables_rate_limiting(monkeypatch):
+async def test_rate_limit_enabled_flag_disables_rate_limiting(monkeypatch: pytest.MonkeyPatch) -> None:
     """RATE_LIMIT_ENABLED=false 时不再限流。"""
     from app.config import get_settings
     from app.core import security
@@ -337,7 +369,8 @@ async def test_rate_limit_enabled_flag_disables_rate_limiting(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_hmac_enabled_flag_disables_signature_check(allow_all_rate_limit, monkeypatch):
+@pytest.mark.usefixtures("allow_all_rate_limit")
+async def test_hmac_enabled_flag_disables_signature_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """HMAC_ENABLED=false 时请求签名中间件不再拦截。"""
     from app.config import get_settings
 
@@ -353,21 +386,20 @@ async def test_hmac_enabled_flag_disables_signature_check(allow_all_rate_limit, 
 # ==================== P2: DATABASE_URL_SYNC 别名 ====================
 
 
-def test_database_url_sync_accepts_both_variable_names(monkeypatch):
+def test_database_url_sync_accepts_both_variable_names(monkeypatch: pytest.MonkeyPatch) -> None:
     """DATABASE_URL_SYNC 与 DATABASE_URL_SYNC_VALUE 两个名字都要生效。"""
-    from app.config import Settings
 
     monkeypatch.delenv("DATABASE_URL_SYNC_VALUE", raising=False)
     monkeypatch.setenv("DATABASE_URL_SYNC", "postgresql://u:p@db:5432/from_sync")
     assert (
-        Settings(_env_file=None).DATABASE_URL_SYNC
+        IsolatedSettings().DATABASE_URL_SYNC
         == "postgresql://u:p@db:5432/from_sync"
     )
 
     monkeypatch.delenv("DATABASE_URL_SYNC", raising=False)
     monkeypatch.setenv("DATABASE_URL_SYNC_VALUE", "postgresql://u:p@db:5432/from_value")
     assert (
-        Settings(_env_file=None).DATABASE_URL_SYNC
+        IsolatedSettings().DATABASE_URL_SYNC
         == "postgresql://u:p@db:5432/from_value"
     )
 
@@ -376,29 +408,29 @@ def test_database_url_sync_accepts_both_variable_names(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_message_queue_recreates_consumer_group_on_nogroup():
+async def test_message_queue_recreates_consumer_group_on_nogroup() -> None:
     """Redis 重启导致消费组丢失（NOGROUP）后必须自动重建。"""
     import redis as redis_lib
 
     from app.core import message_queue as mq_module
 
     class _FakeRedis:
-        def __init__(self):
+        def __init__(self) -> None:
             self.group_created = 0
 
-        async def xgroup_create(self, *args, **kwargs):
+        async def xgroup_create(self, *_args: object, **_kwargs: object) -> None:
             self.group_created += 1
 
-        async def xautoclaim(self, *args, **kwargs):
+        async def xautoclaim(self, *_args: object, **_kwargs: object) -> None:
             raise redis_lib.ResponseError(
                 "NOGROUP No such key or consumer group"
             )
 
-        async def xreadgroup(self, *args, **kwargs):
+        async def xreadgroup(self, *_args: object, **_kwargs: object) -> None:
             raise redis_lib.ResponseError("NOGROUP No such consumer group")
 
     fake = _FakeRedis()
-    queue = mq_module.MessageQueue(fake)
+    queue = mq_module.MessageQueue(MagicMock(spec_set=Redis, wraps=fake))
 
     await queue._ensure_consumer_group()
     assert fake.group_created == 1
@@ -416,13 +448,13 @@ async def test_message_queue_recreates_consumer_group_on_nogroup():
 
 
 @pytest.mark.asyncio
-async def test_request_signature_nonce_blocks_replay(allow_all_rate_limit):
+@pytest.mark.usefixtures("allow_all_rate_limit")
+async def test_request_signature_nonce_blocks_replay() -> None:
     """同一 nonce 在有效窗口内只能使用一次（Redis SET NX 去重）。"""
     import fakeredis.aioredis
 
     from app.core.di import get_container
     from app.core.security import get_request_signer
-
     from app.services.cache_service import CacheService
 
     class _FakeCache(CacheService):
@@ -433,15 +465,16 @@ async def test_request_signature_nonce_blocks_replay(allow_all_rate_limit):
         first.json() 抛 JSONDecodeError。继承真实类可保留完整接口。
         """
 
-        def __init__(self, redis_client):
+        def __init__(self, redis_client: Redis) -> None:
             super().__init__()
             self._redis = redis_client
 
         @property
-        def redis(self):
+        def redis(self) -> Redis:
+            assert self._redis is not None
             return self._redis
 
-        async def close(self):
+        async def close(self) -> None:
             return None
 
     fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
@@ -483,14 +516,14 @@ async def test_request_signature_nonce_blocks_replay(allow_all_rate_limit):
 # ==================== P3: TokenData.role ====================
 
 
-def test_token_data_has_no_implicit_admin_role():
+def test_token_data_has_no_implicit_admin_role() -> None:
     """TokenData 不再默认 admin（默认提权 = 默认放行）。"""
     from pydantic import ValidationError
 
     from app.core.security import TokenData
 
     with pytest.raises(ValidationError):
-        TokenData(username="someone")
+        TokenData.model_validate({"username": "someone"})
 
     assert TokenData(username="someone", role="admin").role == "admin"
 

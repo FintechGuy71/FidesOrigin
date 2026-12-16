@@ -26,9 +26,13 @@ reject 路由）。于是 `ReportedAddressStrategy`（risk_engine_service.py:91�
     Set-Location <root>\backend
     & "<root>\backend\.venv\Scripts\python.exe" -m pytest -q tests/test_audit2026_report_review.py
 """
+
+from __future__ import annotations
+
 import json
 import time
 import uuid
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select
@@ -36,7 +40,14 @@ from sqlalchemy import select
 from app.core.exceptions import ConflictException, ValidationException
 from app.models import AddressReport, RiskRule
 from app.repositories.address_repository import AddressRepository
+from app.services.blockscout_service import BlockscoutService
 from app.services.risk_engine_service import ReportedAddressStrategy
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from httpx import AsyncClient
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 # EIP-55 校验和形式（故意混合大小写：仓库边界必须折叠成小写）
 ADDRESS = "0x175d44451403Edf28469dF03A9280c1197ADb92c"
@@ -48,7 +59,7 @@ REPORTS_PATH = "/api/v1/address/reports"
 
 
 @pytest.fixture(autouse=True)
-def _isolate_rate_limit_bucket():
+def _isolate_rate_limit_bucket() -> Iterator[None]:
     """只验证举报审核闭环，不受套件其它用例的限流配额影响。
 
     应用的限流按客户端 IP 分桶，而 ASGI 测试客户端的源 IP 恒为 127.0.0.1，
@@ -66,7 +77,7 @@ def _isolate_rate_limit_bucket():
         limiter.requests_per_minute = original
 
 
-def _signed_headers(method: str, path: str, body: str = "") -> dict:
+def _signed_headers(method: str, path: str, body: str = "") -> dict[str, str]:
     """用服务端同一个签名器生成合法签名头（含一次性 nonce）。
 
     path 必须与 `request.url.path + "?" + request.url.query` 逐字一致：
@@ -92,7 +103,7 @@ def _auth_headers(
     body: str = "",
     role: str = "admin",
     username: str = "audit-admin",
-) -> dict:
+) -> dict[str, str]:
     """签名头 + 指定角色的 JWT Bearer。"""
     from app.core.security import create_access_token
 
@@ -102,7 +113,7 @@ def _auth_headers(
 
 
 async def _make_report(
-    db_session,
+    db_session: AsyncSession,
     address: str = ADDRESS,
     chain: str = CHAIN,
     report_type: str = "scam",
@@ -116,7 +127,7 @@ async def _make_report(
     )
 
 
-async def _evaluate_reported(db_session, address: str, chain: str = CHAIN):
+async def _evaluate_reported(db_session: AsyncSession, address: str, chain: str = CHAIN) -> tuple[float, str]:
     """按生产判据（status == "confirmed"）跑一次举报策略，返回 (score, description)。"""
     rule = RiskRule(
         name="reported_address",
@@ -130,14 +141,14 @@ async def _evaluate_reported(db_session, address: str, chain: str = CHAIN):
         is_active=True,
     )
     return await ReportedAddressStrategy().evaluate(
-        address, chain, rule, db_session, None
+        address, chain, rule, db_session, BlockscoutService()
     )
 
 
 # ==================== 负向对照：审核前必须不计数 ====================
 
 
-async def test_pending_report_is_not_counted_before_review(db_session):
+async def test_pending_report_is_not_counted_before_review(db_session: AsyncSession) -> None:
     """未审核的举报不得让规则计数 —— 证明本文件其余断言有牙齿。"""
     report = await _make_report(db_session)
     assert report.status == "pending"
@@ -151,13 +162,13 @@ async def test_pending_report_is_not_counted_before_review(db_session):
 # ==================== 鉴权 ====================
 
 
-async def test_list_reports_requires_authentication(client):
+async def test_list_reports_requires_authentication(client: AsyncClient) -> None:
     """列表端点未鉴权 → 401。"""
     response = await client.get(REPORTS_PATH, headers=_signed_headers("GET", REPORTS_PATH))
     assert response.status_code == 401, response.text
 
 
-async def test_list_reports_rejects_non_admin_role(client):
+async def test_list_reports_rejects_non_admin_role(client: AsyncClient) -> None:
     """列表端点普通角色 → 401 Admin role required。"""
     headers = _auth_headers(
         "GET", REPORTS_PATH, role="viewer", username="audit-viewer"
@@ -167,7 +178,7 @@ async def test_list_reports_rejects_non_admin_role(client):
     assert response.json()["message"] == "Admin role required"
 
 
-async def test_review_rejects_non_admin_role(client, db_session):
+async def test_review_rejects_non_admin_role(client: AsyncClient, db_session: AsyncSession) -> None:
     """审核端点普通角色 → 401，且不得产生任何状态变更。"""
     report = await _make_report(db_session)
     path = f"{REPORTS_PATH}/{report.id}/review"
@@ -186,7 +197,7 @@ async def test_review_rejects_non_admin_role(client, db_session):
 # ==================== pending → confirmed ====================
 
 
-async def test_pending_report_can_be_confirmed(client, db_session):
+async def test_pending_report_can_be_confirmed(client: AsyncClient, db_session: AsyncSession) -> None:
     """确认举报：状态 / 审核人 / 审核时间落库，且举报规则开始计数。"""
     report = await _make_report(db_session)
     path = f"{REPORTS_PATH}/{report.id}/review"
@@ -216,7 +227,7 @@ async def test_pending_report_can_be_confirmed(client, db_session):
 # ==================== pending → rejected ====================
 
 
-async def test_pending_report_can_be_rejected_and_is_not_counted(client, db_session):
+async def test_pending_report_can_be_rejected_and_is_not_counted(client: AsyncClient, db_session: AsyncSession) -> None:
     """驳回举报：落库为 rejected，且不计入风险（判据仍是 status == "confirmed"）。"""
     report = await _make_report(db_session)
     path = f"{REPORTS_PATH}/{report.id}/review"
@@ -240,7 +251,7 @@ async def test_pending_report_can_be_rejected_and_is_not_counted(client, db_sess
 # ==================== 非法状态转移 / 非法输入 ====================
 
 
-async def test_reviewed_report_cannot_be_reviewed_again(client, db_session):
+async def test_reviewed_report_cannot_be_reviewed_again(client: AsyncClient, db_session: AsyncSession) -> None:
     """已审核记录再次审核 → 409，且不得覆盖第一次的结论。"""
     report = await _make_report(db_session)
     path = f"{REPORTS_PATH}/{report.id}/review"
@@ -262,7 +273,7 @@ async def test_reviewed_report_cannot_be_reviewed_again(client, db_session):
     assert report.reviewed_by == "audit-admin"
 
 
-async def test_unknown_report_id_returns_404(client):
+async def test_unknown_report_id_returns_404(client: AsyncClient) -> None:
     """未知举报 id → 404。"""
     path = f"{REPORTS_PATH}/{uuid.uuid4()}/review"
     body = json.dumps({"decision": "confirmed"})
@@ -273,7 +284,7 @@ async def test_unknown_report_id_returns_404(client):
     assert response.status_code == 404, response.text
 
 
-async def test_invalid_decision_is_rejected(client, db_session):
+async def test_invalid_decision_is_rejected(client: AsyncClient, db_session: AsyncSession) -> None:
     """非法审核结论 → 422，且记录保持 pending。"""
     report = await _make_report(db_session)
     path = f"{REPORTS_PATH}/{report.id}/review"
@@ -288,7 +299,7 @@ async def test_invalid_decision_is_rejected(client, db_session):
     assert report.status == "pending"
 
 
-async def test_repository_review_report_only_transitions_from_pending(db_session):
+async def test_repository_review_report_only_transitions_from_pending(db_session: AsyncSession) -> None:
     """仓储层：条件 UPDATE 只允许 pending 出发；非法 decision 在触库前即被拒。"""
     repo = AddressRepository(db_session)
     report = await _make_report(db_session)
@@ -308,7 +319,7 @@ async def test_repository_review_report_only_transitions_from_pending(db_session
 # ==================== 列表端点 ====================
 
 
-async def test_list_reports_filters_by_status_and_paginates(client, db_session):
+async def test_list_reports_filters_by_status_and_paginates(client: AsyncClient, db_session: AsyncSession) -> None:
     """列表：总数、状态过滤、分页均正确。"""
     repo = AddressRepository(db_session)
     await _make_report(db_session, address=ADDRESS)
@@ -352,14 +363,14 @@ async def test_list_reports_filters_by_status_and_paginates(client, db_session):
     assert all(item["address"] == ADDRESS_2_LOWER for item in body["items"])
 
 
-async def test_list_reports_rejects_invalid_status_filter(client):
+async def test_list_reports_rejects_invalid_status_filter(client: AsyncClient) -> None:
     """非法状态过滤 → 400（不得静默忽略成「全部」）。"""
     path = f"{REPORTS_PATH}?status=bogus"
     response = await client.get(path, headers=_auth_headers("GET", path))
     assert response.status_code == 400, response.text
 
 
-async def test_list_reports_exposes_review_metadata(client, db_session):
+async def test_list_reports_exposes_review_metadata(client: AsyncClient, db_session: AsyncSession) -> None:
     """已审核记录必须带审核留痕，便于运维追溯。"""
     repo = AddressRepository(db_session)
     report = await _make_report(db_session)

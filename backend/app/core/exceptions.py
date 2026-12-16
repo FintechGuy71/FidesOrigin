@@ -2,13 +2,14 @@
 FidesOrigin 核心异常体系
 统一错误处理，支持结构化日志和 HTTP 状态码映射
 """
-from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import HTTPException, status
 
+from app.core.enums import NamedStrEnum
 
-class ErrorCode(str, Enum):
+
+class ErrorCode(NamedStrEnum):
     """错误码枚举"""
     # 通用错误
     UNKNOWN = "UNKNOWN"
@@ -18,7 +19,7 @@ class ErrorCode(str, Enum):
     FORBIDDEN = "FORBIDDEN"
     UNAUTHORIZED = "UNAUTHORIZED"
     RATE_LIMITED = "RATE_LIMITED"
-    
+
     # 业务错误
     ADDRESS_INVALID = "ADDRESS_INVALID"
     TX_HASH_INVALID = "TX_HASH_INVALID"
@@ -29,14 +30,14 @@ class ErrorCode(str, Enum):
     RULE_DUPLICATE = "RULE_DUPLICATE"
     RULE_NOT_FOUND = "RULE_NOT_FOUND"
     WEBSOCKET_ERROR = "WEBSOCKET_ERROR"
-    
+
     # 安全错误
     API_KEY_INVALID = "API_KEY_INVALID"
     HMAC_INVALID = "HMAC_INVALID"
     PERMISSION_DENIED = "PERMISSION_DENIED"
 
 
-def error_envelope(error: Dict[str, Any]) -> Dict[str, Any]:
+def error_envelope(error: dict[str, Any]) -> dict[str, Any]:
     """在既有 error 对象之上**追加**顶层 code / message（additive，向后兼容）。
 
     [AUDIT FIX 2026-12-08 跨服务错误契约统一] apps/api 网关已把错误信封统一为
@@ -56,33 +57,33 @@ def error_envelope(error: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-class FidesException(Exception):
+class FidesError(Exception):
     """
     基础异常类
     所有业务异常都继承此类，确保统一的错误处理流程
     """
-    
+
     def __init__(
         self,
         message: str,
         code: ErrorCode = ErrorCode.UNKNOWN,
         status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR,
-        details: Optional[Dict[str, Any]] = None,
-        headers: Optional[Dict[str, str]] = None
-    ):
+        details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None
+    ) -> None:
         self.message = message
         self.code = code
         self.status_code = status_code
         self.details = details or {}
         self.headers = headers
         super().__init__(self.message)
-    
+
     @property
     def error_code(self) -> str:
         """获取错误码（兼容属性访问）"""
         return self.code.value
-    
-    def to_dict(self) -> Dict[str, Any]:
+
+    def to_dict(self) -> dict[str, Any]:
         """转换为字典格式（用于 JSON 响应）"""
         return {
             "error": self.code.value,
@@ -90,7 +91,7 @@ class FidesException(Exception):
             "details": self.details,
             "status_code": self.status_code,
         }
-    
+
     def to_http_exception(self) -> HTTPException:
         """转换为 FastAPI HTTPException"""
         return HTTPException(
@@ -100,10 +101,14 @@ class FidesException(Exception):
         )
 
 
+# Preserve the original public import and catch all application errors.
+FidesException = FidesError
+
+
 class ValidationException(FidesException):
     """输入验证异常"""
-    
-    def __init__(self, message: str, details: Optional[Dict[str, Any]] = None, field: Optional[str] = None):
+
+    def __init__(self, message: str, details: dict[str, Any] | None = None, field: str | None = None) -> None:
         if field and not details:
             details = {"field": field}
         super().__init__(
@@ -116,8 +121,8 @@ class ValidationException(FidesException):
 
 class NotFoundException(FidesException):
     """资源未找到异常"""
-    
-    def __init__(self, resource: str, identifier: str):
+
+    def __init__(self, resource: str, identifier: str) -> None:
         super().__init__(
             message=f"{resource} not found: {identifier}",
             code=ErrorCode.NOT_FOUND,
@@ -128,8 +133,8 @@ class NotFoundException(FidesException):
 
 class ConflictException(FidesException):
     """资源冲突异常"""
-    
-    def __init__(self, message: str, details: Optional[Dict[str, Any]] = None):
+
+    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
         super().__init__(
             message=message,
             code=ErrorCode.CONFLICT,
@@ -140,8 +145,8 @@ class ConflictException(FidesException):
 
 class AuthenticationException(FidesException):
     """认证异常"""
-    
-    def __init__(self, message: str = "Authentication failed"):
+
+    def __init__(self, message: str = "Authentication failed") -> None:
         super().__init__(
             message=message,
             code=ErrorCode.UNAUTHORIZED,
@@ -152,8 +157,8 @@ class AuthenticationException(FidesException):
 
 class AuthorizationException(FidesException):
     """授权异常（权限不足）"""
-    
-    def __init__(self, message: str = "Permission denied"):
+
+    def __init__(self, message: str = "Permission denied") -> None:
         super().__init__(
             message=message,
             code=ErrorCode.PERMISSION_DENIED,
@@ -163,8 +168,8 @@ class AuthorizationException(FidesException):
 
 class RateLimitException(FidesException):
     """速率限制异常"""
-    
-    def __init__(self, retry_after: int = 60):
+
+    def __init__(self, retry_after: int = 60) -> None:
         super().__init__(
             message="Rate limit exceeded",
             code=ErrorCode.RATE_LIMITED,
@@ -175,8 +180,8 @@ class RateLimitException(FidesException):
 
 class BlockscoutAPIException(FidesException):
     """Blockscout API 异常"""
-    
-    def __init__(self, message: str, status_code: int = 502):
+
+    def __init__(self, message: str, status_code: int = 502) -> None:
         super().__init__(
             message=message,
             code=ErrorCode.BLOCKSCOUT_API_ERROR,
@@ -186,8 +191,8 @@ class BlockscoutAPIException(FidesException):
 
 class RiskCalculationException(FidesException):
     """风险计算异常"""
-    
-    def __init__(self, message: str, address: Optional[str] = None):
+
+    def __init__(self, message: str, address: str | None = None) -> None:
         super().__init__(
             message=message,
             code=ErrorCode.RISK_CALCULATION_FAILED,
@@ -198,8 +203,8 @@ class RiskCalculationException(FidesException):
 
 class DatabaseException(FidesException):
     """数据库操作异常"""
-    
-    def __init__(self, message: str, operation: Optional[str] = None):
+
+    def __init__(self, message: str, operation: str | None = None) -> None:
         super().__init__(
             message=message,
             code=ErrorCode.DATABASE_ERROR,
@@ -210,8 +215,8 @@ class DatabaseException(FidesException):
 
 class ServiceUnavailableException(FidesException):
     """服务不可用异常"""
-    
-    def __init__(self, message: str = "Service temporarily unavailable"):
+
+    def __init__(self, message: str = "Service temporarily unavailable") -> None:
         super().__init__(
             message=message,
             code=ErrorCode.UNKNOWN,

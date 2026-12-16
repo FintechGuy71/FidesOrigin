@@ -9,16 +9,19 @@ FidesOrigin 公开只读统计 Controller
 - 网关侧另有 CORS 白名单 + 限流（apps/api/api/v1/public/stats.js），
   本端点本身不返回任何可识别个体信息。
 """
-from datetime import datetime, timezone
-from typing import Any, Dict
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.di import get_db
 from app.core.logging import get_logger
-from app.models import AddressRisk, RiskLevel, RiskEvent, Transaction
+from app.models import AddressRisk, RiskEvent, RiskLevel, Transaction
+
+if TYPE_CHECKING:
+    from app.services.cache_service import CacheService
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
@@ -27,7 +30,7 @@ _HIGH_RISK_LEVELS = ("HIGH", "CRITICAL")
 _HIGH_RISK_SEVERITIES = (RiskLevel.HIGH, RiskLevel.CRITICAL)
 
 
-async def _count(db: AsyncSession, stmt) -> int:
+async def _count(db: AsyncSession, stmt: Select[tuple[int]]) -> int:
     result = await db.execute(stmt)
     return int(result.scalar() or 0)
 
@@ -42,7 +45,7 @@ _STATS_CACHE_TTL_SECONDS = 30
 _STATS_CACHE_KEY = "fidesorigin:public:stats:v1"
 
 
-def _get_cache():
+def _get_cache() -> "CacheService | None":
     """取共享 CacheService；容器未就绪时返回 None，调用方降级为直查。"""
     try:
         from app.core.di import get_container
@@ -57,7 +60,7 @@ def _get_cache():
     description="官网展示用聚合计数：风险地址总数、高危地址数、监控交易总数、今日拦截数",
     responses={200: {"description": "成功"}},
 )
-async def get_public_stats(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
+async def get_public_stats(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """
     公开聚合统计（免鉴权）
 
@@ -76,7 +79,7 @@ async def get_public_stats(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]
         except Exception as e:  # 缓存读失败不应让统计端点 500
             logger.warning("public_stats_cache_read_failed", error=str(e))
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
     risk_total = await _count(db, select(func.count(AddressRisk.id)))

@@ -22,22 +22,16 @@
     逻辑 —— 修复应落在生产引擎 ``risk_engine_service.py``。
 """
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
-from sqlalchemy import Numeric, cast as sa_cast, func, select
+from sqlalchemy import Numeric, func, select
+from sqlalchemy import cast as sa_cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import (
-    AddressRisk, 
-    AddressReport, 
-    RiskEvent, 
-    RiskLevel, 
-    RiskRule, 
-    Transaction
-)
+from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
 from app.schemas import RiskFactor
 from app.services.blockscout_service import BlockscoutAPIError, BlockscoutService
 
@@ -48,17 +42,17 @@ settings = get_settings()
 class AlertService:
     """异常告警服务 - 当风险计算失败时发送告警"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.webhook_url = settings.ALERT_WEBHOOK_URL
         self.enabled = settings.ALERT_ENABLED
-        self._last_alert_time: Optional[datetime] = None
+        self._last_alert_time: datetime | None = None
         self._alert_cooldown = timedelta(minutes=5)  # 同类型告警冷却时间
 
-    def _should_alert(self, alert_type: str) -> bool:
+    def _should_alert(self, _alert_type: str) -> bool:
         """检查是否需要发送告警（防告警风暴）"""
         if not self.enabled:
             return False
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if (self._last_alert_time is None or
                 now - self._last_alert_time > self._alert_cooldown):
             self._last_alert_time = now
@@ -69,15 +63,15 @@ class AlertService:
         self,
         alert_type: str,
         message: str,
-        details: Optional[Dict[str, Any]] = None,
-        exc: Optional[Exception] = None
-    ):
+        details: dict[str, Any] | None = None,
+        exc: Exception | None = None
+    ) -> None:
         """发送告警通知"""
         payload = {
             "alert_type": alert_type,
             "message": message,
             "service": "fidesorigin-risk-engine",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "severity": "critical",
             "details": details or {},
         }
@@ -106,15 +100,15 @@ class AlertService:
                     )
                     if response.status_code < 400:
                         logger.info(
-                            "Alert sent successfully",
-                            alert_type=alert_type,
-                            status_code=response.status_code
+                            "Alert sent successfully alert_type=%s status_code=%s",
+                            alert_type,
+                            response.status_code,
                         )
                     else:
                         logger.warning(
-                            "Alert webhook returned non-OK status",
-                            status_code=response.status_code,
-                            response=response.text[:200]
+                            "Alert webhook returned non-OK status status_code=%s response=%s",
+                            response.status_code,
+                            response.text[:200],
                         )
             except Exception as e:
                 logger.error("Failed to send alert webhook: %s", str(e))
@@ -128,7 +122,7 @@ alert_service = AlertService()
 
 class RiskEngine:
     """风险评分引擎"""
-    
+
     # 风险等级阈值
     # [FIX 2026-10-02] 对齐链上 RiskRegistry.RiskTier（30/50/80/95）与
     # risk_engine_service.py / packages/shared RISK_THRESHOLDS。
@@ -140,7 +134,7 @@ class RiskEngine:
         RiskLevel.HIGH: (80, 94),
         RiskLevel.CRITICAL: (95, 100),
     }
-    
+
     # 预定义风险规则
     DEFAULT_RULES = [
         {
@@ -179,44 +173,44 @@ class RiskEngine:
             "base_score": 45,
         },
     ]
-    
+
     # [HIGH Fix #4] 最大规则评估数量，防止无界规则导致的 DoS
     MAX_RULES_EVALUATION = 50
-    
-    def __init__(self, db_session: AsyncSession):
+
+    def __init__(self, db_session: AsyncSession) -> None:
         self.db = db_session
-        self._blockscout = None
-        self._rules_cache: Optional[List[RiskRule]] = None
-        self._cache_timestamp: Optional[datetime] = None
+        self._blockscout: BlockscoutService | None = None
+        self._rules_cache: list[RiskRule] | None = None
+        self._cache_timestamp: datetime | None = None
         self._cache_ttl = timedelta(minutes=5)
-    
-    async def get_blockscout(self):
+
+    async def get_blockscout(self) -> BlockscoutService:
         """懒加载 Blockscout 客户端"""
         if self._blockscout is None:
             self._blockscout = BlockscoutService()
             await self._blockscout.connect()
         return self._blockscout
-    
-    async def _get_active_rules(self) -> List[RiskRule]:
+
+    async def _get_active_rules(self) -> list[RiskRule]:
         """获取活跃的风险规则（带缓存），限制数量防止 DoS"""
-        now = datetime.now(timezone.utc)
-        
-        if (self._rules_cache is None or 
-            self._cache_timestamp is None or 
+        now = datetime.now(UTC)
+
+        if (self._rules_cache is None or
+            self._cache_timestamp is None or
             now - self._cache_timestamp > self._cache_ttl):
-            
+
             result = await self.db.execute(
                 select(RiskRule)
-                .where(RiskRule.is_active == True)
+                .where(RiskRule.is_active.is_(True))
                 .order_by(RiskRule.priority)
                 .limit(self.MAX_RULES_EVALUATION)  # [HIGH Fix #4] 限制规则数量
             )
-            self._rules_cache = result.scalars().all()
+            self._rules_cache = list(result.scalars().all())
             self._cache_timestamp = now
             logger.debug(f"Loaded {len(self._rules_cache)} active risk rules (max {self.MAX_RULES_EVALUATION})")
-        
+
         return self._rules_cache
-    
+
     def _calculate_risk_level(self, score: float) -> RiskLevel:
         """根据评分计算风险等级。
 
@@ -228,12 +222,12 @@ class RiskEngine:
             if score >= self.RISK_THRESHOLDS[level][0]:
                 return level
         return RiskLevel.LOW
-    
+
     async def _check_reported_address(
         self,
         address: str,
-        rule_config: Dict[str, Any]
-    ) -> Tuple[float, str]:
+        rule_config: dict[str, Any]
+    ) -> tuple[float, str]:
         """检查地址是否被举报"""
         result = await self.db.execute(
             select(func.count(AddressReport.id))
@@ -243,26 +237,26 @@ class RiskEngine:
             )
         )
         report_count = result.scalar() or 0
-        
+
         min_reports = rule_config.get("min_reports", 1)
         weight = rule_config.get("weight", 0.3)
         base_score = 50
-        
+
         if report_count >= min_reports:
             score = min(base_score + (report_count - min_reports) * 10, 100) * weight
             return score, f"地址被举报 {report_count} 次"
-        
+
         return 0, ""
-    
+
     async def _check_transaction_patterns(
         self,
         address: str,
-        rule_config: Dict[str, Any]
-    ) -> Tuple[float, str]:
+        rule_config: dict[str, Any]
+    ) -> tuple[float, str]:
         """检查交易模式"""
         # 获取最近24小时的交易数
-        day_ago = datetime.now(timezone.utc) - timedelta(hours=24)
-        
+        day_ago = datetime.now(UTC) - timedelta(hours=24)
+
         result = await self.db.execute(
             select(func.count(Transaction.id))
             .where(
@@ -271,26 +265,26 @@ class RiskEngine:
             )
         )
         tx_count_24h = result.scalar() or 0
-        
+
         max_tx_per_hour = rule_config.get("max_transactions_per_hour", 10)
         weight = rule_config.get("weight", 0.2)
-        
+
         if tx_count_24h > max_tx_per_hour * 24:
             score = min(tx_count_24h / (max_tx_per_hour * 24) * 50, 100) * weight
             return score, f"24小时内交易 {tx_count_24h} 笔"
-        
+
         return 0, ""
-    
+
     async def _check_address_age(
         self,
         address: str,
-        rule_config: Dict[str, Any]
-    ) -> Tuple[float, str]:
+        rule_config: dict[str, Any]
+    ) -> tuple[float, str]:
         """检查地址年龄"""
         try:
             client = await self.get_blockscout()
             stats = await client.get_address_stats(address)
-            
+
             first_tx = stats.get("first_transaction")
             if first_tx:
                 # 解析时间
@@ -300,12 +294,12 @@ class RiskEngine:
                     # 时间戳强转 naive，再与 aware 的 now 相减 → 恒 TypeError（被静默吞掉），
                     # "new_address" 年龄规则实际从未生效。统一为 aware 后相减。
                     if first_tx_time.tzinfo is None:
-                        first_tx_time = first_tx_time.replace(tzinfo=timezone.utc)
-                    age_days = (datetime.now(timezone.utc) - first_tx_time).days
-                    
+                        first_tx_time = first_tx_time.replace(tzinfo=UTC)
+                    age_days = (datetime.now(UTC) - first_tx_time).days
+
                     min_days = rule_config.get("min_days", 7)
                     weight = rule_config.get("weight", 0.1)
-                    
+
                     if age_days < min_days:
                         score = (1 - age_days / min_days) * 50 * weight
                         return score, f"地址创建仅 {age_days} 天"
@@ -313,19 +307,19 @@ class RiskEngine:
                     pass
         except BlockscoutAPIError as e:
             logger.warning(f"Failed to check address age: {e}")
-        
+
         return 0, ""
-    
+
     async def _check_large_transfers(
         self,
         address: str,
-        rule_config: Dict[str, Any]
-    ) -> Tuple[float, str]:
+        rule_config: dict[str, Any]
+    ) -> tuple[float, str]:
         """检查大额转账"""
         threshold_eth = rule_config.get("threshold_eth", 100)
         threshold_wei = int(threshold_eth * 10**18)
         weight = rule_config.get("weight", 0.15)
-        
+
         # 查询最近的大额交易
         result = await self.db.execute(
             select(Transaction)
@@ -338,33 +332,33 @@ class RiskEngine:
             .limit(10)
         )
         large_txs = result.scalars().all()
-        
+
         if large_txs:
             max_value = max(int(tx.value) for tx in large_txs) / 10**18
             score = min(max_value / threshold_eth * 30, 100) * weight
             return score, f"发现 {len(large_txs)} 笔大额交易，最大 {max_value:.2f} ETH"
-        
+
         return 0, ""
-    
+
     async def calculate_address_risk(
         self,
         address: str,
         chain: str = "ethereum",
         force_refresh: bool = False
-    ) -> Tuple[float, RiskLevel, List[RiskFactor]]:
+    ) -> tuple[float, RiskLevel, list[RiskFactor]]:
         """
         计算地址风险评分
-        
+
         Args:
             address: 区块链地址
             chain: 链类型
             force_refresh: 是否强制刷新
-            
+
         Returns:
             (风险评分, 风险等级, 风险因子列表)
         """
         logger.info(f"Calculating risk for address: {address}")
-        
+
         try:
             # 检查现有记录
             if not force_refresh:
@@ -376,75 +370,77 @@ class RiskEngine:
                     )
                 )
                 existing = result.scalar_one_or_none()
-                
-                if existing and existing.last_updated_at:
+
+                if (existing and existing.last_updated_at and existing.risk_score is not None
+                        and existing.risk_level is not None):
                     # 检查缓存是否有效（5分钟内）
                     try:
                         last_updated = existing.last_updated_at
                         # 处理无 tzinfo 的情况
                         if last_updated.tzinfo is None:
-                            last_updated = last_updated.replace(tzinfo=timezone.utc)
-                        if datetime.now(timezone.utc) - last_updated < timedelta(minutes=5):
+                            last_updated = last_updated.replace(tzinfo=UTC)
+                        if datetime.now(UTC) - last_updated < timedelta(minutes=5):
                             logger.info(f"Using cached risk data for {address}")
                             factors = existing.risk_factors or []
-                            return existing.risk_score, existing.risk_level, [
-                                RiskFactor(**f) for f in factors
+                            return float(existing.risk_score), RiskLevel(existing.risk_level), [
+                                RiskFactor.model_validate(f) for f in factors
                             ]
-                    except (TypeError, AttributeError):
+                    except (TypeError, AttributeError, ValueError):
                         # last_updated_at 不是有效的 datetime（如测试中 MagicMock）
                         pass
-            
+
             # 获取活跃规则
             rules = await self._get_active_rules()
-            
+
             # 计算各项风险因子
-            risk_factors: List[RiskFactor] = []
+            risk_factors: list[RiskFactor] = []
             total_score = 0.0
-            
+
             for rule in rules:
                 score = 0.0
                 description = ""
-                
+
+                weight = float(rule.risk_weight) if rule.risk_weight is not None else 1.0
                 if rule.name == "reported_address":
                     score, description = await self._check_reported_address(
-                        address, rule.condition
+                        address, rule.condition or {}
                     )
                 elif rule.name == "high_frequency_transactions":
                     score, description = await self._check_transaction_patterns(
-                        address, rule.condition
+                        address, rule.condition or {}
                     )
                 elif rule.name == "new_address":
                     score, description = await self._check_address_age(
-                        address, rule.condition
+                        address, rule.condition or {}
                     )
                 elif rule.name == "large_amount_transfer":
                     score, description = await self._check_large_transfers(
-                        address, rule.condition
+                        address, rule.condition or {}
                     )
                 elif rule.name == "contract_interaction":
                     # 简化处理，实际需要分析合约代码
                     score = 0
                 else:
                     # 自定义规则处理
-                    score = rule.risk_score_impact * rule.risk_weight
-                
+                    score = float(rule.risk_score_impact or 0) * weight
+
                 if score > 0:
                     total_score += score
                     risk_factors.append(RiskFactor(
                         name=rule.name,
-                        weight=rule.risk_weight,
+                        weight=weight,
                         score=score,
                         description=description or rule.description
                     ))
-            
+
             # 确保评分在 0-100 范围内
             total_score = min(total_score, 100)
             risk_level = self._calculate_risk_level(total_score)
-            
+
             logger.info(f"Risk calculation complete: {address} -> score={total_score}, level={risk_level}")
-            
+
             return total_score, risk_level, risk_factors
-            
+
         except Exception as e:
             # 发送告警
             await alert_service.send_alert(
@@ -455,32 +451,32 @@ class RiskEngine:
             )
             logger.error(f"Risk calculation failed for {address}: {e}", exc_info=True)
             raise
-    
+
     async def analyze_transaction(
         self,
         tx_hash: str,
         chain: str = "ethereum"
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         分析交易风险
-        
+
         Args:
             tx_hash: 交易哈希
             chain: 链类型
-            
+
         Returns:
             风险分析结果
         """
         logger.info(f"Analyzing transaction: {tx_hash}")
-        
+
         try:
             indicators = []
             total_score = 0.0
-            
+
             # 从 Blockscout 获取交易详情
             client = await self.get_blockscout()
             tx_data = await client.get_transaction(tx_hash)
-            
+
             # 分析发送方和接收方
             from_addr = tx_data.get("from", {}) or {}
             from_addr = from_addr.get("hash", "")
@@ -492,7 +488,7 @@ class RiskEngine:
             # .get("value", "0") 的默认值不生效 → int(None) TypeError。
             value_wei = int(tx_data.get("value") or 0)
             value_eth = value_wei / 10**18
-            
+
             # 检查发送方风险
             if from_addr:
                 from_score, from_level, from_factors = await self.calculate_address_risk(
@@ -506,7 +502,7 @@ class RiskEngine:
                         "level": from_level.value,
                     })
                     total_score = max(total_score, from_score * 0.6)
-            
+
             # 检查接收方风险
             if to_addr:
                 to_score, to_level, to_factors = await self.calculate_address_risk(
@@ -520,7 +516,7 @@ class RiskEngine:
                         "level": to_level.value,
                     })
                     total_score = max(total_score, to_score * 0.6)
-            
+
             # 检查大额交易
             if value_eth > 100:
                 indicators.append({
@@ -528,7 +524,7 @@ class RiskEngine:
                     "value_eth": value_eth,
                 })
                 total_score += min(value_eth / 1000 * 20, 30)
-            
+
             # 检查合约调用
             # [AUDIT FIX 2026-09-22] 同上：to 为 null（合约创建）时安全取 {}。
             if (tx_data.get("to") or {}).get("is_contract"):
@@ -536,10 +532,10 @@ class RiskEngine:
                     "type": "contract_call",
                     "contract": to_addr,
                 })
-            
+
             # 确定风险等级
             risk_level = self._calculate_risk_level(min(total_score, 100))
-            
+
             return {
                 "tx_hash": tx_hash,
                 "chain": chain,
@@ -549,9 +545,9 @@ class RiskEngine:
                 "from_address": from_addr,
                 "to_address": to_addr,
                 "value_eth": value_eth,
-                "analyzed_at": datetime.now(timezone.utc).isoformat(),
+                "analyzed_at": datetime.now(UTC).isoformat(),
             }
-            
+
         except Exception as e:
             # 发送告警
             await alert_service.send_alert(
@@ -562,16 +558,16 @@ class RiskEngine:
             )
             logger.error(f"Transaction analysis failed for {tx_hash}: {e}", exc_info=True)
             raise
-    
+
     async def create_risk_event(
         self,
         event_type: str,
         severity: RiskLevel,
         address: str,
         description: str,
-        tx_hash: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None,
-        triggered_rules: Optional[List[str]] = None
+        tx_hash: str | None = None,
+        details: dict[str, Any] | None = None,
+        triggered_rules: list[str] | None = None
     ) -> RiskEvent:
         """创建风险事件"""
         event = RiskEvent(
@@ -583,15 +579,15 @@ class RiskEngine:
             details=details or {},
             triggered_rules=triggered_rules or [],
             is_notified=False,
-            created_at=datetime.now(timezone.utc)
+            created_at=datetime.now(UTC)
         )
-        
+
         self.db.add(event)
         await self.db.commit()
         await self.db.refresh(event)
-        
+
         logger.info(f"Created risk event: {event.id} for address {address}")
-        
+
         return event
 
 

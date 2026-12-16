@@ -4,35 +4,32 @@ API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
 import os
 import time
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.di import get_db, get_risk_engine, get_container
+from app.core.di import get_container, get_db, get_risk_engine
 from app.core.exceptions import (
     ConflictException,
     NotFoundException,
     RateLimitException,
     ValidationException,
 )
-
-# [AUDIT FIX 2026-12-09 P1] 举报端点每用户每分钟上限（端点级，叠加在全局限流之上）
-REPORT_RATE_LIMIT_PER_MINUTE = 5
 from app.core.logging import get_logger
+from app.core.security import get_current_admin_user, get_current_user, get_rate_limiter
 from app.schemas import (
-    AddressRiskDetailResponse,
-    BatchRiskCheckRequestModel,
-    BatchRiskCheckResponseModel,
-    BatchRiskCheckResultItem,
     AddressReportAdminItem,
     AddressReportReviewRequest,
     AddressReportReviewResponse,
+    AddressRiskDetailResponse,
     AddressRiskReportRequest,
     AddressRiskReportResponse,
     AddressRiskResponse,
+    BatchRiskCheckRequestModel,
+    BatchRiskCheckResponseModel,
+    BatchRiskCheckResultItem,
     ErrorResponse,
     PaginatedResponse,
     RiskEventResponse,
@@ -40,12 +37,11 @@ from app.schemas import (
 from app.services.risk_engine_service import RiskEngineService
 from app.validators import validate_address
 
+# [AUDIT FIX 2026-12-09 P1] 举报端点每用户每分钟上限（端点级，叠加在全局限流之上）
+REPORT_RATE_LIMIT_PER_MINUTE = 5
+
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/address", tags=["地址风险"])
-
-
-from app.core.security import get_current_admin_user, get_current_user, get_rate_limiter
-
 
 
 # [AUDIT FIX 2026-09-18 R3-H8] SDK batchCheckRisk 以 POST 请求
@@ -86,17 +82,17 @@ _CHAIN_ID_TO_NAME = {
 )
 async def batch_check_addresses(
     payload: BatchRiskCheckRequestModel,
-    db: AsyncSession = Depends(get_db),
+    _db: AsyncSession = Depends(get_db),
     engine: RiskEngineService = Depends(get_risk_engine),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> BatchRiskCheckResponseModel:
     """批量风险查询；未知链显式拒绝，禁止静默回退到其他链。"""
-    chain_id = payload.chainId if payload.chainId is not None else 11155111
+    chain_id = payload.chain_id if payload.chain_id is not None else 11155111
     chain = _CHAIN_ID_TO_NAME.get(chain_id)
     if chain is None:
         raise ValidationException(f"Unsupported chain ID: {chain_id}")
 
-    results: List[BatchRiskCheckResultItem] = []
+    results: list[BatchRiskCheckResultItem] = []
     summary = {"total": 0, "highRisk": 0, "mediumRisk": 0, "lowRisk": 0}
     # [AUDIT FIX 2026-12-08 P1] 整个批次共享一个 deadline
     deadline = time.monotonic() + BATCH_RISK_DEADLINE_SECONDS
@@ -120,7 +116,7 @@ async def batch_check_addresses(
                 risk_score=0.0,
                 risk_level="UNKNOWN",
                 risk_factors=[],
-                timestamp=datetime.now(timezone.utc).isoformat(),
+                timestamp=datetime.now(UTC).isoformat(),
             ))
             summary["total"] += 1
             summary["unknownRisk"] = summary.get("unknownRisk", 0) + 1
@@ -138,7 +134,7 @@ async def batch_check_addresses(
                 risk_factors=[f.model_dump() if hasattr(f, "model_dump") else dict(f) for f in (risk_factors or [])],
                 known_address=bool(risk_factors),
                 confidence=None,
-                timestamp=datetime.now(timezone.utc).isoformat(),
+                timestamp=datetime.now(UTC).isoformat(),
             ))
             summary["total"] += 1
             if level in ("high", "critical", "HIGH", "CRITICAL"):
@@ -158,7 +154,7 @@ async def batch_check_addresses(
                 risk_score=0.0,
                 risk_level="UNKNOWN",
                 risk_factors=[],
-                timestamp=datetime.now(timezone.utc).isoformat(),
+                timestamp=datetime.now(UTC).isoformat(),
             ))
             summary["total"] += 1
             summary["unknownRisk"] = summary.get("unknownRisk", 0) + 1
@@ -186,11 +182,11 @@ async def get_address_risk(
     force_refresh: bool = Query(default=False, description="强制刷新风险数据"),
     db: AsyncSession = Depends(get_db),
     engine: RiskEngineService = Depends(get_risk_engine),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> AddressRiskDetailResponse:
     """
     查询地址风险评分
-    
+
     - **address**: 区块链地址 (0x...)
     - **chain**: 链类型，默认为 ethereum
     - **force_refresh**: 是否强制刷新缓存数据
@@ -203,20 +199,22 @@ async def get_address_risk(
     risk_score, risk_level, risk_factors = await engine.calculate_address_risk(
         address, chain, force_refresh=force_refresh
     )
-    
+
     # 获取风险记录（刚创建/更新的）
     repo = get_container().get_address_repository(db)
     address_risk = await repo.get_by_address(address, chain)
-    
+
     if not address_risk:
         raise NotFoundException("AddressRisk", f"{address}:{chain}")
-    
+
     # 获取交易数量
     tx_count = await get_container().get_transaction_repository(db).count_by_address(address, chain)
-    
+
     # 获取最近风险事件
     recent_events = await repo.get_recent_events(address, limit=5)
-    
+
+    if address_risk.status is None:
+        raise RuntimeError("Stored address risk is missing its status")
     return AddressRiskDetailResponse(
         id=address_risk.id,
         address=address_risk.address,
@@ -226,9 +224,9 @@ async def get_address_risk(
         risk_factors=risk_factors,
         known_address=bool(risk_factors) or bool(address_risk.tags),
         confidence=None,
-        status=address_risk.status.value if hasattr(address_risk.status, 'value') else address_risk.status,
+        status=address_risk.status,
         tags=address_risk.tags or [],
-        report_count=address_risk.report_count,
+        report_count=address_risk.report_count or 0,
         first_seen_at=address_risk.first_seen_at,
         last_updated_at=address_risk.last_updated_at,
         created_at=address_risk.created_at,
@@ -259,17 +257,17 @@ async def report_address(
     report: AddressRiskReportRequest,
     db: AsyncSession = Depends(get_db),
     current_user: str = Depends(get_current_user)
-):
+) -> AddressRiskReportResponse:
     """
     上报可疑地址
-    
+
     - **address**: 要举报的地址
     - **report_type**: 报告类型 (scam/phishing/hack/mixer/etc)
     - **description**: 详细描述
     - **evidence**: 证据信息（可选）
     """
     address = validate_address(address)
-    
+
     # [AUDIT FIX 2026-12-09 P1] 举报端点此前无端点级限流：全局中间件只有
     #   60 req/min/IP，而每个请求都要 create_report + increment_report_count 两次写库。
     #   加按用户维度的端点级限流（每分钟 5 次）。
@@ -277,19 +275,19 @@ async def report_address(
         f"report:{current_user}", limit=REPORT_RATE_LIMIT_PER_MINUTE
     ):
         raise RateLimitException(retry_after=60)
-    
+
     repo = get_container().get_address_repository(db)
-    
+
     # 检查是否已存在相同的上报
     if report.chain not in _CHAIN_ID_TO_NAME.values():
         raise ValidationException(f"Unsupported chain: {report.chain}")
     existing = await repo.get_pending_report_by_wallet(
         address, report.reporter_wallet, report.chain
     )
-    
+
     if existing:
         raise ConflictException("该地址已有待处理的举报记录")
-    
+
     # 创建举报记录
     address_report = await repo.create_report(
         address=address,
@@ -300,17 +298,19 @@ async def report_address(
         reporter_email=report.reporter_email,
         reporter_wallet=report.reporter_wallet
     )
-    
+
     # 更新地址举报计数
     await repo.increment_report_count(address, report.chain)
-    
+
     logger.info(
         "address_reported",
         address=address,
         type=report.report_type,
         report_id=str(address_report.id)
     )
-    
+
+    if address_report.status is None or address_report.created_at is None:
+        raise RuntimeError("Stored report is missing its status or creation time")
     return AddressRiskReportResponse(
         id=address_report.id,
         address=address,
@@ -322,7 +322,7 @@ async def report_address(
 
 @router.get(
     "/{address}/events",
-    response_model=List[RiskEventResponse],
+    response_model=list[RiskEventResponse],
     summary="获取地址风险事件",
     description="获取指定地址的历史风险事件",
     responses={
@@ -333,22 +333,22 @@ async def report_address(
 async def get_address_events(
     address: str,
     limit: int = Query(default=20, ge=1, le=100, description="返回数量限制"),
-    severity: Optional[str] = Query(default=None, description="严重程度过滤"),
+    severity: str | None = Query(default=None, description="严重程度过滤"),
     db: AsyncSession = Depends(get_db),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> list[RiskEventResponse]:
     """
     获取地址风险事件历史
-    
+
     - **address**: 区块链地址
     - **limit**: 返回数量，默认 20
     - **severity**: 严重程度过滤 (low/medium/high/critical)
     """
     address = validate_address(address)
-    
+
     repo = get_container().get_address_repository(db)
     events = await repo.get_events(address, limit=limit, severity=severity)
-    
+
     return [RiskEventResponse.model_validate(e) for e in events]
 
 
@@ -363,8 +363,8 @@ async def get_address_events(
     }
 )
 async def search_addresses(
-    query: Optional[str] = Query(default=None, description="搜索关键词"),
-    risk_level: Optional[str] = Query(default=None, description="风险等级过滤"),
+    query: str | None = Query(default=None, description="搜索关键词"),
+    risk_level: str | None = Query(default=None, description="风险等级过滤"),
     min_score: float = Query(default=0.0, ge=0, le=100, description="最小风险评分"),
     max_score: float = Query(default=100.0, ge=0, le=100, description="最大风险评分"),
     # [AUDIT FIX 2026-12-08] page 加上限：原先只有 ge=1，offset=(page-1)*page_size
@@ -372,17 +372,17 @@ async def search_addresses(
     page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
     db: AsyncSession = Depends(get_db),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> PaginatedResponse:
     """
     搜索风险地址
-    
+
     - **query**: 地址关键词（支持前缀匹配）
     - **risk_level**: 风险等级过滤
     - **min_score/max_score**: 风险评分范围
     """
     repo = get_container().get_address_repository(db)
-    
+
     total, items = await repo.search(
         query=query,
         risk_level=risk_level,
@@ -391,9 +391,9 @@ async def search_addresses(
         page=page,
         page_size=page_size
     )
-    
+
     pages = (total + page_size - 1) // page_size
-    
+
     return PaginatedResponse(
         total=total,
         page=page,
@@ -433,18 +433,18 @@ async def search_addresses(
 )
 async def list_address_reports(
     # 参数名避开模块级 `status`（fastapi.status），用 alias 保持查询串仍为 ?status=
-    status_filter: Optional[str] = Query(
+    status_filter: str | None = Query(
         default=None,
         alias="status",
         description="状态过滤：pending / confirmed / rejected",
     ),
-    address: Optional[str] = Query(default=None, description="按被举报地址精确过滤"),
-    chain: Optional[str] = Query(default=None, description="按链过滤"),
+    address: str | None = Query(default=None, description="按被举报地址精确过滤"),
+    chain: str | None = Query(default=None, description="按链过滤"),
     page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
     db: AsyncSession = Depends(get_db),
-    current_admin: str = Depends(get_current_admin_user),
-):
+    _current_admin: str = Depends(get_current_admin_user),
+) -> PaginatedResponse:
     """管理员查看举报队列。
 
     - **status**: pending / confirmed / rejected
@@ -491,7 +491,7 @@ async def review_address_report(
     review: AddressReportReviewRequest,
     db: AsyncSession = Depends(get_db),
     current_admin: str = Depends(get_current_admin_user),
-):
+) -> AddressReportReviewResponse:
     """审核一条举报。
 
     - **report_id**: 举报记录 UUID
@@ -516,6 +516,8 @@ async def review_address_report(
         reviewer=current_admin,
     )
 
+    if report.status is None or report.reviewed_by is None or report.reviewed_at is None:
+        raise RuntimeError("Stored review is missing its decision, reviewer or timestamp")
     return AddressReportReviewResponse(
         id=report.id,
         address=report.address,

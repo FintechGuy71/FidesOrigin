@@ -6,10 +6,11 @@ import math
 import secrets
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Query, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.controllers.request_types import WebSocketConnection
 from app.core.di import get_container, get_db, get_ws_manager
 from app.core.logging import get_logger
 from app.core.security import get_current_user
@@ -29,20 +30,20 @@ _pending_auth_count = 0
 _pending_auth_lock = asyncio.Lock()
 
 
-def _get_allowed_ws_origins():
+def _get_allowed_ws_origins() -> set[str]:
     origins = set(settings.CORS_ORIGINS)
     if not settings.is_production:
         origins |= {"http://localhost:3000", "http://localhost:5173"}
     return origins
 
 
-async def _release_pending_auth():
+async def _release_pending_auth() -> None:
     global _pending_auth_count
     async with _pending_auth_lock:
         _pending_auth_count = max(0, _pending_auth_count - 1)
 
 
-async def _validate_origin(websocket: WebSocket) -> bool:
+async def _validate_origin(websocket: WebSocketConnection) -> bool:
     origin = websocket.headers.get("origin", "")
     if not origin:
         logger.debug("websocket_no_origin_header")
@@ -53,7 +54,7 @@ async def _validate_origin(websocket: WebSocket) -> bool:
 _ALLOWED_EVENT_TYPES = frozenset({"transaction", "risk_alert", "compliance_alert"})
 
 
-def _parse_event_types(message: dict, default: list[str] | None = None) -> list[str]:
+def _parse_event_types(message: dict[str, object], default: list[str] | None = None) -> list[str]:
     data = message.get("data")
     nested = data.get("eventTypes") if isinstance(data, dict) else None
     raw = message.get("eventTypes", message.get("event_types", nested))
@@ -70,12 +71,12 @@ def _parse_event_types(message: dict, default: list[str] | None = None) -> list[
 
 @router.websocket("/stream")
 async def monitor_stream(
-    websocket: WebSocket,
+    websocket: WebSocketConnection,
     addresses: str = Query(default="", description="监控的地址列表,逗号分隔"),
     min_risk_score: float = Query(default=0.0, ge=0, le=100, description="最小风险评分"),
     db: AsyncSession = Depends(get_db),
     manager: WebSocketManager = Depends(get_ws_manager),
-):
+) -> None:
     """连接后使用 ``{"type":"auth","api_key":"..."}`` 完成认证。"""
     if not await _validate_origin(websocket):
         await websocket.close(code=4003, reason="Origin not allowed")
@@ -366,6 +367,7 @@ async def monitor_stream(
 
 @router.get(
     "/stats",
+    response_model=None,
     summary="获取监控统计",
     description="获取当前 WebSocket 连接的统计信息",
     responses={401: {"description": "未授权"}, 429: {"description": "请求过于频繁"}},
@@ -373,5 +375,5 @@ async def monitor_stream(
 async def get_monitor_stats(
     manager: WebSocketManager = Depends(get_ws_manager),
     _current_user: str = Depends(get_current_user),
-):
+) -> dict[str, object]:
     return manager.get_stats()

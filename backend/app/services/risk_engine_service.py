@@ -3,9 +3,10 @@ FidesOrigin 风险引擎服务（重构版）
 策略模式：累加制风险评分 + 缓存优化 + 告警集成
 """
 import math
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
+import typing_extensions
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,17 +18,17 @@ from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.schemas import RiskFactor
+from app.services import risk_metrics
 from app.services.alert_service import AlertService
 from app.services.blockscout_service import BlockscoutService
 from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
-from app.services import risk_metrics
 
 logger = get_logger(__name__)
 settings = get_settings()
 
 
-def _clamp_factor_weight(value: Any) -> Tuple[float, bool]:
+def _clamp_factor_weight(value: Any) -> tuple[float, bool]:
     """把规则权重夹取到 [0,1]（RiskFactor.weight 的唯一契约）。
 
     [AUDIT FIX 2026-12-08 P1] 规则 API 曾允许 risk_weight 到 10，而
@@ -53,7 +54,7 @@ class RiskRuleStrategy:
     风险规则策略接口
     策略模式：每个规则类型实现独立的评估逻辑
     """
-    
+
     async def evaluate(
         self,
         address: str,
@@ -61,10 +62,10 @@ class RiskRuleStrategy:
         rule: RiskRule,
         db: AsyncSession,
         blockscout: BlockscoutService
-    ) -> Tuple[float, str]:
+    ) -> tuple[float, str]:
         """
         评估风险
-        
+
         Returns:
             (score, description)
         """
@@ -73,7 +74,8 @@ class RiskRuleStrategy:
 
 class ReportedAddressStrategy(RiskRuleStrategy):
     """被举报地址策略"""
-    
+
+    @typing_extensions.override
     async def evaluate(
         self,
         address: str,
@@ -81,7 +83,7 @@ class ReportedAddressStrategy(RiskRuleStrategy):
         rule: RiskRule,
         db: AsyncSession,
         blockscout: BlockscoutService
-    ) -> Tuple[float, str]:
+    ) -> tuple[float, str]:
         # [P0-002 Fix] 查询 AddressReport 模型实现举报检查
         result = await db.execute(
             select(func.count(AddressReport.id))
@@ -92,14 +94,14 @@ class ReportedAddressStrategy(RiskRuleStrategy):
             )
         )
         report_count = result.scalar() or 0
-        
+
         if report_count > 0:
             weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
             impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 50)
             # 每增加一个举报，增加一定分数（上限 100）
             score = min(report_count * impact, 100) * weight
             return score, f"地址被举报 {report_count} 次"
-        
+
         return 0, ""
 
 
@@ -113,6 +115,7 @@ class SanctionedListStrategy(RiskRuleStrategy):
     # 在册标记（含历史来源名）
     MARKERS = ("OFAC", "sanctioned", "sdn", "STATIC_SNAPSHOT")
 
+    @typing_extensions.override
     async def evaluate(
         self,
         address: str,
@@ -120,7 +123,7 @@ class SanctionedListStrategy(RiskRuleStrategy):
         rule: RiskRule,
         db: AsyncSession,
         blockscout: BlockscoutService
-    ) -> Tuple[float, str]:
+    ) -> tuple[float, str]:
         tags = None
         try:
             result = await db.execute(
@@ -187,6 +190,7 @@ class RiskListStrategy(RiskRuleStrategy):
     # 风险标记（与 SanctionedListStrategy 的 MARKERS 严格隔离，勿混用）
     MARKERS = ("scam", "phishing", "SCAM_SNIFFER", "fraud", "hack")
 
+    @typing_extensions.override
     async def evaluate(
         self,
         address: str,
@@ -194,7 +198,7 @@ class RiskListStrategy(RiskRuleStrategy):
         rule: RiskRule,
         db: AsyncSession,
         blockscout: BlockscoutService
-    ) -> Tuple[float, str]:
+    ) -> tuple[float, str]:
         result = await db.execute(
             select(AddressRisk.tags).where(
                 AddressRisk.address == address,
@@ -223,7 +227,8 @@ class RiskListStrategy(RiskRuleStrategy):
 
 class TransactionPatternStrategy(RiskRuleStrategy):
     """交易模式策略（高频交易）"""
-    
+
+    @typing_extensions.override
     async def evaluate(
         self,
         address: str,
@@ -231,9 +236,9 @@ class TransactionPatternStrategy(RiskRuleStrategy):
         rule: RiskRule,
         db: AsyncSession,
         blockscout: BlockscoutService
-    ) -> Tuple[float, str]:
-        day_ago = datetime.now(timezone.utc) - timedelta(hours=24)
-        
+    ) -> tuple[float, str]:
+        day_ago = datetime.now(UTC) - timedelta(hours=24)
+
         result = await db.execute(
             select(func.count(Transaction.id))
             .where(
@@ -243,26 +248,27 @@ class TransactionPatternStrategy(RiskRuleStrategy):
             )
         )
         tx_count_24h = result.scalar() or 0
-        
+
         condition = rule.condition or {}
         max_tx_per_hour = condition.get("max_transactions_per_hour", 10)
         if isinstance(max_tx_per_hour, bool) or not isinstance(max_tx_per_hour, (int, float)) or max_tx_per_hour <= 0:
             logger.warning("transaction_pattern_invalid_threshold", rule_id=str(rule.id))
             return 0, ""
         weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
-        
+
         threshold = max_tx_per_hour * 24
         if tx_count_24h > threshold:
             impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 40)
             score = min(tx_count_24h / threshold * impact, 100) * weight
             return score, f"24小时内交易 {tx_count_24h} 笔"
-        
+
         return 0, ""
 
 
 class AddressAgeStrategy(RiskRuleStrategy):
     """地址年龄策略"""
-    
+
+    @typing_extensions.override
     async def evaluate(
         self,
         address: str,
@@ -270,16 +276,16 @@ class AddressAgeStrategy(RiskRuleStrategy):
         rule: RiskRule,
         db: AsyncSession,
         blockscout: BlockscoutService
-    ) -> Tuple[float, str]:
+    ) -> tuple[float, str]:
         try:
             stats = await blockscout.get_address_stats(address)
             first_tx = stats.get("first_transaction")
-            
+
             if first_tx:
                 try:
                     first_tx_time = datetime.fromisoformat(first_tx.replace('Z', '+00:00'))
-                    age_days = (datetime.now(timezone.utc) - first_tx_time).days
-                    
+                    age_days = (datetime.now(UTC) - first_tx_time).days
+
                     condition = rule.condition or {}
                     min_days = condition.get("min_days", 7)
                     if isinstance(min_days, bool) or not isinstance(min_days, (int, float)) or min_days <= 0:
@@ -287,7 +293,7 @@ class AddressAgeStrategy(RiskRuleStrategy):
                         return 0, ""
                     weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
                     age_days = max(age_days, 0)
-                    
+
                     if age_days < min_days:
                         impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 20)
                         score = (1 - age_days / min_days) * impact * weight
@@ -296,13 +302,14 @@ class AddressAgeStrategy(RiskRuleStrategy):
                     pass
         except Exception as e:
             logger.warning("address_age_check_failed", address=address, error=str(e))
-        
+
         return 0, ""
 
 
 class LargeTransferStrategy(RiskRuleStrategy):
     """大额转账策略"""
-    
+
+    @typing_extensions.override
     async def evaluate(
         self,
         address: str,
@@ -310,7 +317,7 @@ class LargeTransferStrategy(RiskRuleStrategy):
         rule: RiskRule,
         db: AsyncSession,
         blockscout: BlockscoutService
-    ) -> Tuple[float, str]:
+    ) -> tuple[float, str]:
         condition = rule.condition or {}
         from decimal import Decimal, InvalidOperation
         try:
@@ -322,11 +329,9 @@ class LargeTransferStrategy(RiskRuleStrategy):
             return 0, ""
         threshold_wei = int(threshold_eth * Decimal(10**18))
         weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
-        
-        from sqlalchemy import cast, Numeric
-        
-        from sqlalchemy import or_
-        
+
+        from sqlalchemy import Numeric, cast, or_
+
         result = await db.execute(
             select(Transaction)
             .where(
@@ -341,20 +346,20 @@ class LargeTransferStrategy(RiskRuleStrategy):
             .limit(10)
         )
         large_txs = result.scalars().all()
-        
+
         if large_txs:
             max_value = max(int(tx.value) for tx in large_txs) / 10**18
             impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 30)
             score = min(max_value / float(threshold_eth) * impact, 100) * weight
             return score, f"发现 {len(large_txs)} 笔大额交易，最大 {max_value:.2f} ETH"
-        
+
         return 0, ""
 
 
 class RiskEngineService:
     """
     风险评分引擎（重构版）
-    
+
     核心改进：
     1. 累加制风险评分（而非平均制）
     2. 使用 risk_score_impact 字段
@@ -362,7 +367,7 @@ class RiskEngineService:
     4. 策略模式：规则评估可扩展
     5. 告警集成（计算失败时自动告警）
     """
-    
+
     # 风险等级阈值
     # [AUDIT FIX 2026-09-18 R3-M11] 与 packages/shared RISK_THRESHOLDS 对齐
     # [FIX 2026-10-02] 进一步对齐链上 RiskRegistry.RiskTier 分级（30/50/80/95）：
@@ -378,9 +383,9 @@ class RiskEngineService:
         RiskLevel.HIGH: (80, 94),
         RiskLevel.CRITICAL: (95, 100),
     }
-    
+
     # 策略映射表
-    STRATEGIES: Dict[str, type] = {
+    STRATEGIES: dict[str, type] = {
         "reported_address": ReportedAddressStrategy,
         "high_frequency_transactions": TransactionPatternStrategy,
         "new_address": AddressAgeStrategy,
@@ -388,7 +393,7 @@ class RiskEngineService:
         "sanctioned_list": SanctionedListStrategy,
         "scam_list": RiskListStrategy,
     }
-    
+
     def __init__(
         self,
         db: AsyncSession,
@@ -398,7 +403,7 @@ class RiskEngineService:
         address_repo: AddressRepository,
         transaction_repo: TransactionRepository,
         rule_repo: RuleRepository
-    ):
+    ) -> None:
         self.db = db
         self.blockscout = blockscout
         self.cache = cache
@@ -406,7 +411,7 @@ class RiskEngineService:
         self.address_repo = address_repo
         self.transaction_repo = transaction_repo
         self.rule_repo = rule_repo
-    
+
     def _calculate_risk_level(self, score: float) -> RiskLevel:
         """根据评分计算风险等级。
 
@@ -419,16 +424,16 @@ class RiskEngineService:
             if score >= self.RISK_THRESHOLDS[level][0]:
                 return level
         return RiskLevel.LOW
-    
+
     async def _evaluate_rule(
         self,
         address: str,
         chain: str,
         rule: RiskRule
-    ) -> Tuple[float, str]:
+    ) -> tuple[float, str]:
         """评估单个规则"""
         strategy_class = self.STRATEGIES.get(rule.name)
-        
+
         if strategy_class:
             strategy = strategy_class()
             score, description = await strategy.evaluate(address, chain, rule, self.db, self.blockscout)
@@ -443,7 +448,7 @@ class RiskEngineService:
             # 风险因子权重在唯一构造点（calculate_address_risk）夹取。
             # 每个策略仍必须遵守 RiskFactor 的 0..100 分数契约。
             return min(max(score, 0.0), 100.0), description
-        
+
         # 自定义规则（无注册策略）：使用 risk_score_impact 累加
         # [FIX] 必须 float() 转换：risk_score_impact 是 Numeric 列，读出来是 Decimal，
         # 直接与 float total_score 相加会抛 "unsupported operand +=: float and Decimal"
@@ -466,30 +471,30 @@ class RiskEngineService:
         weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
         score = min(max(impact * weight, 0), 100)
         return score, rule.description or ""
-    
+
     async def calculate_address_risk(
         self,
         address: str,
         chain: str = "ethereum",
         force_refresh: bool = False
-    ) -> Tuple[float, RiskLevel, List[RiskFactor]]:
+    ) -> tuple[float, RiskLevel, list[RiskFactor]]:
         """
         计算地址风险评分（累加制）
-        
+
         改进：
         - 累加制：final_score = min(100, sum(rule.risk_score_impact * weight))
         - 缓存：Redis 缓存 5 分钟
         - 缓存穿透保护：空值也缓存
         """
         cache_key = self.cache.risk_key(address, chain)
-        
+
         # 检查缓存（非强制刷新）
         if not force_refresh:
             cached = await self.cache.get_json(cache_key)
             if cached is not None:
                 if cached == "__NULL__":
                     return 0, RiskLevel.UNKNOWN, []
-                
+
                 logger.info("risk_cache_hit", address=address, chain=chain)
                 # [AUDIT FIX 2026-09-18 R3-L6] 缓存条目形状校验：异版本/残缺条目
                 # （缺键/非法 level）原直接 KeyError/ValueError → 500。失败则回退重算。
@@ -501,20 +506,20 @@ class RiskEngineService:
                     )
                 except (KeyError, ValueError, TypeError) as e:
                     logger.warning("risk_cache_entry_invalid", address=address, error=str(e))
-        
+
         logger.info("risk_calculation_started", address=address, chain=chain)
-        
+
         try:
             # 获取活跃规则
             rules = await self.rule_repo.get_active_rules()
-            
+
             # 计算各项风险因子（累加制）
-            risk_factors: List[RiskFactor] = []
+            risk_factors: list[RiskFactor] = []
             total_score = 0.0
-            
+
             for rule in rules:
                 score, description = await self._evaluate_rule(address, chain, rule)
-                
+
                 if score > 0:
                     total_score += score
                     weight, was_clamped = _clamp_factor_weight(rule.risk_weight)
@@ -531,11 +536,11 @@ class RiskEngineService:
                         score=float(score),
                         description=description or rule.description
                     ))
-            
+
             # [M-5 Fix] 封顶前先记录所有触发规则，避免信息丢失
             raw_total_score = total_score
             triggered_rule_names = [f.name for f in risk_factors]
-            
+
             # 没有任何命中证据时返回 unknown，而不是把缺数据误报为低风险。
             total_score = min(total_score, 100)
             risk_level = (
@@ -543,7 +548,7 @@ class RiskEngineService:
                 if not risk_factors
                 else self._calculate_risk_level(total_score)
             )
-            
+
             # 如果发生封顶，记录被截断的原始分数和规则
             if raw_total_score > 100:
                 logger.warning(
@@ -554,7 +559,7 @@ class RiskEngineService:
                     triggered_rules=triggered_rule_names,
                     rules_count=len(risk_factors)
                 )
-            
+
             # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
             # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
             # 对应记录），反而让后续请求 404。现在先落库，成功后才写缓存。
@@ -577,7 +582,7 @@ class RiskEngineService:
                 cache_data,
                 expire=settings.RISK_CACHE_TTL
             )
-            
+
             # 高风险告警
             if total_score >= 60:
                 await self.alert.send_risk_alert(
@@ -586,7 +591,7 @@ class RiskEngineService:
                     risk_level=risk_level.value,
                     indicators=[f.model_dump() for f in risk_factors]
                 )
-            
+
             logger.info(
                 "risk_calculation_complete",
                 address=address,
@@ -594,9 +599,9 @@ class RiskEngineService:
                 level=risk_level.value,
                 factors_count=len(risk_factors)
             )
-            
+
             return total_score, risk_level, risk_factors
-            
+
         except Exception as e:
             await self.alert.send_alert(
                 alert_type="address_risk_calculation_failed",
@@ -613,32 +618,32 @@ class RiskEngineService:
                 message=f"Risk calculation failed for {address}",
                 address=address
             ) from e
-    
+
     async def analyze_transaction(
         self,
         tx_hash: str,
         chain: str = "ethereum"
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         分析交易风险
-        
+
         改进：
         - 缓存 Blockscout 查询结果
         - 累加关联地址风险
         """
         cache_key = self.cache.tx_key(tx_hash, chain)
-        
+
         # 检查缓存
         cached = await self.cache.get_json(cache_key)
-        if cached is not None:
+        if isinstance(cached, dict):
             return cached
-        
+
         logger.info("transaction_analysis_started", tx_hash=tx_hash, chain=chain)
-        
+
         try:
             indicators = []
             total_score = 0.0
-            
+
             # 从 Blockscout 获取交易详情
             tx_data = await self.blockscout.get_transaction(tx_hash)
 
@@ -650,14 +655,14 @@ class RiskEngineService:
             to_addr = (tx_data.get("to") or {}).get("hash", "")  # [R3-M10] to 可为 null
             value_wei = int(tx_data.get("value") or 0)  # value 为 null 时兜底 0
             value_eth = value_wei / 10**18
-            
+
             # 检查关联地址风险（用 set 去重，避免自转账重复计算）
             addresses_to_check = set()
             if from_addr:
                 addresses_to_check.add(from_addr)
             if to_addr:
                 addresses_to_check.add(to_addr)
-            
+
             for addr in addresses_to_check:
                 score, level, _ = await self.calculate_address_risk(addr, chain)
                 if score > 50:
@@ -677,7 +682,7 @@ class RiskEngineService:
                             "level": level.value,
                         })
                         total_score += score * 0.6
-            
+
             # 检查大额交易
             if value_eth > 100:
                 indicators.append({
@@ -685,18 +690,18 @@ class RiskEngineService:
                     "value_eth": value_eth,
                 })
                 total_score += min(value_eth / 1000 * 20, 30)
-            
+
             # 检查合约调用
             if (tx_data.get("to") or {}).get("is_contract"):  # [R3-M10] to 可为 null
                 indicators.append({
                     "type": "contract_call",
                     "contract": to_addr,
                 })
-            
+
             # 封顶
             total_score = min(total_score, 100)
             risk_level = self._calculate_risk_level(total_score)
-            
+
             result = {
                 "tx_hash": tx_hash,
                 "chain": chain,
@@ -706,12 +711,12 @@ class RiskEngineService:
                 "from_address": from_addr,
                 "to_address": to_addr,
                 "value_eth": value_eth,
-                "analyzed_at": datetime.now(timezone.utc).isoformat(),
+                "analyzed_at": datetime.now(UTC).isoformat(),
             }
-            
+
             # 缓存结果
             await self.cache.set_json(cache_key, result, expire=settings.RISK_CACHE_TTL)
-            
+
             # 保存到数据库
             try:
                 await self.transaction_repo.create(
@@ -740,9 +745,9 @@ class RiskEngineService:
                     error_type=type(e).__name__,
                     error=str(e)[:500],
                 )
-            
+
             return result
-            
+
         except Exception as e:
             await self.alert.send_alert(
                 alert_type="transaction_analysis_failed",
@@ -754,16 +759,16 @@ class RiskEngineService:
             raise RiskCalculationException(
                 message=f"Transaction analysis failed for {tx_hash}"
             ) from e
-    
+
     async def create_risk_event(
         self,
         event_type: str,
         severity: RiskLevel,
         address: str,
         description: str,
-        tx_hash: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None,
-        triggered_rules: Optional[List[str]] = None
+        tx_hash: str | None = None,
+        details: dict[str, Any] | None = None,
+        triggered_rules: list[str] | None = None
     ) -> RiskEvent:
         """创建风险事件"""
         return await self.address_repo.create_event(

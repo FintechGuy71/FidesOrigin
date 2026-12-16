@@ -2,24 +2,39 @@
 FidesOrigin 数据库迁移测试
 测试迁移前向兼容性、回滚和数据完整性
 """
+
+from __future__ import annotations
+
 import asyncio
 import os
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import MetaData, inspect, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy import inspect, text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app import database
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from sqlalchemy import Connection
+    from sqlalchemy.engine.interfaces import ReflectedForeignKeyConstraint, ReflectedIndex
+    from sqlalchemy.ext.asyncio import AsyncConnection
 
 # 测试数据库配置
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql+asyncpg://fidesorigin:fidesorigin@localhost:5432/fidesorigin_test")
 
 
 @pytest_asyncio.fixture
-async def migration_engine():
+async def migration_engine() -> AsyncIterator[AsyncEngine]:
     """创建迁移测试专用引擎"""
     engine = create_async_engine(TEST_DATABASE_URL, poolclass=None)
     yield engine
@@ -27,7 +42,7 @@ async def migration_engine():
 
 
 @pytest_asyncio.fixture
-async def db_connection(migration_engine):
+async def db_connection(migration_engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
     """获取数据库连接"""
     async with migration_engine.connect() as conn:
         yield conn
@@ -64,10 +79,10 @@ class TestMigrationForwardCompatibility:
     """迁移前向兼容性测试"""
 
     @pytest.mark.asyncio
-    async def test_all_tables_exist(self, migration_engine):
+    async def test_all_tables_exist(self, migration_engine: AsyncEngine) -> None:
         """测试所有表都已创建"""
         async with migration_engine.connect() as conn:
-            def get_tables(sync_conn):
+            def get_tables(sync_conn: Connection) -> list[str]:
                 inspector = inspect(sync_conn)
                 return inspector.get_table_names()
 
@@ -84,10 +99,10 @@ class TestMigrationForwardCompatibility:
                 assert table in tables, f"Table {table} should exist"
 
     @pytest.mark.asyncio
-    async def test_address_risk_table_schema(self, migration_engine):
+    async def test_address_risk_table_schema(self, migration_engine: AsyncEngine) -> None:
         """测试 address_risks 表结构"""
         async with migration_engine.connect() as conn:
-            def get_columns(sync_conn):
+            def get_columns(sync_conn: Connection) -> set[str]:
                 inspector = inspect(sync_conn)
                 return {c["name"] for c in inspector.get_columns("address_risks")}
 
@@ -97,10 +112,10 @@ class TestMigrationForwardCompatibility:
                 assert col in columns, f"Column {col} should exist in address_risks"
 
     @pytest.mark.asyncio
-    async def test_risk_rules_table_schema(self, migration_engine):
+    async def test_risk_rules_table_schema(self, migration_engine: AsyncEngine) -> None:
         """测试 risk_rules 表结构"""
         async with migration_engine.connect() as conn:
-            def get_columns(sync_conn):
+            def get_columns(sync_conn: Connection) -> set[str]:
                 inspector = inspect(sync_conn)
                 return {c["name"] for c in inspector.get_columns("risk_rules")}
 
@@ -110,10 +125,10 @@ class TestMigrationForwardCompatibility:
                 assert col in columns, f"Column {col} should exist in risk_rules"
 
     @pytest.mark.asyncio
-    async def test_transactions_table_schema(self, migration_engine):
+    async def test_transactions_table_schema(self, migration_engine: AsyncEngine) -> None:
         """测试 transactions 表结构"""
         async with migration_engine.connect() as conn:
-            def get_columns(sync_conn):
+            def get_columns(sync_conn: Connection) -> set[str]:
                 inspector = inspect(sync_conn)
                 return {c["name"] for c in inspector.get_columns("transactions")}
 
@@ -127,10 +142,10 @@ class TestMigrationDataIntegrity:
     """迁移数据完整性测试"""
 
     @pytest.mark.asyncio
-    async def test_uuid_columns_are_uuid_type(self, migration_engine):
+    async def test_uuid_columns_are_uuid_type(self, migration_engine: AsyncEngine) -> None:
         """测试 UUID 列类型正确"""
         async with migration_engine.connect() as conn:
-            def get_uuid_columns(sync_conn):
+            def get_uuid_columns(sync_conn: Connection) -> dict[str, str]:
                 inspector = inspect(sync_conn)
                 columns = inspector.get_columns("address_risks")
                 return {c["name"]: str(c["type"]) for c in columns if "id" in c["name"] or "uuid" in c["name"].lower()}
@@ -140,23 +155,23 @@ class TestMigrationDataIntegrity:
             assert "id" in uuid_cols
 
     @pytest.mark.asyncio
-    async def test_address_column_has_index(self, migration_engine):
+    async def test_address_column_has_index(self, migration_engine: AsyncEngine) -> None:
         """测试 address 列有索引"""
         async with migration_engine.connect() as conn:
-            def get_indexes(sync_conn):
+            def get_indexes(sync_conn: Connection) -> list[ReflectedIndex]:
                 inspector = inspect(sync_conn)
                 return inspector.get_indexes("address_risks")
 
             indexes = await conn.run_sync(get_indexes)
             index_names = [idx["name"] for idx in indexes]
-            # 至少应该有主键索引
-            assert len(indexes) > 0
+            assert any(idx["column_names"][:1] == ["address"] for idx in indexes)
+            assert "ix_address_risks_risk_score" in index_names
 
     @pytest.mark.asyncio
-    async def test_foreign_key_constraints(self, migration_engine):
+    async def test_foreign_key_constraints(self, migration_engine: AsyncEngine) -> None:
         """测试外键约束"""
         async with migration_engine.connect() as conn:
-            def get_fks(sync_conn):
+            def get_fks(sync_conn: Connection) -> dict[str, list[ReflectedForeignKeyConstraint]]:
                 inspector = inspect(sync_conn)
                 all_fks = {}
                 for table in inspector.get_table_names():
@@ -184,10 +199,10 @@ class TestMigrationRollback:
     """迁移回滚测试"""
 
     @pytest.mark.asyncio
-    async def test_alembic_version_table_exists(self, migration_engine):
+    async def test_alembic_version_table_exists(self, migration_engine: AsyncEngine) -> None:
         """测试 alembic_version 表存在"""
         async with migration_engine.connect() as conn:
-            def get_tables(sync_conn):
+            def get_tables(sync_conn: Connection) -> list[str]:
                 inspector = inspect(sync_conn)
                 return inspector.get_table_names()
 
@@ -197,7 +212,7 @@ class TestMigrationRollback:
             assert "risk_rules" in tables
 
     @pytest.mark.asyncio
-    async def test_can_truncate_and_recreate_data(self, migration_engine):
+    async def test_can_truncate_and_recreate_data(self, migration_engine: AsyncEngine) -> None:
         """测试可以清空并重新创建数据"""
         async with migration_engine.begin() as conn:
             # 插入测试数据
@@ -209,7 +224,7 @@ class TestMigrationRollback:
 
             # 验证数据存在
             result = await conn.execute(text("SELECT COUNT(*) FROM risk_rules WHERE name = 'test_migration'"))
-            count = result.scalar()
+            count = result.scalar_one()
             # [AUDIT 2026-12-09 P2] 原实现 assert count >= 0 对任何整数都成立。
             assert count == 1
 
@@ -221,10 +236,10 @@ class TestMigrationConstraints:
     """迁移约束测试"""
 
     @pytest.mark.asyncio
-    async def test_risk_score_range_constraint(self, migration_engine):
+    async def test_risk_score_range_constraint(self, migration_engine: AsyncEngine) -> None:
         """测试风险评分范围约束"""
         async with migration_engine.connect() as conn:
-            def get_column_type(sync_conn):
+            def get_column_type(sync_conn: Connection) -> str | None:
                 inspector = inspect(sync_conn)
                 columns = inspector.get_columns("address_risks")
                 for c in columns:
@@ -238,43 +253,43 @@ class TestMigrationConstraints:
             assert "numeric" in col_type.lower() or "float" in col_type.lower() or "double" in col_type.lower()
 
     @pytest.mark.asyncio
-    async def test_required_columns_not_nullable(self, migration_engine):
+    async def test_required_columns_not_nullable(self, migration_engine: AsyncEngine) -> None:
         """测试必填列不可为空"""
         async with migration_engine.connect() as conn:
-            def get_nullable(sync_conn):
+            def get_nullable(sync_conn: Connection) -> dict[str, bool]:
                 inspector = inspect(sync_conn)
                 columns = inspector.get_columns("address_risks")
                 return {c["name"]: c["nullable"] for c in columns}
 
             nullable_map = await conn.run_sync(get_nullable)
             # id, address, chain 等关键字段不应为空
-            assert nullable_map.get("id") is False or nullable_map.get("id") == False
-            assert nullable_map.get("address") is False or nullable_map.get("address") == False
+            assert nullable_map.get("id") is False
+            assert nullable_map.get("address") is False
 
 
 class TestMigrationPerformance:
     """迁移性能测试"""
 
     @pytest.mark.asyncio
-    async def test_select_performance(self, migration_engine):
+    async def test_select_performance(self, migration_engine: AsyncEngine) -> None:
         """测试基本查询性能"""
         async with migration_engine.connect() as conn:
             import time
             start = time.time()
             result = await conn.execute(text("SELECT * FROM address_risks LIMIT 1"))
-            rows = result.fetchall()
+            assert len(result.fetchall()) <= 1
             elapsed = time.time() - start
             # 查询应在 1 秒内完成
             assert elapsed < 1.0
 
     @pytest.mark.asyncio
-    async def test_count_performance(self, migration_engine):
+    async def test_count_performance(self, migration_engine: AsyncEngine) -> None:
         """测试计数查询性能"""
         async with migration_engine.connect() as conn:
             import time
             start = time.time()
             result = await conn.execute(text("SELECT COUNT(*) FROM risk_rules"))
-            count = result.scalar()
+            assert int(result.scalar_one()) >= 0
             elapsed = time.time() - start
             assert elapsed < 1.0
 
@@ -282,7 +297,7 @@ class TestMigrationPerformance:
 # ==================== [AUDIT 2026-12-09 P2] Alembic downgrade 链 ====================
 
 
-def test_alembic_downgrade_chain_renders_offline():
+def test_alembic_downgrade_chain_renders_offline() -> None:
     """`alembic downgrade head:base --sql` 必须能完整渲染（离线模式，不需要数据库）。
 
     [AUDIT 2026-12-09 P2] 此前没有任何测试执行过 downgrade：

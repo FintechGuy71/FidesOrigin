@@ -35,7 +35,7 @@ class DIContainer:
     实现 Service Locator 模式
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._cache: CacheService | None = None
         self._blockscout: BlockscoutService | None = None
         self._alert: AlertService | None = None

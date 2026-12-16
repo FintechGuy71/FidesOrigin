@@ -6,20 +6,35 @@ import json
 import json as _json_compat  # [LOW Fix #25] 使用 JSON 替代 pickle
 import secrets
 from collections import OrderedDict
-from datetime import datetime, timezone
-from typing import Any, List, Optional, TypeVar
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any, Literal, NotRequired, TypedDict, TypeVar
 
 import redis.asyncio as redis
 from redis.asyncio import Redis
+from redis.asyncio.client import Pipeline
+from redis.asyncio.retry import Retry
 
 from app.config import get_settings
 from app.core.logging import get_logger
-from app.core.redis_policy import single_attempt
+from app.core.redis_policy import redis_text, single_attempt
 
 logger = get_logger(__name__)
 # settings = get_settings()  # 不再在模块级别缓存
 
 T = TypeVar("T")
+
+
+class _ConnectionOptions(TypedDict):
+    max_connections: int
+    socket_connect_timeout: float
+    socket_timeout: float
+    retry: Retry
+    socket_keepalive: bool
+    health_check_interval: int
+    decode_responses: bool
+    ssl: NotRequired[bool]
+    ssl_cert_reqs: NotRequired[str]
 
 
 class CacheService:
@@ -33,9 +48,9 @@ class CacheService:
     - 序列化:仅 JSON（pickle 已移除，见 [AUDIT FIX 2026-09-22]）
     """
 
-    def __init__(self):
-        self._redis: Optional[Redis] = None
-        self._local_cache: OrderedDict[str, Any] = OrderedDict()
+    def __init__(self) -> None:
+        self._redis: Redis | None = None
+        self._local_cache: OrderedDict[str, str] = OrderedDict()
         self._local_ttl: dict[str, float] = {}
         self._local_max_entries = 10_000
 
@@ -44,11 +59,7 @@ class CacheService:
         if self._redis is not None:
             return
         _settings = get_settings()
-        ssl_kwargs = {}
-        if _settings.REDIS_SSL:
-            ssl_kwargs["ssl"] = True
-            ssl_kwargs["ssl_cert_reqs"] = "required"
-        common = {
+        common: _ConnectionOptions = {
             "max_connections": _settings.REDIS_POOL_SIZE,
             "socket_connect_timeout": _settings.REDIS_POOL_TIMEOUT,
             "socket_timeout": _settings.REDIS_POOL_TIMEOUT,
@@ -56,8 +67,10 @@ class CacheService:
             "socket_keepalive": True,
             "health_check_interval": 30,
             "decode_responses": True,
-            **ssl_kwargs,
         }
+        if _settings.REDIS_SSL:
+            common["ssl"] = True
+            common["ssl_cert_reqs"] = "required"
         if _settings.REDIS_URL:
             self._redis = redis.from_url(_settings.REDIS_URL, **common)
         else:
@@ -108,11 +121,11 @@ class CacheService:
         expire_at = self._local_ttl.get(key)
         if expire_at is None:
             return True
-        return datetime.now(timezone.utc).timestamp() > expire_at
+        return datetime.now(UTC).timestamp() > expire_at
 
-    def _set_local(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
+    def _set_local(self, key: str, value: str, ttl: int | None = None) -> None:
         """Write a bounded LRU entry; expired entries cannot accumulate forever."""
-        now = datetime.now(timezone.utc).timestamp()
+        now = datetime.now(UTC).timestamp()
         for old_key in list(self._local_cache):
             if self._is_local_expired(old_key):
                 self._local_cache.pop(old_key, None)
@@ -124,7 +137,7 @@ class CacheService:
             oldest, _ = self._local_cache.popitem(last=False)
             self._local_ttl.pop(oldest, None)
 
-    def _get_local(self, key: str) -> Any:
+    def _get_local(self, key: str) -> str | None:
         """读取 L1 内存缓存,过期返回 None"""
         if self._is_local_expired(key):
             self._local_cache.pop(key, None)
@@ -163,7 +176,7 @@ class CacheService:
 
     # ==================== 基础操作 ====================
 
-    async def get(self, key: str) -> Optional[str]:
+    async def get(self, key: str) -> str | None:
         """获取字符串缓存(L1 -> L2)"""
         # 1. 优先查 L1 内存缓存
         local_value = self._get_local(key)
@@ -176,15 +189,16 @@ class CacheService:
         value = await self._redis.get(key)
         if value is not None:
             # decode_responses=True already returns str, no need for .decode()
-            self._set_local(key, value)
-            return value
+            text = redis_text(value)
+            self._set_local(key, text)
+            return text
         return None
 
     async def set(
         self,
         key: str,
         value: str,
-        expire: Optional[int] = None,
+        expire: int | None = None,
         nx: bool = False
     ) -> bool:
         """设置字符串缓存(L1 + L2)，NX 失败不得污染本地副本。"""
@@ -230,7 +244,7 @@ class CacheService:
 
     # ==================== JSON 序列化 ====================
 
-    async def get_json(self, key: str) -> Optional[Any]:
+    async def get_json(self, key: str) -> Any | None:
         """获取 JSON 缓存"""
         value = await self.get(key)
         if value is None:
@@ -245,7 +259,7 @@ class CacheService:
         self,
         key: str,
         value: Any,
-        expire: Optional[int] = None
+        expire: int | None = None
     ) -> bool:
         """设置 JSON 缓存"""
         return await self.set(key, json.dumps(value), expire=expire)
@@ -255,7 +269,7 @@ class CacheService:
     # 推荐使用 get_json/set_json 替代。以下方法保留向后兼容但标记为不安全。
     # 如果必须缓存二进制对象,建议使用 JSON 序列化替代方案。
 
-    async def get_object(self, key: str) -> Optional[Any]:
+    async def get_object(self, key: str) -> Any | None:
         """获取对象缓存([LOW Fix #25] 仅 JSON 反序列化，pickle 反序列化已移除)"""
         if self._redis is None:
             return None
@@ -281,7 +295,7 @@ class CacheService:
         self,
         key: str,
         value: Any,
-        expire: Optional[int] = None
+        expire: int | None = None
     ) -> bool:
         """设置对象缓存([LOW Fix #25] 仅 JSON 序列化，pickle 回退已移除)"""
         if self._redis is None:
@@ -290,29 +304,29 @@ class CacheService:
         # 语义保持一致；不可 JSON 序列化的对象如实报错并记日志，不再静默降级。
         # （不使用 default=str，避免把任意对象静默字符串化后再读回时发生类型突变。）
         try:
-            return await self._redis.set(key, _json_compat.dumps(value), ex=expire)
+            return bool(await self._redis.set(key, _json_compat.dumps(value), ex=expire))
         except (TypeError, ValueError) as e:
             logger.warning("cache_object_encode_failed", key=key, error=str(e))
             return False
 
     # ==================== Hash 操作 ====================
 
-    async def hget(self, key: str, field: str) -> Optional[str]:
+    async def hget(self, key: str, field: str) -> str | None:
         value = await self.redis.hget(key, field)
         # decode_responses=True already returns str
-        return value if value else None
+        return redis_text(value) if value else None
 
     async def hset(self, key: str, field: str, value: str) -> int:
         return await self.redis.hset(key, field, value)
 
-    async def hgetall(self, key: str) -> dict:
+    async def hgetall(self, key: str) -> dict[str, str]:
         data = await self.redis.hgetall(key)
         # decode_responses=True already returns str keys and values
-        return dict(data)
+        return {redis_text(k): redis_text(v) for k, v in data.items()}
 
     # ==================== 分布式锁 ====================
 
-    async def acquire_lock(self, key: str, timeout: int = 30) -> Optional[str | bool]:
+    async def acquire_lock(self, key: str, timeout: int = 30) -> str | Literal[False] | None:
         """Acquire a lock with an unguessable ownership token."""
         if self._redis is None:
             return False
@@ -323,7 +337,7 @@ class CacheService:
         except Exception:
             return None
 
-    async def release_lock(self, key: str, token: Optional[str] = None) -> int:
+    async def release_lock(self, key: str, token: str | None = None) -> int:
         """Release only the lock still owned by this exact token."""
         if self._redis is None or not token:
             return 0
@@ -343,7 +357,7 @@ class CacheService:
     async def get_or_set(
         self,
         key: str,
-        factory,
+        factory: Callable[[], Awaitable[object]],
         expire: int = 300,
         null_expire: int = 60
     ) -> Any:
@@ -384,10 +398,10 @@ class CacheService:
 
     # ==================== 批量操作 ====================
 
-    async def mget_json(self, keys: List[str]) -> List[Optional[Any]]:
+    async def mget_json(self, keys: list[str]) -> list[Any | None]:
         """批量获取 JSON 缓存"""
         values = await self.redis.mget(keys)
-        result = []
+        result: list[object] = []
         for v in values:
             if v is None:
                 result.append(None)
@@ -399,7 +413,7 @@ class CacheService:
                     result.append(None)
         return result
 
-    async def pipeline(self):
+    async def pipeline(self) -> Pipeline:
         """获取管道对象用于批量操作"""
         return self.redis.pipeline()
 

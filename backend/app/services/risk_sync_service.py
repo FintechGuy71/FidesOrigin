@@ -13,7 +13,7 @@ P1-2 Fix: 引入消息队列
 """
 import asyncio
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,35 +56,35 @@ def _level_from_score(score: Any) -> RiskLevel:
 class RiskSyncService:
     """
     风险同步服务
-    
+
     职责：
     1. 将 backend 计算的风险评分同步到链上
     2. 优先使用消息队列通知 publisher 写入
     3. 当 publisher 不可用时，使用分布式锁降级直接写入
     4. 只读模式：当 publisher 正在写入时，backend 只读取链上数据
-    
+
     使用场景：
     - 高风险地址需要立即上链
     - publisher 离线时的降级写入
     - 批量同步地址风险数据
     """
-    
+
     def __init__(
         self,
         db: AsyncSession,
         cache: CacheService,
         alert: AlertService,
         address_repo: AddressRepository,
-        lock_manager: Optional[DistributedLockManager] = None,
-        message_queue: Optional[MessageQueue] = None,
-    ):
+        lock_manager: DistributedLockManager | None = None,
+        message_queue: MessageQueue | None = None,
+    ) -> None:
         self.db = db
         self.cache = cache
         self.alert = alert
         self.address_repo = address_repo
         self.lock_manager = lock_manager or get_lock_manager()
         self.message_queue = message_queue or get_message_queue()
-    
+
     async def sync_risk_to_chain(
         self,
         address: str,
@@ -92,19 +92,19 @@ class RiskSyncService:
         tier: RiskLevel,
         force_direct: bool = False,
         chain: str = "sepolia",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         同步单个地址风险到链上
-        
+
         P0-3 Fix: 优先使用消息队列，避免直接写入链上
         P1-2 Fix: 通过消息队列通知 publisher 处理
-        
+
         Args:
             address: 区块链地址
             score: 风险评分
             tier: 风险等级
             force_direct: 是否强制直接写入（降级模式）
-        
+
         Returns:
             同步结果
         """
@@ -118,7 +118,7 @@ class RiskSyncService:
             "message_id": None,
             "error": None,
         }
-        
+
         if not force_direct:
             # P1-2 Fix: 优先使用消息队列
             try:
@@ -129,10 +129,10 @@ class RiskSyncService:
                     source="backend",
                     chain=chain,
                 )
-                
+
                 result["message_id"] = message_id
                 result["method"] = "queue"
-                
+
                 logger.info(
                     "risk_update_queued",
                     address=address,
@@ -140,9 +140,9 @@ class RiskSyncService:
                     tier=tier.value,
                     message_id=message_id,
                 )
-                
+
                 return result
-            
+
             except Exception as e:
                 logger.warning(
                     "queue_publish_failed",
@@ -151,19 +151,19 @@ class RiskSyncService:
                     fallback="direct_write",
                 )
                 # 消息队列失败，降级到直接写入
-        
+
         # P0-3 Fix: 降级直接写入链上，使用分布式锁
         return await self._direct_write_to_chain(address, score, tier)
-    
+
     async def _direct_write_to_chain(
         self,
         address: str,
         score: float,
         tier: RiskLevel,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         直接写入链上（降级模式）
-        
+
         P0-3 Fix: 使用分布式锁确保独占写入
         - 如果 publisher 正在写入，backend 等待或跳过
         - 锁过期后自动释放，防止死锁
@@ -177,14 +177,14 @@ class RiskSyncService:
             "lock_acquired": False,
             "error": None,
         }
-        
+
         # 尝试获取链上写入锁
         lock_token = await self.lock_manager.acquire_chain_write_lock(
             blocking=True,
             blocking_timeout=30.0,
             ttl=30,
         )
-        
+
         if not lock_token:
             # 获取锁失败，publisher 正在写入
             result["error"] = "Chain write lock not acquired — publisher is writing. Skipping direct write."
@@ -193,18 +193,18 @@ class RiskSyncService:
                 address=address,
                 reason="publisher_is_writing",
             )
-            
+
             # 发送告警通知
             await self.alert.send_alert(
                 alert_type="chain_write_skipped",
                 message="链上写入被跳过：publisher 正在写入",
                 details={"address": address, "score": score, "tier": tier.value},
             )
-            
+
             return result
-        
+
         result["lock_acquired"] = True
-        
+
         try:
             logger.info(
                 "direct_write_start",
@@ -221,7 +221,7 @@ class RiskSyncService:
         except Exception as e:
             result["error"] = str(e)
             result["success"] = False
-            
+
             logger.error(
                 "direct_write_failed",
                 address=address,
@@ -229,14 +229,14 @@ class RiskSyncService:
                 tier=tier.value,
                 error=str(e),
             )
-            
+
             await self.alert.send_alert(
                 alert_type="chain_write_failed",
                 message=f"链上写入失败: {address}",
                 details={"address": address, "score": score, "tier": tier.value},
                 exc=e,
             )
-        
+
         finally:
             # P0-3 Fix: 确保锁被释放（即使写入失败）
             released = await self.lock_manager.release_chain_write_lock(lock_token)
@@ -245,26 +245,26 @@ class RiskSyncService:
                     "lock_release_failed_or_expired",
                     address=address,
                 )
-        
+
         return result
-    
+
     async def sync_batch_to_chain(
         self,
-        addresses: List[Tuple[str, float, RiskLevel]],
+        addresses: list[tuple[str, float, RiskLevel]],
         force_direct: bool = False,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         批量同步地址风险到链上
-        
+
         Args:
             addresses: [(address, score, tier), ...]
             force_direct: 是否强制直接写入
-        
+
         Returns:
             每个地址的同步结果
         """
         results = []
-        
+
         for address, score, tier in addresses:
             try:
                 result = await self.sync_risk_to_chain(address, score, tier, force_direct)
@@ -282,19 +282,19 @@ class RiskSyncService:
                     "success": False,
                     "error": str(e),
                 })
-            
+
             #  rate limiting between items
             await asyncio.sleep(0.1)
-        
+
         return results
-    
+
     async def check_chain_sync_status(
         self,
         address: str,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         检查地址的链上同步状态
-        
+
         P0-3 Fix: 只读模式检查
         - 当 publisher 正在写入时，backend 只读取链上数据
         - 不获取锁，只检查链上状态
@@ -307,35 +307,35 @@ class RiskSyncService:
             "last_synced_at": None,
             "publisher_writing": False,
         }
-        
+
         # 检查 publisher 是否正在写入
         is_locked = await self.lock_manager.is_chain_write_locked()
         result["publisher_writing"] = is_locked
-        
+
         if is_locked:
             logger.info(
                 "chain_status_read_only",
                 address=address,
                 reason="publisher_is_writing",
             )
-        
+
         # 读取链上数据（只读，不获取锁）
         # 注意：这里是一个模拟实现，实际项目中替换为真实合约调用
         # chain_data = await self._call_contract_get_profile(address)
-        
+
         # 模拟链上数据
         result["chain_score"] = None
         result["chain_tier"] = None
         result["last_synced_at"] = None
-        
+
         return result
-    
+
     async def get_pending_sync_count(self) -> int:
         """获取待同步的地址数量"""
         # 查询数据库中需要同步的高风险地址
         # 实际实现根据业务逻辑调整
         return 0
-    
+
     async def handle_message_queue_update(
         self,
         address: str,
@@ -345,7 +345,7 @@ class RiskSyncService:
     ) -> None:
         """
         处理消息队列中的风险更新确认
-        
+
         P1-2 Fix: 当 publisher 处理完消息后，backend 更新本地状态
         """
         logger.info(
@@ -354,7 +354,7 @@ class RiskSyncService:
             score=score,
             tier=tier,
         )
-        
+
         # 更新本地数据库状态
         # [AUDIT FIX 2026-09-22] 原调用漏传必需的 risk_factors，且把 str 直接当
         # RiskLevel 传入（create_or_update 期望枚举）→ 若被调用必 TypeError。
@@ -384,18 +384,18 @@ class RiskSyncService:
             risk_factors=None,
             status=None,
         )
-        
+
         # 清除缓存
         cache_key = self.cache.risk_key(address, chain)
         await self.cache.delete(cache_key)
-        
+
         logger.info(
             "local_state_updated_after_queue_sync",
             address=address,
             score=score,
             tier=tier,
         )
-    
+
     async def close(self) -> None:
         """关闭服务"""
         await self.lock_manager.close()

@@ -6,9 +6,10 @@ Create Date: 2026-09-04 12:00:00.000000
 
 [Contact Fix] 新增 contact_inquiries 表，用于官网联系表单收单。
 """
-from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = '002'

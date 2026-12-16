@@ -2,15 +2,15 @@
 FidesOrigin 交易 Controller（重构版）
 API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.di import get_db, get_risk_engine, get_container
+from app.core.di import get_container, get_db, get_risk_engine
 from app.core.exceptions import NotFoundException
 from app.core.logging import get_logger
+from app.core.security import get_current_user
 from app.schemas import (
     ErrorResponse,
     PaginatedResponse,
@@ -23,8 +23,6 @@ from app.validators import validate_address, validate_chain, validate_tx_hash
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/transaction", tags=["交易监控"])
 
-
-from app.core.security import get_current_user
 
 
 @router.get(
@@ -46,20 +44,20 @@ async def get_transaction_risk(
     chain: str = Query(default="ethereum", description="链类型"),
     db: AsyncSession = Depends(get_db),
     engine: RiskEngineService = Depends(get_risk_engine),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> TransactionRiskResponse:
     """
     查询交易风险
-    
+
     - **tx_hash**: 交易哈希 (0x...)
     - **chain**: 链类型，默认为 ethereum
     """
     tx_hash = validate_tx_hash(tx_hash)
     chain = validate_chain(chain)
-    
+
     # 分析交易
     analysis = await engine.analyze_transaction(tx_hash, chain)
-    
+
     # 获取相关地址风险信息
     related_addresses = []
     for indicator in analysis.get("indicators", []):
@@ -71,7 +69,7 @@ async def get_transaction_risk(
                 if addr_risk:
                     from app.schemas import AddressRiskResponse
                     related_addresses.append(AddressRiskResponse.model_validate(addr_risk))
-    
+
     # 生成分析摘要
     indicators = analysis.get("indicators", [])
     summary_parts = []
@@ -84,9 +82,9 @@ async def get_transaction_risk(
             summary_parts.append(f"大额转账: {ind.get('value_eth', 0):.2f} ETH")
         elif ind.get("type") == "contract_call":
             summary_parts.append("涉及合约调用")
-    
+
     analysis_summary = "; ".join(summary_parts) if summary_parts else "暂无特殊风险指标"
-    
+
     return TransactionRiskResponse(
         tx_hash=tx_hash,
         chain=chain,
@@ -112,26 +110,26 @@ async def get_transaction(
     tx_hash: str,
     chain: str = Query(default="ethereum", description="链类型"),
     db: AsyncSession = Depends(get_db),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> TransactionResponse:
     """
     获取交易详情
-    
+
     - **tx_hash**: 交易哈希
     - **chain**: 链类型
     """
     tx_hash = validate_tx_hash(tx_hash)
     chain = validate_chain(chain)
-    
+
     tx_repo = get_container().get_transaction_repository(db)
     tx = await tx_repo.get_by_tx_hash(tx_hash, chain)
-    
+
     if not tx:
         # 尝试从 Blockscout 获取
         blockscout = get_container().blockscout
         try:
             tx_data = await blockscout.get_transaction(tx_hash)
-            
+
             value_wei = int(tx_data.get("value") or 0)  # [AUDIT FIX 2026-09-24] value 为 null 时兜底 0
             value_eth = value_wei / 10**18
 
@@ -155,14 +153,14 @@ async def get_transaction(
                 # -> fromisoformat(None) 抛 TypeError -> 500。与 value/from/to 的既有
                 # 兜底（R3-M10 / B9）对齐，改用 or 兜底。
                 block_timestamp=datetime.fromisoformat(
-                    tx_data.get("timestamp") or datetime.now(timezone.utc).isoformat()
+                    tx_data.get("timestamp") or datetime.now(UTC).isoformat()
                 ),
                 risk_score=0,
                 risk_level="low",
                 risk_indicators=[],
                 status=tx_data.get("status") or "pending",  # [AUDIT FIX 2026-12-10] pending 交易该键为 null，schema status:str 必填
                 analyzed_at=None,
-                created_at=datetime.now(timezone.utc)
+                created_at=datetime.now(UTC)
             )
         except NotFoundException:
             raise
@@ -171,10 +169,10 @@ async def get_transaction(
             # 被误报为"交易不存在"。上游故障如实上报 502。
             logger.error("transaction_fetch_upstream_error", tx_hash=tx_hash, error=str(e))
             raise
-    
+
     # 计算 ETH 值
     value_eth = int(tx.value) / 10**18 if tx.value else 0
-    
+
     response_data = {
         "id": tx.id,
         "tx_hash": tx.tx_hash,
@@ -189,13 +187,13 @@ async def get_transaction(
         "block_number": tx.block_number,
         "block_timestamp": tx.block_timestamp,
         "risk_score": tx.risk_score,
-        "risk_level": tx.risk_level.value,
+        "risk_level": tx.risk_level.value if tx.risk_level is not None else None,
         "risk_indicators": tx.risk_indicators or [],
         "status": tx.status,
         "analyzed_at": tx.analyzed_at,
         "created_at": tx.created_at
     }
-    
+
     return TransactionResponse.model_validate(response_data)
 
 
@@ -210,7 +208,7 @@ async def get_transaction(
     }
 )
 async def list_transactions(
-    address: Optional[str] = Query(default=None, description="过滤地址"),
+    address: str | None = Query(default=None, description="过滤地址"),
     chain: str = Query(default="ethereum", description="链类型"),
     min_risk_score: float = Query(default=0.0, ge=0, le=100, description="最小风险评分"),
     max_risk_score: float = Query(default=100.0, ge=0, le=100, description="最大风险评分"),
@@ -219,11 +217,11 @@ async def list_transactions(
     page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
     db: AsyncSession = Depends(get_db),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> PaginatedResponse:
     """
     获取交易列表
-    
+
     - **address**: 过滤特定地址的交易
     - **min_risk_score/max_risk_score**: 风险评分范围过滤
     """
@@ -233,7 +231,7 @@ async def list_transactions(
     if address is not None:
         address = validate_address(address)
     tx_repo = get_container().get_transaction_repository(db)
-    
+
     total, transactions = await tx_repo.list(
         chain=chain,
         address=address,
@@ -242,9 +240,9 @@ async def list_transactions(
         page=page,
         page_size=page_size
     )
-    
+
     pages = (total + page_size - 1) // page_size
-    
+
     # 构建响应
     items = []
     for tx in transactions:
@@ -263,7 +261,7 @@ async def list_transactions(
             "block_number": tx.block_number,
             "block_timestamp": tx.block_timestamp,
             "risk_score": float(tx.risk_score) if tx.risk_score else 0,
-            "risk_level": tx.risk_level.value if hasattr(tx.risk_level, 'value') else tx.risk_level,
+            "risk_level": tx.risk_level.value if tx.risk_level is not None else None,
             "risk_indicators": tx.risk_indicators or [],
             "status": tx.status,
             # [AUDIT FIX 2026-12-08] 原填 block_timestamp：区块时间不是分析时间，
@@ -271,7 +269,7 @@ async def list_transactions(
             "analyzed_at": tx.analyzed_at,
             "created_at": tx.created_at
         })
-    
+
     return PaginatedResponse(
         total=total,
         page=page,

@@ -9,7 +9,6 @@ queries now use ``sepolia`` so mainnet and testnet data cannot be mixed.
 """
 from alembic import op
 
-
 revision = "003"
 down_revision = "002"
 branch_labels = None

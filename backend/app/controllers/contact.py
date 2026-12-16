@@ -5,12 +5,13 @@ FidesOrigin 联系表单 Controller
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.controllers.request_types import HTTPRequest
 from app.core.di import get_container, get_db
 from app.core.logging import get_logger
 from app.core.security import get_current_admin_user
@@ -159,6 +160,7 @@ async def _send_notify_email(inquiry: ContactInquiry) -> None:
 
 @router.post(
     "",
+    response_model=None,
     summary="提交联系表单",
     description="官网 Contact 表单收单：校验后落库并发送通知（Webhook + 可选邮件）",
     responses={
@@ -169,9 +171,9 @@ async def _send_notify_email(inquiry: ContactInquiry) -> None:
 )
 async def submit_contact(
     body: ContactRequest,
-    request: Request,
+    request: HTTPRequest,
     db: AsyncSession = Depends(get_db),
-):
+) -> dict[str, bool | str]:
     """
     联系表单收单
 
@@ -235,6 +237,7 @@ async def submit_contact(
 
 @router.get(
     "/{inquiry_id}/receipt",
+    response_model=None,
     summary="管理员核验联系记录回执",
     description="仅返回存储回执，不返回姓名、邮箱、留言或 IP；邮件和 Webhook 投递需另行验证。",
 )
@@ -242,7 +245,7 @@ async def get_contact_receipt(
     inquiry_id: UUID,
     db: AsyncSession = Depends(get_db),
     _: str = Depends(get_current_admin_user),
-):
+) -> dict[str, bool | str | None]:
     result = await db.execute(select(ContactInquiry).where(ContactInquiry.id == inquiry_id))
     inquiry = result.scalar_one_or_none()
     if inquiry is None:

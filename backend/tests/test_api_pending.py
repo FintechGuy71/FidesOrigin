@@ -10,31 +10,26 @@ FidesOrigin API 待定测试 → 已落地（2026-09-20）
   实际用 conftest 的 client fixture + 返回数据的 mock 即可覆盖成功路径
   （并借此暴露了 id=None 撞 id:int 的 500 缺陷，已在 schemas.py 修复）。
 """
-import json
-from datetime import datetime, timezone
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import pytest
+import typing_extensions
 
 from app.schemas import MonitorStreamMessage, MonitorSubscription
+from app.services.blockscout_service import BlockscoutService
 from app.services.websocket_manager import WebSocketManager
+from tests.http_support import FakeWebSocket
 
-
-class FakeWebSocket:
-    """记录发送内容的最小 WebSocket 替身（无需真实网络握手）"""
-
-    def __init__(self):
-        self.sent = []
-        self.closed = None
-
-    async def send_json(self, payload):
-        self.sent.append(payload)
-
-    async def close(self, code=1000, reason=""):
-        self.closed = (code, reason)
+if TYPE_CHECKING:
+    from httpx import AsyncClient
 
 
 @pytest.mark.asyncio
-async def test_ws_send_message_and_rate_limit():
+async def test_ws_send_message_and_rate_limit() -> None:
     """H1/M12：send_message 正常投递、刷新活跃时间，且超过 30 条/分钟触发限速"""
     manager = WebSocketManager()
     ws = FakeWebSocket()
@@ -61,7 +56,7 @@ async def test_ws_send_message_and_rate_limit():
 
 
 @pytest.mark.asyncio
-async def test_ws_stale_cleanup_respects_activity_refresh():
+async def test_ws_stale_cleanup_respects_activity_refresh() -> None:
     """M12：刚发过消息的连接不应被 stale 清理误杀"""
     manager = WebSocketManager()
     ws = FakeWebSocket()
@@ -75,7 +70,7 @@ async def test_ws_stale_cleanup_respects_activity_refresh():
 
 
 @pytest.mark.asyncio
-async def test_ws_max_connections_capacity():
+async def test_ws_max_connections_capacity() -> None:
     """连接数达上限时拒绝新连接并 close(4003)"""
     manager = WebSocketManager()
     manager.max_connections = 1
@@ -86,7 +81,7 @@ async def test_ws_max_connections_capacity():
 
 
 @pytest.mark.asyncio
-async def test_ws_broadcast_to_address_filters_by_min_score():
+async def test_ws_broadcast_to_address_filters_by_min_score() -> None:
     """broadcast_to_address 按订阅的 min_risk_score 过滤"""
     manager = WebSocketManager()
     ws = FakeWebSocket()
@@ -99,7 +94,7 @@ async def test_ws_broadcast_to_address_filters_by_min_score():
 
 
 @pytest.mark.asyncio
-async def test_monitor_pending_auth_counter_release():
+async def test_monitor_pending_auth_counter_release() -> None:
     """H3：_release_pending_auth 递减计数器且不为负（早退路径释放口）"""
     import app.controllers.monitor as monitor
 
@@ -112,25 +107,20 @@ async def test_monitor_pending_auth_counter_release():
 
 
 @pytest.mark.asyncio
-async def test_monitor_validate_origin():
+async def test_monitor_validate_origin() -> None:
     """H-1：非生产环境放行 localhost origin，未知 origin 拒绝"""
     import app.controllers.monitor as monitor
 
-    class WS:
-        def __init__(self, headers):
-            self.headers = headers
-
-    # 无 Origin（非浏览器客户端）放行
-    assert await monitor._validate_origin(WS({})) is True
+    assert await monitor._validate_origin(FakeWebSocket(headers={})) is True
     # 允许的 localhost（非生产）
-    assert await monitor._validate_origin(WS({"origin": "http://localhost:3000"})) is True
+    assert await monitor._validate_origin(FakeWebSocket(headers={"origin": "http://localhost:3000"})) is True
     # 未知 origin 拒绝
-    assert await monitor._validate_origin(WS({"origin": "http://evil.example.com"})) is False
+    assert await monitor._validate_origin(FakeWebSocket(headers={"origin": "http://evil.example.com"})) is False
 
 
 @pytest.mark.asyncio
 @pytest.mark.noauth
-async def test_get_transaction_from_blockscout_success(client):
+async def test_get_transaction_from_blockscout_success(client: AsyncClient) -> None:
     """Blockscout 回退成功路径：DB 无记录时从上游取并返回 200（非 500）。
 
     覆盖此前被 skip 的成功分支，并回归 id=None 的 schema 修复。
@@ -139,8 +129,9 @@ async def test_get_transaction_from_blockscout_success(client):
 
     tx_hash = "0x" + "a" * 64
 
-    class DataBlockscout:
-        async def get_transaction(self, h):
+    class DataBlockscout(BlockscoutService):
+        @typing_extensions.override
+        async def get_transaction(self, tx_hash: str) -> dict[str, object]:
             return {
                 "value": "1000000000000000000",  # 1 ETH
                 "from": {"hash": "0x" + "1" * 40},
@@ -148,7 +139,7 @@ async def test_get_transaction_from_blockscout_success(client):
                 "gas_price": "20000000000",
                 "gas_used": "21000",
                 "block_number": 12345,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "status": "confirmed",
             }
 
@@ -170,14 +161,15 @@ async def test_get_transaction_from_blockscout_success(client):
 
 @pytest.mark.asyncio
 @pytest.mark.noauth
-async def test_get_transaction_blockscout_upstream_error_is_502_or_500(client):
+async def test_get_transaction_blockscout_upstream_error_is_502_or_500(client: AsyncClient) -> None:
     """R3-M8：上游故障不再伪装成 404——非 NotFound 异常如实上抛（500/502）"""
     from app.core.di import get_container
 
     tx_hash = "0x" + "b" * 64
 
-    class BoomBlockscout:
-        async def get_transaction(self, h):
+    class BoomBlockscout(BlockscoutService):
+        @typing_extensions.override
+        async def get_transaction(self, tx_hash: str) -> dict[str, object]:
             raise RuntimeError("upstream timeout")
 
     container = get_container()
@@ -194,7 +186,7 @@ async def test_get_transaction_blockscout_upstream_error_is_502_or_500(client):
 
 @pytest.mark.asyncio
 @pytest.mark.noauth
-async def test_get_transaction_from_blockscout_pending_null_fields(client):
+async def test_get_transaction_from_blockscout_pending_null_fields(client: AsyncClient) -> None:
     """Blockscout pending 交易：block_number/status/timestamp 均为 null 时仍应 200。
 
     2026-12-10 实测 https://eth.blockscout.com/api/v2（app/config.py 默认实例）
@@ -206,8 +198,9 @@ async def test_get_transaction_from_blockscout_pending_null_fields(client):
 
     tx_hash = "0x" + "d" * 64
 
-    class PendingBlockscout:
-        async def get_transaction(self, _h):
+    class PendingBlockscout(BlockscoutService):
+        @typing_extensions.override
+        async def get_transaction(self, tx_hash: str) -> dict[str, object]:
             return {
                 "value": "5854653670830000",
                 "from": {"hash": "0x" + "1" * 40},

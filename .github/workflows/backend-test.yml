@@ -53,6 +53,12 @@ jobs:
           pip install --upgrade pip
           pip install -r requirements-dev.txt
 
+      - name: Lint and strictly type-check all backend sources and tests
+        working-directory: backend
+        run: |
+          .venv/bin/ruff check .
+          .venv/bin/python -m mypy --strict .
+
       - name: Run backend tests
         env:
           TESTING: 'true'

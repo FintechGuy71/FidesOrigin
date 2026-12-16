@@ -3,14 +3,17 @@ FidesOrigin 规则 Controller（重构版）
 API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
 import hashlib
-from typing import Annotated, List, Optional
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Request, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.di import get_db, get_container
+from app.controllers.request_types import HTTPRequest
+from app.core.di import get_container, get_db
 from app.core.exceptions import NotFoundException
 from app.core.logging import get_logger
+from app.core.security import get_current_admin_user, get_current_user
+from app.repositories.rule_repository import RuleRepository
 from app.schemas import (
     ErrorResponse,
     PaginatedResponse,
@@ -18,13 +21,10 @@ from app.schemas import (
     RiskRuleResponse,
     RiskRuleUpdate,
 )
-from app.repositories.rule_repository import RuleRepository
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/rules", tags=["风险规则"])
 
-
-from app.core.security import get_current_admin_user, get_current_user
 
 
 def get_rule_repo(db: AsyncSession = Depends(get_db)) -> RuleRepository:
@@ -32,7 +32,7 @@ def get_rule_repo(db: AsyncSession = Depends(get_db)) -> RuleRepository:
     return get_container().get_rule_repository(db)
 
 
-def _resolve_audit_principal(request: Request, current_user: str) -> str:
+def _resolve_audit_principal(request: HTTPRequest, current_user: str) -> str:
     """解析一个可安全落库 / 回显 / 记日志的审计主体。
 
     [AUDIT FIX 2026-12-08 P1] get_current_user 在 API Key 模式下可能仍返回
@@ -65,18 +65,18 @@ def _resolve_audit_principal(request: Request, current_user: str) -> str:
 )
 async def get_rules(
     active_only: bool = Query(default=True, description="仅显示启用的规则"),
-    category: Optional[str] = Query(default=None, description="按类别过滤"),
-    rule_type: Optional[str] = Query(default=None, description="按类型过滤"),
+    category: str | None = Query(default=None, description="按类别过滤"),
+    rule_type: str | None = Query(default=None, description="按类型过滤"),
     # [AUDIT FIX 2026-12-08] page 加上限：原先只有 ge=1，offset=(page-1)*page_size
     # 可任意大，单条查询即可让数据库扫描并丢弃海量行（深分页 DoS）。
     page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
     repo: RuleRepository = Depends(get_rule_repo),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> PaginatedResponse:
     """
     获取风险规则列表
-    
+
     - **active_only**: 是否只显示启用的规则，默认 true
     - **category**: 按类别过滤
     - **rule_type**: 按规则类型过滤
@@ -90,9 +90,9 @@ async def get_rules(
         page=page,
         page_size=page_size
     )
-    
+
     pages = (total + page_size - 1) // page_size
-    
+
     return PaginatedResponse(
         total=total,
         page=page,
@@ -104,7 +104,7 @@ async def get_rules(
 
 @router.get(
     "/categories",
-    response_model=List[str],
+    response_model=list[str],
     summary="获取规则类别列表",
     description="获取所有可用的规则类别",
     responses={
@@ -114,8 +114,8 @@ async def get_rules(
 )
 async def get_rule_categories(
     repo: RuleRepository = Depends(get_rule_repo),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> list[str]:
     """获取规则类别列表"""
     return await repo.get_categories()
 
@@ -136,18 +136,18 @@ async def get_rule_categories(
 async def get_rule(
     rule_id: Annotated[int, Path(le=9223372036854775807)],
     repo: RuleRepository = Depends(get_rule_repo),
-    current_user: str = Depends(get_current_user)
-):
+    _current_user: str = Depends(get_current_user)
+) -> RiskRuleResponse:
     """
     获取规则详情
-    
+
     - **rule_id**: 规则 ID
     """
     rule = await repo.get_by_id(rule_id)
-    
+
     if not rule:
         raise NotFoundException("RiskRule", str(rule_id))
-    
+
     return RiskRuleResponse.model_validate(rule)
 
 
@@ -167,14 +167,14 @@ async def get_rule(
     }
 )
 async def create_rule(
-    request: Request,
+    request: HTTPRequest,
     rule: RiskRuleCreate,
     repo: RuleRepository = Depends(get_rule_repo),
     current_admin: str = Depends(get_current_admin_user)
-):
+) -> RiskRuleResponse:
     """
     创建风险规则
-    
+
     - **name**: 规则名称（唯一）
     - **description**: 规则描述
     - **rule_type**: 规则类型
@@ -196,7 +196,7 @@ async def create_rule(
         tags=[],
         created_by=_resolve_audit_principal(request, current_admin)
     )
-    
+
     return RiskRuleResponse.model_validate(new_rule)
 
 
@@ -216,15 +216,15 @@ async def create_rule(
     }
 )
 async def update_rule(
-    request: Request,
+    request: HTTPRequest,
     rule_id: Annotated[int, Path(le=9223372036854775807)],
     rule_update: RiskRuleUpdate,
     repo: RuleRepository = Depends(get_rule_repo),
     current_admin: str = Depends(get_current_admin_user)
-):
+) -> RiskRuleResponse:
     """
     更新风险规则
-    
+
     - **rule_id**: 规则 ID
     - **name**: 规则名称（可选）
     - **description**: 规则描述（可选）
@@ -247,7 +247,7 @@ async def update_rule(
         tags=rule_update.tags,
         updated_by=_resolve_audit_principal(request, current_admin)
     )
-    
+
     return RiskRuleResponse.model_validate(updated)
 
 
@@ -267,11 +267,11 @@ async def update_rule(
 async def delete_rule(
     rule_id: Annotated[int, Path(le=9223372036854775807)],
     repo: RuleRepository = Depends(get_rule_repo),
-    current_admin: str = Depends(get_current_admin_user)
-):
+    _current_admin: str = Depends(get_current_admin_user)
+) -> None:
     """
     删除风险规则
-    
+
     - **rule_id**: 规则 ID
     """
     await repo.delete(rule_id)
@@ -288,14 +288,14 @@ async def delete_rule(
     }
 )
 async def toggle_rule(
-    request: Request,
+    request: HTTPRequest,
     rule_id: Annotated[int, Path(le=9223372036854775807)],
     repo: RuleRepository = Depends(get_rule_repo),
     current_admin: str = Depends(get_current_admin_user)
-):
+) -> RiskRuleResponse:
     """
     切换规则启用状态
-    
+
     - **rule_id**: 规则 ID
     """
     rule = await repo.toggle(
