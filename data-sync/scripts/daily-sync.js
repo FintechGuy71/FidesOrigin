@@ -11,6 +11,7 @@ const { scoreToTier } = require('../src/merkleBuilder');
 const { syncProfilesToChain } = require('../src/chainProfileSync');
 const { checkContracts, checkSources, createDailyRunner } = require('../src/sepoliaPermissions');
 const { tagsForEntry } = require('../src/riskGrading');
+const { partitionListings, digest } = require('../src/dailyRelease');
 const { corroborate, withoutChainalysis } = require('../src/chainalysisCache');
 const {
   SOURCE_REGISTRY,
@@ -286,12 +287,11 @@ class DailySyncService {
       throw new Error('No signing capability configured; refusing to report skipped writes as a successful sync');
     }
     if (!dryRun && process.env.GITHUB_ACTIONS === 'true') {
-      const journal = path.join(CONFIG.logDir, 'sepolia-submissions.jsonl');
-      this.permissions = await createDailyRunner(this.wallet, process.env, CONFIG, row => {
-        fs.appendFileSync(journal, JSON.stringify(row) + '\n', { flush: true });
-      }, () => this.chainWriteLock.assertHeld());
+      const { journalPath } = require('../src/dailyHandoff');
+      this.permissions = await createDailyRunner(this.wallet, process.env, CONFIG,
+        row => this.publication.record(row), () => this.chainWriteLock.assertHeld());
       this.wallet = this.permissions.runner;
-      fs.writeFileSync(journal, '', { flag: 'wx' });
+      fs.writeFileSync(journalPath, '', { flag: 'wx' });
     }
     if (this.wallet) {
       const address = await this.wallet.getAddress();
@@ -742,7 +742,9 @@ class DailySyncService {
     // A fallback may preserve sanctions coverage. Only a complete online
     // batch can become the next comparison baseline or recovery snapshot.
     const online = consistent && accepted.every(row => !row.provenance.degraded);
-    if (opts.requireOnline && !online) throw new Error('OFAC failed source validation before publication');
+    if (opts.requireOnline && !online) {
+      throw new Error(`${sourceId === 'ofac' ? 'OFAC' : sourceId} failed source validation before publication`);
+    }
     if (isScamSniffer && !online) return [];
     if (online && !opts.dryRun) {
       const saved = writeProvenance(sourceId, {
@@ -930,6 +932,7 @@ class DailySyncService {
 
     console.log(`   Root: ${tree.root}`);
     console.log(`   Leaves: ${tree.count}`);
+    if (this.permissions && !dryRun) return tree; // No promoted files before finality.
 
     // [FIX 2026-12-09 P1] dry-run 不得覆盖线上状态：
     //   merkle-root-latest.txt 会被 CI 当作「当前根」发布（workflow），而 dry-run 从未上链；
@@ -1102,6 +1105,13 @@ class DailySyncService {
       .map(a => a.toLowerCase())
       .filter(a => !current.has(a) && !holdSet.has(a));
 
+    const manifest = this.publication?.release.manifest;
+    if (manifest) {
+      const expected = [...manifest.removed.filter(a => !manifest.repair.includes(a)),
+        ...manifest.pending_removals].sort();
+      if (digest([...delisted].sort()) !== digest(expected)) throw Error('Planned removal set changed');
+    }
+
     if (delisted.length === 0) {
       console.log('   ✅ 无下架地址');
       return { delisted: 0, addresses: [] };
@@ -1129,8 +1139,10 @@ class DailySyncService {
         const profile = await this.contract.getRiskProfile(addr);
         const lastUpdated = Number(profile[3]);
         // 合约用 block.timestamp 判定（>= 本地时间），这里取本地时间只会更保守。
-        if (lastUpdated > 0 && nowS - lastUpdated < MIN_UPDATE_INTERVAL_S) {
-          const retryInSeconds = MIN_UPDATE_INTERVAL_S - (nowS - lastUpdated);
+        if (manifest?.pending_removals.includes(addr) ||
+            (lastUpdated > 0 && nowS - lastUpdated < MIN_UPDATE_INTERVAL_S)) {
+          if (manifest && !manifest.pending_removals.includes(addr)) throw Error('Removal cooldown changed');
+          const retryInSeconds = Math.max(0, MIN_UPDATE_INTERVAL_S - (nowS - lastUpdated));
           console.warn(`      ⏳ Skipped ${addr}: inside the 1h on-chain update rate limit (retry in ${retryInSeconds}s)`);
           rateLimited.push({ address: addr, lastUpdated, retryInSeconds });
           continue;
@@ -1186,6 +1198,13 @@ class DailySyncService {
 
   // ========== 8. 写日志 ==========
   writeLog(summary) {
+    if (summary.dryRun) {
+      writeJsonAtomic(path.join(CONFIG.logDir, 'daily-preview.json'), {
+        status: 'preview', dryRun: true, timestamp: summary.timestamp,
+        stats: summary.stats, sourceHealth: summary.sourceHealth, merkle: summary.merkle,
+        candidates: summary.chainDiff.candidateCount, readErrors: summary.chainDiff.readErrors,
+      });
+    }
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const logFile = path.join(CONFIG.logDir, `sync-${timestamp}.json`);
     fs.writeFileSync(logFile, JSON.stringify(summary, null, 2));
@@ -1204,6 +1223,9 @@ class DailySyncService {
     this.lastProvenanceSummary = {};
     this.permissions = undefined;
     this.chainWriteLock = undefined;
+    this.publication = undefined;
+    this.documents = {};
+    this.sourceFacts = {};
     
     await this.init(dryRun);
     
@@ -1237,7 +1259,8 @@ class DailySyncService {
       // 1b. 逐源可信度校验（来源标识/时间戳/字段完整性/分级一致/标签规范 + 跨轮次比对）
       //     校验不通过的条目在此被剔除并计入 provenance.rejected，不进入后续写链/入库。
       fetched[src.id] = this.validateSource(src.id, raw, {
-        fetchOk, error: fetchError, dryRun, requireOnline: src.primary && !dryRun,
+        fetchOk, error: fetchError, dryRun,
+        requireOnline: !dryRun && (src.primary || (this.permissions && src.mergeIntoChain)),
       });
     }
 
@@ -1252,7 +1275,7 @@ class DailySyncService {
       .map((s) => withoutChainalysis(fetched[s.id] || []));
     // Chainalysis 仅补充本轮名单的交叉核验归因，不能单独增加地址或提高分数。
     const chainalysisData = this.loadChainalysisCache(sanctionSources);
-    const merged = this.mergeData([...sanctionSources, localData, chainalysisData]);
+    let merged = this.mergeData([...sanctionSources, localData, chainalysisData]);
     // A later risk-only upsert must never replace a sanction or its attribution.
     const sanctioned = new Set(merged.map(row => row.address.toLowerCase()));
     const scamSnifferData = this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk
@@ -1269,7 +1292,7 @@ class DailySyncService {
     }
     
     // 3. 构建 Merkle Tree
-    const tree = this.buildMerkleTree(merged, dryRun);
+    let tree = this.permissions ? null : this.buildMerkleTree(merged, dryRun);
     
     // 4. 所有链上写操作与 data-publisher 共用同一把 Redis 所有权锁。
     let chainResult;
@@ -1278,13 +1301,28 @@ class DailySyncService {
     let delistResult;
     try {
       const synchronize = async () => {
+        let onchain, review;
         if (this.permissions) {
           checkSources(this.lastProvenanceSummary);
           await checkContracts(this.provider);
+          onchain = await this.contract.getSanctionedAddresses();
+          ({ listings: merged, review } = partitionListings(merged, onchain));
+          if (review.length) console.warn(`::warning::${review.length} aggregation-only discoveries await review`);
         }
-        chainResult = await this.syncToChain(merged, dryRun, (profiles) => {
+        if (this.permissions) tree = this.buildMerkleTree(merged, dryRun);
+        chainResult = await this.syncToChain(merged, dryRun, async profiles => {
           initialProfiles = profiles;
-          this.permissions?.setPlan(merged, tree.root, profiles);
+          if (this.permissions) {
+            const { prepareDaily } = require('./prepare-daily');
+            this.publication = await prepareDaily({
+              contract: this.contract, sanctioned: onchain, entries: merged, root: tree.root,
+              evidenceAt: new Date(startTime).toISOString(), initialProfiles: profiles, review,
+              riskOnly: scamSnifferData.map(row => row.address),
+              online: { ofac: this.primarySourceOk, hmt: this.hmtSourceOk, openSanctions: this.openSanctionsOk },
+              documents: this.documents, facts: this.sourceFacts,
+            });
+            this.permissions.setPlan(merged, tree.root, profiles);
+          }
         });
         if (this.permissions && (chainResult.ok !== true || chainResult.skipped)) {
           throw new Error('Risk profiles not confirmed. Stopping before root publication and delisting.');
@@ -1294,7 +1332,7 @@ class DailySyncService {
           throw new Error('Merkle root not confirmed. Stopping before delisting.');
         }
         delistResult = await this.syncDelisted(merged, dryRun);
-        if (this.permissions && (delistResult.ok === false || delistResult.reason === 'read-failed')) {
+        if (this.permissions && (delistResult.ok === false || delistResult.skipped)) {
           throw new Error('Delisting not verified. Stopping before database writes.');
         }
       };
@@ -1337,7 +1375,7 @@ class DailySyncService {
     // 4c. 同步到后端 DB，并显式记录成功、跳过或失败，禁止含糊的“整体成功”。
     const backendDbResults = [];
     let backendDbError = null;
-    if (!dryRun) {
+    if (!dryRun && !this.permissions) {
       // [FIX 2026-12-09 P2] 记录后端库 URL 来自哪个变量（只记变量名，绝不记值）。
       const backendUrlSource = process.env.BACKEND_DATABASE_URL
         ? 'BACKEND_DATABASE_URL'
@@ -1367,7 +1405,7 @@ class DailySyncService {
     }
 
     // 5. 保存
-    if (dryRun || !backendDbError) this.saveDatabase(merged, dryRun);
+    if (dryRun || (!this.permissions && !backendDbError)) this.saveDatabase(merged, dryRun);
     
     // 6. 汇总
     //    stats.sources 由注册表驱动 —— 新增源自动出现在汇总里，不会漏统计。
@@ -1395,7 +1433,7 @@ class DailySyncService {
       merkleOnChain: merkleResult,
       delist: delistResult,
       backendDb: {
-        status: dryRun ? 'not_run' : backendDbError ? 'failed'
+        status: dryRun ? 'not_run' : this.permissions ? 'pending_finality' : backendDbError ? 'failed'
           : backendDbResults.length > 0 && backendDbResults.every(result => result && result.skipped) ? 'skipped' : 'success',
         results: backendDbResults,
         error: backendDbError,
@@ -1459,6 +1497,11 @@ class DailySyncService {
     if (unhealthySources.length > 0) {
       await sendAlert(`Risk data sources unhealthy: ${unhealthySources.join(', ')}; delisting protection remains active`);
     }
+    if (this.permissions) {
+      this.publication.seal(summary);
+      console.log('Prepared the daily release. Database publication awaits independent finality.');
+      return summary;
+    }
     // 同步日志写入前完成独立的只读验收，报告与本次汇总使用同一文件。
     // [AUDIT FIX 2026-12-08 P1] dry-run 时链上什么都没推，verifyDailyRuntime 会拿
     // 「未推送的 root」去和链上比对，必然失败并让 main() 以 exit 1 结束 ——
@@ -1502,6 +1545,10 @@ async function main() {
 
   try {
     const result = await service.run(dryRun);
+    if (service.publication && !dryRun && result.backendDb.status === 'pending_finality') {
+      service.provider?.destroy();
+      return;
+    }
     const { recordEvidence } = require('../src/dailyEvidence');
     const verified = recordEvidence(result);
 
@@ -1573,7 +1620,11 @@ async function main() {
 
     process.exit(0);
   } catch (e) {
-    console.error('\n💥 Fatal error:', e);
+    if (process.env.GITHUB_ACTIONS === 'true' && !dryRun) {
+      console.error('Daily release stopped. Reconcile the original journal before recovery.');
+    } else {
+      console.error('\n💥 Fatal error:', e);
+    }
     process.exit(1);
   }
 }

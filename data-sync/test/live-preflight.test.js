@@ -82,7 +82,7 @@ test('the live job reserves 15 minutes for setup, tests and archive upload', () 
   const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
   const job = Number(workflow.match(/^    timeout-minutes: (\d+)/m)[1]);
   const steps = [...workflow.matchAll(/^        timeout-minutes: (\d+)/gm)].map(match => Number(match[1]));
-  assert.deepEqual(steps, [3, 27, 30]);
+  assert.deepEqual(steps, [3, 27, 30, 8]);
   assert.equal(job - steps.reduce((sum, limit) => sum + limit, 0), 15);
 });
 
@@ -156,4 +156,23 @@ test('a dry run can preview cached OFAC profiles without Redis, but a live run m
   assert.equal(preview.chain.toWrite, 1);
   assert.equal(preview.sourceHealth.ofac, false);
   await assert.rejects(service.run(false), /online OFAC/);
+});
+
+test('only a successful live finality check can reach keyless database publication', () => {
+  const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
+  const steps = workflow.split(/^      - name: /m);
+  const finality = steps.find(s => s.includes('node scripts/verify-daily-finality.js'));
+  const publish = steps.find(s => s.includes('node scripts/publish-daily.js'));
+  assert.ok(publish && steps.indexOf(publish) > steps.indexOf(finality));
+  assert.ok(!finality.includes('secrets.'));
+  assert.match(publish, /steps\.daily\.outcome == 'success'/);
+  assert.match(publish, /steps\.finality\.outcome == 'success'/);
+  assert.match(publish, /steps\.daily\.outputs\.handoff/);
+  assert.match(publish, /steps\.finality\.outputs\.proof/);
+  assert.match(publish, /secrets\.BACKEND_DATABASE_URL/);
+  assert.doesNotMatch(publish, /PRIVATE_KEY|SYNC_PRIVATE|ALLOW_LOCAL_SIGNER/);
+  assert.equal(workflow.match(/secrets\.DEPLOYER_PRIVATE_KEY/g)?.length, 1);
+  const upload = steps.find(s => s.includes('actions/upload-artifact@'));
+  assert.match(upload, /daily-publication\.json/);
+  assert.doesNotMatch(upload, /RUNNER_TEMP|cache\/|logs\/\s*\n/);
 });

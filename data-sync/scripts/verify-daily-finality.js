@@ -2,10 +2,10 @@
 
 // This step receives no wallet, signer credentials, or RPC URL from the sync step.
 const fs = require('node:fs');
-const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { Interface, Transaction, getAddress, isHexString, keccak256, toQuantity } = require('ethers');
-const { digest } = require('../src/dailyRelease');
+const { digest, validateFinality } = require('../src/dailyRelease');
+const { readJournal, readStage, proofPath, report } = require('../src/dailyHandoff');
 const { OWNER, RISK, MERKLE } = require('../src/sepoliaPermissions');
 
 const { readPair, readOnly: rpc } = require('../src/sepoliaRead');
@@ -289,26 +289,23 @@ function submissions(records, { requireSigned = false } = {}) {
 }
 
 async function main() {
-  const logs = path.resolve(__dirname, '../logs');
-  const rows = fs
-    .readFileSync(path.join(logs, 'sepolia-submissions.jsonl'), 'utf8')
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-  const verified = await verifyAll(submissions(rows, { requireSigned: true }));
-  fs.writeFileSync(
-    path.join(logs, 'sepolia-finality.json'),
-    JSON.stringify(
-      {
-        checkedAt: new Date().toISOString(),
-        chainId: 11155111,
-        operator: OWNER,
-        verified,
-      },
-      null,
-      2
-    )
-  );
+  const rows = readJournal();
+  const env = process.env;
+  const stage = env.DAILY_STAGE_PASSED === 'true' ? readStage(env, rows) : null;
+  const verified = await verifyAll(submissions(rows, { requireSigned: Boolean(stage) }));
+  const proof = {
+    checkedAt: new Date().toISOString(), chainId: 11155111, operator: OWNER,
+    verified, journal_digest: digest(rows),
+  };
+  if (stage) {
+    proof.version = stage.release.version;
+    proof.snapshot = await verifySnapshot(stage.release.manifest, verified);
+    proof.checkedAt = new Date().toISOString();
+    validateFinality(stage.release, rows, proof);
+    report(stage.release, 'finalized', { snapshot: proof.snapshot });
+  }
+  fs.writeFileSync(proofPath, JSON.stringify(proof, null, 2), { flush: true });
+  if (stage) fs.appendFileSync(env.GITHUB_OUTPUT, 'proof=' + digest(proof) + '\n');
   const lines = ['## Sepolia finality', '', 'Finalized transactions | ' + verified.length, ''];
   for (const row of verified) {
     lines.push(
@@ -324,6 +321,8 @@ async function main() {
     );
   }
   if (!verified.length) lines.push('No transactions submitted.');
+  if (stage) lines.push('Checked ' + proof.snapshot.verified_profiles +
+    ' profiles at finalized block ' + proof.snapshot.block_number + ' on both readers.');
   if (process.env.GITHUB_STEP_SUMMARY)
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
   console.log('Verified finalized transactions:', verified.length);

@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { ZeroAddress } = require('ethers');
-const { normalizeTarget, tagToBytes32 } = require('./chainProfileSync');
+const { normalizeTarget, tagToBytes32, fingerprint } = require('./chainProfileSync');
 const { TAG_BY_STRING } = require('./riskGrading');
 const { buildMerkleTree } = require('./merkleBuilder');
 
@@ -79,15 +79,18 @@ async function planRemovals(contract, entries, sanctioned, prior, now) {
 
 function planDailyRelease(input) {
   const {
-    entries, root, evidenceAt, runId, commit, changed, initialProfiles, review,
+    entries, root, evidenceAt, runId, commit, initialProfiles, review,
     removed, pending, repair = [], riskOnly, online, previous, documents = {}, facts = {},
   } = input;
   if (previous) insist(previous.version === digest(previous.manifest), 'previous version changed');
   insist(entries.length && buildMerkleTree(entries).root === root, 'root does not match members');
   const members = {};
+  const changed = [];
   addresses([...entries.map(row => row.address), ...removed, ...pending, ...review]);
   for (const row of entries) {
     const target = normalizeTarget(row, { initialProfiles });
+    const current = initialProfiles.get(row.address.toLowerCase());
+    if (!current || fingerprint(current) !== fingerprint(target)) changed.push(row.address);
     const ids = sourceIds(row);
     insist(ids.length && target.sanctioned && row.sources.every(s =>
       s === 'Chainalysis' || ids.some(id => sources[id].tag === s)), 'unverified source');
