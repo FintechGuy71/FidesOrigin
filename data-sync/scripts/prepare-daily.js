@@ -24,6 +24,7 @@ async function reconcile({ previous, prepared }, verify = verifyAll) {
 
 async function prepareDaily({ contract, provider, currentRoot, batchSize, sanctioned, entries, ...input }, env = process.env) {
   const history = await withBackend(readHistory);
+  if (history.storage !== 'postgres') throw Error('Migration 009 required before signing');
   const prior = await reconcile(history);
   const removals = await planRemovals(contract, entries, sanctioned, prior, Math.floor(Date.now() / 1000));
   const release = planDailyRelease({
@@ -34,11 +35,7 @@ async function prepareDaily({ contract, provider, currentRoot, batchSize, sancti
     entries, input.initialProfiles, batchSize);
   release.version = digest(release.manifest);
   savePlan(release, env);
-  if (history.storage === 'postgres') {
-    await withBackend(client => prepare(client, release));
-  } else {
-    console.warn('::warning::Migration 009 missing. No durable version pointer or cross-run journal. Check the redacted release artifact.');
-  }
+  await withBackend(client => prepare(client, release));
   report(release, 'prepared');
 
   const journal = [];
@@ -47,9 +44,7 @@ async function prepareDaily({ contract, provider, currentRoot, batchSize, sancti
     async record(operation) {
       const row = { ...operation, version: release.version };
       fs.appendFileSync(journalPath, JSON.stringify(row) + '\n', { flush: true });
-      if (release.storage === 'postgres') {
-        await withBackend(client => appendRecord(client, release, journal, row));
-      }
+      await withBackend(client => appendRecord(client, release, journal, row));
       journal.push(row);
     },
     seal(summary) {

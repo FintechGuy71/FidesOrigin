@@ -9,26 +9,49 @@ function requireState(ok, reason) {
 async function writeRows(client, count, operation, sql, params) {
   const result = await client.query(sql, params);
   requireState(result.rowCount === count, operation + ' row count mismatch');
+  return result;
 }
 
-// Schema 009 is additive. No error, permissions failure, or partial migration
-// can be interpreted as an installation predating the journal.
-async function readHistory(client) {
+// The API takes the shared form of this key before it rechecks the active
+// version. Never hold this transaction open across an RPC or a signature.
+async function transaction(client, chain, operation) {
+  await client.query('BEGIN');
+  try {
+    await client.query('SET LOCAL synchronous_commit = on');
+    if (chain) await client.query(
+      "SELECT pg_advisory_xact_lock(hashtext('fidesorigin.daily.release'), hashtext($1))", [chain]);
+    const result = await operation();
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  }
+}
+
+async function journalStorage(client) {
   const { rows: [schema] } = await client.query(`
     SELECT to_regclass('daily_sync_releases') IS NOT NULL AS releases,
            to_regclass('daily_sync_outbox') IS NOT NULL AS outbox,
-           has_table_privilege(to_regclass('daily_sync_releases'), 'SELECT')
+           current_setting('transaction_read_only') = 'off'
+             AND has_table_privilege(to_regclass('daily_sync_releases'), 'SELECT')
              AND has_table_privilege(to_regclass('daily_sync_releases'), 'INSERT')
              AND has_table_privilege(to_regclass('daily_sync_releases'), 'UPDATE')
              AND has_table_privilege(to_regclass('daily_sync_outbox'), 'INSERT')
              AND has_table_privilege(to_regclass('address_risks'), 'SELECT')
              AND has_table_privilege(to_regclass('address_risks'), 'INSERT')
              AND has_table_privilege(to_regclass('address_risks'), 'UPDATE') AS writable`);
-  if (schema?.releases === false && schema.outbox === false) {
-    return { storage: 'compatibility', previous: null, prepared: [] };
-  }
+  if (schema?.releases === false && schema.outbox === false) return 'compatibility';
   requireState(schema?.releases === true && schema.outbox === true, 'incomplete journal schema');
   requireState(schema.writable === true, 'missing publication or journal privileges');
+  return 'postgres';
+}
+
+// Older installations can be identified for read-only diagnostics. Both
+// preflight and the live preparation step require migrated, writable tables.
+async function readHistory(client) {
+  const storage = await journalStorage(client);
+  if (storage !== 'postgres') return { storage, previous: null, prepared: [] };
   const { rows } = await client.query(`
     SELECT version, status, manifest, journal FROM daily_sync_releases
     WHERE chain = 'sepolia' AND status IN ('active', 'prepared') ORDER BY version`);
@@ -47,23 +70,27 @@ async function readHistory(client) {
 async function prepare(client, release) {
   checkRelease(release);
   const { version, manifest: m } = release;
-  await writeRows(client, 1, 'prepare', `
+  await transaction(client, m.chain, () => writeRows(client, 1, 'prepare', `
     INSERT INTO daily_sync_releases (chain, version, previous_version, status, manifest)
     SELECT 'sepolia', $1, $2, 'prepared', $3::jsonb
     WHERE (SELECT version FROM daily_sync_releases WHERE chain = 'sepolia' AND status = 'active')
           IS NOT DISTINCT FROM $2
       AND NOT EXISTS (SELECT FROM daily_sync_releases WHERE chain = 'sepolia'
         AND status = 'prepared' AND NOT (version = ANY($4::text[])))`,
-  [version, m.previous_version, JSON.stringify(m), m.recovered.map(row => row.version)]);
+  [version, m.previous_version, JSON.stringify(m), m.recovered.map(row => row.version)]));
 }
 
 // Each append is its own acknowledged commit before the next irreversible step.
 // Compare the full prefix to prevent accidental forks of the same journal.
 async function appendRecord(client, release, prefix, row) {
-  await writeRows(client, 1, 'journal', `
-    UPDATE daily_sync_releases SET journal = journal || $1::jsonb
-    WHERE chain = 'sepolia' AND version = $2 AND status = 'prepared' AND journal = $3::jsonb`,
-  [JSON.stringify([row]), release.version, JSON.stringify(prefix)]);
+  await transaction(client, null, async () => {
+    const { rows } = await writeRows(client, 1, 'journal', `
+      UPDATE daily_sync_releases SET journal = journal || $1::jsonb
+      WHERE chain = 'sepolia' AND version = $2 AND status = 'prepared' AND journal = $3::jsonb
+      RETURNING journal`, [JSON.stringify([row]), release.version, JSON.stringify(prefix)]);
+    requireState(Array.isArray(rows?.[0]?.journal) &&
+      digest(rows[0].journal) === digest([...prefix, row]), 'journal acknowledgement mismatch');
+  });
 }
 
 function recoveryRef(row) {
@@ -105,4 +132,4 @@ async function activate(client, release, journal, proof, database) {
     INSERT INTO daily_sync_outbox (chain, version) VALUES ('sepolia', $1)`, [version]);
 }
 
-module.exports = { readHistory, prepare, appendRecord, activate, recoveryRef };
+module.exports = { transaction, journalStorage, readHistory, prepare, appendRecord, activate, recoveryRef };

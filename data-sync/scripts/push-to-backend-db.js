@@ -8,7 +8,7 @@
 const { Client } = require('pg');
 const { sharedRiskLevel, tagsForEntry } = require('../src/riskGrading');
 const { databaseChanges, validateFinality } = require('../src/dailyRelease');
-const { activate, readHistory } = require('../src/dailyStore');
+const { activate, journalStorage, transaction } = require('../src/dailyStore');
 
 function backendClient(url, env = process.env) {
   const ssl = env.DB_SSL === 'disable'
@@ -40,12 +40,7 @@ async function requireBackend(env = process.env, connect = backendClient) {
   try {
     client = connect(env.BACKEND_DATABASE_URL, env);
     await client.connect();
-    const { rows } = await client.query(`
-      SELECT current_setting('transaction_read_only') = 'off'
-        AND has_table_privilege('address_risks', 'SELECT')
-        AND has_table_privilege('address_risks', 'INSERT')
-        AND has_table_privilege('address_risks', 'UPDATE') AS ready`);
-    if (rows[0]?.ready !== true) throw Error('permissions');
+    if ((await journalStorage(client)) !== 'postgres') throw Error('Missing migration 009');
   } catch {
     throw Error('Backend database not ready for sync');
   } finally {
@@ -138,7 +133,14 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
   const client = backendClient(url);
   try {
     await client.connect();
-    await client.query('BEGIN');
+    const receipt = await transaction(client, chain, writeProfiles);
+    console.log(`   ✅ Backend DB sync complete: ${receipt.upserted} upserted, ${receipt.delisted} delisted`);
+    return receipt;
+  } finally {
+    await client.end();
+  }
+
+  async function writeProfiles() {
     let upserted = 0;
     const CHUNK = 25;
     for (let i = 0; i < entries.length; i += CHUNK) {
@@ -233,20 +235,9 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
     if (publication) {
       const { release, journal, proof } = publication;
       validateFinality(release, journal, proof);
-      if (release.storage === 'postgres') {
-        await activate(client, release, journal, proof, { upserted, delisted });
-      } else if ((await readHistory(client)).storage !== 'compatibility') {
-        throw Error('Journal schema changed during publication');
-      }
+      await activate(client, release, journal, proof, { upserted, delisted });
     }
-    await client.query('COMMIT');
-    console.log(`   ✅ Backend DB sync complete: ${upserted} upserted, ${delisted} delisted`);
     return { upserted, delisted };
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw error;
-  } finally {
-    await client.end();
   }
 }
 

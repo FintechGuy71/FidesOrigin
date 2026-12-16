@@ -17,7 +17,11 @@ function database(t, respond) {
     async end() { events.push('end'); },
     async query(sql, params) {
       const command = sql.trim().split(/\s+/)[0];
-      events.push(command);
+      if (sql.includes('pg_advisory_xact_lock(')) {
+        assert.match(sql, /hashtext\('fidesorigin\.daily\.release'\)/);
+        assert.deepEqual(params, ['sepolia']);
+        events.push('LOCK');
+      } else events.push(command);
       if (command === 'INSERT' || command === 'UPDATE') return respond(command, params);
       return { rows: [], rowCount: null };
     },
@@ -32,7 +36,7 @@ function database(t, respond) {
 test('a delisting that updated zero backend rows rolls back the entire publication', async t => {
   const events = database(t, () => ({ rowCount: 0, rows: [] }));
   await assert.rejects(pushToBackendDb([], [entry(1).address]), /delist/i);
-  assert.deepEqual(events, ['BEGIN', 'UPDATE', 'ROLLBACK', 'end']);
+  assert.deepEqual(events, ['BEGIN', 'SET', 'LOCK', 'UPDATE', 'ROLLBACK', 'end']);
 });
 
 const listed = Array.from({ length: 51 }, (_, i) => entry(i + 1));
@@ -59,7 +63,7 @@ test('a short or incorrect second batch cannot make the first 25 rows visible', 
         return result;
       });
       await assert.rejects(pushToBackendDb(listed), /upsert|connection/i);
-      assert.deepEqual(events, ['BEGIN', 'INSERT', 'INSERT', 'ROLLBACK', 'end']);
+      assert.deepEqual(events, ['BEGIN', 'SET', 'LOCK', 'INSERT', 'INSERT', 'ROLLBACK', 'end']);
     });
   }
 });

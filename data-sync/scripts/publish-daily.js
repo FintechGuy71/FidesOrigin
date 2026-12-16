@@ -29,7 +29,7 @@ async function publishDaily(env, journal, proof) {
   if (tree.root !== release.manifest.root || tree.count !== stats.merged) throw Error('Cache input changed');
 
   const receipt = await publishFinalized(release, journal, proof);
-  const status = release.storage === 'postgres' ? 'active' : 'compatibility_committed';
+  const status = 'active';
   const detail = { snapshot: proof.snapshot, database: receipt, cache: 'pending' };
   report(release, status, detail);
   try {

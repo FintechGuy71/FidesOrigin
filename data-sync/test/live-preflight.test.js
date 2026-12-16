@@ -12,7 +12,7 @@ test('the database must exist, be writable and support the required privileges b
     connect: async () => log.push('connected'),
     query: async (sql) => {
       log.push(sql);
-      return { rows: [{ ready: true }] };
+      return { rows: [{ releases: true, outbox: true, writable: true }] };
     },
     end: async () => log.push('closed'),
   };
@@ -27,7 +27,9 @@ test('the database must exist, be writable and support the required privileges b
   assert.match(log[1], /^\s*SELECT/i);
   assert.match(log[1], /has_table_privilege/);
   assert.match(log[1], /transaction_read_only/);
-  client.query = async () => ({ rows: [{ ready: false }] });
+  client.query = async () => ({ rows: [{ releases: false, outbox: false, writable: true }] });
+  await assert.rejects(requireBackend(options, () => client), /not ready/);
+  client.query = async () => ({ rows: [{ releases: true, outbox: true, writable: false }] });
   await assert.rejects(
     requireBackend(options, () => client),
     /not ready/
