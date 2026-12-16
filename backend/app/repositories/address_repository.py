@@ -439,13 +439,16 @@ class AddressRepository:
         self,
         address: str,
         limit: int = 20,
-        severity: str | None = None
+        severity: str | None = None,
+        *,
+        chain: str = "ethereum",
     ) -> list[RiskEvent]:
         """获取地址风险事件"""
         address = _normalize_address(address)
         query = select(RiskEvent).where(
-            RiskEvent.address == address
-        ).order_by(RiskEvent.created_at.desc()).limit(limit)
+            RiskEvent.address == address,
+            RiskEvent.details["chain"].as_string() == chain,
+        ).order_by(RiskEvent.created_at.desc(), RiskEvent.id.desc()).limit(limit)
 
         if severity:
             try:
@@ -469,7 +472,9 @@ class AddressRepository:
         description: str,
         tx_hash: str | None = None,
         details: dict[str, object] | None = None,
-        triggered_rules: list[str] | None = None
+        triggered_rules: list[str] | None = None,
+        *,
+        chain: str = "ethereum",
     ) -> RiskEvent:
         """创建风险事件"""
         address = _normalize_address(address)
@@ -479,7 +484,7 @@ class AddressRepository:
             address=address,
             tx_hash=tx_hash,
             description=description,
-            details=details or {},
+            details={**(details or {}), "chain": chain},
             triggered_rules=triggered_rules or [],
             is_notified=False
         )
@@ -491,14 +496,9 @@ class AddressRepository:
     async def get_recent_events(
         self,
         address: str,
-        limit: int = 5
+        limit: int = 5,
+        *,
+        chain: str = "ethereum",
     ) -> list[RiskEvent]:
         """获取最近的风险事件"""
-        address = _normalize_address(address)
-        result = await self.db.execute(
-            select(RiskEvent)
-            .where(RiskEvent.address == address)
-            .order_by(RiskEvent.created_at.desc())
-            .limit(limit)
-        )
-        return list(result.scalars().all())
+        return await self.get_events(address, limit=limit, chain=chain)

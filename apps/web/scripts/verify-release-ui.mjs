@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { EVIDENCE_VERSION, RELEASE_EVIDENCE_URL, RELEASE_URL } from '../lib/verification-release.mjs';
 import { checkEvidenceLinks, verifyEvidenceArchive } from './verify-evidence.mjs';
 import { readRiskCount } from './wait-production.mjs';
+import decision from '../../api/lib/decision.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:7100';
@@ -221,17 +222,25 @@ async function verifyLiveQuery(browser) {
   await page.goto(`${base}/verification`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await readMetrics(page);
   const input = page.locator('input[placeholder*="0x"]').first();
-  await input.fill('0x101ce0cedd142f199c9ef61739ae59b6611a0fc0');
+  const reference = '0x101ce0cedd142f199c9ef61739ae59b6611a0fc0';
+  await input.fill(reference);
   const responsePromise = page.waitForResponse(response => response.url().includes('/api/v1/public/risk-check'), { timeout: 60000 });
   await page.getByRole('button', { name: 'Screen', exact: true }).click();
   const response = await responsePromise;
   assert.strictEqual(response.status(), 200);
   const payload = await response.json();
-  assert.strictEqual(payload.risk_score, 75);
-  assert.ok(payload.tags.includes('SCAM_SNIFFER'));
-  await page.getByText('75/100', { exact: false }).waitFor({ state: 'visible' });
+  // The reference address can move between lists or be removed. Check the
+  // current, versioned result and its rendering instead of a historical score.
+  assert.ok(payload.screening && decision.matchesScope(payload, reference, {
+    chain: 'sepolia', fields: { operation: 'screen' },
+  }), 'The live page did not receive a scoped decision');
+  if (payload.screening.community_listed === true) {
+    assert.ok(payload.risk_factors.some(factor => factor.name === 'scam_list') ||
+      payload.screening.action === 'block', 'Community evidence was ignored');
+  }
+  await page.getByText(`${payload.risk_score}/100`, { exact: false }).waitFor({ state: 'visible' });
   await screenshot(page, 'live-query.jpg');
-  result.checks.liveQuery = { page: '/verification', http: response.status(), riskScore: payload.risk_score, tags: payload.tags };
+  result.checks.liveQuery = { page: '/verification', http: response.status(), riskScore: payload.risk_score, action: payload.screening.action, quality: payload.screening.quality };
   await context.close();
 }
 

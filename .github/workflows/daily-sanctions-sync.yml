@@ -52,8 +52,8 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.run_attempt == '1' || inputs.dry_run == true)
     runs-on: ubuntu-latest
-    # 预检 3 分钟、同步 27 分钟、最终确认 30 分钟，另留 15 分钟安装、测试和上传。
-    timeout-minutes: 75
+    # 预检 3 分钟、同步 27 分钟、终局 30 分钟、发布 8 分钟，另留 15 分钟安装、测试和上传。
+    timeout-minutes: 83
     # 真实写入必须持锁，演练不连接 Redis。服务容器仅供本次作业使用。
     # 跨平台写入须配置共享 Redis 并启用 CHAIN_WRITE_REDIS_REQUIRED，禁止回退至本地实例。
     services:
@@ -163,12 +163,32 @@ jobs:
           fi
 
       - name: Verify Sepolia finality
+        id: finality
         if: >-
           ${{ !cancelled() && steps.daily.outcome != 'skipped' &&
           (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') }}
         timeout-minutes: 30
         working-directory: data-sync
+        env:
+          DAILY_STAGE_PASSED: ${{ steps.daily.outcome == 'success' }}
+          DAILY_HANDOFF_SHA256: ${{ steps.daily.outputs.handoff }}
         run: node scripts/verify-daily-finality.js
+
+      - name: Activate the finalized daily release
+        if: >-
+          ${{ success() && steps.daily.outcome == 'success' && steps.finality.outcome == 'success' &&
+          (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') }}
+        timeout-minutes: 8
+        working-directory: data-sync
+        env:
+          DAILY_HANDOFF_SHA256: ${{ steps.daily.outputs.handoff }}
+          DAILY_PROOF_SHA256: ${{ steps.finality.outputs.proof }}
+          BACKEND_SYNC_REQUIRED: 'true'
+          BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
+          CHAIN_ID: '11155111'
+          RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
+          MERKLE_REGISTRY_ADDRESS: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B'
+        run: node scripts/publish-daily.js
 
       - name: Upload sync logs
         if: always()
@@ -176,9 +196,10 @@ jobs:
         with:
           name: sanctions-sync-logs-${{ github.run_number }}
           path: |
-            data-sync/logs/
-            data-sync/cache/merkle-root-latest.txt
-            data-sync/cache/merkle-tree.json
-            data-sync/cache/provenance/
+            data-sync/logs/sepolia-submissions.jsonl
+            data-sync/logs/sepolia-finality.json
+            data-sync/logs/daily-publication.json
+            data-sync/logs/daily-preview.json
+            data-sync/logs/sync-${{ github.run_id }}.json
           retention-days: 30
           if-no-files-found: warn

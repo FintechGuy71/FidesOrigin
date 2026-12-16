@@ -26,7 +26,8 @@ export function toAddressRisk(result: RiskCheckResult): AddressRisk {
     address: result.address,
     chain: result.chain,
     type: result.addressType || 'unknown',
-    knownAddress: result.knownAddress ?? result.known_address ?? (level === 'unknown' ? false : undefined),
+    knownAddress: result.knownAddress ?? result.known_address ?? result.screening?.known_address
+      ?? (level === 'unknown' ? false : undefined),
     risk: {
       score: result.risk_score ?? result.overallScore ?? 0,
       level,
@@ -35,7 +36,10 @@ export function toAddressRisk(result: RiskCheckResult): AddressRisk {
     flags: (result.risk_factors ?? result.flags ?? []).map((factor) => (
       typeof factor === 'string' ? factor : factor.name || 'suspicious_activity'
     ) as AddressRisk['flags'][number]),
-    assessedAt: result.timestamp || new Date().toISOString(),
+    assessedAt: result.screening?.evaluated_at ?? result.timestamp ?? null,
+    ...(result.screening ? { screening: result.screening } : {}),
+    ...(result.index !== undefined ? { index: result.index } : {}),
+    ...(result.error_code ? { errorCode: result.error_code } : {}),
   };
 }
 

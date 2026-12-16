@@ -28,7 +28,8 @@ export default function ContentDocsSdkJP() {
 
 
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST SDK v0.3.5</span></h1>
+      <h1>SDK <span className="docs-version">REST SDK v0.4.0 · 候補版</span></h1>
+      <p className="docs-note">サンプルはリリース候補版向けです。導入済みのバージョンと提供元を確認してください。旧版の真偽値だけで送金を承認しないでください。</p>
       <p className="docs-lead">REST API 統合、読み取り専用オンチェーンクエリ、明示的に設定するコントラクト制御のための JavaScript SDK。</p>
 
       <h2>Packages</h2>
@@ -100,9 +101,12 @@ export default function ContentDocsSdkJP() {
         </div>
         <pre tabIndex={0}><code>const result = await fides.checkRisk(&#123;
 {"\n  "}address: '0x0000000000000000000000000000000000000001',
-{"\n  "}chainId: 11155111
+{"\n  "}chainId: 11155111,
+{"\n  "}asset: 'native',
+{"\n  "}operation: 'transfer'
 {"\n"}&#125;);
 {"\n"}
+{"\n"}console.log(result.screening?.action, result.screening?.reason_codes);
 {"\n"}console.log(result.risk_level); // UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL
 {"\n"}console.log(result.risk_score);   // 0-100
 {"\n"}console.log(result.risk_factors); // リスクフラグの配列</code></pre>
@@ -168,7 +172,7 @@ export default function ContentDocsSdkJP() {
       </div>
 
 
-      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.1.0</span></h2>
+      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · 候補版</span></h2>
       <p>コントラクトと直接連携するには、上記の GitHub Packages レジストリ設定で On-Chain SDK を使用します。読み取り専用の <code>eth_call</code> クエリ自体にトランザクション手数料は不要です。状態変更トランザクション内で view 関数を呼び出す場合は、そのトランザクション内でガスを消費します。</p>
 
       <h3>インストール</h3>
@@ -195,6 +199,7 @@ export default function ContentDocsSdkJP() {
 {"\n"}const addresses = &#123;
 {"\n  "}complianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E',
 {"\n  "}riskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',
+{"\n  "}merkleRiskRegistry: '{deployments.networks.sepolia.current.MerkleRiskRegistry}',
 {"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA'
 {"\n"}&#125;;
 {"\n"}
@@ -236,10 +241,13 @@ export default function ContentDocsSdkJP() {
         <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile(sender);
 {"\n"}console.log(profile.riskScore, profile.tier, profile.isSanctioned);
 {"\n"}
-{"\n"}const sanctioned = await sdk.isSanctioned(sender);
+{"\n"}const check = await sdk.getSanctionStatus(sender);
+{"\n"}console.log(check.status, check.quality, check.scope, check.blockHash);
+{"\n"}if (check.status === 'unknown') throw new Error(check.reasonCode);
 {"\n"}const tier = await sdk.getRiskTier(sender);
 {"\n"}const tags = await sdk.getTags(sender);</code></pre>
       </div>
+      <p className="docs-note">証明が無効または未提示の場合、リストへの掲載は確認できないことがあります。100点だけで制裁リストへの掲載は確定しません。対象範囲とブロックを確認してください。この結果は送金を承認しません。</p>
 
       <h3>イベントリスナー</h3>
       <p className="docs-note">Sepolia エンジンは送金後のフックで <code>TransferRecorded</code> を発行します。<code>success</code> が示すのは送金の成否のみで、コンプライアンス判定は含まれません。SDK はプロファイル更新から制裁対象の通知を生成します。監視の終了時に <code>stopListening()</code> を呼び出します。</p>

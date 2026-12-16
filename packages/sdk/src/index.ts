@@ -15,6 +15,7 @@ export {
 
 // Core Client
 export { FidesOriginClient } from './client';
+export { verifyScreeningDigest } from './screening';
 export { isValidChainId, validateChainId, validateAmount, isValidAddress, resolveChainId } from './client';
 export type { ClientOptions, FidesOriginConfig, FidesOriginClientConfig } from './types';
 
@@ -73,10 +74,16 @@ export {
 
 export type {
   AddressRisk,
+  BatchRiskCheckInput,
+  BatchRiskCheckResult,
   BatchRiskCheckResponse,
   Chain,
   CreateRuleRequest,
   RiskCheckOptions,
+  RiskCheckInput,
+  RiskCheckResult,
+  Screening,
+  ScreeningScope,
   RiskLevel,
   Rule,
   RuleListOptions,
@@ -91,7 +98,7 @@ declare const __SDK_VERSION__: string | undefined;
 
 // Convenience export
 export const fides = {
-  version: typeof __SDK_VERSION__ === 'string' ? __SDK_VERSION__ : '0.3.5',
+  version: typeof __SDK_VERSION__ === 'string' ? __SDK_VERSION__ : '0.4.0',
   createClient: async (options: ClientOptions) => new (await import('./client')).FidesOriginClient(options),
   // [Audit 2026-12-07 #18 P3] fides 对象此前只有 version / createClient，
   // 文档里的快速检查流程 fides.checkAddress(...) 直接抛

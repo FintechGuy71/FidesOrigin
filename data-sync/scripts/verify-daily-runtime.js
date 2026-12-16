@@ -6,6 +6,7 @@ const path = require('path');
 const { ethers } = require('ethers');
 const { createClient } = require('redis');
 const { diffAgainstChain } = require('../src/chainProfileSync');
+const { verifySamples } = require('../src/dailyScreening');
 
 const APP = path.resolve(__dirname, '..');
 const ZERO = '0x0000000000000000000000000000000000000000';
@@ -22,7 +23,7 @@ async function fetchJson(url, timeoutMs = 60000) {
     signal: AbortSignal.timeout(timeoutMs),
   });
   const body = await response.json();
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${JSON.stringify(body).slice(0, 300)}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return body;
 }
 
@@ -71,17 +72,40 @@ async function checkChain(summary, initialProfiles) {
   };
 }
 
-async function checkPublic() {
+async function checkPublic(context = {}) {
+  const base = process.env.PUBLIC_API_BASE || 'https://fidesorigin.com/api/v1/public';
+  const m = context.release?.manifest;
+  const samples = new Set([ZERO]);
+  if (m) {
+    // Keep the historical probes without assuming they are still on a list.
+    samples.add(SANCTIONED).add(SCAM);
+    const official = Object.keys(m.members).sort().find(a => !m.members[a].review && !samples.has(a));
+    if (official) samples.add(official);
+    if (m.risk_only.length) samples.add(m.risk_only[0]);
+  }
+  const rows = await Promise.all([...samples].map(async address => [
+    address, await fetchJson(`${base}/risk-check?address=${address}&chainId=${CHAIN_ID}&operation=screen`),
+  ]));
+  let pass = verifySamples(rows, context);
+  if (pass && m && !context.preflight) {
+    const stats = await fetchJson(`${base}/stats`);
+    pass = [stats.risk_addresses_total, stats.risk_addresses_high].every(n => Number.isSafeInteger(n) && n >= 0) &&
+      stats.risk_addresses_high <= stats.risk_addresses_total && Number.isFinite(Date.parse(stats.generated_at));
+  }
+  return { pass, details: { samples: rows.length, version: context.release?.version ?? null } };
+}
+
+// Compatibility diagnostic for the separate non-Actions CLI. It has no
+// release pointer and cannot produce a versioned publication verdict.
+async function legacyLocalSamples() {
   const base = process.env.PUBLIC_API_BASE || 'https://fidesorigin.com/api/v1/public';
   const [sanctioned, scam, zero, stats] = await Promise.all([
-    fetchJson(`${base}/risk-check?address=${SANCTIONED}&chainId=${CHAIN_ID}`),
-    fetchJson(`${base}/risk-check?address=${SCAM}&chainId=${CHAIN_ID}`),
-    fetchJson(`${base}/risk-check?address=${ZERO}&chainId=${CHAIN_ID}`),
+    ...[SANCTIONED, SCAM, ZERO].map(address => fetchJson(`${base}/risk-check?address=${address}&chainId=${CHAIN_ID}`)),
     fetchJson(`${base}/stats`),
   ]);
-  const pass = sanctioned.risk_score === 100 && scam.risk_score === 75 && zero.risk_score === 0
-    && stats.risk_addresses_total >= 132 && stats.risk_addresses_high >= 0;
-  return { pass, details: { sanctioned, scam, zero, stats } };
+  const pass = sanctioned.risk_score === 100 && scam.risk_score === 75 && zero.risk_score === 0 &&
+    stats.risk_addresses_total >= 132 && stats.risk_addresses_high >= 0;
+  return { pass, details: { legacyLocal: true, samples: 3 } };
 }
 
 async function checkLocal() {
@@ -118,9 +142,12 @@ async function checkLocal() {
 
 async function verifyDailyRuntime(summary, dependencies = {}) {
   const localEnabled = process.env.VERIFY_LOCAL_RUNTIME === 'true';
+  const legacy = dependencies.legacyLocal && !dependencies.release && process.env.GITHUB_ACTIONS !== 'true';
   const implementations = {
     chain: dependencies.chain || ((report) => checkChain(report, dependencies.initialProfiles)),
-    public: dependencies.public || checkPublic,
+    public: dependencies.public || (legacy ? legacyLocalSamples : () => checkPublic({
+      release: dependencies.release, snapshot: dependencies.snapshot,
+    })),
     local: dependencies.local || checkLocal,
   };
   const checks = [];

@@ -49,6 +49,17 @@ jobs:
           GLOBALPING_API_KEY: ${{ secrets.GLOBALPING_API_KEY }}
           MONITOR_ALERT_WEBHOOK: ${{ secrets.MONITOR_ALERT_WEBHOOK }}
         run: node scripts/verify-production-health.mjs
+      - name: Verify read-only decision scope and checksums on both production paths
+        # Deployment can precede the first finalized daily snapshot.
+        # The report keeps releaseReady separate from protocolReady.
+        run: node scripts/screening-observations.cjs --capture screening-observation.json
+      - name: Keep a sanitized observation even on failed probes
+        if: always() && hashFiles('screening-observation.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: screening-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: screening-observation.json
+          retention-days: 35
       - name: Verify production UI and live public query
         working-directory: apps/web
         env:

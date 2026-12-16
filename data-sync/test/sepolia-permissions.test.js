@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { Interface, ZeroAddress, ZeroHash, encodeBytes32String, id } = require('ethers');
+const { Interface, ZeroAddress, ZeroHash, encodeBytes32String, id, Transaction, Wallet } = require('ethers');
 const { checkContext, makePlan } = require('../src/sepoliaPermissions');
 const owner = '0x5F6Ae278e7a62E64F9F467a91B693f372b84a374';
 const risk = '0x953f985f38f94d6159c0600d1f15D543895cE896';
@@ -94,10 +94,15 @@ test('only canonical data from this run is eligible, including individually appr
 const { createDailyRunner } = require('../src/sepoliaPermissions');
 
 function mockOperator(overrides = {}) {
+  const wallet = Wallet.createRandom();
   const sent = [],
     recorded = [],
     calls = [];
   const provider = {
+    async getBlock(tag) {
+      assert.equal(tag, 'latest');
+      return { timestamp: 10000 };
+    },
     async getNetwork() {
       return { chainId: 11155111n };
     },
@@ -114,6 +119,13 @@ function mockOperator(overrides = {}) {
       calls.push(tx);
       return '0x';
     },
+    async broadcastTransaction(raw) {
+      const tx = Transaction.from(raw);
+      assert.equal(recorded.at(-1)?.phase, 'signed');
+      assert.equal(recorded.at(-1)?.hash, tx.hash, 'hash already durable before RPC');
+      sent.push(tx);
+      return tx;
+    },
     ...overrides,
   };
   const signer = {
@@ -121,9 +133,8 @@ function mockOperator(overrides = {}) {
     async getAddress() {
       return owner;
     },
-    async sendTransaction(tx) {
-      sent.push(tx);
-      return { hash: id('tx'), ...tx };
+    async signTransaction(tx) {
+      return wallet.signTransaction({ ...tx, from: undefined });
     },
   };
   const record = (row) => recorded.push(row);
@@ -143,7 +154,8 @@ test('a lost shared lock between simulation and signature stops the run without 
   assert.deepEqual(op.recorded, []);
 });
 
-test('the actual ethers contract runner simulates a zero-value plan, records a public hash and refuses replay', async () => {
+test('the actual ethers contract runner simulates a zero-value plan, records a public hash and refuses replay', async t => {
+  t.mock.getter(Transaction.prototype, 'from', () => owner);
   const { Contract } = require('ethers');
   const op = mockOperator();
   const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
@@ -151,7 +163,7 @@ test('the actual ethers contract runner simulates a zero-value plan, records a p
   p.setPlan(entries, root);
   const contract = new Contract(merkle, abi, p.runner);
   const tx = await contract.updateMerkleRootFromOracle(root, { gasLimit: 100000n });
-  assert.equal(tx.hash, id('tx'));
+  assert.equal(tx.hash, op.sent[0].hash);
   assert.equal(op.sent.length, 1);
   assert.equal(op.sent[0].value, 0n);
   assert.equal(op.sent[0].chainId, 11155111n);
@@ -159,6 +171,7 @@ test('the actual ethers contract runner simulates a zero-value plan, records a p
   assert.equal(op.recorded[0].kind, 'merkle');
   assert.equal(op.recorded[0].phase, 'intent');
   assert.equal(op.recorded[1].hash, tx.hash);
+  assert.deepEqual(op.recorded.map(row => row.phase), ['intent', 'signed', 'submitted']);
   await assert.rejects(p.runner.sendTransaction(publish));
   await assert.rejects(p.runner.signMessage('not allowed'));
   assert.equal(op.sent.length, 1);
@@ -183,10 +196,11 @@ test('wrong network, stale nonce, high fees or failed simulation never reach bro
   }
 });
 
-test('an uncertain submission stops the run without exposing a transport error or retrying', async () => {
+test('an uncertain submission stops the run without exposing a transport error or retrying', async t => {
+  t.mock.getter(Transaction.prototype, 'from', () => owner);
   const op = mockOperator();
-  op.signer.sendTransaction = async () => {
-    op.sent.push(true);
+  op.signer.provider.broadcastTransaction = async raw => {
+    op.sent.push(Transaction.from(raw).hash);
     throw new Error('internal error details');
   };
   const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
@@ -194,8 +208,11 @@ test('an uncertain submission stops the run without exposing a transport error o
   await assert.rejects(p.runner.sendTransaction(batch), /broadcast outcome unknown/);
   await assert.rejects(p.runner.sendTransaction(publish), /stopped/);
   assert.equal(op.sent.length, 1);
-  assert.equal(op.recorded.length, 1);
+  assert.equal(op.recorded.length, 2);
   assert.equal(op.recorded[0].nonce, 5);
+  assert.equal(op.recorded[1].hash, op.sent[0]);
+  assert.equal(op.recorded[1].phase, 'signed');
+  assert.ok(!JSON.stringify(op.recorded).includes('serialized'));
 });
 
 test('a receipt wait timeout must never resubmit a batch', async () => {
@@ -290,7 +307,8 @@ test('a failed delisting stops further submissions and never clears backend data
   assert.equal(calls, 1);
 });
 
-test('the maximum fee for every operation counts toward the same budget', async () => {
+test('the maximum fee for every operation counts toward the same budget', async t => {
+  t.mock.getter(Transaction.prototype, 'from', () => owner);
   const targets = [1, 2, 3, 4].map((n) => ({
     ...entries[0],
     address: '0x' + String(n).repeat(40),
@@ -339,4 +357,86 @@ test('production batches require complete events before the next submission', as
   assert.equal(result.ok, false);
   assert.equal(result.hash, id('batch'));
   assert.equal(result.attempts, 1);
+});
+
+test('a signed call waits for durable acknowledgement and a fresh lease before posting', async t => {
+  t.mock.getter(Transaction.prototype, 'from', () => owner);
+  for (const failure of ['journal', 'lease', 'payload']) {
+    const op = mockOperator();
+    const originalSign = op.signer.signTransaction;
+    if (failure === 'payload') {
+      op.signer.signTransaction = tx => originalSign({ ...tx, nonce: tx.nonce + 1 });
+    }
+    const p = await createDailyRunner(op.signer, env, config, async row => {
+      await Promise.resolve();
+      if (failure === 'journal' && row.phase === 'signed') throw Error('write failed');
+      op.record(row);
+    }, async () => {
+      if (failure === 'lease' && op.recorded.at(-1)?.phase === 'signed') throw Error('lock lost');
+    });
+    p.setPlan(entries, root);
+    await assert.rejects(p.runner.sendTransaction(publish), /before broadcast/);
+    await assert.rejects(p.runner.sendTransaction(publish), /stopped/);
+    assert.equal(op.sent.length, 0);
+  }
+});
+
+test('a wallet signing for a different account cannot broadcast a valid-looking call', async () => {
+  const op = mockOperator();
+  const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
+  p.setPlan(entries, root);
+  await assert.rejects(p.runner.sendTransaction(publish), /before broadcast/);
+  assert.equal(op.sent.length, 0);
+  assert.deepEqual(op.recorded.map(row => row.phase), ['intent']);
+});
+
+test('a complete daily plan that exceeds the shared fee cap fails before the first signature', async () => {
+  const { estimatePlan } = require('../src/sepoliaPermissions');
+  const op = mockOperator({
+    estimateGas: async () => 12000000n,
+    getFeeData: async () => ({ maxFeePerGas: 1000000000n, maxPriorityFeePerGas: 1n }),
+  });
+  const rows = [1, 2, 3, 4].map(n => ({ ...entries[0], address: '0x' + String(n).repeat(40) }));
+  const manifest = { root, changed: rows.map(row => row.address), removed: [], repair: [] };
+  const initial = new Map(rows.map(row => [row.address, { exists: false, lastUpdated: 0 }]));
+  await assert.rejects(estimatePlan(op.signer.provider, manifest, root, rows, initial, 1), /budget/);
+  assert.deepEqual(op.sent, []);
+  assert.deepEqual(op.recorded, []);
+});
+
+test('the prepared call set binds the current nonce, exact input and original signing scope', async t => {
+  const { estimatePlan } = require('../src/sepoliaPermissions');
+  const op = mockOperator();
+  const manifest = { root, changed: [account], removed: [removed], repair: [] };
+  const initial = new Map([[account, { exists: false, lastUpdated: 0 }]]);
+  const calls = await estimatePlan(op.signer.provider, manifest, id('previous'), entries, initial, 50);
+  assert.deepEqual(calls.map(call => [call.kind, call.nonce]), [['profiles', 5], ['merkle', 6], ['delist', 7]]);
+  t.mock.getter(Transaction.prototype, 'from', () => owner);
+  const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
+  p.setPlan(entries, root, new Map(), calls);
+  await assert.rejects(p.runner.sendTransaction(publish), /planned call/);
+  assert.equal(op.recorded.length, 0);
+  await p.runner.sendTransaction(batch);
+  assert.equal(op.sent.length, 1);
+  await assert.rejects(p.runner.sendTransaction(publish), /nonce/);
+  assert.equal(op.sent.length, 1);
+});
+
+test('cooldown in the last changed batch stops the entire plan using chain time before estimating gas', async () => {
+  const { estimatePlan } = require('../src/sepoliaPermissions');
+  const rows = [...entries, { ...entries[0], address: removed }];
+  const manifest = { root, changed: [account, removed], removed: [], repair: [] };
+  let estimates = 0;
+  const op = mockOperator({ estimateGas: async () => { estimates++; return 90000n; } });
+  const initial = new Map([[account, { exists: false, lastUpdated: 0 }]]);
+  const plan = () => estimatePlan(op.signer.provider, manifest, root, rows, initial, 1);
+  await assert.rejects(plan(), /profile timestamp/);
+  initial.set(removed, { exists: true, lastUpdated: 6401 });
+  await assert.rejects(plan(), /cooldown/);
+  assert.equal(estimates, 0);
+  assert.deepEqual(op.recorded, []);
+  initial.get(removed).lastUpdated = 6400;
+  assert.equal((await plan()).length, 2);
+  op.signer.provider.getBlock = async () => null;
+  await assert.rejects(plan(), /chain timestamp/);
 });

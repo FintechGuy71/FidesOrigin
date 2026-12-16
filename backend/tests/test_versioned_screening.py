@@ -1,0 +1,841 @@
+"""Synthetic daily releases at the production HTTP, PostgreSQL and RPC boundaries."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import sys
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app.core.di import get_container
+from app.core.exceptions import ConflictException
+from app.models import DailySyncOutbox, DailySyncRelease, RiskRule
+from app.services import chain_registry_service as registry
+from app.services.monitor_reviews import MonitorReviews, ReviewCommand
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+HIT = "0x" + "ab" * 20
+MISS = "0x" + "cd" * 20
+REVIEW = "0x" + "ef" * 20
+COMMUNITY = "0x" + "45" * 20
+ASSET = "0x" + "09" * 20
+BLOCK = "0x" + "56" * 32
+pytestmark = pytest.mark.noauth
+
+
+def checksum(value: object) -> str:
+    # data-sync/src/dailyRelease.js wire format, before storage as JSONB.
+    return hashlib.sha256(
+        json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+
+
+def manifest() -> dict[str, Any]:
+    observed = datetime.now(UTC) - timedelta(hours=1)
+    return {
+        "schema": "fidesorigin.daily.v1",
+        "chain": "sepolia",
+        "chain_id": 11155111,
+        "evidence_at": observed.isoformat(),
+        "expires_at": (observed + timedelta(hours=26)).isoformat(),
+        "root": "0x" + "39" * 32,
+        "complete": True,
+        "sources": {
+            key: {
+                "authority": "aggregator" if key == "openSanctions" else "official",
+                "count": 1,
+                "digest": checksum([REVIEW if key == "openSanctions" else HIT]),
+                "healthy": True,
+            }
+            for key in ["ofac", "hmt", "openSanctions"]
+        },
+        "members": {
+            HIT: {"sources": ["ofac", "hmt"], "review": False, "score": 100, "tier": 4, "tags": []}
+        },
+        "pending_removals": [],
+        "removed": [],
+        "review_candidates": [REVIEW],
+        "risk_only": [COMMUNITY],
+        "community": {
+            "healthy": True,
+            "count": 1,
+            "digest": checksum([COMMUNITY]),
+            "observed_at": observed.isoformat(),
+        },
+    }
+
+
+async def activate(db: AsyncSession, data: dict[str, Any]) -> None:
+    db.add_all(
+        [
+            RiskRule(name="sanctioned_list", risk_score_impact=100, priority=1),
+            RiskRule(name="scam_list", risk_score_impact=75, priority=2),
+            DailySyncRelease(
+                chain="sepolia",
+                status="active",
+                version=checksum(data),
+                manifest=data,
+                activated_at=datetime.now(UTC),
+                block_number=188,
+                block_hash=BLOCK,
+            ),
+        ]
+    )
+    await db.commit()
+
+
+@pytest.fixture
+def rpc(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    state: dict[str, Any] = {"listed": {HIT}, "blocks": [], "available": True}
+
+    async def reply(_transport: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        if not state["available"]:
+            raise httpx.ConnectError("unavailable")
+        call, block = json.loads(request.content)["params"]
+        state["blocks"].append(block)
+        if "entered" in state:
+            state["entered"].set()
+            await state["resume"].wait()
+        if "0x" + call["data"][-40:] == state.get("stall"):
+            await asyncio.Event().wait()
+        listed = "0x" + call["data"][-40:] in state["listed"]
+        return httpx.Response(200, json={"result": "0x" + str(int(listed)).zfill(64)})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    monkeypatch.setattr(registry.settings, "CHAIN_READ_FALLBACK_ENABLED", True)
+    monkeypatch.setattr(registry.chain_registry_service, "_cache", {})
+    monkeypatch.setattr(registry.settings, "SEPOLIA_RPC_URLS", "https://rpc.example.test")
+    return state
+
+
+async def test_membership_and_absence_are_limited_to_one_verified_snapshot(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    data = manifest()
+    await activate(db_session, data)
+    for address, membership, action in (
+        (HIT, "match", "block"),
+        (MISS, "no_match", "allow"),
+        (REVIEW, "unknown", "review"),
+    ):
+        response = await client.get(
+            f"/api/v1/address/{address}/risk?chain=sepolia&force_refresh=true"
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        check = body["screening"]
+        assert check["list_status"] == membership
+        assert check["action"] == action
+        assert check["transaction_authorized"] is False
+        assert check["data_version"] == checksum(data)
+        assert check["block_hash"] == BLOCK and check["block_number"] == 188
+        assert check["root"] == data["root"]
+        assert datetime.fromisoformat(check["evidence_at"]) == datetime.fromisoformat(
+            data["evidence_at"]
+        )
+        assert set(check["covered_sources"]) == {"hmt", "ofac", "openSanctions"}
+        if address == HIT:
+            assert set(check["sources"]) == {"hmt", "ofac"}
+            assert body["risk_level"] == "CRITICAL"
+        elif address == MISS:
+            assert not check["sources"]
+            assert body["risk_level"] == "UNKNOWN"
+            assert body["known_address"] is False
+    assert rpc["blocks"] == [{"blockHash": BLOCK, "requireCanonical": True}] * 3
+
+
+async def test_missing_release_and_zero_block_hash_never_claim_coverage(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import update
+
+    url = f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true"
+    missing = (await client.get(url)).json()["screening"]
+    assert missing["degraded"] is True
+    assert missing["list_status"] == "unknown" and "no_confirmed_version" in missing["reason_codes"]
+    await activate(db_session, manifest())
+    await db_session.execute(update(DailySyncRelease).values(block_hash="0x" + "00" * 32))
+    await db_session.commit()
+    invalid = (await client.get(url)).json()["screening"]
+    assert invalid["list_status"] == "unknown" and invalid["action"] == "review"
+    assert invalid["block_hash"] is None and "invalid_manifest" in invalid["reason_codes"]
+    assert all(block == "latest" for block in rpc["blocks"])
+
+
+async def test_expiry_rpc_disagreement_and_incomplete_release_never_clear(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import update
+
+    data = manifest()
+    await activate(db_session, data)
+    url = f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true"
+
+    async def expect(quality: str, reason: str) -> None:
+        response = await client.get(url)
+        assert response.status_code == 200, response.text
+        check = response.json()["screening"]
+        assert check["quality"] == quality
+        assert check["list_status"] == "unknown"
+        assert check["action"] != "allow"
+        assert check["degraded"]
+        assert reason in check["reason_codes"]
+
+    rpc["available"] = False
+    await expect("unavailable", "rpc_unavailable")
+    rpc["available"] = True
+    rpc["listed"] = {HIT, MISS}
+    await expect("conflict", "registry_conflict")
+    rpc["listed"] = {HIT}
+    cases: list[tuple[dict[str, Any], str, str]] = [
+        ({"complete": False, "pending_removals": [MISS]}, "unavailable", "pending_removal"),
+        (
+            {"expires_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat()},
+            "stale",
+            "evidence_outside_window",
+        ),
+        ({"root": "0x" + "0" * 64}, "conflict", "invalid_manifest"),
+        ({"chain_id": 1}, "conflict", "invalid_manifest"),
+    ]
+    for change, quality, reason in cases:
+        modified = {**data, **change}
+        await db_session.execute(
+            update(DailySyncRelease).values(manifest=modified, version=checksum(modified))
+        )
+        await db_session.commit()
+        await expect(quality, reason)
+    await db_session.execute(update(DailySyncRelease).values(manifest=data))
+    await db_session.commit()
+    await expect("conflict", "invalid_manifest")
+
+
+async def test_existing_overflow_bad_rules_and_pending_versions_freeze_screening(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    await activate(db_session, manifest())
+    url = f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true"
+    original = (await client.get(url)).json()["screening"]
+    assert original["action"] == "allow"
+    protected = (await client.get(f"{url}&operation=transfer&asset={ASSET}")).json()["screening"]
+    assert protected["action"] == "review" and not protected["transaction_authorized"]
+    db_session.add(
+        DailySyncRelease(chain="sepolia", version="e" * 64, status="prepared", manifest={})
+    )
+    await db_session.commit()
+    pending = (await client.get(url)).json()["screening"]
+    assert pending["action"] == "review" and "release_in_progress" in pending["reason_codes"]
+    db_session.add(RiskRule(name="legacy", condition={"nonexistent": True}, risk_score_impact=10))
+    await db_session.commit()
+    legacy = (await client.get(url)).json()["screening"]
+    assert "unexecutable_rule" in legacy["reason_codes"] and legacy["action"] == "review"
+    assert legacy["policy_version"] != original["policy_version"]
+    db_session.add_all(RiskRule(name=f"r{i}", condition={"foo": 1}) for i in range(48))
+    await db_session.commit()
+    overflow = (await client.get(url)).json()["screening"]
+    assert overflow["policy_version"] is None
+    assert "rules_truncated" in overflow["reason_codes"] and overflow["action"] == "review"
+    assert len(rpc["blocks"]) == 5
+
+
+async def test_batch_keeps_completed_rows_and_indexes_past_a_stalled_dependency(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.controllers import addresses
+
+    data = manifest()
+    await activate(db_session, data)
+    rpc["stall"] = MISS
+    monkeypatch.setattr(addresses, "BATCH_RISK_DEADLINE_SECONDS", 1.0)
+    payload = {
+        "addresses": [HIT, MISS, REVIEW, HIT],
+        "chainId": 11155111,
+        "asset": ASSET,
+        "operation": "transfer",
+    }
+    async with asyncio.timeout(2):
+        response = await client.post("/api/v1/address/batch-check", json=payload)
+    assert response.status_code == 200, response.text
+    rows = response.json()["results"]
+    assert [item["address"] for item in rows] == payload["addresses"]
+    assert [item["index"] for item in rows] == [0, 1, 2, 3]
+    assert [item["screening"]["action"] for item in rows] == ["block", "review", "review", "block"]
+    assert rows[1]["risk_level"] == "UNKNOWN" and rows[1]["error_code"] == "timeout"
+    assert "timeout" in rows[1]["screening"]["reason_codes"]
+    assert all(row["screening"]["asset"] == ASSET for row in rows)
+    assert all(row["screening"]["transaction_authorized"] is False for row in rows)
+    assert rows[0]["screening"]["decision_id"] != rows[3]["screening"]["decision_id"]
+    assert response.json()["summary"]["unknownRisk"] == 2
+    assert len(rpc["blocks"]) == 3
+
+
+async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    data = manifest()
+    data["risk_only"] = [MISS]
+    data["community"]["digest"] = checksum([MISS])
+    await activate(db_session, data)
+    response = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["risk_level"] == "MEDIUM" and body["known_address"] is True
+    assert body["screening"]["list_status"] == "no_match"
+    assert body["screening"]["action"] == "review"
+    assert body["screening"]["community_listed"] is True
+    assert not body["screening"]["sources"]
+    db_session.add(RiskRule(name="new_address", condition={"min_days": 7}, risk_score_impact=10))
+    await db_session.commit()
+    other = "0x" + "57" * 20
+    result = (
+        await client.get(f"/api/v1/address/{other}/risk?chain=sepolia&force_refresh=true")
+    ).json()
+    assert result["screening"]["action"] == "review"
+    assert "address_history_unavailable" in result["screening"]["reason_codes"]
+    assert len(rpc["blocks"]) == 2
+
+
+async def test_community_source_failure_preserves_official_evidence_and_legacy_signals(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import update
+
+    from app.models import AddressRisk
+
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(AddressRisk(address=COMMUNITY, chain="sepolia", tags=["SCAM_SNIFFER"]))
+    await db_session.commit()
+    stale = (datetime.now(UTC) - timedelta(hours=27)).isoformat()
+    for change in [
+        None,
+        {"count": 0, "digest": checksum([])},
+        {"healthy": False},
+        {"count": 3},
+        {"digest": "0" * 64},
+        {"observed_at": stale},
+        {"observed_at": "not-a-time"},
+    ]:
+        broken = dict(data)
+        broken["risk_only"] = [REVIEW]
+        if change is None:
+            broken.pop("community")
+        else:
+            if change.get("count") == 0:
+                broken["risk_only"] = []
+            broken["community"] = {
+                **data["community"],
+                "digest": checksum(broken["risk_only"]),
+                **change,
+            }
+        await db_session.execute(
+            update(DailySyncRelease).values(version=checksum(broken), manifest=broken)
+        )
+        await db_session.commit()
+        response = await client.post(
+            "/api/v1/address/batch-check",
+            json={"addresses": [MISS, COMMUNITY, HIT], "chainId": 11155111},
+        )
+        assert response.status_code == 200, response.text
+        rows = response.json()["results"]
+        decisions = [row["screening"] for row in rows]
+        assert all(d["community_listed"] is None for d in decisions)
+        assert all(
+            d["degraded"] and "community_unavailable" in d["reason_codes"] for d in decisions
+        )
+        assert [d["list_status"] for d in decisions] == ["no_match", "no_match", "match"]
+        assert [d["action"] for d in decisions] == ["review", "review", "block"]
+        assert rows[1]["risk_score"] == 75 and rows[1]["known_address"] is True
+        assert rows[2]["risk_score"] == 100 and decisions[2]["sources"] == ["hmt", "ofac"]
+    assert rpc["blocks"]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_release_switch_during_rpc_cannot_overwrite_the_new_projection(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    batch: bool,
+) -> None:
+    from sqlalchemy import func, select, update
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import AddressRisk
+
+    data = manifest()
+    await activate(db_session, data)
+    rpc["entered"], rpc["resume"] = asyncio.Event(), asyncio.Event()
+    check = asyncio.create_task(
+        client.post(
+            "/api/v1/address/batch-check",
+            json={
+                "addresses": [MISS],
+                "chainId": 11155111,
+                "asset": "native",
+                "operation": "transfer",
+            },
+        )
+        if batch
+        else client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
+    )
+    try:
+        await asyncio.wait_for(rpc["entered"].wait(), timeout=3)
+        # An independent publisher must not wait behind the network call.
+        async with AsyncSession(db_session.bind) as publisher, publisher.begin():
+            assert (
+                await publisher.scalar(
+                    select(
+                        func.pg_try_advisory_xact_lock(
+                            func.hashtext("fidesorigin.daily.release"), func.hashtext("sepolia")
+                        )
+                    )
+                )
+                is True
+            )
+            await publisher.execute(update(DailySyncRelease).values(status="superseded"))
+            changed = manifest()
+            changed["members"][MISS] = changed["members"][HIT]
+            for name in ("ofac", "hmt"):
+                changed["sources"][name].update(count=2, digest=checksum([HIT, MISS]))
+            publisher.add(
+                DailySyncRelease(
+                    chain="sepolia",
+                    status="active",
+                    version=checksum(changed),
+                    manifest=changed,
+                    activated_at=datetime.now(UTC),
+                    block_number=189,
+                    block_hash="0x" + "57" * 32,
+                )
+            )
+            publisher.add(
+                AddressRisk(
+                    address=MISS,
+                    chain="sepolia",
+                    risk_score=100,
+                    risk_level="CRITICAL",
+                    tags=["OFAC_SDN_ADVANCED"],
+                )
+            )
+    finally:
+        rpc["resume"].set()
+    response = await asyncio.wait_for(check, timeout=5)
+    await db_session.commit()
+    async with AsyncSession(db_session.bind) as observer:
+        row = await observer.scalar(select(AddressRisk).where(AddressRisk.address == MISS))
+        assert row and row.risk_score == 100 and row.risk_level == "CRITICAL"
+        assert row.tags == ["OFAC_SDN_ADVANCED"]
+    if batch:
+        assert response.status_code == 200, response.text
+        failed = response.json()["results"][0]
+        assert failed["error_code"] == "evaluation_failed"
+        assert "release_changed" in failed["screening"]["reason_codes"]
+        assert failed["screening"]["list_status"] == "unknown"
+        assert failed["screening"]["action"] == "review"
+    else:
+        assert response.status_code == 409, response.text
+
+
+async def test_projection_guard_excludes_publication_only_until_commit(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import func, select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    await activate(db_session, manifest())
+    url = f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true"
+    # The test client's session stays open until the explicit commit below.
+    response = await client.get(url)
+    assert response.status_code == 200 and response.json()["screening"]["action"] == "allow"
+    async with AsyncSession(db_session.bind) as publisher, publisher.begin():
+        exclusive = select(
+            func.pg_try_advisory_xact_lock(
+                func.hashtext("fidesorigin.daily.release"), func.hashtext("sepolia")
+            )
+        )
+        assert await publisher.scalar(exclusive) is False
+        await db_session.commit()
+        assert await publisher.scalar(exclusive) is True
+        assert (await asyncio.wait_for(client.get(url), timeout=3)).status_code == 409
+    assert (await client.get(url)).status_code == 200
+    assert len(rpc["blocks"]) == 3
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_rule_activation_during_rpc_applies_before_a_clean_result(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    batch: bool,
+) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.repositories.rule_repository import RuleRepository
+
+    await activate(db_session, manifest())
+    rpc["entered"], rpc["resume"] = asyncio.Event(), asyncio.Event()
+    check = asyncio.create_task(
+        client.post(
+            "/api/v1/address/batch-check",
+            json={
+                "addresses": [MISS],
+                "chainId": 11155111,
+            },
+        )
+        if batch
+        else client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
+    )
+    try:
+        await asyncio.wait_for(rpc["entered"].wait(), timeout=3)
+        async with AsyncSession(db_session.bind) as operator, operator.begin():
+            new_rule = await asyncio.wait_for(
+                RuleRepository(operator).create(
+                    name="emergency",
+                    rule_type="MANUAL",
+                    condition={"always_apply": True},
+                    risk_score_impact=100,
+                ),
+                timeout=2,
+            )
+            rule_id = new_rule.id
+    finally:
+        rpc["resume"].set()
+    response = await asyncio.wait_for(check, timeout=5)
+    assert response.status_code == 200, response.text
+    body = response.json()["results"][0] if batch else response.json()
+    assert body["screening"]["action"] == "block"
+    assert body["screening"]["triggered_rule_ids"] == [rule_id]
+    assert body["risk_score"] == 100
+
+
+def observation_command() -> ReviewCommand:
+    now = datetime.now(UTC)
+    return ReviewCommand.model_validate(
+        {
+            "request_id": str(uuid4()),
+            "action": "observe",
+            "chain": "sepolia",
+            "asset": ASSET,
+            "address": MISS,
+            "purpose": "fund_a",
+            "observation": {
+                "finalized": True,
+                "block_number": 200,
+                "block_hash": BLOCK,
+                "balance": "0",
+                "credential_version": "c" * 64,
+                "credential_status": "valid",
+                "credential_checked_at": now,
+                "credential_valid_until": now + timedelta(minutes=30),
+                "review_due_at": now + timedelta(hours=4),
+            },
+        }
+    )
+
+
+async def test_monitor_consumes_confirmed_outbox_per_tenant_and_detects_new_balance(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    assert client.is_closed is False
+    data = manifest()
+    await activate(db_session, data)
+    command = observation_command()
+    engine = get_container().get_risk_engine(db_session)
+    reviews = MonitorReviews(engine, tenant_id=11, operator="reviewer")
+    with pytest.raises(ConflictException, match="outbox"):
+        await reviews.record(command)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    first = await reviews.record(command)
+    assert first.status == "pending_review" and first.triggers == ["new_holder"]
+    assert first.data_version == checksum(data)
+    assert first.transaction_authorized is False
+    assert (await reviews.record(command)).event_id == first.event_id
+    other = MonitorReviews(engine, tenant_id=12, operator="reviewer")
+    assert not await other.history(command)
+    assert not await reviews.history(command.model_copy(update={"purpose": "fund_b"}))
+    assert not await reviews.history(command.model_copy(update={"asset": "native"}))
+    assert not await reviews.history(command.model_copy(update={"chain": "ethereum"}))
+    assert command.observation is not None
+    increased = command.model_copy(
+        update={
+            "request_id": uuid4(),
+            "observation": command.observation.model_copy(
+                update={
+                    "balance": "500",
+                    "block_number": 201,
+                    "block_hash": "0x" + "91" * 32,
+                }
+            ),
+        }
+    )
+    second = await reviews.record(increased)
+    assert second.triggers == ["balance_changed"]
+    assert second.event_id != first.event_id and second.case_id == first.case_id
+    assert second.previous_digest == first.digest
+    assert second.risk_level == first.risk_level
+    assert len(await reviews.history(command)) == 2
+    assert len(rpc["blocks"]) == 2
+    assert MISS not in second.model_dump_json() and "reviewer" not in second.model_dump_json()
+    assert await engine.address_repo.get_by_address(MISS, "sepolia") is None
+
+
+def transition(command: ReviewCommand, action: str, previous_id: object) -> ReviewCommand:
+    return ReviewCommand.model_validate(
+        {
+            **command.model_dump(exclude={"observation"}),
+            "request_id": uuid4(),
+            "action": action,
+            "expected_event_id": previous_id,
+            "evidence_digest": "a" * 64,
+        }
+    )
+
+
+async def test_review_appeal_and_correction_require_fresh_current_evidence(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    assert client.is_closed is False and rpc["available"]
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    service = MonitorReviews(
+        get_container().get_risk_engine(db_session), tenant_id=24, operator="admin"
+    )
+    cmd = observation_command()
+    first = await service.record(cmd)
+    reviewed = await service.record(transition(cmd, "review", first.event_id))
+    assert reviewed.status == "reviewed"
+    with pytest.raises(ConflictException, match="latest"):
+        await service.record(transition(cmd, "close", first.event_id))
+    appeal = await service.record(transition(cmd, "appeal", reviewed.event_id))
+    assert appeal.status == "appealed"
+    correction = await service.record(transition(cmd, "request_correction", appeal.event_id))
+    assert correction.status == "correction_pending"
+    with pytest.raises(ConflictException, match="updated evidence"):
+        await service.record(transition(cmd, "confirm_correction", correction.event_id))
+    assert cmd.observation
+    revoked = cmd.model_copy(
+        update={
+            "request_id": uuid4(),
+            "observation": cmd.observation.model_copy(
+                update={
+                    "credential_status": "revoked",
+                    "credential_version": "e" * 64,
+                    "credential_checked_at": datetime.now(UTC),
+                }
+            ),
+        }
+    )
+    latest = await service.record(revoked)
+    assert latest.status == "correction_pending" and "credential_changed" in latest.triggers
+    with pytest.raises(ConflictException, match="review"):
+        await service.record(transition(cmd, "confirm_correction", latest.event_id))
+    corrected_evidence = await service.record(
+        cmd.model_copy(
+            update={
+                "request_id": uuid4(),
+                "observation": cmd.observation.model_copy(
+                    update={
+                        "credential_version": "f" * 64,
+                        "credential_checked_at": datetime.now(UTC),
+                    }
+                ),
+            }
+        )
+    )
+    confirmed = await service.record(
+        transition(cmd, "confirm_correction", corrected_evidence.event_id)
+    )
+    assert confirmed.status == "corrected"
+    with pytest.raises(ConflictException):
+        await service.record(transition(cmd, "close", confirmed.event_id))
+    notice = await service.record(transition(cmd, "acknowledge_notice", confirmed.event_id))
+    assert notice.status == "notified"
+    closed = await service.record(transition(cmd, "close", notice.event_id))
+    assert closed.status == "closed" and closed.transaction_authorized is False
+
+
+async def test_operator_command_requires_both_a_live_tenant_key_and_an_admin(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from app.core.exceptions import AuthenticationException
+    from app.core.security import create_access_token
+    from app.monitor_reviews import execute_review
+    from tests.test_api import create_test_api_key
+
+    assert client.is_closed is False and rpc["available"]
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    tenant_key = "private-local-synthetic-tenant-key"
+    key = await create_test_api_key(db_session, key=tenant_key)
+    admin = create_access_token("reviewAdmin", role="admin")
+    viewer = create_access_token("viewer", role="viewer")
+    command = observation_command()
+    with pytest.raises(AuthenticationException):
+        await execute_review(command, db_session, tenant_key=tenant_key, operator_token=viewer)
+    row = await execute_review(command, db_session, tenant_key=tenant_key, operator_token=admin)
+    assert row["receipt"]["status"] == "pending_review"
+    assert row["overdue"] is False
+    assert all(secret not in json.dumps(row) for secret in (tenant_key, MISS, admin, "reviewAdmin"))
+    key.is_active = False
+    await db_session.commit()
+    with pytest.raises(AuthenticationException):
+        await execute_review(command, db_session, tenant_key=tenant_key, operator_token=admin)
+
+
+async def test_monitor_rechecks_policy_release_and_credential_even_at_the_same_score(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import update
+
+    assert not client.is_closed and rpc["available"]
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    service = MonitorReviews(
+        get_container().get_risk_engine(db_session), tenant_id=4, operator="reviewer"
+    )
+    command = observation_command()
+    first = await service.record(command)
+    db_session.add(
+        RiskRule(
+            name="reported_address", condition={"min_reports": 1}, risk_score_impact=10, priority=3
+        )
+    )
+    await db_session.commit()
+    with pytest.raises(ConflictException, match="changed"):
+        await service.record(transition(command, "review", first.event_id))
+    policy = await service.record(command.model_copy(update={"request_id": uuid4()}))
+    assert policy.triggers == ["policy_changed"] and policy.risk_level == first.risk_level
+
+    next_data = manifest()
+    next_release = DailySyncRelease(
+        chain="sepolia",
+        version=checksum(next_data),
+        status="prepared",
+        manifest=next_data,
+    )
+    db_session.add(next_release)
+    await db_session.commit()
+    with pytest.raises(ConflictException, match="changed"):
+        await service.record(transition(command, "review", policy.event_id))
+    await db_session.execute(
+        update(DailySyncRelease)
+        .where(DailySyncRelease.version == checksum(data))
+        .values(status="superseded")
+    )
+    next_release.status = "active"
+    next_release.activated_at = datetime.now(UTC)
+    next_release.block_hash = "0x" + "65" * 32
+    next_release.block_number = 190
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(next_data)))
+    await db_session.commit()
+    release = await service.record(command.model_copy(update={"request_id": uuid4()}))
+    assert release.triggers == ["release_changed"] and release.risk_level == first.risk_level
+    assert release.data_version == checksum(next_data)
+    assert command.observation is not None
+    # The observer cannot extend a credential's expiry without a fresh status check.
+    stale = command.model_copy(
+        update={
+            "request_id": uuid4(),
+            "observation": command.observation.model_copy(
+                update={
+                    "credential_valid_until": datetime.now(UTC) + timedelta(days=14),
+                }
+            ),
+        }
+    )
+    with pytest.raises(ConflictException, match="conflicts"):
+        await service.record(stale)
+
+
+async def test_operator_cli_commits_only_receipts_and_redacts_invalid_input(
+    db_session: AsyncSession,
+) -> None:
+    from app.core.security import create_access_token
+    from tests.test_api import create_test_api_key
+
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    tenant = "private-cli-synthetic-tenant-key"
+    await create_test_api_key(db_session, key=tenant)
+    token = create_access_token("caseAdmin", role="admin")
+    command = observation_command()
+
+    async def run(payload: str, expected_code: int) -> dict[str, Any]:
+        from pathlib import Path
+
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "app.monitor_reviews",
+            cwd=Path(__file__).resolve().parents[1],
+            env={
+                **os.environ,
+                "TESTING": "true",
+                "DATABASE_URL": os.environ["TEST_DATABASE_URL"],
+                "CHAIN_READ_FALLBACK_ENABLED": "false",
+                "FIDES_MONITOR_ADMIN_TOKEN": token,
+                "FIDES_MONITOR_API_KEY": tenant,
+                "REDIS_URL": "redis://127.0.0.1:1",
+            },
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await asyncio.wait_for(proc.communicate(payload.encode("utf-8")), timeout=30)
+        assert all(
+            secret.encode() not in out + err for secret in [token, tenant, MISS, "caseAdmin"]
+        )
+        assert proc.returncode == expected_code, (out[:100], err[:100])
+        result = json.loads(out if not expected_code else err)
+        assert isinstance(result, dict)
+        return result
+
+    recorded = await run(command.model_dump_json(), 0)
+    assert recorded["receipt"]["status"] == "pending_review"
+    history = command.model_copy(
+        update={"action": "history", "observation": None, "request_id": uuid4()}
+    )
+    assert (await run(history.model_dump_json(), 0))["history"] == [recorded["receipt"]]
+    assert (await run('{"unexpected":"' + tenant + '"}', 1))["error"] == "invalid_command"

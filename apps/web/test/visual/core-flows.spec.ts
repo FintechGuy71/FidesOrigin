@@ -1,3 +1,4 @@
+import { confirmedLow } from "./screening-fixture";
 import { test, expect, type Page } from "@playwright/test";
 import screeningTotals from "./protocol-stats.json";
 
@@ -102,7 +103,7 @@ for (const [verdict, score] of [["LOW", 5], ["HIGH", 95]] as const) {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.route("**/v1/public/risk-check*", route => route.fulfill({
-      json: { risk_score: score, risk_level: score >= 80 ? "HIGH" : "LOW", tags: [] },
+      json: score >= 80 ? { risk_score: score, risk_level: "HIGH", tags: [] } : confirmedLow(route, score),
     }));
     await page.goto("/demo");
     const panel = page.getByRole("tabpanel");
@@ -128,7 +129,7 @@ test("address check rejects invalid input and renders a low-risk API response", 
   }));
   await page.route("**/v1/public/risk-check*", route => {
     requests += 1;
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_score: 0, risk_level: "low", tags: [], risk_factors: [] }) });
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(confirmedLow(route)) });
   });
   await page.goto("/address-check", { waitUntil: "networkidle" });
   await expect(page.locator(".ac-summary .num")).toHaveText(["12", "9", "1", "2"]);

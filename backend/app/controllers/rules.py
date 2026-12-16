@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.controllers.request_types import HTTPRequest
 from app.core.di import get_container, get_db
-from app.core.exceptions import NotFoundException
+from app.core.exceptions import NotFoundException, ValidationException
 from app.core.logging import get_logger
 from app.core.security import get_current_admin_user, get_current_user
 from app.repositories.rule_repository import RuleRepository
@@ -193,11 +193,30 @@ async def create_rule(
         risk_weight=rule.risk_weight,
         risk_score_impact=rule.risk_score_impact,
         priority=rule.priority,
+        is_active=rule.is_active,
         tags=[],
         created_by=_resolve_audit_principal(request, current_admin)
     )
 
     return RiskRuleResponse.model_validate(new_rule)
+
+
+@router.post(
+    "/drafts",
+    response_model=RiskRuleResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="仅保存禁用的规则草案",
+)
+async def create_draft_rule(
+    request: HTTPRequest,
+    rule: RiskRuleCreate,
+    repo: RuleRepository = Depends(get_rule_repo),
+    current_admin: str = Depends(get_current_admin_user),
+) -> RiskRuleResponse:
+    """A dedicated path makes a rolling deployment fail closed on older servers."""
+    if rule.is_active is not False:
+        raise ValidationException("A draft requires explicit is_active=false", field="is_active")
+    return await create_rule(request, rule, repo, current_admin)
 
 
 @router.patch(

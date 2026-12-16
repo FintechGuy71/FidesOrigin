@@ -6,42 +6,10 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { Chain } from './types';
 import { FidesOriginClient } from './client';
-import type { ClientOptions, RiskCheckResult, BatchRiskCheckResult } from './types';
+import type { ClientOptions, RiskCheckResult } from './types';
 import { FidesOriginError } from './error';
 
-// [MEDIUM Fix #14] 定义明确的 batch response 类型替代 any
-interface BatchRiskItem {
-  address?: string;
-  chain?: string;
-  // [AUDIT FIX 2026-09-18 R3-M13] 后端真实字段（RiskCheckResult 顶层）
-  risk_score?: number;
-  risk_level?: string;
-  risk?: {
-    score?: number;
-    level?: string;
-  };
-  scores?: Array<{ name?: string; score?: number; weight?: number; description?: string }>;
-  flags?: string[];
-  type?: string;
-  assessedAt?: string;
-  entities?: Array<{ name?: string; category?: string }>;
-  stats?: {
-    totalTransactions?: number;
-    totalVolumeUsd?: number;
-    firstSeenAt?: string;
-    lastSeenAt?: string;
-  };
-}
-
-interface BatchRiskErrorResponse {
-  address?: string;
-  error?: string;
-}
-
-interface BatchRiskAPIResponse {
-  results: BatchRiskItem[];
-  errors?: BatchRiskErrorResponse[];
-}
+import { normalizeRiskLevel } from './risk-mapper';
 
 export interface UseRiskCheckByOptionsState {
   /** Risk assessment result */
@@ -281,30 +249,29 @@ export function useBatchRiskCheckByOptions(options: ClientOptions = {}): UseBatc
 
     try {
       const result = await clientRef.current!.batchCheckRisk({ addresses, chainId });
-      // [MEDIUM Fix #14] 使用明确的类型替代 any
-      const typedResult = result as unknown as BatchRiskAPIResponse;
       // [High Fix] Discard stale responses from earlier requests
       if (requestId !== requestIdRef.current) return;
       // [P0-1] 组件已卸载 → 不再 setState
       if (!mountedRef.current) return;
       setState({
-        data: typedResult.results.map((r: BatchRiskItem) => ({
-          address: r.address || '',
-          chain: r.chain || 'ethereum',
-          // [AUDIT FIX 2026-09-18 R3-M13] 原读不存在的 r.risk 子对象 → 恒 0/medium。
-          // batchCheckRisk 返回 RiskCheckResult（risk_score/risk_level 顶层字段）。
-          overallScore: r.risk?.score ?? r.risk_score ?? 0,
-          overallLevel: (r.risk?.level ?? r.risk_level ?? 'medium') as 'low' | 'medium' | 'high' | 'critical',
-          scores: r.scores || [],
-          flags: r.flags || [],
-          addressType: r.type || 'unknown',
-          timestamp: r.assessedAt || new Date().toISOString(),
-          relatedEntities: r.entities || [],
-          transactionStats: r.stats || undefined,
-        })) as RiskCheckResult[],
+        data: result.results.map((row) => ({
+          ...row,
+          overallScore: row.risk_score ?? row.overallScore ?? 0,
+          overallLevel: normalizeRiskLevel(row.risk_level ?? row.overallLevel),
+          scores: row.scores ?? [],
+          flags: row.flags ?? [],
+          addressType: row.addressType ?? 'unknown',
+          timestamp: row.screening?.evaluated_at ?? row.timestamp,
+          relatedEntities: row.relatedEntities ?? [],
+        })),
         loading: false,
         error: null,
-        errors: (typedResult.errors || []).map((e: BatchRiskErrorResponse) => ({ address: e.address || '', error: e.error || '' })),
+        errors: [
+          ...(result.errors ?? []),
+          ...result.results.flatMap((row) =>
+            row.error_code ? [{ address: row.address, error: row.error_code }] : []
+          ),
+        ],
       });
     } catch (err) {
       if (requestId !== requestIdRef.current) return;

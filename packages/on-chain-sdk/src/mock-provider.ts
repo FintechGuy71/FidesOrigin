@@ -10,6 +10,7 @@ import { AbstractProvider, Network } from 'ethers';
 export interface MockCall {
   to: string;
   data: string;
+  blockTag: string;
 }
 
 export type MockHandler = (call: MockCall) => string | Promise<string>;
@@ -20,7 +21,7 @@ export class MockProvider extends AbstractProvider {
   /** 已发出的调用（便于断言调用了哪个函数） */
   readonly calls: MockCall[] = [];
 
-  constructor(chainId: bigint, handler: MockHandler) {
+  constructor(chainId: bigint, handler: MockHandler, private readonly blockHash?: (tag: string) => string) {
     super(null as never);
     this.#chainId = chainId;
     this.#handler = handler;
@@ -35,14 +36,14 @@ export class MockProvider extends AbstractProvider {
     switch (req.method) {
       case 'call': {
         const tx = req.transaction;
-        const call: MockCall = { to: tx.to, data: tx.data };
+        const call: MockCall = { to: tx.to, data: tx.data, blockTag: req.blockTag };
         this.calls.push(call);
         return await this.#handler(call);
       }
       case 'getBlock':
         return {
           number: 1,
-          hash: '0x' + '11'.repeat(32),
+          hash: this.blockHash?.(req.blockTag) ?? '0x' + '11'.repeat(32),
           parentHash: '0x' + '00'.repeat(32),
           timestamp: 1_700_000_000,
           difficulty: 0,

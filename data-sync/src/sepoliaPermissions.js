@@ -7,6 +7,7 @@ const {
   ZeroHash,
   isHexString,
   keccak256,
+  Transaction,
   VoidSigner,
 } = require('ethers');
 const { normalizeTarget, tagToBytes32 } = require('./chainProfileSync');
@@ -49,6 +50,16 @@ const abi = new Interface([
   'function updateRiskProfile(address,uint8,uint8,bytes32[],bool)',
   'function updateMerkleRootFromOracle(bytes32)',
 ]);
+
+function profileData(accounts, targets) {
+  return abi.encodeFunctionData('batchUpdateRiskProfiles', [
+    accounts,
+    targets.map(t => t.riskScore),
+    targets.map(t => t.tier),
+    targets.map(t => t.sanctioned),
+    targets.map(t => t.tags.map(tagToBytes32)),
+  ]);
+}
 
 function checkSources(sources) {
   for (const name of ['ofac', 'hmt', 'openSanctions']) {
@@ -122,13 +133,7 @@ function makePlan(entries, root, initialProfiles) {
         targets.every((t) => t && t.riskScore >= 0 && t.riskScore <= 100 && t.tier <= 4),
         'unknown profile'
       );
-      const expected = abi.encodeFunctionData('batchUpdateRiskProfiles', [
-        accounts,
-        targets.map((t) => t.riskScore),
-        targets.map((t) => t.tier),
-        targets.map((t) => t.sanctioned),
-        targets.map((t) => t.tags.map(tagToBytes32)),
-      ]);
+      const expected = profileData(accounts, targets);
       requirePolicy(tx.data === expected, 'profile data changed');
       return 'profiles';
     },
@@ -158,6 +163,69 @@ async function checkContracts(provider) {
 
 const GWEI = 1000000000n;
 const BUDGET = 50000000n * GWEI; // 0.05 Sepolia ETH across all maximum fees in this run.
+const gasCeiling = kind => kind === 'profiles' ? 16000000n : 1000000n;
+
+// Price the complete delta before any signature. Keep the per-transaction
+// simulation and cumulative budget checks as fees or state can still change.
+async function estimatePlan(provider, manifest, currentRoot, entries, initialProfiles, batchSize) {
+  requirePolicy(Number.isInteger(batchSize) && batchSize > 0 && batchSize <= 50, 'invalid batch size');
+  const changes = new Set(manifest.changed);
+  const changed = entries.filter(row => changes.has(row.address));
+  requirePolicy(changed.length === changes.size, 'missing changed profile');
+  // RiskRegistry emits a skip and still returns success on a recent update.
+  // Gas estimation cannot reveal this, so inspect every batch before staging.
+  if (changed.length) {
+    const now = (await provider.getBlock('latest'))?.timestamp;
+    requirePolicy(Number.isSafeInteger(now) && now > 0, 'missing chain timestamp');
+    for (const { address } of changed) {
+      const profile = initialProfiles?.get(address.toLowerCase());
+      const updated = profile?.lastUpdated;
+      requirePolicy(Number.isSafeInteger(updated) && updated >= 0 && profile.exists === (updated > 0),
+        'missing profile timestamp');
+      requirePolicy(!profile.exists || now - updated >= 3600, 'changed profile in cooldown');
+    }
+  }
+  const calls = [];
+  for (let i = 0; i < changed.length; i += batchSize) {
+    const rows = changed.slice(i, i + batchSize);
+    calls.push({
+      kind: 'profiles', to: RISK,
+      data: profileData(rows.map(row => row.address), rows.map(row => normalizeTarget(row, { initialProfiles }))),
+    });
+  }
+  if (currentRoot.toLowerCase() !== manifest.root.toLowerCase()) {
+    calls.push({ kind: 'merkle', to: MERKLE,
+      data: abi.encodeFunctionData('updateMerkleRootFromOracle', [manifest.root]) });
+  }
+  for (const address of manifest.removed) {
+    if (!manifest.repair.includes(address)) {
+      calls.push({ kind: 'delist', to: RISK,
+        data: abi.encodeFunctionData('updateRiskProfile', [address, 0, 0, [], false]) });
+    }
+  }
+  if (!calls.length) return [];
+  const [fees, start, pending] = await Promise.all([
+    provider.getFeeData(), provider.getTransactionCount(OWNER, 'latest'),
+    provider.getTransactionCount(OWNER, 'pending'),
+  ]);
+  requirePolicy(Number.isSafeInteger(start) && start >= 0 && start === pending, 'pending transaction');
+  requirePolicy(fees.maxFeePerGas > 0n && fees.maxFeePerGas <= GWEI &&
+    fees.maxPriorityFeePerGas >= 0n && fees.maxPriorityFeePerGas <= fees.maxFeePerGas, 'gas price');
+  let total = 0n;
+  const estimates = [];
+  for (const { kind, to, data } of calls) {
+    const estimate = await provider.estimateGas({ from: OWNER, to, data, value: 0n });
+    const limit = kind === 'delist' ? estimate : estimate * 12n / 10n;
+    requirePolicy(limit > 0n && limit <= gasCeiling(kind), 'gas limit');
+    const maximum = limit * fees.maxFeePerGas;
+    total += maximum;
+    requirePolicy(total <= BUDGET, 'run fee budget');
+    estimates.push({
+      kind, dataHash: keccak256(data), nonce: start + estimates.length, estimatedMaximumWei: String(maximum),
+    });
+  }
+  return estimates;
+}
 
 // Only the runner is passed to ethers.Contract. No raw signing interface or
 // user-provided calldata is exposed by the workflow.
@@ -168,6 +236,7 @@ async function createDailyRunner(signer, env, config, record, assertHeld) {
   const runner = new VoidSigner(OWNER, provider);
   const reserved = new Set();
   let plan,
+    calls,
     stopped = false,
     busy = false,
     remaining = BUDGET;
@@ -178,6 +247,9 @@ async function createDailyRunner(signer, env, config, record, assertHeld) {
     const kind = plan.check(request);
     const { to, data, gasLimit } = request;
     const dataHash = keccak256(data);
+    const expectedCall = calls?.[reserved.size];
+    requirePolicy(!calls || (expectedCall?.kind === kind && expectedCall.dataHash === dataHash),
+      'unexpected planned call');
     requirePolicy(!reserved.has(dataHash), 'duplicate submission');
     busy = true;
     try {
@@ -190,10 +262,11 @@ async function createDailyRunner(signer, env, config, record, assertHeld) {
         value: 0n,
       });
       const confirmed = await provider.getTransactionCount(OWNER, 'latest');
+      requirePolicy(!calls || expectedCall.nonce === tx.nonce, 'unexpected planned nonce');
       requirePolicy(tx.nonce === confirmed, 'pending transaction');
       requirePolicy(
         tx.gasLimit > 0n &&
-          tx.gasLimit <= (kind === 'profiles' ? 16000000n : 1000000n) &&
+          tx.gasLimit <= gasCeiling(kind) &&
           tx.maxPriorityFeePerGas >= 0n &&
           tx.maxPriorityFeePerGas <= tx.maxFeePerGas &&
           tx.maxFeePerGas > 0n &&
@@ -217,13 +290,30 @@ async function createDailyRunner(signer, env, config, record, assertHeld) {
         maximumWei: String(maximum),
         attemptedAt: new Date().toISOString(),
       };
-      record({ phase: 'intent', ...intent });
       remaining -= maximum;
       reserved.add(dataHash);
+      let raw, hash;
       try {
-        const sent = await signer.sendTransaction(tx);
-        requirePolicy(isHexString(sent.hash, 32), 'transaction hash');
-        record({ phase: 'submitted', ...intent, hash: sent.hash });
+        await record({ phase: 'intent', ...intent });
+        const { from, ...unsigned } = tx;
+        requirePolicy(getAddress(from) === OWNER, 'operator');
+        const expected = Transaction.from(unsigned).unsignedHash;
+        await assertHeld();
+        raw = await signer.signTransaction(unsigned);
+        const signed = Transaction.from(raw);
+        requirePolicy(signed.from === OWNER && signed.unsignedHash === expected, 'signed call');
+        hash = signed.hash;
+        requirePolicy(isHexString(hash, 32) && hash !== ZeroHash, 'transaction hash');
+        await record({ phase: 'signed', ...intent, hash });
+        await assertHeld();
+      } catch {
+        stopped = true;
+        requirePolicy(false, 'signing, journal or chain write lock failed before broadcast');
+      }
+      try {
+        const sent = await provider.broadcastTransaction(raw);
+        requirePolicy(sent.hash === hash, 'broadcast hash mismatch');
+        await record({ phase: 'submitted', ...intent, hash });
         return sent;
       } catch {
         stopped = true;
@@ -238,9 +328,10 @@ async function createDailyRunner(signer, env, config, record, assertHeld) {
   };
   return {
     runner,
-    setPlan(entries, root, initialProfiles) {
+    setPlan(entries, root, initialProfiles, plannedCalls) {
       requirePolicy(!plan, 'plan already set');
       plan = makePlan(entries, root, initialProfiles);
+      calls = plannedCalls;
     },
     allowRemoval(address) {
       plan.allowRemoval(address);
@@ -254,6 +345,7 @@ module.exports = {
   makePlan,
   checkContracts,
   createDailyRunner,
+  estimatePlan,
   OWNER,
   RISK,
   MERKLE,

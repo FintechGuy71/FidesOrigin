@@ -65,7 +65,7 @@ describe('FidesOriginClient contracts', () => {
     expect(isSafe(result)).toBe(false);
   });
 
-  it('requires positive evidence before reporting safe', () => {
+  it('keeps legacy profile data readable but requires a current screening decision for safety', () => {
     const result = toAddressRisk({
       address: ADDRESS,
       chain: 'sepolia',
@@ -75,7 +75,8 @@ describe('FidesOriginClient contracts', () => {
       known_address: true,
       confidence: 0.95,
     });
-    expect(isSafe(result)).toBe(true);
+    expect(result.risk).toEqual({ score: 20, level: 'low', confidence: 0.95 });
+    expect(isSafe(result)).toBe(false);
     expect(isSafe(result.risk.level)).toBe(false);
   });
 

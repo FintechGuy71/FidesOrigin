@@ -1,315 +1,58 @@
-# 🛡️ FidesOrigin SDK
+# @fintechguy71/fidesorigin-sdk
 
-[![npm version](https://badge.fury.io/js/@fidesorigin%2Fsdk.svg)](https://www.npmjs.com/package/@fidesorigin/sdk)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+Version 0.4.0 adds scoped HTTP screening, decision digest checks and per-item batch errors. The SDK provides read-only screening results. Every screening decision has `transaction_authorized: false`.
 
-Official JavaScript/TypeScript SDK for FidesOrigin - Risk assessment and compliance for Web3.
+## Install from GitHub Packages
 
-## Features
+Use Node.js 22 and an account with read access to the package. Set `@fintechguy71:registry=https://npm.pkg.github.com` in your package manager configuration and authenticate with GitHub Packages. After this version is published, install it with your project's React 18 or 19 peer dependency.
 
-- 🔍 **Risk Assessment** - Check wallet and contract addresses for risk factors
-- 📊 **Batch Processing** - Efficiently check multiple addresses at once
-- 📜 **Rule Management** - Create and manage compliance rules programmatically
-- 🔄 **Real-time Updates** - WebSocket support for live risk updates
-- ⚛️ **React Integration** - Dedicated hooks for React applications
-- 🌐 **Universal** - Works in browsers (UMD), Node.js (CommonJS/ESM), and TypeScript
-- 🔒 **Type Safe** - Complete TypeScript type definitions included
-
-## Installation
-
-```bash
-# npm
-npm install @fidesorigin/sdk
-
-# yarn
-yarn add @fidesorigin/sdk
-
-# pnpm
-pnpm add @fidesorigin/sdk
+```sh
+pnpm add @fintechguy71/fidesorigin-sdk@0.4.0 react@19
 ```
 
-## Quick Start
+## Screen an address
 
-### One-Line Integration
+In a server application, set the origin of the API explicitly. Keep API keys and HMAC secrets on the server. Browser clients can use a same-origin backend proxy.
 
-```typescript
-import { fides } from '@fidesorigin/sdk';
-
-// Check a single address
-const risk = await fides.checkAddress('0x742d...', 'YOUR_API_KEY');
-console.log(risk.risk.level); // 'low' | 'medium' | 'high' | 'critical'
-```
-
-### Full Client Usage
-
-```typescript
-import { FidesOriginClient } from '@fidesorigin/sdk';
+```ts
+import { FidesOriginClient, verifyScreeningDigest } from '@fintechguy71/fidesorigin-sdk';
 
 const client = new FidesOriginClient({
-  baseUrl: 'https://fidesorigin.com',
-  apiKey: 'YOUR_API_KEY',
-  // 直连 FastAPI 的规则读写及批量查询需要；禁止放入浏览器代码。
-  hmacSecret: process.env.FIDES_HMAC_SECRET,
+  baseUrl: process.env.FIDESORIGIN_API_URL!,
+  apiKey: process.env.FIDESORIGIN_API_KEY,
 });
-
-// Check single address
-const risk = await client.checkAddress('0x742d...', { chain: 'ethereum' });
-
-// Check multiple addresses
-const batch = await client.checkBatchAddresses({
-  addresses: ['0x123...', '0x456...'],
-  chain: 'ethereum'
-});
-```
-
-## Usage Examples
-
-### Browser (ESM)
-
-```html
-<script type="module">
-  import { FidesOriginClient } from 'https://unpkg.com/@fintechguy71/fidesorigin-sdk';
-  
-  const client = new FidesOriginClient({
-    baseUrl: 'https://fidesorigin.com',
-    apiKey: 'YOUR_API_KEY'
-  });
-  
-  client.checkAddress('0x742d...').then(risk => {
-    console.log(risk.risk.level);
-  });
-</script>
-```
-
-### Node.js (CommonJS)
-
-```javascript
-const { FidesOriginClient } = require('@fidesorigin/sdk');
-
-const client = new FidesOriginClient({
-  baseUrl: 'https://fidesorigin.com',
-  apiKey: process.env.FIDES_API_KEY
-});
-
-async function main() {
-  const risk = await client.checkAddress('0x742d...');
-  console.log(`Risk Level: ${risk.risk.level}`);
+const address = '0x1111111111111111111111111111111111111111';
+const scope = { chain: 'sepolia', asset: 'native', operation: 'screen' } as const;
+const result = await client.checkAddress(address, scope);
+const decision = result.screening;
+if (decision && verifyScreeningDigest(decision)) {
+  console.log(decision.list_status, decision.quality, decision.action, decision.expires_at);
+} else {
+  console.warn('Review required', result.errorCode);
 }
-
-main();
-```
-
-### Node.js (ESM)
-
-```javascript
-import { FidesOriginClient, isRisky } from '@fidesorigin/sdk';
-
-const client = new FidesOriginClient({
-  baseUrl: 'https://fidesorigin.com',
-  apiKey: process.env.FIDES_API_KEY
-});
-
-const risk = await client.checkAddress('0x742d...');
-if (isRisky(risk.risk.level, 'medium')) {
-  console.warn('Address is risky!');
+const batch = await client.checkBatchAddresses({ addresses: [address, address], ...scope });
+for (const row of batch.results) {
+  console.log(row.index, row.errorCode, row.screening?.reason_codes);
 }
 ```
 
-### React
+The client checks the requested chain, asset, address and operation against the response. Scoped calls require an explicit chain. A transfer screen requires `operation: 'transfer'` and either an EVM asset address or `'native'`. One batch uses a single scope. Always inspect each index, including repeated addresses. A timeout, missing result or duplicate index requires review.
 
-```tsx
-import { FidesOriginClient } from '@fidesorigin/sdk';
-import { useRiskCheck } from '@fidesorigin/sdk/react';
+## Interpret the result
 
-const client = new FidesOriginClient({
-  baseUrl: 'https://fidesorigin.com',
-  apiKey: 'YOUR_API_KEY'
-});
+- `list_status` records `match`, `no_match` or `unknown`. The risk score, `known_address`, `registry_flag` and `community_listed` are separate signals.
+- `sources` lists matching sources. For a covered `no_match` it is empty. Check `covered_sources`, snapshot root and block, `data_version`, `policy_version`, `evidence_at`, `evaluated_at`, `read_at` and `expires_at`. Times are ISO 8601 or null.
+- `quality` records valid, stale, conflicting or unavailable evidence. The SDK downgrades mismatched, incomplete or expired negative evidence to unknown. Re-screen before reusing a cached decision.
+- The SDK accepts `allow` only for a current `screen` decision bound by digest to the returned address, chain and score. It requires coverage of `ofac`, `hmt` and `openSanctions`, a versioned policy and snapshot, a score below 80, no errors or triggered rules, and explicit false values for `registry_flag`, `degraded` and `community_listed`. A `community_unavailable` review can coexist with a covered list no-match.
+- `action` is the policy recommendation. Even `allow` leaves execution to the asset contract. `isSafe(risk)` rechecks the decision and its expiry on every call. It also requires a known low-risk profile with positive confidence. Legacy profiles, level strings and unsigned data without a matching decision digest return false.
+- `verifyScreeningDigest(decision)` recomputes the backend's screening.v1 SHA-256 over canonical JSON, including nulls and additional wire fields. It returns false for absent, changed or unsupported data. An unsigned digest cannot authenticate the server, prove the underlying records or establish freshness.
 
-function RiskIndicator({ address }: { address: string }) {
-  const { data, loading, error, refetch } = useRiskCheck(address, {
-    client,
-    pollInterval: 30000 // Refresh every 30 seconds
-  });
+## Upgrade from 0.3
 
-  if (loading) return <div>Loading...</div>;
-  if (error) return <div>Error: {error.message}</div>;
-  if (!data) return null;
+The convenience methods expose `AddressRisk` with nullable `assessedAt` and confidence. Legacy calls without a scope default to Ethereum and can still receive older responses without `screening`. Treat those as lacking current screening evidence. The lower-level `checkRisk` and `batchCheckRisk` take `chainId` and keep snake_case fields such as `error_code`. Both interfaces retain the same nested screening object for valid responses.
 
-  return (
-    <div className={`risk-${data.risk.level}`}>
-      Risk: {data.risk.level} ({data.risk.score}/100)
-      <button onClick={refetch}>Refresh</button>
-    </div>
-  );
-}
-```
+React consumers can import `useRiskCheck` and `useBatchRiskCheck` from `@fintechguy71/fidesorigin-sdk/react`. Pass `{ client, chain, asset, operation }` as the hook options. The root package also exports `RulesManager`, `RuleTemplates` and `FidesOriginWebSocket`.
 
-## Risk Assessment Helpers
+## Release check
 
-```typescript
-import { 
-  isRisky, 
-  isSafe, 
-  getRiskColor, 
-  getRiskLabel,
-  filterByRiskLevel,
-  sortByRiskScore 
-} from '@fidesorigin/sdk';
-
-// Check if address is risky
-if (isRisky(risk.risk.level, 'medium')) {
-  // Block transaction
-}
-
-// Safe requires knownAddress=true, level=low and non-null confidence.
-// Unknown or missing evidence never counts as safe.
-if (isSafe(risk)) {
-  // Proceed with transaction
-}
-
-// Get UI colors
-const color = getRiskColor(risk.risk.level); // '#10B981' for low
-const label = getRiskLabel(risk.risk.level); // 'Low Risk'
-
-// Filter and sort results
-const highRisk = filterByRiskLevel(results, 'high');
-const sorted = sortByRiskScore(results);
-```
-
-## Rules Management
-
-```typescript
-import { RulesManager, RuleTemplates } from '@fidesorigin/sdk';
-
-const rules = new RulesManager(client);
-
-// Create rule from template
-await rules.createFromTemplate('flagSanctioned', 100);
-
-// Create a rule backed by the real risk-engine strategy
-await rules.builder()
-  .name('large_amount_transfer')
-  .description('Review transfers above 100 ETH')
-  .ruleType('transaction_monitoring')
-  .category('amount')
-  .condition({ threshold_eth: 100 })
-  .impact(30)
-  .priority(80)
-  .build();
-
-// List and manage rules
-const allRules = await rules.list();
-await rules.activate('rule-id');
-await rules.deactivate('rule-id');
-```
-
-## WebSocket Real-time Updates
-
-```typescript
-const ws = client.createWebSocket({
-  autoReconnect: true,
-  subscriptions: ['risk.update', 'alert.new']
-});
-
-ws.on('risk.update', (message) => {
-  console.log('Risk updated:', message.data);
-});
-
-ws.on('alert.new', (message) => {
-  console.log('New alert:', message.data);
-});
-
-ws.connect();
-```
-
-## API Documentation
-
-See [API.md](./API.md) for complete API reference.
-
-## Configuration Options
-
-```typescript
-interface FidesOriginConfig {
-  baseUrl: string;           // API base URL (required)
-  apiKey?: string;           // API key for authentication
-  timeout?: number;          // Request timeout (default: 30000ms)
-  debug?: boolean;           // Enable debug logging
-  headers?: Record<string, string>;  // Custom headers
-}
-```
-
-## Error Handling
-
-```typescript
-import { FidesOriginError } from '@fidesorigin/sdk';
-
-try {
-  const risk = await client.checkAddress('0xinvalid');
-} catch (error) {
-  if (error instanceof FidesOriginError) {
-    console.log(error.code);     // 'VALIDATION_ERROR'
-    console.log(error.message);  // 'Invalid address format'
-    console.log(error.details);  // Additional error details
-    console.log(error.status);   // HTTP status code
-  }
-}
-```
-
-## Supported Chains
-
-- Ethereum (`ethereum`)
-- Bitcoin (`bitcoin`)
-- Polygon (`polygon`)
-- BSC (`bsc`)
-- Arbitrum (`arbitrum`)
-- Optimism (`optimism`)
-- Base (`base`)
-- Solana (`solana`)
-
-## Browser Support
-
-- Chrome 80+
-- Firefox 75+
-- Safari 13.1+
-- Edge 80+
-
-## Node.js Support
-
-- Node.js 16+
-- Node.js 18+
-- Node.js 20+
-
-## Development
-
-```bash
-# Clone repository
-git clone https://github.com/FintechGuy71/FidesOrigin.git
-cd FidesOrigin/sdk
-
-# Install dependencies
-npm install
-
-# Build
-npm run build
-
-# Run tests
-npm test
-
-# Watch mode
-npm run build:watch
-```
-
-## License
-
-MIT License - see [LICENSE](../LICENSE) for details.
-
-## Support
-
-- 📧 Email: support@fidesorigin.com
-- 💬 Discord: [FidesOrigin Community](https://discord.gg/fidesorigin)
-- 🐛 Issues: [GitHub Issues](https://github.com/FintechGuy71/FidesOrigin/issues)
-
----
-
-Made with ❤️ by the FidesOrigin Team
+From this repository, run `pnpm --filter @fintechguy71/fidesorigin-sdk run check:package`. This builds the tarball, installs it in a fresh consumer directory, compiles strict TypeScript and loads both ESM and CommonJS, including the React entry point. It does not publish the package.

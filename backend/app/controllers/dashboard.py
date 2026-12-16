@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.di import get_db
@@ -163,7 +163,7 @@ async def get_dashboard_events(
     近期风险事件列表（需鉴权）
 
     数据来源：risk_events 表（按 detected_at 倒序取 20 条）；
-    amount 通过事件 tx_hash 关联 transactions.value_usd，无关联交易时为 null。
+    amount 按 (chain, tx_hash) 关联交易，网络不明或无关联交易时为 null。
     """
     result = await db.execute(
         select(RiskEvent).order_by(RiskEvent.detected_at.desc()).limit(20)
@@ -171,17 +171,17 @@ async def get_dashboard_events(
     events: list[RiskEvent] = list(result.scalars().all())
 
     # 批量查询关联交易的 USD 金额（避免 N+1）
-    tx_hashes = [e.tx_hash for e in events if e.tx_hash]
-    amount_by_hash: dict[str, Any] = {}
-    if tx_hashes:
+    keys = [(e.chain, e.tx_hash) for e in events if e.chain and e.tx_hash]
+    amounts: dict[tuple[str, str], float] = {}
+    if keys:
         tx_result = await db.execute(
-            select(Transaction.tx_hash, Transaction.value_usd).where(
-                Transaction.tx_hash.in_(tx_hashes)
+            select(Transaction.chain, Transaction.tx_hash, Transaction.value_usd).where(
+                tuple_(Transaction.chain, Transaction.tx_hash).in_(keys)
             )
         )
-        for tx_hash, value_usd in tx_result.all():
-            if tx_hash not in amount_by_hash and value_usd is not None:
-                amount_by_hash[tx_hash] = float(value_usd)
+        for chain, tx_hash, value_usd in tx_result.all():
+            if value_usd is not None:
+                amounts[chain, tx_hash] = float(value_usd)
 
     items = []
     for e in events:
@@ -191,7 +191,8 @@ async def get_dashboard_events(
             "id": e.id,
             "type": e.event_type,
             "address": e.address,
-            "amount": amount_by_hash.get(e.tx_hash) if e.tx_hash else None,
+            "chain": e.chain,
+            "amount": amounts.get((e.chain, e.tx_hash)) if e.chain and e.tx_hash else None,
             "risk": severity,
             "time": e.detected_at.isoformat() if e.detected_at else None,
             "status": status_value,

@@ -122,3 +122,20 @@ for (const [method, flag, header] of [
     assert.match(cached[0].source, /_STATIC$/);
   });
 }
+
+test('the live evidence links a wallet to its specific source row without retaining names or raw CSV', async t => {
+  const { service, supply } = fixture(t);
+  const uk = ukHeader + ',Date Designated\nGB0009,Private Name,' + b + ',,03/02/2025\n';
+  supply(uk);
+  await service.fetchHMT();
+  assert.equal(service.documents.hmt, createHash('sha256').update(uk).digest('hex'));
+  assert.equal(service.sourceFacts.hmt[b][0].record_id, 'GB0009');
+  assert.equal(service.sourceFacts.hmt[b][0].designated_on, '2025-02-03');
+  assert.deepEqual(service.sourceFacts.hmt[b][0].fields, ['Other Information']);
+  assert.equal(service.sourceFacts.hmt[b][0].effective_at, null);
+  supply(openHeader + '\nwallet-42,CryptoWallet,Private Name,' + b + '\n');
+  await service.fetchOpenSanctions();
+  assert.equal(service.sourceFacts.openSanctions[b][0].record_id, 'wallet-42');
+  assert.deepEqual(service.sourceFacts.openSanctions[b][0].fields, ['identifiers']);
+  assert.ok(!JSON.stringify(service.sourceFacts).includes('Private Name'));
+});

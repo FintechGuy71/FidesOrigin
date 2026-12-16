@@ -4,12 +4,14 @@ const { createHash } = require('node:crypto');
 const sax = require('sax');
 const { maxXmlBytes } = require('./ofacArchive');
 
-function reader() {
+function reader(facts) {
   const xml = sax.parser(true, { strictEntities: true });
   const types = new Map();
   const addresses = new Set();
   let field, text = '';
   let depth = 0;
+  let partyId = null, profileId = null;
+  const code = value => /^[A-Za-z0-9_.:-]{1,80}$/.test(value ?? '') ? value : null;
   let rootSeen = false;
   // SAX resets its error state at close. Surface end-of-stream errors immediately.
   xml.onerror = error => { throw error; };
@@ -20,6 +22,8 @@ function reader() {
       rootSeen = true;
     }
     if (++depth > 128) throw Error('OFAC XML nesting limit exceeded');
+    if (name === 'DistinctParty') partyId = code(attributes.FixedRef ?? attributes.ID);
+    if (name === 'Profile') profileId = code(attributes.ID);
     if (field) {
       if (name === 'Feature' || name === 'FeatureType') throw Error('Nested OFAC feature');
       text += ' ';
@@ -29,7 +33,12 @@ function reader() {
     } else if (name === 'Feature') {
       // Never certify a partial list when the dictionary is incomplete or out of order.
       if (!types.has(attributes.FeatureTypeID)) throw Error('Unknown OFAC feature type');
-      if (types.get(attributes.FeatureTypeID)) field = { name };
+      const currency = types.get(attributes.FeatureTypeID);
+      if (currency) field = {
+        name, record_id: partyId ?? profileId, profile_id: profileId,
+        feature_id: code(attributes.ID), feature_type: code(attributes.FeatureTypeID),
+        asset: currency.asset, effective_at: null,
+      };
     }
   };
   xml.ontext = xml.oncdata = value => {
@@ -39,17 +48,27 @@ function reader() {
   };
   xml.onclosetag = name => {
     depth--;
+    if (name === 'DistinctParty') partyId = null;
+    if (name === 'Profile') profileId = null;
     if (!field) return;
     if (field.name !== name) {
       text += ' ';
       return;
     }
     if (name === 'FeatureType') {
-      types.set(field.id, text.trim().startsWith('Digital Currency Address'));
+      const label = text.trim();
+      types.set(field.id, label.startsWith('Digital Currency Address')
+        ? { asset: /^Digital Currency Address\s*-\s*([A-Z0-9]{2,16})$/.exec(label)?.[1] ?? null }
+        : null);
     } else {
       // The suffix prevents a 64-digit hash from being truncated to an address.
       for (const match of text.matchAll(/0x[a-fA-F0-9]{40}(?=0x|[^a-fA-F0-9]|$)/g)) {
-        addresses.add(match[0].toLowerCase());
+        const address = match[0].toLowerCase();
+        addresses.add(address);
+        if (facts) {
+          const links = facts[address] ??= [];
+          if (links.at(-1) !== field) links.push(field);
+        }
       }
     }
     field = null;
@@ -71,8 +90,9 @@ function extractEvmAddresses(xml) {
   return parser.finish();
 }
 
-async function readOfacAddresses(stream, expectedDigest) {
-  const parser = reader();
+async function readOfacEvidence(stream, expectedDigest) {
+  const facts = {};
+  const parser = reader(facts);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const hash = createHash('sha256');
   let bytes = 0;
@@ -83,8 +103,13 @@ async function readOfacAddresses(stream, expectedDigest) {
     parser.write(decoder.decode(chunk, { stream: true }));
   }
   parser.write(decoder.decode());
-  if (expectedDigest && hash.digest('hex') !== expectedDigest) throw Error('OFAC XML digest changed');
-  return parser.finish();
+  const sha256 = hash.digest('hex');
+  if (expectedDigest && sha256 !== expectedDigest) throw Error('OFAC XML digest changed');
+  return { addresses: parser.finish(), facts, sha256 };
 }
 
-module.exports = { readOfacAddresses, extractEvmAddresses };
+async function readOfacAddresses(stream, expectedDigest) {
+  return (await readOfacEvidence(stream, expectedDigest)).addresses;
+}
+
+module.exports = { readOfacEvidence, readOfacAddresses, extractEvmAddresses };

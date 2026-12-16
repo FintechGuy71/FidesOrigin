@@ -153,7 +153,10 @@ class WebSocketManager:
         必须 keyword-only：既有调用方（tests/test_api_pending.py、
         tests/test_loop_regressions.py）用位置参数传 client_id / message。
         """
-        if client_id not in self.active_connections:
+        config = self.connection_configs.get(client_id)
+        if not config or client_id not in self.active_connections:
+            return False
+        if not self._matches_scope(config, message):
             return False
 
         # [HIGH Fix #3] 检查客户端消息速率
@@ -168,7 +171,7 @@ class WebSocketManager:
         try:
             websocket = self.active_connections[client_id]
             await asyncio.wait_for(
-                websocket.send_json(message.model_dump()),
+                websocket.send_json(message.model_dump(mode="json", exclude_none=True)),
                 timeout=self.SEND_TIMEOUT_SECONDS,
             )
             self.mark_activity(client_id)
@@ -181,6 +184,33 @@ class WebSocketManager:
             )
             self.disconnect(client_id)
             return False
+
+    @staticmethod
+    def _matches_scope(config: MonitorSubscription, message: MonitorStreamMessage) -> bool:
+        # All delivery paths enforce the same envelope, including direct sends.
+        scope = message.scope
+        if any(key in message.data for key in ("tenant_id", "principal", "scope")):
+            return False
+        if scope is None:
+            if message.tenant_id is not None:
+                return False
+            if any(key in message.data for key in ("asset", "purpose", "policy_version", "data_version")):
+                return False
+            if message.type == "system":
+                return not any(key in message.data for key in ("address", "chain"))
+            if config.scope is not None or message.data.get("chain", "ethereum") != "ethereum":
+                return False
+        elif (
+            message.tenant_id is None
+            or message.tenant_id != config.tenant_id
+            or scope != config.scope
+            or any(message.data.get(key, value) != value for key, value in scope.model_dump().items())
+        ):
+            return False
+        address = message.data.get("address")
+        if address is None:
+            return scope is None
+        return isinstance(address, str) and address.lower() in {a.lower() for a in config.addresses}
 
     def mark_activity(self, client_id: str) -> None:
         """刷新真实入站/出站活动，避免活跃连接被误判为 stale。"""
@@ -217,6 +247,9 @@ class WebSocketManager:
             int: 成功发送的客户端数量
         """
         address_lower = address.lower()
+        target = message.data.get("address", address)
+        if not isinstance(target, str) or target.lower() != address_lower:
+            return 0
         if address_lower not in self.address_subscriptions:
             return 0
 
@@ -230,15 +263,13 @@ class WebSocketManager:
         except (TypeError, ValueError):
             logger.warning(
                 "websocket_broadcast_invalid_risk_score",
-                address=address,
-                risk_score=repr(raw_risk_score)[:64],
+                value_type=type(raw_risk_score).__name__,
             )
             return 0
         if not math.isfinite(msg_risk_score):
             logger.warning(
                 "websocket_broadcast_invalid_risk_score",
-                address=address,
-                risk_score=repr(raw_risk_score)[:64],
+                value_type=type(raw_risk_score).__name__,
             )
             return 0
         recipients = [
@@ -255,6 +286,11 @@ class WebSocketManager:
 
     async def broadcast(self, message: MonitorStreamMessage) -> int:
         """并发广播；send_message 自身负责超时、失败清理与速率限制。"""
+        if message.type != "system":
+            address = message.data.get("address")
+            if not isinstance(address, str):
+                return 0
+            return await self.broadcast_to_address(address, message)
         results = await asyncio.gather(
             *(self.send_message(client_id, message) for client_id in list(self.active_connections))
         )
@@ -270,14 +306,22 @@ class WebSocketManager:
             ),
         )
 
-    def get_stats(self) -> dict[str, object]:
+    def get_stats(self, *, principal: str | None = None) -> dict[str, object]:
         """获取连接统计"""
+        clients = [
+            client_id for client_id, config in self.connection_configs.items()
+            if principal is None or (config.tenant_id and principal == f"apikey:{config.tenant_id}")
+        ]
+        addresses = {
+            address.lower() for client_id in clients
+            for address in self.connection_configs[client_id].addresses
+        }
         return {
-            "total_connections": len(self.active_connections),
-            "total_subscribed_addresses": len(self.address_subscriptions),
+            "total_connections": len(clients),
+            "total_subscribed_addresses": len(addresses),
             "max_connections": self.max_connections,
-            "connections": list(self.active_connections.keys()),
-            "connection_times": {k: v.isoformat() for k, v in self.connection_times.items()},
+            "connections": clients,
+            "connection_times": {k: self.connection_times[k].isoformat() for k in clients},
         }
 
     async def _close_client(self, client_id: str, code: int, reason: str) -> None:

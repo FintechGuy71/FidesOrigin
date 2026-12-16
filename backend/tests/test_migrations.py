@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     async_sessionmaker,
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy import Connection
     from sqlalchemy.engine.interfaces import ReflectedForeignKeyConstraint, ReflectedIndex
-    from sqlalchemy.ext.asyncio import AsyncConnection
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 # 测试数据库配置
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql+asyncpg://fidesorigin:fidesorigin@localhost:5432/fidesorigin_test")
@@ -294,6 +295,33 @@ class TestMigrationPerformance:
             assert elapsed < 1.0
 
 
+async def test_daily_releases_hold_one_confirmed_version_per_network(
+    db_session: AsyncSession,
+) -> None:
+    insert_release = text("""
+        INSERT INTO daily_sync_releases
+          (chain,version,status,manifest,activated_at,block_number,block_hash)
+        VALUES ('sepolia',:version,:status,'{}',now(),:height,:hash)
+        RETURNING journal
+    """)
+    active = {"version": "a" * 64, "status": "active", "height": 900, "hash": "0x" + "1" * 64}
+    assert await db_session.scalar(insert_release, active) == []
+    await db_session.execute(
+        text("INSERT INTO daily_sync_outbox (chain,version) VALUES ('sepolia',:version)"),
+        {"version": active["version"]},
+    )
+    with pytest.raises(IntegrityError):
+        async with db_session.begin_nested():
+            await db_session.execute(insert_release, {**active, "version": "b" * 64})
+    with pytest.raises(IntegrityError):
+        async with db_session.begin_nested():
+            await db_session.execute(
+                text("UPDATE daily_sync_releases SET block_hash=NULL WHERE status='active'")
+            )
+    prepared = {**active, "version": "c" * 64, "status": "prepared", "height": None, "hash": None}
+    await db_session.execute(insert_release, prepared)
+
+
 # ==================== [AUDIT 2026-12-09 P2] Alembic downgrade 链 ====================
 
 
@@ -330,6 +358,6 @@ def test_alembic_downgrade_chain_renders_offline() -> None:
         "alembic downgrade head:base --sql 失败:\n" + result.stdout + "\n" + result.stderr
     )
     # 链必须真的回退到 base：每个 revision 都要出现一次 downgrade 记录。
-    for revision in ("008", "007", "006", "005", "004", "003", "002", "001", "000000000000"):
+    for revision in ("010", "009", "008", "007", "006", "005", "004", "003", "002", "001", "000000000000"):
         marker = "Running downgrade " + revision + " ->"
         assert marker in result.stderr, (revision, result.stderr[-2000:])

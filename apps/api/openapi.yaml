@@ -61,6 +61,8 @@ paths:
         - $ref: '#/components/parameters/AddressQuery'
         - $ref: '#/components/parameters/ChainNameQuery'
         - $ref: '#/components/parameters/ChainIdQuery'
+        - $ref: '#/components/parameters/ScreeningOperation'
+        - $ref: '#/components/parameters/ScreeningAsset'
       responses:
         '200':
           description: Risk assessment result
@@ -149,6 +151,8 @@ paths:
         - $ref: '#/components/parameters/AddressQuery'
         - $ref: '#/components/parameters/ChainNameQuery'
         - $ref: '#/components/parameters/ChainIdQuery'
+        - $ref: '#/components/parameters/ScreeningOperation'
+        - $ref: '#/components/parameters/ScreeningAsset'
       responses:
         '200':
           description: Risk assessment result
@@ -182,6 +186,8 @@ paths:
         - $ref: '#/components/parameters/AddressPath'
         - $ref: '#/components/parameters/ChainNameQuery'
         - $ref: '#/components/parameters/ChainIdQuery'
+        - $ref: '#/components/parameters/ScreeningOperation'
+        - $ref: '#/components/parameters/ScreeningAsset'
       responses:
         '200':
           description: Address risk details
@@ -872,6 +878,15 @@ components:
         type: string
         pattern: '^0x[a-fA-F0-9]{40}$'
       description: Ethereum address
+    ScreeningOperation:
+      in: query
+      name: operation
+      description: Transfer screening requires an explicit chain or chainId and an asset. No transaction is authorized.
+      schema: { type: string, enum: [screen, transfer], default: screen }
+    ScreeningAsset:
+      in: query
+      name: asset
+      schema: { $ref: '#/components/schemas/ScreeningAsset' }
     ChainNameQuery:
       name: chain
       in: query
@@ -1115,6 +1130,61 @@ components:
           type: string
           format: date-time
 
+    ScreeningAsset:
+      type: string
+      pattern: '^(native|0x[a-fA-F0-9]{40})$'
+    Screening:
+      description: |
+        Read-only, scoped finding. An unknown, unavailable or missing result must
+        never be used as clearance. A list match only covers the named sources.
+        An allow finding is not a transferable permit. Block fields may be absent
+        when no finalized evidence exists.
+      type: object
+      required:
+        [
+          chain,
+          asset,
+          operation,
+          list_status,
+          quality,
+          action,
+          transaction_authorized,
+          reason_codes,
+          sources,
+        ]
+      properties:
+        chain: { $ref: '#/components/schemas/Chain' }
+        asset: { type: string, nullable: true }
+        operation: { type: string, enum: [screen, transfer] }
+        list_status: { type: string, enum: [match, no_match, unknown] }
+        quality: { type: string, enum: [valid, stale, conflict, unavailable] }
+        action: { type: string, enum: [block, review, allow] }
+        transaction_authorized: { type: boolean, enum: [false] }
+        sources:
+          { type: array, items: { type: string }, description: Sources matching the address. }
+        covered_sources:
+          { type: array, items: { type: string }, description: Sources in the evaluated snapshot. }
+        schema_version: { type: string, enum: [screening.v1] }
+        address: { type: string }
+        degraded: { type: boolean }
+        registry_flag: { type: boolean, nullable: true }
+        community_listed: { type: boolean, nullable: true }
+        registry_read_at: { type: string, format: date-time, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
+        decision_digest:
+          { type: string, description: SHA-256 of the canonical decision excluding this field. }
+        triggered_rule_ids: { type: array, items: { type: integer } }
+        risk_score: { type: string }
+        reason_codes: { type: array, items: { type: string } }
+        policy_version: { type: string, nullable: true }
+        data_version: { type: string, nullable: true }
+        decision_id: { type: string, nullable: true }
+        evidence_at: { type: string, format: date-time, nullable: true }
+        evaluated_at: { type: string, format: date-time, nullable: true }
+        read_at: { type: string, format: date-time, nullable: true }
+        block_number: { type: integer, minimum: 0, nullable: true }
+        block_hash: { type: string, nullable: true }
+        root: { type: string, nullable: true }
     AddressRiskDetail:
       type: object
       description: |
@@ -1135,6 +1205,7 @@ components:
         - transactions_count
         - recent_events
       properties:
+        screening: { $ref: '#/components/schemas/Screening' }
         id:
           type: string
           format: uuid
@@ -1204,6 +1275,12 @@ components:
       required:
         - addresses
       properties:
+        chain: { $ref: '#/components/schemas/Chain' }
+        asset: { $ref: '#/components/schemas/ScreeningAsset' }
+        operation:
+          type: string
+          enum: [screen, transfer]
+          description: Transfer screening requires an explicit chain or chainId and an asset.
         addresses:
           type: array
           minItems: 1
@@ -1243,6 +1320,14 @@ components:
         - risk_factors
         - known_address
       properties:
+        screening: { $ref: '#/components/schemas/Screening' }
+        index: { type: integer, minimum: 0, description: Zero-based original input position. }
+        error_code:
+          {
+            type: string,
+            nullable: true,
+            description: Machine-readable per-item failure such as timeout or evaluation_failed.,
+          }
         address:
           type: string
         chain:
@@ -1305,6 +1390,7 @@ components:
         - address
         - error
       properties:
+        index: { type: integer, minimum: 0, description: Zero-based original input position. }
         address:
           type: string
           description: The rejected address, exactly as submitted.
@@ -1422,7 +1508,13 @@ components:
     PublicStats:
       type: object
       required:
-        [risk_addresses_total, risk_addresses_high, monitored_transactions, blocked_today, generated_at]
+        [
+          risk_addresses_total,
+          risk_addresses_high,
+          monitored_transactions,
+          blocked_today,
+          generated_at,
+        ]
       properties:
         risk_addresses_total:
           type: integer
@@ -1537,6 +1629,10 @@ components:
       type: object
       required: [name, rule_type, category, condition]
       properties:
+        is_active:
+          type: boolean
+          default: true
+          description: Set false for an inactive draft. The gateway uses the draft-only backend route.
         name:
           type: string
           minLength: 3
@@ -1545,8 +1641,9 @@ components:
             Must be one of the six strategies the backend engine can execute
             (reported_address, high_frequency_transactions, new_address,
             large_amount_transfer, sanctioned_list, scam_list), unless
-            condition.always_apply is true. Otherwise the gateway returns 400
-            NON_EXECUTABLE_RULE.
+            condition is exactly {always_apply: true}. Additional unimplemented conditions
+            can be saved as inactive drafts. Activation validates the full merged rule,
+            score, weight and capacity (at most 50 active rules).
         description:
           type: string
           maxLength: 1000

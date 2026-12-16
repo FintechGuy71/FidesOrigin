@@ -32,23 +32,15 @@ export interface ContractAddresses {
   riskOracle?: string;
   /**
    * MerkleRiskRegistry 地址（可选，但强烈建议）。
-   * 已部署的 OFAC 名单在这份合约上，RiskRegistry 上没有 merkle 逻辑；
-   * 不配置时制裁判定只能是 `unknown`（fail-closed，绝不静默返回「未制裁」）。
+   * 注册表未标记且缺少 Merkle 证据时，名单状态为 unknown。
    */
   merkleRiskRegistry?: string;
   /** CompliantStableCoin 地址（可选，用于 simulateStableCoinTransfer） */
   compliantStableCoin?: string;
 }
 
-/**
- * OFAC / Merkle 名单的链下 proof 获取器。
- * 返回该地址在给定 merkleRoot 下的 Merkle proof（元素为 bytes32），
- * 拿不到时返回 null —— SDK 会把制裁状态标记为 unknown（fail-closed）。
- */
-export type MerkleProofProvider = (
-  address: string,
-  merkleRoot: string
-) => Promise<string[] | null> | string[] | null;
+import type { MerkleProofProvider, SanctionCheck } from './sanctions';
+export type { MerkleProofProvider, SanctionCheck, SanctionCheckOptions, SanctionStatus } from './sanctions';
 
 /** SDK 构造选项 */
 export interface SDKOptions {
@@ -63,7 +55,7 @@ export interface SDKOptions {
    * 默认 true。链上引擎自身的 blockUnknownProfiles 开关不可读，故取安全默认值。
    */
   strictUnknown?: boolean;
-  /** OFAC / Merkle proof 获取器（链下） */
+  /** Merkle proof 获取器（链下） */
   merkleProofProvider?: MerkleProofProvider;
 }
 
@@ -128,39 +120,6 @@ export interface QuarantineRecord {
   released: boolean;
   operator: string;
   reason: string;
-}
-
-/** 制裁判定结果 */
-export type SanctionStatus =
-  /** 已确认在制裁名单内 */
-  | 'sanctioned'
-  /** 已确认不在制裁名单内 */
-  | 'clear'
-  /** 无法确认（fail-closed：不得当作「未制裁」） */
-  | 'unknown';
-
-/** 制裁判定详情 */
-export interface SanctionCheck {
-  /** 三态结论 */
-  status: SanctionStatus;
-  /** true=已制裁，false=已确认未制裁，null=无法确认 */
-  sanctioned: boolean | null;
-  /** RiskRegistry 档案里的 sanctioned 标志 */
-  registrySanctioned: boolean;
-  /** Merkle 名单核验结果；null=未提供 proof / 未配置注册表，无法核验 */
-  merkleVerified: boolean | null;
-  /** MerkleRiskRegistry 上的当前 root（null=未配置或读取失败） */
-  merkleRoot: string | null;
-  /** MerkleRiskRegistry 上记录的逐地址风险分（0=未写入） */
-  merkleRiskScore: number | null;
-  /** 结论依据 */
-  reason: string;
-}
-
-/** 制裁判定选项 */
-export interface SanctionCheckOptions {
-  /** 该地址在当前 merkleRoot 下的 Merkle proof（不提供则状态为 unknown） */
-  proof?: string[];
 }
 
 /** 转账模拟的结论分类 */

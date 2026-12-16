@@ -2,27 +2,33 @@
 FidesOrigin 风险引擎服务（重构版）
 策略模式：累加制风险评分 + 缓存优化 + 告警集成
 """
+import asyncio
 import math
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import typing_extensions
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.exceptions import RiskCalculationException
+from app.core.exceptions import ConflictException, RiskCalculationException, ValidationException
 from app.core.logging import get_logger
 from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
+from app.policy import executable_condition
 from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
-from app.schemas import RiskFactor
+from app.schemas import BatchRiskCheckResultItem, RiskFactor, ScreeningDecision, ScreeningEvidence
 from app.services import risk_metrics
 from app.services.alert_service import AlertService
 from app.services.blockscout_service import BlockscoutService
+from app.services.cache_publication import cache_after_commit
 from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
+from app.services.daily_evidence import DailyEvidence
+from app.services.screening import ScreeningPolicy, digest
+from app.validators import validate_address
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -95,7 +101,8 @@ class ReportedAddressStrategy(RiskRuleStrategy):
         )
         report_count = result.scalar() or 0
 
-        if report_count > 0:
+        minimum = (rule.condition or {}).get("min_reports", 1)
+        if isinstance(minimum, int) and minimum > 0 and report_count >= minimum:
             weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
             impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 50)
             # 每增加一个举报，增加一定分数（上限 100）
@@ -137,18 +144,6 @@ class SanctionedListStrategy(RiskRuleStrategy):
             # 数据库不可用时仍可通过链上事实源判断；全部 RPC 失败则由上层显式报错。
             logger.warning("sanction_db_read_failed", error=str(exc))
 
-        hit = False
-        if tags:
-            for t in tags:
-                ts = str(t)
-                if any(m == ts for m in self.MARKERS):
-                    hit = True
-                    break
-
-        impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 100)
-        weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
-        score = min(min(impact, 100) * weight, 100)
-
         # Chain is authoritative in both directions when enabled. A stale DB hit must
         # never override an on-chain delisting; RPC failure remains an explicit error.
         # [AUDIT FIX 2026-12-08 P1] 链读失败不得让整站风险接口 500：
@@ -165,13 +160,20 @@ class SanctionedListStrategy(RiskRuleStrategy):
                 error_type=type(exc).__name__,
                 error=str(exc)[:200],
             )
+        return self.score_for(rule, onchain, tags)
+
+    @classmethod
+    def score_for(cls, rule: RiskRule, onchain: bool | None, tags: list[str] | None) -> tuple[float, str]:
+        impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 100)
+        weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
+        score = min(min(impact, 100) * weight, 100)
         if onchain is True:
-            return score, "Sepolia RiskRegistry 官方制裁名单在册（链上回读）"
+            return score, "Sepolia RiskRegistry 风险标记（链上回读）"
         if onchain is False:
             return 0, ""
 
-        if hit:
-            return score, "OFAC/SDN 官方制裁名单在册（链上回读不可用，回退数据库标签）"
+        if any(tag in cls.MARKERS for tag in tags or []):
+            return score, "数据库风险标签（链上回读不可用，来源待核）"
         return 0, ""
 
 
@@ -215,6 +217,10 @@ class RiskListStrategy(RiskRuleStrategy):
                     hit = True
                     break
 
+        return self.score_for(rule, hit)
+
+    @staticmethod
+    def score_for(rule: RiskRule, hit: bool) -> tuple[float, str]:
         if hit:
             # 风险名单默认 75 分（对齐链上后为 MEDIUM，低于制裁的 100/CRITICAL）
             impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 75)
@@ -277,8 +283,11 @@ class AddressAgeStrategy(RiskRuleStrategy):
         db: AsyncSession,
         blockscout: BlockscoutService
     ) -> tuple[float, str]:
+        if not blockscout.covers_chain(chain):
+            return 0, "address_history_unavailable"
         try:
-            stats = await blockscout.get_address_stats(address)
+            async with asyncio.timeout(6.0):
+                stats = await blockscout.get_address_stats(address)
             first_tx = stats.get("first_transaction")
 
             if first_tx:
@@ -298,12 +307,13 @@ class AddressAgeStrategy(RiskRuleStrategy):
                         impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 20)
                         score = (1 - age_days / min_days) * impact * weight
                         return score, f"地址创建仅 {age_days} 天"
+                    return 0, ""
                 except (ValueError, TypeError):
                     pass
         except Exception as e:
             logger.warning("address_age_check_failed", address=address, error=str(e))
 
-        return 0, ""
+        return 0, "address_history_unavailable"
 
 
 class LargeTransferStrategy(RiskRuleStrategy):
@@ -459,7 +469,7 @@ class RiskEngineService:
         # 不可接受：现在仅当规则显式声明 condition.always_apply=true 时才加分，
         # 否则记警告日志并计 0 分（规则仍可见、不生效、不 500）。
         condition = rule.condition or {}
-        if not condition.get("always_apply"):
+        if not executable_condition(rule.name, condition):
             logger.warning(
                 "custom_rule_no_strategy_skipped",
                 rule_name=rule.name,
@@ -478,47 +488,209 @@ class RiskEngineService:
         chain: str = "ethereum",
         force_refresh: bool = False
     ) -> tuple[float, RiskLevel, list[RiskFactor]]:
-        """
-        计算地址风险评分（累加制）
+        """Preserve the internal three-value API used by transaction analysis."""
+        score, level, factors, _ = await self.screen_address(address, chain, force_refresh)
+        return score, level, factors
 
-        改进：
-        - 累加制：final_score = min(100, sum(rule.risk_score_impact * weight))
-        - 缓存：Redis 缓存 5 分钟
-        - 缓存穿透保护：空值也缓存
-        """
-        cache_key = self.cache.risk_key(address, chain)
+    async def _read_policy(self, *, protect: bool = False) -> ScreeningPolicy:
+        if protect:
+            await self.rule_repo.lock_for_screening()
+        rows = await self.rule_repo.get_active_rules(include_overflow=True)
+        return ScreeningPolicy.from_active(rows)
+
+    async def screen_address(
+        self,
+        address: str,
+        chain: str,
+        force_refresh: bool = False,
+        *,
+        asset: str | None = None,
+        operation: Literal["screen", "transfer"] = "screen",
+        principal: str = "",
+        read_only: bool = False,
+    ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
+        address = address.lower()
+        daily = await DailyEvidence.load(self.db, chain)
+        # A versioned release always requires the registry. Read its policy only
+        # after the network call, so rules published while waiting are visible.
+        policy = await self._read_policy() if daily.manifest is None else None
+        evidence = await daily.for_address(
+            address, chain, read_registry=policy is None or any(
+                rule.name == "sanctioned_list" for rule in policy.rules
+            ),
+            refresh=force_refresh or operation == "transfer",
+        )
+        await daily.lock_projection(self.db, chain)
+        if policy is None:
+            policy = await self._read_policy(protect=True)
+        return await self._screen(
+            address, chain, asset, operation, principal, policy, evidence, force_refresh, read_only,
+        )
+
+    async def _screen(
+        self, address: str, chain: str, asset: str | None, operation: Literal["screen", "transfer"],
+        principal: str, policy: ScreeningPolicy, evidence: ScreeningEvidence, force_refresh: bool,
+        read_only: bool = False,
+    ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
+        scope = digest([policy.version, evidence.data_version, evidence.block_hash, operation, asset, principal,
+                        evidence.registry_flag, evidence.quality, evidence.community_listed])
+        cache_key = f"{self.cache.risk_key(address, chain)}:v2:{scope}"
+        score, level, factors, evaluated_at = await self._score(
+            address, chain, policy, cache_key, force_refresh or operation == "transfer" or read_only,
+            evidence, read_only,
+        )
+        return score, level, factors, policy.decide(
+            address, chain, asset, operation, evidence, score, factors, evaluated_at
+        )
+
+    async def screen_batch(
+        self, addresses: list[str], chain: str, asset: str | None,
+        operation: Literal["screen", "transfer"], principal: str, budget: float,
+    ) -> list[BatchRiskCheckResultItem]:
+        """Share one release and policy. Only network reads can run concurrently."""
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        deadline = start + budget
+        rpc_deadline = start + min(6.0, budget * 0.75)
+        validated: list[str | None] = []
+        for raw in addresses:
+            try:
+                validated.append(validate_address(raw, chain))
+            except ValidationException:
+                validated.append(None)
+        policy = ScreeningPolicy([], None, [])
+        observed: dict[str, ScreeningEvidence] = {}
+        snapshot_issue: str | None = None
+        errors: dict[str, Literal["timeout", "evaluation_failed"]] = {}
+
+        async def observe(address: str) -> None:
+            try:
+                async with asyncio.timeout_at(rpc_deadline):
+                    observed[address] = await daily.for_address(
+                        address, chain, read_registry=read_registry, refresh=operation == "transfer"
+                    )
+            except TimeoutError:
+                errors[address] = "timeout"
+            except Exception as exc:
+                logger.warning("batch_observation_failed", chain=chain, error_type=type(exc).__name__)
+                errors[address] = "evaluation_failed"
+
+        try:
+            async with asyncio.timeout_at(deadline):
+                daily = await DailyEvidence.load(self.db, chain)
+                if daily.manifest is None:
+                    policy = await self._read_policy()
+                read_registry = daily.manifest is not None or any(
+                    rule.name == "sanctioned_list" for rule in policy.rules
+                )
+                async with asyncio.TaskGroup() as group:
+                    for address in dict.fromkeys(validated):
+                        if address is not None:
+                            group.create_task(observe(address))
+                await daily.lock_projection(self.db, chain)
+                if daily.manifest is not None:
+                    policy = await self._read_policy(protect=True)
+        except ConflictException as exc:
+            snapshot_issue = "policy_changed" if exc.details.get("reason") == "policy_changed" else "release_changed"
+            observed.clear()
+        except TimeoutError:
+            observed.clear()
+            logger.warning("batch_snapshot_timed_out", chain=chain)
+        except Exception as exc:
+            observed.clear()
+            logger.warning("batch_snapshot_failed", chain=chain, error_type=type(exc).__name__)
+
+        results: list[BatchRiskCheckResultItem] = []
+        for index, normalized in enumerate(validated):
+            account = normalized or addresses[index][:64]
+            error: Literal["timeout", "evaluation_failed", "invalid_address"] | None = None
+            if normalized is None:
+                error = "invalid_address"
+            elif loop.time() >= deadline:
+                error = "timeout"
+            elif account not in observed:
+                error = errors.get(account, "evaluation_failed")
+            else:
+                try:
+                    async with asyncio.timeout_at(deadline), self.db.begin_nested():
+                        score, level, factors, decision = await self._screen(
+                            account, chain, asset, operation, principal, policy,
+                            observed[account].model_copy(deep=True), False,
+                        )
+                except TimeoutError:
+                    error = "timeout"
+                except Exception as exc:
+                    logger.warning("batch_check_address_failed", chain=chain, index=index,
+                                   error_type=type(exc).__name__)
+                    error = "evaluation_failed"
+            if error:
+                score, level, factors = 0.0, RiskLevel.UNKNOWN, []
+                reasons = [error, snapshot_issue] if snapshot_issue else [error]
+                decision = policy.decide(
+                    account, chain, asset, operation, ScreeningEvidence(degraded=True, reason_codes=reasons),
+                    score, factors, datetime.now(UTC),
+                )
+            results.append(BatchRiskCheckResultItem(
+                index=index, error_code=error, address=account, chain=chain,
+                risk_score=score, risk_level=level.value, risk_factors=[f.model_dump() for f in factors],
+                known_address=decision.known_address,
+                timestamp=decision.read_at.isoformat(), screening=decision,
+            ))
+        return results
+
+    async def _score(
+        self, address: str, chain: str, policy: ScreeningPolicy, cache_key: str, force_refresh: bool,
+        evidence: ScreeningEvidence,
+        read_only: bool,
+    ) -> tuple[float, RiskLevel, list[RiskFactor], datetime]:
 
         # 检查缓存（非强制刷新）
-        if not force_refresh:
-            cached = await self.cache.get_json(cache_key)
-            if cached is not None:
-                if cached == "__NULL__":
-                    return 0, RiskLevel.UNKNOWN, []
-
+        cacheable = policy.version is not None and "community_unavailable" not in evidence.reason_codes and not any(
+            rule.name in {"new_address", "reported_address", "high_frequency_transactions", "large_amount_transfer"}
+            for rule in policy.rules
+        )
+        if not force_refresh and cacheable:
+            cached = await self.cache.get_optional_json(cache_key)
+            if isinstance(cached, dict):
                 logger.info("risk_cache_hit", address=address, chain=chain)
                 # [AUDIT FIX 2026-09-18 R3-L6] 缓存条目形状校验：异版本/残缺条目
                 # （缺键/非法 level）原直接 KeyError/ValueError → 500。失败则回退重算。
                 try:
+                    evaluated_at = datetime.fromisoformat(cached["evaluated_at"])
+                    age = (datetime.now(UTC) - evaluated_at).total_seconds()
+                    if not 0 <= age < settings.RISK_CACHE_TTL:
+                        raise ValueError("expired risk calculation")
                     return (
                         float(cached["score"]),
                         RiskLevel(cached["level"]),
-                        [RiskFactor(**f) for f in cached.get("factors", [])]
+                        [RiskFactor(**f) for f in cached["factors"]],
+                        evaluated_at,
                     )
                 except (KeyError, ValueError, TypeError) as e:
                     logger.warning("risk_cache_entry_invalid", address=address, error=str(e))
 
-        logger.info("risk_calculation_started", address=address, chain=chain)
+        if not read_only:
+            logger.info("risk_calculation_started", address=address, chain=chain)
 
         try:
-            # 获取活跃规则
-            rules = await self.rule_repo.get_active_rules()
-
             # 计算各项风险因子（累加制）
             risk_factors: list[RiskFactor] = []
             total_score = 0.0
 
-            for rule in rules:
-                score, description = await self._evaluate_rule(address, chain, rule)
+            for rule in policy.rules:
+                if rule.name == "sanctioned_list":
+                    tags = None
+                    if evidence.registry_flag is None:
+                        stored = await self.address_repo.get_by_address(address, chain)
+                        tags = stored.tags if stored else None
+                    score, description = SanctionedListStrategy.score_for(rule, evidence.registry_flag, tags)
+                elif rule.name == "scam_list" and evidence.community_listed is not None:
+                    score, description = RiskListStrategy.score_for(rule, evidence.community_listed)
+                else:
+                    score, description = await self._evaluate_rule(address, chain, rule)
+                    if rule.name == "new_address" and description == "address_history_unavailable":
+                        evidence.reason_codes.append(description)
+                        evidence.degraded = True
 
                 if score > 0:
                     total_score += score
@@ -548,6 +720,8 @@ class RiskEngineService:
                 if not risk_factors
                 else self._calculate_risk_level(total_score)
             )
+            if read_only:
+                return total_score, risk_level, risk_factors, datetime.now(UTC)
 
             # 如果发生封顶，记录被截断的原始分数和规则
             if raw_total_score > 100:
@@ -572,16 +746,15 @@ class RiskEngineService:
             )
 
             # 缓存结果
+            evaluated_at = datetime.now(UTC)
             cache_data = {
+                "evaluated_at": evaluated_at.isoformat(),
                 "score": total_score,
                 "level": risk_level.value,
                 "factors": [f.model_dump() for f in risk_factors]
             }
-            await self.cache.set_json(
-                cache_key,
-                cache_data,
-                expire=settings.RISK_CACHE_TTL
-            )
+            if cacheable:
+                cache_after_commit(self.db, self.cache, cache_key, cache_data, settings.RISK_CACHE_TTL)
 
             # 高风险告警
             if total_score >= 60:
@@ -600,9 +773,11 @@ class RiskEngineService:
                 factors_count=len(risk_factors)
             )
 
-            return total_score, risk_level, risk_factors
+            return total_score, risk_level, risk_factors, evaluated_at
 
         except Exception as e:
+            if read_only:
+                raise RiskCalculationException(message="Read-only risk calculation unavailable") from e
             await self.alert.send_alert(
                 alert_type="address_risk_calculation_failed",
                 message=f"地址风险计算失败: {address}",
@@ -634,7 +809,7 @@ class RiskEngineService:
         cache_key = self.cache.tx_key(tx_hash, chain)
 
         # 检查缓存
-        cached = await self.cache.get_json(cache_key)
+        cached = await self.cache.get_optional_json(cache_key)
         if isinstance(cached, dict):
             return cached
 
@@ -714,9 +889,6 @@ class RiskEngineService:
                 "analyzed_at": datetime.now(UTC).isoformat(),
             }
 
-            # 缓存结果
-            await self.cache.set_json(cache_key, result, expire=settings.RISK_CACHE_TTL)
-
             # 保存到数据库
             try:
                 await self.transaction_repo.create(
@@ -732,6 +904,7 @@ class RiskEngineService:
                     risk_indicators=indicators,
                     status=tx_data.get("status") or "pending"  # [AUDIT FIX 2026-12-10] pending 交易该键为 null，显式 None 会绕过列默认值写入 NULL
                 )
+                cache_after_commit(self.db, self.cache, cache_key, result, settings.RISK_CACHE_TTL)
             except Exception as e:
                 # [AUDIT FIX 2026-09-24 B19] 日志事件名原为 transaction_cache_failed，
                 # 实为数据库持久化失败（与缓存无关），按实名记录便于排查。
@@ -768,7 +941,9 @@ class RiskEngineService:
         description: str,
         tx_hash: str | None = None,
         details: dict[str, Any] | None = None,
-        triggered_rules: list[str] | None = None
+        triggered_rules: list[str] | None = None,
+        *,
+        chain: str = "ethereum",
     ) -> RiskEvent:
         """创建风险事件"""
         return await self.address_repo.create_event(
@@ -778,5 +953,6 @@ class RiskEngineService:
             description=description,
             tx_hash=tx_hash,
             details=details,
-            triggered_rules=triggered_rules
+            triggered_rules=triggered_rules,
+            chain=chain,
         )

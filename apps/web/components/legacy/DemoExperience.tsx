@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useHydrationReady } from "@/lib/useHydrationReady";
 import type { Dict } from "@/i18n/dictionaries/en";
 import type { Locale } from "@/i18n/locales";
+import ScreeningEvidence from "@/components/ScreeningEvidence";
 import { fetchPublicRisk, isScreeningAddress, type PublicRisk } from "@/lib/risk-check";
 import { getRiskBadgeKind } from "@/lib/risk-presentation";
 
@@ -228,7 +229,8 @@ export default function DemoExperience({ dict, lang }: { dict: D; lang: Locale }
                   <>
                     <strong>{data.risk_level} · {dict.riskScoreLabel}{colon}{data.risk_score}/100</strong>
                     {data.risk_level === "UNKNOWN" && <div>{dict.unknownHint}</div>}
-                    <div>{dict.addressLabel}{colon}{data.address}</div>
+                    <ScreeningEvidence lang={lang} screening={data.screening} />
+                  <div>{dict.addressLabel}{colon}{data.address}</div>
                     {screen ? (
                       <div>{dict.flagsLabel}{colon}{data.tags.join(", ") || "—"}</div>
                     ) : (

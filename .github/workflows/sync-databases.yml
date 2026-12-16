@@ -59,6 +59,7 @@ jobs:
           npm run db:migrate:prod:pg
           node scripts/check-db-runtime.cjs
           npm run db:verify-migrations
+          node scripts/check-community-projection.cjs
       - name: Check pruned Node 24 Alpine images without starting the scheduler
         run: |
           for provider in sqlite postgres; do

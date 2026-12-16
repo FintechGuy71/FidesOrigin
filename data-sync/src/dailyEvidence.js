@@ -1,6 +1,81 @@
 'use strict';
 
 const fs = require('node:fs');
+const path = require('node:path');
+const { writeJsonAtomic } = require('./utils/atomicWrite');
+
+const sources = ['ofac', 'hmt', 'openSanctions', 'scamSniffer'];
+const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const flag = value => typeof value === 'boolean' ? value : null;
+const fields = (object, names, normalize = count) =>
+  Object.fromEntries(names.map(name => [name, normalize(object?.[name])]));
+const allowed = (value, names) => names.includes(value) ? value : 'unknown';
+const iso = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
+  ? new Date(value).toISOString() : null;
+
+// Only these fields may enter the Actions artifact. Do not copy arbitrary
+// source, provider, sample, transaction, SQL or exception data into it.
+function syncReport(summary) {
+  const { chainalysisCache: cache = {}, delist = {}, backendDb: database = {},
+    runtimeVerification: runtime = {} } = summary;
+  const checks = ['chain', 'public', 'local'].map(name => {
+    const result = Array.isArray(runtime.checks) && runtime.checks.find(row => row.name === name);
+    const skipped = result?.skipped !== false;
+    const check = { name, skipped, pass: skipped ? null : flag(result.pass) };
+    if (name === 'chain' && !skipped) {
+      const details = result.details ?? result;
+      check.remainingDiff = count(details.remainingDiff);
+      check.readErrors = Array.isArray(details.readErrors) ? details.readErrors.length : count(details.readErrors);
+    }
+    return check;
+  });
+  const cacheStatus = allowed(cache.status,
+    ['ok', 'missing', 'unreadable', 'digest-mismatch', 'invalid', 'future', 'stale', 'no-match']);
+  return {
+    timestamp: iso(summary.timestamp), dryRun: flag(summary.dryRun),
+    stats: fields(summary.stats, [...sources, 'local', 'chainalysis', 'merged', 'unique']),
+    sources: fields(summary.sources, sources),
+    sourceHealth: fields(summary.sourceHealth, [...sources, 'chainalysis', 'localCache'], flag),
+    provenance: Object.fromEntries(sources.map(id => [id, {
+      ...fields(summary.provenance?.[id], ['input', 'accepted', 'rejected', 'duplicates', 'previousCount']),
+      consistencyOk: flag(summary.provenance?.[id]?.consistencyOk),
+    }])),
+    chainalysisCache: {
+      status: cacheStatus, fetchedAt: iso(cache.fetchedAt),
+      gap: cacheStatus !== 'ok' || !count(cache.matched) || summary.sourceHealth?.chainalysis !== true,
+      ...fields(cache, ['screened', 'positive', 'matched']),
+    },
+    reviewCandidates: count(summary.reviewCandidates),
+    delist: {
+      delisted: count(delist.delisted),
+      confirmed: summary.dryRun !== false ? null :
+        (Array.isArray(delist.addresses) ? delist.addresses.length : count(delist.confirmed)),
+      rateLimited: Array.isArray(delist.rateLimited) ? delist.rateLimited.length : count(delist.rateLimited),
+      failed: Array.isArray(delist.results) ? delist.results.filter(r => r.error).length : count(delist.failed),
+    },
+    chainDiff: fields(summary.chainDiff, [
+      'candidateCount', 'actualUpdated', 'contractSkipped', 'postWriteDiffCount', 'postWriteReadErrors',
+      'finalStateDiffCount', 'finalStateReadErrors', 'unchanged', 'readErrors', 'failedBatches',
+    ]),
+    backendDb: {
+      status: allowed(database.status, ['success', 'failed', 'pending_finality', 'pending_publication',
+        'unverified', 'not_run', 'skipped']),
+      results: Array.isArray(database.results)
+        ? database.results.map(r => fields(r, ['upserted', 'delisted'])) : [],
+    },
+    runtimeVerification: {
+      pass: runtime.pass === true ? checks.slice(0, 2).every(c => c.pass === true) : flag(runtime.pass),
+      checks,
+    },
+  };
+}
+
+function writeSyncReport(summary, env = process.env, directory = path.resolve(__dirname, '../logs')) {
+  if (!/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID)) throw Error('Invalid daily run id');
+  const report = syncReport(summary);
+  writeJsonAtomic(path.join(directory, 'sync-' + env.GITHUB_RUN_ID + '.json'), report);
+  return report;
+}
 
 // A manual run can validate the pipeline, but cannot establish that cron fired.
 // Keep payloads, addresses, upstream errors and connection details out of the summary.
@@ -48,4 +123,4 @@ function recordEvidence(result, env = process.env) {
   return verified;
 }
 
-module.exports = { dailyEvidence, recordEvidence };
+module.exports = { dailyEvidence, recordEvidence, syncReport, writeSyncReport };

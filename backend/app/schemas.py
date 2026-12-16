@@ -5,13 +5,13 @@ FidesOrigin Pydantic 数据模型（用于 API 请求/响应）
 import math
 import re
 from datetime import UTC, datetime
-from typing import Any, Self
-from uuid import UUID
+from typing import Any, Literal, Self
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models import REVIEW_DECISIONS
-from app.validators import validate_address, validate_email
+from app.validators import SUPPORTED_CHAINS, validate_address, validate_email
 
 # ==================== 基础响应模型 ====================
 
@@ -97,10 +97,51 @@ class AddressRiskResponse(BaseResponse):
     created_at: datetime | None = None
 
 
+class ScreeningEvidence(BaseModel):
+    """List membership refers only to the named data version and coverage."""
+
+    list_status: Literal["match", "no_match", "unknown"] = "unknown"
+    quality: Literal["valid", "stale", "conflict", "unavailable"] = "unavailable"
+    sources: list[str] = Field(default_factory=list)
+    covered_sources: list[str] = Field(default_factory=list)
+    reason_codes: list[str] = Field(default_factory=list)
+    data_version: str | None = None
+    evidence_at: datetime | None = None
+    expires_at: datetime | None = None
+    block_number: int | None = None
+    block_hash: str | None = None
+    root: str | None = None
+    registry_flag: bool | None = None
+    community_listed: bool | None = None
+    registry_read_at: datetime | None = None
+    degraded: bool = False
+
+
+class ScreeningDecision(ScreeningEvidence):
+    """Non-authorizing recommendation, independently of score and transaction execution."""
+
+    schema_version: Literal["screening.v1"] = "screening.v1"
+    decision_id: UUID = Field(default_factory=uuid4)
+    decision_digest: str = ""
+    address: str
+    chain: str
+    asset: str | None = None
+    operation: Literal["screen", "transfer"]
+    action: Literal["block", "review", "allow"]
+    transaction_authorized: Literal[False] = False
+    known_address: bool = False
+    policy_version: str | None = None
+    triggered_rule_ids: list[int] = Field(default_factory=list)
+    risk_score: str
+    evaluated_at: datetime
+    read_at: datetime
+
+
 class AddressRiskDetailResponse(AddressRiskResponse):
     """地址风险详情响应"""
 
     transactions_count: int = Field(default=0, description="关联交易数")
+    screening: ScreeningDecision
     recent_events: list["RiskEventResponse"] = Field(
         default_factory=list, description="最近风险事件"
     )
@@ -113,13 +154,18 @@ class BatchRiskCheckRequestModel(BaseModel):
         ..., min_length=1, max_length=100, description="地址列表（最多 100 个）"
     )
     model_config = ConfigDict(serialize_by_alias=True)
-    chain_id: int | None = Field(default=None, alias="chainId", description="链 ID（默认 11155111 Sepolia）")
+    chain_id: int | None = Field(default=None, strict=True, alias="chainId", description="链 ID（默认 11155111 Sepolia）")
+    asset: str | None = Field(default=None, max_length=42)
+    operation: Literal["screen", "transfer"] = "screen"
     amount: str | None = Field(default=None, description="交易金额（预留字段，当前不参与评估）")
 
 
 class BatchRiskCheckResultItem(BaseResponse):
     """批量查询的单地址结果（与 SDK RiskCheckResult 对齐）"""
 
+    index: int = Field(ge=0)
+    error_code: Literal["timeout", "evaluation_failed", "invalid_address"] | None = None
+    screening: ScreeningDecision
     address: str
     chain: str
     risk_score: float
@@ -363,7 +409,7 @@ class RiskRuleBase(BaseModel):
 class RiskRuleCreate(RiskRuleBase):
     """创建风险规则"""
 
-    pass
+    is_active: bool = Field(default=True, strict=True, description="未实现的条件仅可保存为禁用草案")
 
 
 class RiskRuleUpdate(BaseModel):
@@ -446,6 +492,7 @@ class RiskEventResponse(BaseResponse):
     event_type: str
     severity: str
     address: str
+    chain: str | None = None
     tx_hash: str | None
     description: str | None = None
     details: dict[str, Any] | None = None
@@ -457,9 +504,30 @@ class RiskEventResponse(BaseResponse):
 # ==================== 监控相关模型 ====================
 
 
+class MonitorScope(BaseModel):
+    """Versioned topic selected by the client. The server owns tenant identity."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    chain: str
+    asset: str = Field(pattern=r"^(native|0x[0-9a-f]{40})$")
+    purpose: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    policy_version: str = Field(pattern=r"^[a-f0-9]{64}$")
+    data_version: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @field_validator("chain")
+    @classmethod
+    def supported_chain(cls, chain: str) -> str:
+        if chain not in SUPPORTED_CHAINS:
+            raise ValueError("Unsupported chain")
+        return chain
+
+
 class MonitorStreamMessage(BaseModel):
     """监控流消息"""
 
+    model_config = ConfigDict(extra="forbid")
+    scope: MonitorScope | None = None
+    tenant_id: int | None = Field(default=None, gt=0, strict=True, exclude=True)
     type: str = Field(..., description="消息类型: transaction/risk_alert/system")
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     data: dict[str, Any] = Field(..., description="消息数据")
@@ -468,6 +536,8 @@ class MonitorStreamMessage(BaseModel):
 class MonitorSubscription(BaseModel):
     """监控订阅配置"""
 
+    scope: MonitorScope | None = None
+    tenant_id: int | None = Field(default=None, gt=0, strict=True, exclude=True)
     addresses: list[str] = Field(default_factory=list, description="订阅的地址")
     min_risk_score: float = Field(default=0.0, ge=0, le=100, description="最小风险评分")
     event_types: list[str] = Field(

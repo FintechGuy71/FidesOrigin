@@ -24,6 +24,7 @@ from app.services.risk_sync_service import RiskSyncService
 
 if TYPE_CHECKING:
     from fakeredis.aioredis import FakeRedis
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _store(fake_redis: FakeRedis, connected: bool = True) -> SimpleNamespace:
@@ -63,12 +64,12 @@ async def test_refresh_fails_closed_when_store_is_unavailable(fake_redis: FakeRe
 
 
 @pytest.mark.asyncio
-async def test_no_evidence_returns_unknown_not_low() -> None:
+async def test_no_evidence_returns_unknown_not_low(db_session: AsyncSession) -> None:
     cache = CacheService()
     rules = MagicMock(spec_set=RuleRepository)
     rules.get_active_rules.return_value = []
     engine = RiskEngineService(
-        db=AsyncMock(),
+        db=db_session,
         blockscout=AsyncMock(),
         cache=cache,
         alert=MagicMock(spec_set=AlertService),

@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { authority, issue, present, Verifier } from './credential.mjs';
+
+const keys = await authority();
+const holder = generateKeyPairSync('ed25519');
+const scope = {
+  tenant: 'issuer_A', audience: 'wallet_A', chainId: 31337,
+  asset: '0x' + 'a'.repeat(40), wallet: '0x' + 'b'.repeat(40), action: 'transfer',
+};
+const target = { ...scope, policy: 'policy-1', data: 'data-1', intent: '0x' + 'f'.repeat(64) };
+const start = 1800000000;
+const subject = randomBytes(32).toString('hex');
+const claim = await issue(keys, holder.publicKey, scope, subject, start);
+const db = new DatabaseSync(':memory:');
+let now = start;
+const verifier = new Verifier(db, keys.publicKey, () => now);
+const refresh = (serial, status = 'active') => verifier.update(scope, claim.handle, serial, status, now);
+refresh(1);
+
+test('real BBS proof hides the local subject and can only satisfy the issued challenge once', async () => {
+  const challenge = verifier.challenge(target);
+  const proof = await present(claim, holder.privateKey, challenge);
+  assert.equal(JSON.stringify(proof).includes(subject), false);
+  assert.equal(Object.hasOwn(proof, 'messages'), false);
+  assert.notEqual(proof.proof, (await present(claim, holder.privateKey, challenge)).proof);
+  const both = await Promise.all([verifier.check(target, proof), verifier.check(target, proof)]);
+  assert.equal(both.filter(r => r.eligible).length, 1);
+  assert.ok(both.every(r => r.transactionAuthorized === false));
+  assert.equal((await new Verifier(db, keys.publicKey, () => now).check(target, proof)).eligible, false);
+});
+
+test('intent, chain, tenant, verifier, proof, wallet and policy are bound', async () => {
+  const p = await present(claim, holder.privateKey, verifier.challenge(target));
+  for (const [key, value] of Object.entries({
+    tenant: 'issuer_B', wallet: scope.asset, asset: scope.wallet, audience: 'wallet_B',
+    intent: '0x' + '0'.repeat(64), chainId: 11155111, policy: 'policy-2', data: 'data-2',
+  })) assert.equal((await verifier.check({ ...target, [key]: value }, p)).eligible, false);
+  for (const change of [{ handle: subject }, { proof: 'deadbeef' }, { nonce: subject }, { bypass: true }]) {
+    assert.equal((await verifier.check(target, { ...p, ...change })).eligible, false);
+  }
+  const wrong = await present(claim, generateKeyPairSync('ed25519').privateKey, verifier.challenge(target));
+  assert.equal((await verifier.check(target, wrong)).eligible, false);
+  const outsider = new Verifier(db, (await authority()).publicKey, () => now);
+  assert.equal((await outsider.check(target, p)).eligible, false);
+  assert.equal((await verifier.check(target, p)).eligible, true);
+});
+
+test('freshness, challenge expiry, rotation, suspension and irrevocable withdrawal', async () => {
+  const delayed = await present(claim, holder.privateKey, verifier.challenge(target));
+  now += 61;
+  assert.equal((await verifier.check(target, delayed)).eligible, false);
+  now += 300;
+  const fresh = async () => present(claim, holder.privateKey, verifier.challenge(target));
+  assert.equal((await verifier.check(target, await fresh())).eligible, false);
+  refresh(2);
+  const pending = await fresh();
+  refresh(3, 'suspended');
+  assert.equal((await verifier.check(target, pending)).eligible, false);
+  refresh(4);
+  assert.equal((await verifier.check(target, pending)).eligible, false);
+  assert.throws(() => refresh(3));
+  assert.equal((await verifier.check(target, await fresh())).eligible, true);
+  refresh(5, 'revoked');
+  assert.throws(() => refresh(6));
+  assert.equal((await verifier.check(target, await fresh())).eligible, false);
+});
+
+test('local-only pilot bounds reject mainnet or unrecognized inputs', async () => {
+  for (const change of [{chainId: 1}, {action: 'approve'}, {name: 'synthetic'}]) {
+    await assert.rejects(issue(keys, holder.publicKey, {...scope, ...change}, subject, start));
+  }
+  assert.throws(() => verifier.challenge({...target, intent: 'not-a-digest'}));
+});
+
+test('a proof cannot be relabeled by a holder, even with a valid local signature', async () => {
+  const other = { ...scope, audience: 'partner_C' };
+  const next = { ...target, ...other };
+  const replacement = await issue(keys, holder.publicKey, other, subject, now);
+  verifier.update(other, replacement.handle, 1, 'active', now);
+  const req = verifier.challenge(next);
+  const forged = await present(claim, holder.privateKey, req);
+  assert.equal((await verifier.check(next, { ...forged, handle: replacement.handle })).eligible, false);
+  const actual = await present(replacement, holder.privateKey, req);
+  assert.equal((await verifier.check(next, actual)).eligible, true);
+  const old = await present(replacement, holder.privateKey, verifier.challenge(next));
+  const rotatedKey = generateKeyPairSync('ed25519');
+  const rotated = await issue(keys, rotatedKey.publicKey, other, subject, now);
+  verifier.update(other, rotated.handle, 2, 'active', now);
+  assert.throws(() => verifier.update(other, replacement.handle, 3, 'active', now));
+  assert.equal((await verifier.check(next, old)).eligible, false);
+  now += 3600;
+  verifier.update(other, rotated.handle, 3, 'active', now);
+  const expired = await present(rotated, rotatedKey.privateKey, verifier.challenge(next));
+  assert.equal((await verifier.check(next, expired)).eligible, false);
+});
