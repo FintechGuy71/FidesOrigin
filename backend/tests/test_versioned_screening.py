@@ -610,6 +610,79 @@ async def test_legacy_ofac_bootstrap_registry_and_database_keep_their_scores(
     assert fallback["screening"]["list_status"] == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("factor", "reason"),
+    [
+        ("registry_risk_signal", "registry_risk_signal"),
+        ("database_risk_signal", "database_tag_fallback"),
+    ],
+)
+async def test_reserved_signal_cannot_trigger_a_same_named_stored_rule(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    factor: str,
+    reason: str,
+) -> None:
+    from app.models import AddressRisk
+
+    await activate_legacy_ofac(db_session)
+    if factor == "database_risk_signal":
+        rpc["available"] = False
+        db_session.add(AddressRisk(address=HIT, chain="sepolia", tags=["sanctioned"]))
+    custom = RiskRule(
+        name=f"{factor}_internal", condition={"always_apply": True}, risk_score_impact=4, priority=4
+    )
+    db_session.add_all(
+        [RiskRule(name=factor, condition={"always_apply": True}, risk_score_impact=7), custom]
+    )
+    await db_session.commit()
+    response = await client.get(f"/api/v1/address/{HIT}/risk?chain=sepolia&force_refresh=true")
+    assert response.status_code == 200, response.text
+    row = response.json()
+    result = row["screening"]
+    assert result["triggered_rule_ids"] == [custom.id]
+    assert [entry["name"] for entry in row["risk_factors"]] == [factor, custom.name]
+    assert result["degraded"] and "unexecutable_rule" in result["reason_codes"]
+    assert reason in result["reason_codes"] and result["known_address"]
+    assert result["action"] == "block" and row["risk_score"] == 100
+    assert result["decision_digest"] == checksum(
+        {k: v for k, v in result.items() if k != "decision_digest"}
+    )
+
+
+@pytest.mark.usefixtures("client", "rpc")
+async def test_reserved_rule_cannot_replay_a_cached_custom_score_as_evidence(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.cache_service import CacheService
+
+    rule_id = await activate_legacy_ofac(db_session, manifest())
+    name = "registry_risk_signal"
+    db_session.add(RiskRule(name=name, condition={"always_apply": True}, risk_score_impact=100))
+    await db_session.commit()
+
+    async def old_score(_cache: CacheService, _key: str) -> dict[str, Any]:
+        return {
+            "evaluated_at": datetime.now(UTC).isoformat(),
+            "score": 100,
+            "level": "CRITICAL",
+            "factors": [{"name": name, "weight": 1, "score": 100}],
+        }
+
+    monkeypatch.setattr(CacheService, "get_optional_json", old_score)
+    engine = get_container().get_risk_engine(db_session)
+    score, _, factors, miss = await engine.screen_address(MISS, "sepolia")
+    assert score == 0 and not factors
+    assert miss.degraded and miss.action == "review" and not miss.known_address
+    assert miss.reason_codes == ["unexecutable_rule"] and not miss.triggered_rule_ids
+    assert miss.policy_version is None
+    score, _, factors, hit = await engine.screen_address(HIT, "sepolia")
+    assert hit.degraded and hit.action == "block" and score == 100
+    assert hit.triggered_rule_ids == [rule_id] and factors[0].name == "sanctioned_list"
+
+
 async def test_exact_stored_source_requires_verified_ofac_membership_for_rule_attribution(
     client: httpx.AsyncClient,
     db_session: AsyncSession,

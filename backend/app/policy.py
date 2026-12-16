@@ -6,6 +6,9 @@ from decimal import Decimal
 
 from app.core.exceptions import ValidationException
 
+# These factor names identify evidence independently of any published rule.
+RESERVED_SIGNAL_NAMES = frozenset({"registry_risk_signal", "database_risk_signal"})
+
 _THRESHOLDS = {
     "reported_address": "min_reports",
     "high_frequency_transactions": "max_transactions_per_hour",
@@ -15,7 +18,7 @@ _THRESHOLDS = {
 
 
 def executable_condition(name: str, condition: object) -> bool:
-    if not isinstance(condition, dict):
+    if name in RESERVED_SIGNAL_NAMES or not isinstance(condition, dict):
         return False
     if name in {"sanctioned_list", "scam_list"}:
         return not condition

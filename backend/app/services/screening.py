@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
 from app.core.exceptions import ValidationException
-from app.policy import require_executable
+from app.policy import RESERVED_SIGNAL_NAMES, require_executable
 from app.repositories.rule_repository import RuleRepository
 from app.schemas import ScreeningDecision, ScreeningEvidence
 from app.validators import validate_address
@@ -49,7 +49,8 @@ class ScreeningPolicy:
         issues = []
         if len(rows) > RuleRepository.MAX_ACTIVE_RULES:
             issues.append("rules_truncated")
-        if not {"sanctioned_list", "scam_list"}.issubset({r.name for r in rules}):
+        rule_names = {r.name for r in rules}
+        if not {"sanctioned_list", "scam_list"}.issubset(rule_names):
             issues.append("missing_required_rules")
         definitions = []
         ofac_scoped = False
@@ -79,10 +80,11 @@ class ScreeningPolicy:
                     "impact": str(rule.risk_score_impact),
                 }
             )
-        # An incomplete window cannot attest to a full policy.
+        # No attestation or score cache for a truncated or ambiguous policy.
+        # A cached custom score with a reserved name could mimic source evidence.
         version = (
             None
-            if "rules_truncated" in issues
+            if "rules_truncated" in issues or rule_names & RESERVED_SIGNAL_NAMES
             else digest(
                 {
                     "engine": "screening.v1",
@@ -160,6 +162,7 @@ class ScreeningPolicy:
             if factor.name == "sanctioned_list":
                 factor.name = source_factor
         matched_names = {f.name for f in factors}
+        matched_rules = matched_names - RESERVED_SIGNAL_NAMES
         if source_factor == "registry_risk_signal" and source_factor in matched_names:
             reasons.append("registry_risk_signal")
         if source_factor in matched_names and evidence.registry_flag is None:
@@ -194,7 +197,7 @@ class ScreeningPolicy:
                     matched_names.intersection({"reported_address", "scam_list", source_factor})
                 )
             ),
-            triggered_rule_ids=[r.id for r in self.rules if r.name in matched_names],
+            triggered_rule_ids=[r.id for r in self.rules if r.name in matched_rules],
             risk_score=str(score),
             evaluated_at=evaluated_at,
             read_at=now,
