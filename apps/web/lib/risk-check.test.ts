@@ -30,3 +30,48 @@ describe('public address screening', () => {
     expect(await fetchPublicRisk(address, 'en')).toBeNull();
   });
 });
+
+const screening = {
+  chain: 'sepolia',
+  operation: 'screen',
+  asset: null,
+  list_status: 'unknown',
+  quality: 'stale',
+  action: 'review',
+  sources: ['test-list'],
+  reason_codes: ['expired'],
+  data_version: 'release-1',
+  policy_version: 'policy-2',
+  transaction_authorized: false,
+  evidence_at: '2026-12-15T01:00:00Z',
+  read_at: '2026-12-17T01:00:00Z',
+};
+const low = { address, chain: 'sepolia', known_address: true, risk_level: 'LOW', risk_score: 1 };
+
+it.each([undefined, screening, { ...screening, list_status: 'match', action: 'block' }])(
+  'never shows a green verdict without confirmed scoped evidence',
+  async (value) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...low, screening: value })));
+    expect((await fetchPublicRisk(address, 'cn'))?.risk_level).toBe('UNKNOWN');
+  }
+);
+it('keeps the evidence timestamp distinct from the retrieval timestamp', async () => {
+  const current = { ...screening, list_status: 'no_match', action: 'allow', quality: 'valid' };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...low, screening: current })));
+  expect(await fetchPublicRisk(address, 'cn')).toMatchObject({ ...low, screening: current });
+});
+it.each([
+  { chain: 'ethereum' },
+  { asset: 'native' },
+  { operation: 'transfer' },
+  { transaction_authorized: true },
+  { action: 'allow' },
+  { sources: [false] },
+  { evidence_at: 'yesterday' },
+])('rejects mismatched or malformed screening scope %j', async (fields) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(Response.json({ ...low, screening: { ...screening, ...fields } }))
+  );
+  expect(await fetchPublicRisk(address, 'cn')).toBeNull();
+});

@@ -32,7 +32,8 @@ export default function ContentDocsSdkEN() {
 
     
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST SDK v0.3.5</span></h1>
+      <h1>SDK <span className="docs-version">REST SDK v0.4.0 · candidate</span></h1>
+      <p className="docs-note">Examples target the release candidates. Verify the installed version and package source. Never authorize a transfer from a legacy boolean lookup.</p>
       <p className="docs-lead">JavaScript SDKs for REST API integration, read-only on-chain queries, and explicitly configured contract controls.</p>
 
       <h2>Packages</h2>
@@ -104,9 +105,12 @@ export default function ContentDocsSdkEN() {
         </div>
         <pre tabIndex={0}><code>const result = await fides.checkRisk(&#123;
 {"\n  "}address: '0x0000000000000000000000000000000000000001',
-{"\n  "}chainId: 11155111
+{"\n  "}chainId: 11155111,
+{"\n  "}asset: 'native',
+{"\n  "}operation: 'transfer'
 {"\n"}&#125;);
 {"\n"}
+{"\n"}console.log(result.screening?.action, result.screening?.reason_codes);
 {"\n"}console.log(result.risk_level); // UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL
 {"\n"}console.log(result.risk_score);   // 0-100
 {"\n"}console.log(result.risk_factors); // Array of risk flags</code></pre>
@@ -207,7 +211,7 @@ export default function ContentDocsSdkEN() {
         </table>
       </div>
 
-      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.1.0</span></h2>
+      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · candidate</span></h2>
       <p>For direct contract interaction, use the On-Chain SDK with the GitHub Packages registry described above. Read-only <code>eth_call</code> queries do not themselves require a transaction fee. A view invoked inside a state-changing transaction still consumes gas within that transaction.</p>
 
       <h3>Installation</h3>
@@ -234,6 +238,7 @@ export default function ContentDocsSdkEN() {
 {"\n"}const addresses = &#123;
 {"\n  "}complianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E',
 {"\n  "}riskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',
+{"\n  "}merkleRiskRegistry: '{deployments.networks.sepolia.current.MerkleRiskRegistry}',
 {"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA'
 {"\n"}&#125;;
 {"\n"}
@@ -275,10 +280,13 @@ export default function ContentDocsSdkEN() {
         <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile(sender);
 {"\n"}console.log(profile.riskScore, profile.tier, profile.isSanctioned);
 {"\n"}
-{"\n"}const sanctioned = await sdk.isSanctioned(sender);
+{"\n"}const check = await sdk.getSanctionStatus(sender);
+{"\n"}console.log(check.status, check.quality, check.scope, check.blockHash);
+{"\n"}if (check.status === 'unknown') throw new Error(check.reasonCode);
 {"\n"}const tier = await sdk.getRiskTier(sender);
 {"\n"}const tags = await sdk.getTags(sender);</code></pre>
       </div>
+      <p className="docs-note">An invalid or missing proof leaves membership unknown. A score of 100 alone does not establish a sanctions listing. Check the named scope and block. This result never authorizes a transfer.</p>
 
       <h3>Event Listeners</h3>
       <p className="docs-note">The Sepolia engine emits <code>TransferRecorded</code> from its post-transfer hook. <code>success</code> reports only the underlying transfer outcome. It carries no compliance decision. The SDK derives sanctions notifications from profile updates. Call <code>stopListening()</code> when finished.</p>
