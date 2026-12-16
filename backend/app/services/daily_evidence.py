@@ -8,9 +8,10 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, StrictBool, StrictInt
-from sqlalchemy import Text, cast, func, select
+from sqlalchemy import Text, cast, func, literal_column, select
 from sqlalchemy.orm import aliased, defer
 
+from app.core.exceptions import ConflictException
 from app.models import DailySyncRelease
 from app.schemas import ScreeningEvidence
 from app.services.chain_registry_service import (
@@ -21,6 +22,7 @@ from app.services.screening import digest
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.selectable import Exists
 
 _SOURCES = {"ofac": "official", "hmt": "official", "openSanctions": "aggregator"}
 _Address = Annotated[str, Field(pattern=r"^0x[0-9a-f]{40}$")]
@@ -119,6 +121,47 @@ class DailyEvidence:
     base: ScreeningEvidence
     manifest: _Manifest | None = None
     community: frozenset[str] | None = None
+    revision: tuple[str, str, bool] | None = None
+
+    @staticmethod
+    def _preparing(chain: str) -> Exists:
+        pending = aliased(DailySyncRelease)
+        return (
+            select(pending.version)
+            .where(pending.chain == chain, pending.status == "prepared")
+            .exists()
+        )
+
+    async def lock_projection(self, db: AsyncSession, chain: str) -> None:
+        """Validate after network I/O, then exclude activation until the request commits."""
+        if chain != "sepolia":
+            return
+        locked = await db.scalar(
+            select(
+                func.pg_try_advisory_xact_lock_shared(
+                    func.hashtext("fidesorigin.daily.release"), func.hashtext(chain)
+                )
+            )
+        )
+        if locked is not True:
+            raise ConflictException("Daily release is updating. Retry screening")
+        table = await db.scalar(select(cast(func.to_regclass("daily_sync_releases"), Text)))
+        current = None
+        if isinstance(table, str):
+            # PostgreSQL xmin detects a rewritten row even if its version key is reused.
+            # This is a separate statement after the lock to obtain a fresh READ COMMITTED snapshot.
+            result = await db.execute(
+                select(
+                    DailySyncRelease.version,
+                    cast(literal_column("daily_sync_releases.xmin"), Text),
+                    self._preparing(chain),
+                ).where(DailySyncRelease.chain == chain, DailySyncRelease.status == "active")
+            )
+            row = result.one_or_none()
+            if row is not None:
+                current = (row[0], row[1], row[2])
+        if current != self.revision:
+            raise ConflictException("Daily release changed. Retry screening")
 
     @classmethod
     async def load(cls, db: AsyncSession, chain: str) -> DailyEvidence:
@@ -128,17 +171,12 @@ class DailyEvidence:
         table = await db.scalar(select(cast(func.to_regclass("daily_sync_releases"), Text)))
         if not isinstance(table, str):
             return cls(ScreeningEvidence(reason_codes=["no_confirmed_version"]))
-        next_release = aliased(DailySyncRelease)
-        preparing = (
-            select(next_release.version)
-            .where(
-                next_release.chain == chain,
-                next_release.status == "prepared",
-            )
-            .exists()
-        )
         result = await db.execute(
-            select(DailySyncRelease, preparing)
+            select(
+                DailySyncRelease,
+                cast(literal_column("daily_sync_releases.xmin"), Text),
+                cls._preparing(chain),
+            )
             .options(defer(DailySyncRelease.journal))
             .where(DailySyncRelease.chain == chain, DailySyncRelease.status == "active")
             .execution_options(populate_existing=True)
@@ -146,7 +184,8 @@ class DailyEvidence:
         row = result.one_or_none()
         if row is None:
             return cls(ScreeningEvidence(reason_codes=["no_confirmed_version"]))
-        release, pending = row
+        release, xmin, pending = row
+        revision = (release.version, xmin, pending)
         try:
             if (
                 release.version != digest(release.manifest)
@@ -161,7 +200,8 @@ class DailyEvidence:
             return cls(
                 ScreeningEvidence(
                     quality="conflict", degraded=True, reason_codes=["invalid_manifest"]
-                )
+                ),
+                revision=revision,
             )
         evidence = ScreeningEvidence(
             data_version=release.version,
@@ -188,7 +228,7 @@ class DailyEvidence:
         if community is None:
             evidence.reason_codes.append("community_unavailable")
             evidence.degraded = True
-        return cls(evidence, manifest, community)
+        return cls(evidence, manifest, community, revision)
 
     async def for_address(
         self,

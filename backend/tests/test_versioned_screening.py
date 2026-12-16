@@ -102,6 +102,9 @@ def rpc(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             raise httpx.ConnectError("unavailable")
         call, block = json.loads(request.content)["params"]
         state["blocks"].append(block)
+        if "entered" in state:
+            state["entered"].set()
+            await state["resume"].wait()
         if "0x" + call["data"][-40:] == state.get("stall"):
             await asyncio.Event().wait()
         listed = "0x" + call["data"][-40:] in state["listed"]
@@ -347,6 +350,119 @@ async def test_community_source_failure_preserves_official_evidence_and_legacy_s
         assert rows[1]["risk_score"] == 75 and rows[1]["known_address"] is True
         assert rows[2]["risk_score"] == 100 and decisions[2]["sources"] == ["hmt", "ofac"]
     assert rpc["blocks"]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_release_switch_during_rpc_cannot_overwrite_the_new_projection(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    batch: bool,
+) -> None:
+    from sqlalchemy import func, select, update
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import AddressRisk
+
+    data = manifest()
+    await activate(db_session, data)
+    rpc["entered"], rpc["resume"] = asyncio.Event(), asyncio.Event()
+    check = asyncio.create_task(
+        client.post(
+            "/api/v1/address/batch-check",
+            json={
+                "addresses": [MISS],
+                "chainId": 11155111,
+                "asset": "native",
+                "operation": "transfer",
+            },
+        )
+        if batch
+        else client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
+    )
+    try:
+        await asyncio.wait_for(rpc["entered"].wait(), timeout=3)
+        # An independent publisher must not wait behind the network call.
+        async with AsyncSession(db_session.bind) as publisher, publisher.begin():
+            assert (
+                await publisher.scalar(
+                    select(
+                        func.pg_try_advisory_xact_lock(
+                            func.hashtext("fidesorigin.daily.release"), func.hashtext("sepolia")
+                        )
+                    )
+                )
+                is True
+            )
+            await publisher.execute(update(DailySyncRelease).values(status="superseded"))
+            changed = manifest()
+            changed["members"][MISS] = changed["members"][HIT]
+            for name in ("ofac", "hmt"):
+                changed["sources"][name].update(count=2, digest=checksum([HIT, MISS]))
+            publisher.add(
+                DailySyncRelease(
+                    chain="sepolia",
+                    status="active",
+                    version=checksum(changed),
+                    manifest=changed,
+                    activated_at=datetime.now(UTC),
+                    block_number=189,
+                    block_hash="0x" + "57" * 32,
+                )
+            )
+            publisher.add(
+                AddressRisk(
+                    address=MISS,
+                    chain="sepolia",
+                    risk_score=100,
+                    risk_level="CRITICAL",
+                    tags=["OFAC_SDN_ADVANCED"],
+                )
+            )
+    finally:
+        rpc["resume"].set()
+    response = await asyncio.wait_for(check, timeout=5)
+    await db_session.commit()
+    async with AsyncSession(db_session.bind) as observer:
+        row = await observer.scalar(select(AddressRisk).where(AddressRisk.address == MISS))
+        assert row and row.risk_score == 100 and row.risk_level == "CRITICAL"
+        assert row.tags == ["OFAC_SDN_ADVANCED"]
+    if batch:
+        assert response.status_code == 200, response.text
+        failed = response.json()["results"][0]
+        assert failed["error_code"] == "evaluation_failed"
+        assert "release_changed" in failed["screening"]["reason_codes"]
+        assert failed["screening"]["list_status"] == "unknown"
+        assert failed["screening"]["action"] == "review"
+    else:
+        assert response.status_code == 409, response.text
+
+
+async def test_projection_guard_excludes_publication_only_until_commit(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import func, select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    await activate(db_session, manifest())
+    url = f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true"
+    # The test client's session stays open until the explicit commit below.
+    response = await client.get(url)
+    assert response.status_code == 200 and response.json()["screening"]["action"] == "allow"
+    async with AsyncSession(db_session.bind) as publisher, publisher.begin():
+        exclusive = select(
+            func.pg_try_advisory_xact_lock(
+                func.hashtext("fidesorigin.daily.release"), func.hashtext("sepolia")
+            )
+        )
+        assert await publisher.scalar(exclusive) is False
+        await db_session.commit()
+        assert await publisher.scalar(exclusive) is True
+        assert (await asyncio.wait_for(client.get(url), timeout=3)).status_code == 409
+    assert (await client.get(url)).status_code == 200
+    assert len(rpc["blocks"]) == 3
 
 
 def observation_command() -> ReviewCommand:

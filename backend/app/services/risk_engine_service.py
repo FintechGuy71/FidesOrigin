@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.exceptions import RiskCalculationException, ValidationException
+from app.core.exceptions import ConflictException, RiskCalculationException, ValidationException
 from app.core.logging import get_logger
 from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
 from app.policy import executable_condition
@@ -510,6 +510,7 @@ class RiskEngineService:
             address, chain, read_registry=any(rule.name == "sanctioned_list" for rule in policy.rules),
             refresh=force_refresh or operation == "transfer",
         )
+        await daily.lock_projection(self.db, chain)
         return await self._screen(
             address, chain, asset, operation, principal, policy, evidence, force_refresh, read_only,
         )
@@ -547,6 +548,7 @@ class RiskEngineService:
                 validated.append(None)
         policy = ScreeningPolicy([], None, [])
         observed: dict[str, ScreeningEvidence] = {}
+        snapshot_issue: str | None = None
         errors: dict[str, Literal["timeout", "evaluation_failed"]] = {}
 
         async def observe(address: str) -> None:
@@ -570,9 +572,15 @@ class RiskEngineService:
                     for address in dict.fromkeys(validated):
                         if address is not None:
                             group.create_task(observe(address))
+                await daily.lock_projection(self.db, chain)
+        except ConflictException:
+            snapshot_issue = "release_changed"
+            observed.clear()
         except TimeoutError:
+            observed.clear()
             logger.warning("batch_snapshot_timed_out", chain=chain)
         except Exception as exc:
+            observed.clear()
             logger.warning("batch_snapshot_failed", chain=chain, error_type=type(exc).__name__)
 
         results: list[BatchRiskCheckResultItem] = []
@@ -600,8 +608,9 @@ class RiskEngineService:
                     error = "evaluation_failed"
             if error:
                 score, level, factors = 0.0, RiskLevel.UNKNOWN, []
+                reasons = [error, snapshot_issue] if snapshot_issue else [error]
                 decision = policy.decide(
-                    account, chain, asset, operation, ScreeningEvidence(degraded=True, reason_codes=[error]),
+                    account, chain, asset, operation, ScreeningEvidence(degraded=True, reason_codes=reasons),
                     score, factors, datetime.now(UTC),
                 )
             results.append(BatchRiskCheckResultItem(
