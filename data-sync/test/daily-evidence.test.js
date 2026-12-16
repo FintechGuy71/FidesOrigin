@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { dailyEvidence, recordEvidence } = require('../src/dailyEvidence');
+const { dailyEvidence, recordEvidence, writeSyncReport, syncReport } = require('../src/dailyEvidence');
 
 function complete() {
   return {
@@ -91,4 +91,73 @@ test('appends evidence to the runner summary and leaves an existing entry intact
   const text = fs.readFileSync(file, 'utf8');
   assert.match(text, /^previous step\n## Daily sync evidence/);
   assert.match(text, /Merged addresses \| 125/);
+});
+
+test('the per-run archive contains independent check verdicts and counts only', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-acceptance-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const address = '0x' + 'a'.repeat(40);
+  const privateDetail = 'postgresql://sensitive.invalid/' + address;
+  const summary = {
+    ...complete(), timestamp: '2026-12-17T07:17:00.000Z',
+    sources: { ofac: 5, hmt: 6, openSanctions: 8, scamSniffer: 13, secret: privateDetail },
+    stats: { ofac: 5, merged: 14, unique: 14, secret: privateDetail },
+    provenance: { ofac: { input: 6, accepted: 5, rejected: 1, rejectedSamples: [address] } },
+    sourceHealth: { ofac: true, hmt: true, openSanctions: true, chainalysis: false, scamSniffer: false },
+    chainalysisCache: { status: 'no-match', screened: 14, positive: 3, matched: 0, addresses: [address] },
+    delist: { delisted: 2, addresses: [address], rateLimited: [{ address }], results: [privateDetail] },
+    chainDiff: {
+      candidateCount: 5, actualUpdated: 5, contractSkipped: 0, readErrors: 0, failedBatches: 0,
+      postWriteDiffCount: 0, postWriteReadErrors: 0, finalStateDiffCount: 0, finalStateReadErrors: 0,
+      details: [{ address }],
+    },
+    backendDb: { status: 'success', results: [{ upserted: 24, delisted: 1, error: privateDetail }] },
+    runtimeVerification: { pass: false, checks: [
+      { name: 'chain', pass: true, skipped: false, details: { remainingDiff: 0, readErrors: [] } },
+      { name: 'public', pass: false, skipped: false, error: privateDetail, details: { address } },
+      { name: privateDetail, pass: true },
+    ] },
+  };
+  writeSyncReport(summary, { GITHUB_RUN_ID: '12345' }, dir);
+  const text = fs.readFileSync(path.join(dir, 'sync-12345.json'), 'utf8');
+  const report = JSON.parse(text);
+  assert.equal(report.dryRun, false);
+  assert.equal(report.sourceHealth.scamSniffer, false);
+  assert.equal(report.sources.openSanctions, 8);
+  assert.equal(report.stats.unique, 14);
+  assert.equal(report.provenance.ofac.input, 6);
+  assert.equal(report.chainalysisCache.gap, true);
+  assert.equal(report.chainalysisCache.status, 'no-match');
+  assert.equal(report.chainalysisCache.screened, 14);
+  assert.equal(report.chainalysisCache.positive, 3);
+  assert.equal(report.chainalysisCache.matched, 0);
+  assert.equal(report.delist.rateLimited, 1);
+  assert.equal(report.delist.confirmed, 1);
+  assert.deepEqual(report.backendDb.results, [{ upserted: 24, delisted: 1 }]);
+  for (const [key, value] of Object.entries(summary.chainDiff)) {
+    if (key !== 'details') assert.equal(report.chainDiff[key], value);
+  }
+  assert.equal(report.runtimeVerification.pass, false);
+  assert.equal(report.runtimeVerification.checks[0].remainingDiff, 0);
+  assert.equal(report.runtimeVerification.checks[0].readErrors, 0);
+  assert.deepEqual(syncReport(report), report, 'a sealed summary must survive another phase without losing counts');
+  assert.deepEqual(report.runtimeVerification.checks.map(c => [c.name, c.pass, c.skipped]),
+    [['chain', true, false], ['public', false, false], ['local', null, true]]);
+  assert.doesNotMatch(text, /0x[a-f0-9]{40}|sensitive|postgresql|rejectedSamples|addresses|secret/);
+  assert.throws(() => writeSyncReport(summary, { GITHUB_RUN_ID: '../bad' }, dir), /run id/);
+});
+
+test('a preview, missing cache and absent checks are explicitly unverified', () => {
+  const report = syncReport({
+    dryRun: true, chainalysisCache: { status: 'missing' }, backendDb: { status: 'not_run' },
+    delist: { delisted: 1, addresses: ['candidate'] },
+  });
+  assert.equal(report.chainalysisCache.gap, true);
+  assert.equal(report.chainalysisCache.screened, null);
+  assert.equal(report.runtimeVerification.pass, null);
+  assert.equal(report.runtimeVerification.checks.every(c => c.skipped && c.pass === null), true);
+  assert.equal(report.delist.confirmed, null);
+  assert.equal(report.backendDb.status, 'not_run');
+  assert.equal(report.chainDiff.finalStateReadErrors, null);
+  assert.equal(syncReport({ chainalysisCache: { status: 'database password' } }).chainalysisCache.status, 'unknown');
 });

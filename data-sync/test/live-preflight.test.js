@@ -186,5 +186,7 @@ test('only a successful live finality check can reach keyless database publicati
   assert.equal(workflow.match(/secrets\.DEPLOYER_PRIVATE_KEY/g)?.length, 1);
   const upload = steps.find(s => s.includes('actions/upload-artifact@'));
   assert.match(upload, /daily-publication\.json/);
+  assert.ok(upload.includes('data-sync/logs/sync-${{ github.run_id }}.json'));
+  assert.doesNotMatch(upload, /logs\/sync-\*/);
   assert.doesNotMatch(upload, /RUNNER_TEMP|cache\/|logs\/\s*\n/);
 });

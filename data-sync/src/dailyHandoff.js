@@ -5,6 +5,7 @@ const path = require('node:path');
 const { digest, checkRelease, publicEvidence } = require('./dailyRelease');
 const { checkContext, RISK, MERKLE, OWNER } = require('./sepoliaPermissions');
 const { writeJsonAtomic } = require('./utils/atomicWrite');
+const { syncReport } = require('./dailyEvidence');
 
 const logs = path.resolve(__dirname, '../logs');
 const journalPath = path.join(logs, 'sepolia-submissions.jsonl');
@@ -45,7 +46,8 @@ function seal({ release, journal, entries, summary }, env = process.env) {
       chainDiff.finalStateReadErrors !== 0 || stats.merged !== entries.length) {
     throw Error('Daily stage is incomplete');
   }
-  const stage = { release, entries, sourceHealth, chainDiff, stats, journal_digest: digest(journal) };
+  const acceptance = syncReport({ ...summary, reviewCandidates: release.manifest.review_candidates.length });
+  const stage = { release, entries, sourceHealth, chainDiff, stats, acceptance, journal_digest: digest(journal) };
   fs.writeFileSync(path.join(env.RUNNER_TEMP, 'daily-private-stage.json'), JSON.stringify(stage), privateWrite);
   fs.appendFileSync(env.GITHUB_OUTPUT, 'handoff=' + digest(stage) + '\n');
   return stage;

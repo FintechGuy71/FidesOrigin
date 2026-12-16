@@ -30,6 +30,8 @@ function fixture(t) {
     online: { ofac: true, hmt: true, openSanctions: true },
   });
   const summary = {
+    dryRun: false, sources: { ofac: 1 }, chainalysisCache: { status: 'missing', matched: 0 },
+    delist: { delisted: 1, addresses: [entries[0].address], results: [{ error: 'private-detail' }] },
     sourceHealth: { ofac: true, hmt: true, openSanctions: true },
     chainDiff: { finalStateDiffCount: 0, finalStateReadErrors: 0 },
     stats: { merged: 1 }, backendDb: { status: 'pending_finality' },
@@ -45,6 +47,10 @@ test('private handoff is bound to the first approved live run and original journ
   const { env, release } = fixture(t);
   const stage = readStage(env, []);
   assert.equal(stage.release.version, release.version);
+  assert.equal(stage.acceptance.backendDb.status, 'pending_finality');
+  assert.equal(stage.acceptance.chainalysisCache.gap, true);
+  assert.equal(stage.acceptance.delist.failed, 1);
+  assert.doesNotMatch(JSON.stringify(stage.acceptance), /0x[a-f0-9]{40}|private-detail/);
   assert.equal(stage.journal_digest, digest([]));
   for (const change of [
     { GITHUB_SHA: 'b'.repeat(40) }, { GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_EVENT_NAME: 'push' },
