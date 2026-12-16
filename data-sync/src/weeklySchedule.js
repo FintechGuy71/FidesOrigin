@@ -50,16 +50,14 @@ function checkSchedule(env, permit, now = Date.now()) {
   );
 }
 
-async function authorize(env, now = Date.now(), request = fetch) {
-  const { week, scheduledAt } = checkContext(env, now);
-  const sunday = new Date(scheduledAt + 6 * 86_400_000).toISOString().slice(0, 10);
+function githubReader(env, request = fetch) {
   const base = 'https://api.github.com/repos/' + repo;
   assert(
     typeof env.GH_TOKEN === 'string' && /^\S+$/.test(env.GH_TOKEN),
     'Missing GitHub API token'
   );
 
-  async function read(path) {
+  return async function read(path) {
     try {
       const response = await request(base + path, {
         method: 'GET',
@@ -77,8 +75,13 @@ async function authorize(env, now = Date.now(), request = fetch) {
       // Never relay an authenticated request's headers, error or response body.
       throw new Error('GitHub could not verify the weekly FATF schedule');
     }
-  }
+  };
+}
 
+async function authorize(env, now = Date.now(), request = fetch) {
+  const { week, scheduledAt } = checkContext(env, now);
+  const sunday = new Date(scheduledAt + 6 * 86_400_000).toISOString().slice(0, 10);
+  const read = githubReader(env, request);
   // Include failed, cancelled and earlier-revision runs. Any one of them
   // may already have spent this week's allowance before its last checkpoint.
   const query = '?event=schedule&created=' + week + '..' + sunday + '&per_page=2';
@@ -119,4 +122,4 @@ async function authorize(env, now = Date.now(), request = fetch) {
   return permit;
 }
 
-module.exports = { authorize, checkSchedule };
+module.exports = { authorize, checkSchedule, githubReader };

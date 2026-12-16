@@ -190,6 +190,7 @@ function simulation(n = 21) {
     now: () => now,
     env: { ...schedule },
     held: async () => {},
+    recheck: async () => {},
     check: async () => ({ block: 104, hash: '0x' + '9'.repeat(64) }),
     write: (name, row) => journal.push([name, row]),
     sign: async (tx) => ({ hash: '0x' + tx.nonce.toString(16).padStart(64, '0'), raw: 'offline' }),
@@ -335,4 +336,39 @@ test('a successful simulation with a silent skip stops the release', async (t) =
   await assert.rejects(check(), /simulated skip/);
   result[0].parentHash = 'changed';
   await assert.rejects(check(), /original/);
+});
+
+test('an emergency main change before the next signature halts the sequence', async () => {
+  const { snapshot, approval, io, submitted, journal } = simulation();
+  let checks = 0;
+  io.recheck = async () => {
+    checks++;
+    if (submitted.length) throw Error('new main');
+  };
+  await assert.rejects(runBatches(snapshot, approval, io), /new main/);
+  assert.equal(checks, 2);
+  assert.equal(submitted.length, 1);
+  assert.equal(journal.filter(([key]) => key === 'signed').length, 1);
+});
+
+const { checkpoint } = require('../scripts/weekly-checkpoint');
+const { sha } = require('../src/weeklyRelease');
+test('bind the previous scheduled checkpoint, proof of continuity and plan to this run', () => {
+  const snapshot = fixture();
+  const location = { permit, reference: null };
+  const check = (pointer, prior) =>
+    checkpoint(snapshot, pointer, prior, { ...schedule, WEEKLY_LOCATOR_HASH: sha(pointer) }, now);
+  const first = check(location, null);
+  assert.equal(first.plan, sha(snapshot));
+  assert(!JSON.stringify(first).includes(snapshot.before[0].address));
+  const prior = { ...first, week: '2026-12-14', runId: '8012', sha: 'a'.repeat(40) };
+  const linked = { permit, reference: { runId: prior.runId, sha: prior.sha } };
+  assert.equal(check(linked, prior).previous.runId, prior.runId);
+  assert.throws(() => check(linked, null));
+  assert.throws(() => check(linked, { ...prior, runId: 'wrong' }));
+  assert.throws(() => check(linked, { ...prior, sha: first.sha }));
+  assert.throws(() => check(linked, { ...prior, week: permit.week }));
+  assert.throws(() =>
+    checkpoint(snapshot, location, null, { ...schedule, WEEKLY_LOCATOR_HASH: sha(linked) }, now)
+  );
 });

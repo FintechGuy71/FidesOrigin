@@ -6,21 +6,14 @@ const path = require('node:path');
 const { authorize } = require('../src/weeklySchedule');
 const { seal, authorizeCalls, sha } = require('../src/weeklyRelease');
 const { checkStage } = require('./weekly-state');
-
-const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
-function loadSnapshot(temp) {
-  return {
-    input: read(path.join(temp, 'weekly-input.json')),
-    before: read(path.join(temp, 'weekly-before.json')),
-    report: read('logs/weekly-preview.json'),
-  };
-}
+const { loadSnapshot, requireCheckpoint } = require('./weekly-checkpoint');
 
 async function main() {
   const env = process.env;
   const temp = env.RUNNER_TEMP;
   const snapshot = loadSnapshot(temp);
-  const second = read(path.join(temp, 'weekly-second.json'));
+  requireCheckpoint(snapshot, env);
+  const second = JSON.parse(fs.readFileSync(path.join(temp, 'weekly-second.json'), 'utf8'));
   const permit = await authorize(env);
   const approval = seal(snapshot, second, permit);
   const calls = authorizeCalls(snapshot, approval, env);
@@ -41,5 +34,3 @@ if (require.main === module)
     );
     process.exitCode = 1;
   });
-
-module.exports = { loadSnapshot };

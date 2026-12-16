@@ -137,4 +137,34 @@ function checkOfacVersion(o, now) {
   );
 }
 
-module.exports = { checkedLists, checkOfacVersion, assigned: (code) => ASSIGNED_ISO2.has(code) };
+// A later addition may be absent from the original 2026 baseline. Retain
+// it in the same list even if no current on-chain profile uses that code.
+function verifyContinuity(prior, current) {
+  const next = checkedLists(current, Date.parse(current.checkedAt));
+  if (!prior) {
+    assert.equal(current.asOf, '2026-10-30', 'missing previous issue');
+    return;
+  }
+  const accepted = checkedLists(prior, Date.parse(prior.checkedAt));
+  assert(Date.parse(prior.checkedAt) <= Date.parse(current.checkedAt));
+  if (prior.asOf === current.asOf) {
+    assert.equal(prior.validUntil, current.validUntil);
+    assert.deepEqual(accepted, next, 'same edition changed');
+    return;
+  }
+  const difference = Date.parse(current.asOf) - Date.parse(prior.validUntil);
+  assert(difference >= 0 && difference < 5 * 86400000, 'missing an intervening FATF edition');
+  for (const list of ['blacklist', 'greylist']) {
+    assert(
+      accepted[list].every((code) => next[list].includes(code)),
+      'removed or reclassified jurisdiction'
+    );
+  }
+}
+
+module.exports = {
+  checkedLists,
+  checkOfacVersion,
+  verifyContinuity,
+  assigned: (code) => ASSIGNED_ISO2.has(code),
+};

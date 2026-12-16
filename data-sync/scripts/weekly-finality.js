@@ -173,13 +173,17 @@ async function verifyWeekly(
     result.errors.push('preview');
     return result;
   }
-  // A later unknown hash must never discard evidence of an earlier batch.
+  // Preserve original positions even when a lookup fails. Only a contiguous
+  // prefix can explain an entire snapshot or an operator balance change.
+  const byBatch = new Map();
+  const prefix = [];
+  let previousAttempt = Date.parse(report.checkedAt);
   for (const [i, row] of signed.entries()) {
     try {
       const { tx } = calls[i];
       assert(row.kind === 'profiles' && row.nonce === tx.nonce);
       const attempted = Date.parse(row.attemptedAt);
-      assert(attempted >= Date.parse(i ? signed[i - 1].attemptedAt : report.checkedAt));
+      assert(attempted >= previousAttempt);
       checkInput(input, attempted);
       assert(/^0x[a-f0-9]{64}$/.test(row.hash) && row.hash !== ZeroHash);
       assert(!result.verified.some((v) => row.hash === v.hash));
@@ -189,34 +193,54 @@ async function verifyWeekly(
       const [v] = await finalize([row], rpc, { timeout: Math.max(0, finalizeBy - Date.now()) });
       assert(v.finalized && v.hash === row.hash && v.block > (result.verified.at(-1)?.block ?? 0));
       assert(BigInt(v.feeWei) > 0n && BigInt(v.feeWei) <= BigInt(row.maximumWei));
+      previousAttempt = attempted;
+      byBatch.set(i, result.verified.length);
+      if (i === prefix.length) prefix.push(v);
       result.verified.push(v);
       result.feeWei = String(BigInt(result.feeWei) + BigInt(v.feeWei));
     } catch {
       result.errors.push('finality ' + (i + 1));
-      break;
     }
     checkpoint(result);
   }
   if (result.verified.length !== calls.length) result.errors.push('incomplete submission');
-  if (!Array.isArray(mined) || mined.length > result.verified.length)
-    result.errors.push('mined journal');
+  if (!Array.isArray(mined) || mined.length > signed.length) result.errors.push('mined journal');
   if (!result.verified.length) return result;
-  try {
-    result.checks = await archives({
-      input,
-      before,
-      calls,
-      verified: result.verified,
-      read,
-      profiles,
-      feeWei: result.feeWei,
-      nonce: report.nonce,
-    });
-    result.remaining = result.checks[0].remaining;
-    for (const [i, v] of result.verified.entries()) {
+  if (prefix.length) {
+    try {
+      result.checks = await archives({
+        input,
+        before,
+        calls,
+        verified: prefix,
+        read,
+        profiles,
+        feeWei: String(prefix.reduce((sum, v) => sum + BigInt(v.feeWei), 0n)),
+        nonce: report.nonce,
+      });
+      result.remaining = result.checks[0].remaining;
+    } catch {
+      result.errors.push('archive');
+    }
+  }
+  checkpoint(result);
+  for (const [i, position] of byBatch) {
+    const v = result.verified[position];
+    try {
       const { hash, block, blockHash, gasUsed, feeWei } = v;
-      const timestamp = result.checks[0].timestamps[i];
-      result.verified[i] = { ...v, timestamp };
+      let timestamp = result.checks[0]?.timestamps[i];
+      if (timestamp === undefined) {
+        // Beyond a gap we can still verify each original inclusion independently.
+        const [a, b] = await readPair(async (url) => {
+          const header = await read(url, 'eth_getBlockByNumber', [toQuantity(block), false]);
+          assert.equal(header.hash, blockHash);
+          assert.equal(Number(header.number), block);
+          return Number(header.timestamp);
+        });
+        assert(Number.isSafeInteger(a) && a > 0 && a === b);
+        timestamp = a;
+      }
+      result.verified[position] = { ...v, timestamp };
       if (i >= mined?.length) {
         result.recovered++;
       } else if (
@@ -224,12 +248,9 @@ async function verifyWeekly(
       ) {
         result.errors.push('inclusion ' + (i + 1));
       }
+    } catch {
+      result.errors.push('inclusion ' + (i + 1));
     }
-  } catch {
-    result.errors.push('archive');
-  }
-  checkpoint(result);
-  for (const [i, v] of result.verified.entries()) {
     try {
       const check = await waitForIndex(v.hash, index, pause, deadline);
       assert(check.signatureVerified && check.hash === v.hash && check.block === v.block);

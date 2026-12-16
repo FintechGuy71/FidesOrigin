@@ -105,12 +105,40 @@ jobs:
           path: data-sync/logs/weekly-preview.json
           retention-days: 30
           if-no-files-found: error
+      - name: Check previous scheduled attempts for unresolved submissions
+        id: history
+        if: >-
+          github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
+          github.event.schedule == '17 3 * * 1' && github.run_attempt == '1'
+        working-directory: data-sync
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEEKLY_CRON: ${{ github.event.schedule }}
+        run: node scripts/weekly-checkpoint.js locate
+      - name: Download only the last confirmed scheduled issue
+        if: steps.history.outputs.previous != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.history.outputs.previous }}
+          name: weekly-checkpoint-${{ steps.history.outputs.previous }}
+          path: ${{ runner.temp }}/weekly-prior
+          digest-mismatch: error
+      - name: Require consecutive FATF issues and preserve all accepted classifications
+        id: continuity
+        if: steps.history.outputs.locator != ''
+        working-directory: data-sync
+        env:
+          WEEKLY_CRON: ${{ github.event.schedule }}
+          WEEKLY_LOCATOR_HASH: ${{ steps.history.outputs.locator }}
+        run: node scripts/weekly-checkpoint.js compare
       - name: Collect a second independent copy before any signing
         if: >-
           github.repository == 'FintechGuy71/FidesOrigin' &&
           github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
           github.event.schedule == '17 3 * * 1' && github.run_attempt == '1' &&
-          steps.preview.outputs.changed > 0
+          steps.preview.outputs.changed > 0 && steps.continuity.outputs.checkpoint != ''
         timeout-minutes: 5
         working-directory: data-publisher
         env: *collector
@@ -121,12 +149,13 @@ jobs:
           github.repository == 'FintechGuy71/FidesOrigin' &&
           github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
           github.event.schedule == '17 3 * * 1' && github.run_attempt == '1' &&
-          steps.preview.outputs.changed > 0
+          steps.preview.outputs.changed > 0 && steps.continuity.outputs.checkpoint != ''
         timeout-minutes: 3
         working-directory: data-sync
         env:
           GH_TOKEN: ${{ github.token }}
           WEEKLY_CRON: ${{ github.event.schedule }}
+          WEEKLY_CHECKPOINT_HASH: ${{ steps.continuity.outputs.checkpoint }}
         run: node scripts/weekly-approve.js
       - name: Sign and submit only approved incremental RiskRegistry calls
         id: publish
@@ -134,12 +163,14 @@ jobs:
           github.repository == 'FintechGuy71/FidesOrigin' &&
           github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
           github.event.schedule == '17 3 * * 1' && github.run_attempt == '1' &&
-          steps.preview.outputs.changed > 0 &&
+          steps.preview.outputs.changed > 0 && steps.continuity.outputs.checkpoint != '' &&
           steps.approve.outputs.commitment != ''
         timeout-minutes: 16
         working-directory: data-sync
         env:
+          GH_TOKEN: ${{ github.token }}
           WEEKLY_CRON: ${{ github.event.schedule }}
+          WEEKLY_CHECKPOINT_HASH: ${{ steps.continuity.outputs.checkpoint }}
           WEEKLY_PERMIT_HASH: ${{ steps.approve.outputs.commitment }}
           REDIS_URL: redis://127.0.0.1:6379
           CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
@@ -159,6 +190,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
       - name: Reconcile original hashes, finality, all profiles and index
+        id: finality
         if: always() && github.event_name == 'schedule' && (steps.publish.outcome == 'success' || hashFiles('data-sync/logs/weekly-signed.jsonl') != '')
         timeout-minutes: 33
         working-directory: data-sync
@@ -169,5 +201,16 @@ jobs:
         with:
           name: weekly-finality-${{ github.run_id }}
           path: data-sync/logs/weekly-finality.json
+          retention-days: 90
+          if-no-files-found: error
+      - name: Archive confirmed weekly checkpoint
+        if: >-
+          success() && steps.continuity.outputs.checkpoint != '' &&
+          (steps.preview.outputs.changed == '0' ||
+          (steps.publish.outcome == 'success' && steps.finality.outcome == 'success'))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: weekly-checkpoint-${{ github.run_id }}
+          path: data-sync/logs/weekly-checkpoint.json
           retention-days: 90
           if-no-files-found: error

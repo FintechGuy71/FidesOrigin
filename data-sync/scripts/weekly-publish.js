@@ -8,8 +8,9 @@ const { Wallet, Transaction, keccak256, isHexString, ZeroHash } = require('ether
 const { OWNER } = require('../src/sepoliaPermissions');
 const { ChainWriteLock } = require('../src/services/chainWriteLock');
 const { authorizeCalls, sha } = require('../src/weeklyRelease');
+const { authorize } = require('../src/weeklySchedule');
 const { checkStage, nextState, inclusion } = require('./weekly-state');
-const { loadSnapshot } = require('./weekly-approve');
+const { loadSnapshot, requireCheckpoint } = require('./weekly-checkpoint');
 
 async function runBatches(snapshot, approval, io) {
   const authorized = () => authorizeCalls(snapshot, approval, io.env, io.now());
@@ -18,6 +19,9 @@ async function runBatches(snapshot, approval, io) {
   let expected = snapshot.before;
   for (const [i, { rows, tx }] of calls.entries()) {
     const head = await io.check(snapshot.input, expected, calls, mined);
+    // A newer main or another run may have appeared while awaiting a receipt.
+    // Reconfirm the live context without extending the original permit.
+    await io.recheck();
     await io.held();
     assert.deepEqual(authorized()[i].tx, tx);
     const intent = {
@@ -67,6 +71,7 @@ async function post(raw, hash) {
 async function main() {
   const env = process.env;
   const snapshot = loadSnapshot(env.RUNNER_TEMP);
+  requireCheckpoint(snapshot, env);
   const approval = JSON.parse(
     fs.readFileSync(path.join(env.RUNNER_TEMP, 'weekly-permit.json'), 'utf8')
   );
@@ -86,6 +91,7 @@ async function main() {
       env,
       now: Date.now,
       held: () => lock.assertHeld(),
+      recheck: () => authorize(env),
       check: checkStage,
       post,
       inclusion,

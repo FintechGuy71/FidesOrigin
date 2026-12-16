@@ -52,3 +52,15 @@ test('reconcile original hashes after an ambiguous send and keep only public evi
     assert(uploads.includes('data-sync/logs/weekly-' + file));
   assert.doesNotMatch(uploads, /RUNNER_TEMP|weekly-(input|before|second)\.json|logs\/\*/);
 });
+
+test('archive the next checkpoint only after a clean skip or verified publication', () => {
+  const archived = steps.find((s) => s.includes('Archive confirmed weekly checkpoint'));
+  assert(archived && archived.includes("steps.finality.outcome == 'success'"));
+  assert(archived.includes("steps.publish.outcome == 'success'"));
+  assert(archived.includes("steps.preview.outputs.changed == '0'"));
+  assert(steps.indexOf(archived) > steps.indexOf(find('finality')));
+  for (const step of [find('approve'), find('publish')])
+    assert(step.includes('WEEKLY_CHECKPOINT_HASH'));
+  assert(workflow.includes('digest-mismatch: error'));
+  assert(workflow.includes('run-id: ${{ steps.history.outputs.previous }}'));
+});

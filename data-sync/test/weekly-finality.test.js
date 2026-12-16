@@ -266,6 +266,56 @@ test('loss of the last hash or receipt leaves the finalized prefix and its cost 
   }
 });
 
+test('a failed first lookup still verifies and indexes the second signed batch in its own slot', async () => {
+  const data = fixture(21);
+  const options = readers(data);
+  const result = await verifyWeekly(data, {
+    ...options,
+    finalize: async (rows) => {
+      if (rows[0].nonce === 7) throw Error('unavailable');
+      return options.finalize(rows);
+    },
+  });
+  assert.equal(result.complete, false);
+  assert(result.errors.includes('finality 1'));
+  assert.deepEqual(
+    result.verified.map((v) => v.hash),
+    [data.signed[1].hash]
+  );
+  assert.deepEqual(
+    result.indexChecks.map((c) => c.hash),
+    [data.signed[1].hash]
+  );
+  assert.equal(result.indexed, 1);
+  assert.equal(result.feeWei, '55000000000000');
+  assert.deepEqual(result.checks, []);
+  assert.equal(result.remaining, null);
+});
+
+test('a middle gap restricts state and balance reconciliation to the prefix but preserves later evidence', async () => {
+  const data = fixture(41);
+  const options = readers(data);
+  data.mined[2].blockHash = id('reorg');
+  const result = await verifyWeekly(data, {
+    ...options,
+    finalize: async (rows) => {
+      if (rows[0].nonce === 8) throw Error('unavailable');
+      return options.finalize(rows);
+    },
+  });
+  assert.equal(result.complete, false);
+  assert.deepEqual(
+    result.verified.map((v) => v.block),
+    [100, 102]
+  );
+  assert.equal(result.indexed, 21);
+  assert.equal(result.remaining, 21);
+  assert.equal(result.feeWei, '110000000000000');
+  assert.equal(result.checks[0].block, 100);
+  assert.equal(result.checks[0].balanceWei, '999945000000000000');
+  assert(result.errors.includes('inclusion 3'));
+});
+
 test('reconcile the complete archive at the last block of the confirmed prefix', async () => {
   const data = fixture(77, 127);
   const options = readers(data);
