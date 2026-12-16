@@ -3,8 +3,10 @@ import {
   RISK_REGISTRY_ADDRESS, MERKLE_RISK_REGISTRY_ADDRESS, POLICY_ENGINE_ADDRESS, COMPLIANCE_ENGINE_ADDRESS,
 } from "@/lib/deployment";
 import type { Locale } from "@/i18n/locales";
+import comparison from "../../public/studio/address-comparison.json";
 import reserve from "../../public/studio/reserve-example.json";
 import witness from "../../public/studio/merkle-proof.json";
+import { StudioImage } from "./StudioImage";
 import { receiptUrl, rootUpdate, shortHash } from "./auditEvidence";
 
 // Coordinates belong to the 600 × 450 camera frame, independent of locale and DPR.
@@ -16,7 +18,10 @@ type Study = {
 };
 
 // Pin the examples so every illustrated default can be inspected at its original source line.
-const contracts = "https://github.com/FintechGuy71/FidesOrigin/blob/6e0452feb169778878cb23cfc7975695877312de/apps/contracts/contracts/";
+const repository = "https://github.com/FintechGuy71/FidesOrigin/blob/6e0452feb169778878cb23cfc7975695877312de/apps/";
+const contracts = repository + "contracts/contracts/";
+const eligibility = repository + "web/components/legacy/pages/use-cases-rwa-tokenization.en.tsx#L58-L68";
+const addressPair = `${shortHash(comparison.input)} ≠ ${shortHash(comparison.candidate)}`;
 const mica = "https://www.esma.europa.eu/publications-and-data/interactive-single-rulebook/mica/article-3-definitions";
 const asset = contracts + "examples/CompliantStableCoin.sol";
 const wallet = contracts + "examples/CompliantSmartWalletBase.sol";
@@ -69,10 +74,10 @@ const studies = {
     anchors: [[216, 139], [489, 317]],
     links: [asset + "#L116-L126", asset + "#L286-L297"],
     notes: {
-      en: ["Transfer limit", "Example · 1M", "Block", "1,000,001 tokens"],
-      cn: ["单笔限额", "示例 · 100 万枚", "拦截", "1,000,001 枚"],
-      tw: ["單筆限額", "範例 · 100 萬枚", "攔截", "1,000,001 枚"],
-      jp: ["送金上限", "例 · 100 万枚", "拒否", "1,000,001 トークン"],
+      en: ["Limit example", "50 ≤ 1M tokens", "Block", "1,000,001 tokens"],
+      cn: ["单笔限额示例", "50 ≤ 1M", "拦截", "1,000,001 枚"],
+      tw: ["單筆限額範例", "50 ≤ 1M", "攔截", "1,000,001 枚"],
+      jp: ["送金上限の例", "50 ≤ 1M", "拒否", "1,000,001 トークン"],
     },
   },
   proof: {
@@ -106,11 +111,12 @@ const studies = {
   },
   "use-case-rwa": {
     anchors: [[70, 165], [532, 182]],
+    links: [eligibility, "/studio/jurisdiction-example.json"],
     notes: {
-      en: ["RWA eligibility", "Property token · Investor checks", "Transfer blocked", "Example · Restricted jurisdiction B"],
-      cn: ["资格审核", "房产代币 · 受让人资格", "限制转让", "示例 · 司法辖区 B 受限"],
-      tw: ["資格審核", "房產代幣 · 受讓人資格", "限制轉讓", "範例 · 司法管轄區 B 受限"],
-      jp: ["適格性", "不動産トークン · 受取人の確認", "移転制限", "例 · 法域 B への移転を拒否"],
+      en: ["RWA eligibility", "RET · Jurisdiction check", "Transfer blocked · Example", "Restricted to A · Recipient in B"],
+      cn: ["资格审核", "RET · 受让人辖区检查", "限制转让 · 示例", "仅允许辖区 A，受让人位于 B"],
+      tw: ["資格審核", "RET · 受讓人轄區檢查", "限制轉讓 · 範例", "僅允許轄區 A，受讓人位於 B"],
+      jp: ["適格性", "RET · 受取人の法域を確認", "移転拒否 · 例", "法域 A のみ許可、受取人は B"],
     },
   },
   "use-case-smart-wallet": {
@@ -162,12 +168,12 @@ const studies = {
   },
   "ofac-sanctions-screening-blockchain": {
     anchors: [[143, 110], [396, 157, "V281H520"]],
-    links: [null, "https://ofac.treasury.gov/faqs/topic/1626"],
+    links: [comparison.method, "/studio/address-comparison.json"],
     notes: {
-      en: ["OFAC · SDN list", "Sample address prefix · 0xA7F3…", "Potential match", "Compare the full address"],
-      cn: ["OFAC · SDN 名单", "示例地址前缀 · 0xA7F3…", "疑似匹配", "核对完整地址"],
-      tw: ["OFAC · SDN 名單", "範例地址前綴 · 0xA7F3…", "疑似匹配", "核對完整地址"],
-      jp: ["OFAC · SDN リスト", "アドレスの先頭例 · 0xA7F3…", "一致の可能性", "アドレス全体を照合"],
+      en: ["OFAC · SDN list", "Search method · FAQ 594", "Example · No exact match", addressPair],
+      cn: ["OFAC · SDN 名单", "地址查询方法 · FAQ 594", "示例 · 完整地址不同", addressPair],
+      tw: ["OFAC · SDN 名單", "地址查詢方法 · FAQ 594", "範例 · 完整地址不同", addressPair],
+      jp: ["OFAC · SDN リスト", "アドレスの検索方法 · FAQ 594", "例 · アドレスの末尾が異なる", addressPair],
     },
   },
   "hong-kong-stablecoin-license": {
@@ -237,23 +243,8 @@ const roles = {
 const addresses = [RISK_REGISTRY_ADDRESS, MERKLE_RISK_REGISTRY_ADDRESS, POLICY_ENGINE_ADDRESS, COMPLIANCE_ENGINE_ADDRESS];
 
 export type Subject = keyof typeof studies | keyof typeof groups;
-type ImageSubject = Subject | "check" | "plans" | "testnet" | "connect" | "manual" | "release" | "record" | "ledger" | "relay";
 
-export function StudioImage({ subject, priority = false, compact = false }: {
-  subject: ImageSubject;
-  priority?: boolean;
-  compact?: boolean;
-}) {
-  const path = "/studio/" + subject;
-  return (
-    // The static export serves two precompressed sizes without an image service.
-    // eslint-disable-next-line @next/next/no-img-element
-    <img className="studio-image" src={path + ".avif"} alt="" width="1440" height="1080"
-      srcSet={path + "-720.avif 720w, " + path + ".avif 1440w"}
-      sizes={compact ? "(max-width: 720px) 93vw, 390px" : "(max-width: 800px) 96vw, (max-width: 1440px) 46vw, 680px"}
-      loading={priority ? "eager" : "lazy"} decoding="async" />
-  );
-}
+export { StudioImage };
 
 type NoteProps = { title: string; detail?: string; href?: string | null; kind?: string; right?: boolean; color?: string };
 
@@ -360,7 +351,7 @@ export function StudioPlate({ subject, lang, priority = false, compact = false }
   const start = <Note title={title} detail={detail} href={links?.[0]} right={reverse} />;
   return (
     <div className="fio-plate">
-      <div className="studio-key">
+      <div className="studio-key" id={pass ? "transfer-limit" : undefined}>
         {paired ? <div className="studio-summary">{supply[lang]}</div> : pass ?
           <div className="studio-pair">{start}<Note title={pass[0]} detail={pass[1]} right /></div> : start}
         <div className="studio-frame">

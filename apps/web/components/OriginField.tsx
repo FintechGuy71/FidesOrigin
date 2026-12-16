@@ -129,7 +129,7 @@ export default function OriginField({ lang }: { lang: Locale }) {
     <div className="origin-field">
       <div className="origin-annotation">
         <span className="origin-network">Sepolia · {SEPOLIA_CHAIN_ID} · {example[lang]}</span>
-        {!moving && <span className="origin-outcome">{allowed[lang][0]}<br />50 ≤ 1M <b>{allowed[lang][1]}</b></span>}
+        {!moving && <span className="origin-outcome"><a href="#transfer-limit">{allowed[lang][0]}<br />50 ≤ 1M <b>{allowed[lang][1]}</b></a></span>}
         <svg viewBox="0 0 838 658" aria-hidden="true" visibility={moving ? "hidden" : "visible"}>
           <path d="M101 76V103H175L248 176" />
           <circle cx="248" cy="176" r="6" />
