@@ -76,6 +76,80 @@ const readMethods = new Set([
   'eth_getTransactionReceipt',
 ]);
 
+// Authenticate the original public transaction at the transport boundary. Never trust an
+// endpoint's from, hash or signatureVerified field and never return signature components.
+function authenticatedTransaction(row, expectedHash) {
+  try {
+    const {
+      hash,
+      from,
+      type,
+      chainId,
+      nonce,
+      to,
+      gas,
+      value,
+      input,
+      accessList,
+      maxFeePerGas,
+      maxPriorityFeePerGas,
+      blockNumber,
+      blockHash,
+      r,
+      s,
+      v,
+      yParity,
+    } = row;
+    const parity = BigInt(yParity ?? v);
+    const bit = parity === 27n || parity === 28n ? parity - 27n : parity;
+    check(
+      BigInt(type) === 2n &&
+        (bit === 0n || bit === 1n) &&
+        (v == null || BigInt(v) === bit || BigInt(v) === bit + 27n),
+      'invalid parity'
+    );
+    const signed = e.Transaction.from({
+      type: 2,
+      chainId: BigInt(chainId),
+      nonce: Number(BigInt(nonce)),
+      to,
+      gasLimit: BigInt(gas),
+      value: BigInt(value),
+      data: input,
+      accessList,
+      maxFeePerGas: BigInt(maxFeePerGas),
+      maxPriorityFeePerGas: BigInt(maxPriorityFeePerGas),
+      signature: { r: e.toBeHex(BigInt(r), 32), s: e.toBeHex(BigInt(s), 32), yParity: Number(bit) },
+    });
+    if (
+      hash === expectedHash &&
+      signed.hash === expectedHash &&
+      signed.from === e.getAddress(from)
+    ) {
+      return {
+        hash,
+        from: signed.from,
+        type,
+        chainId,
+        nonce,
+        to,
+        gas,
+        value,
+        input,
+        accessList,
+        maxFeePerGas,
+        maxPriorityFeePerGas,
+        blockNumber,
+        blockHash,
+        signatureVerified: true,
+      };
+    }
+  } catch {
+    // Sanitized error below covers malformed and missing components.
+  }
+  throw new PilotRefusal('transaction signature mismatch');
+}
+
 function transport(endpoint, submit) {
   const url = new URL(endpoint);
   check(
@@ -111,6 +185,8 @@ function transport(endpoint, submit) {
       });
     }
     check(Object.hasOwn(body, 'result'), 'invalid RPC response');
+    if (method === 'eth_getTransactionByHash')
+      return authenticatedTransaction(body.result, params[0]);
     return body.result;
   };
 }
@@ -218,4 +294,4 @@ if (require.main === module) {
       process.exitCode = 1;
     });
 }
-module.exports = { run, journal, withRecordedHash, deployerKey };
+module.exports = { run, journal, withRecordedHash, deployerKey, authenticatedTransaction };
