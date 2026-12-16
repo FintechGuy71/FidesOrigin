@@ -97,6 +97,38 @@ function recoveryRef(row) {
   return { version: row.version, journal: digest(row.journal) };
 }
 
+// A healthy replacement can retract community evidence without a registry
+// transaction. Only retire addresses attributable to the preceding snapshot.
+// Reports, operator decisions, other tags and independent scores survive.
+async function retireCommunity(client, prior, current) {
+  if (!prior?.risk_only?.length || !current.community.healthy) return 0;
+  const keep = new Set([...current.risk_only, ...current.pending_removals, ...current.removed,
+    ...Object.keys(current.members)]);
+  const stale = prior.risk_only.filter(address => !keep.has(address));
+  if (!stale.length) return 0;
+  const result = await client.query(`
+    WITH affected AS (
+      SELECT address, chain, tags::jsonb - 'SCAM_SNIFFER' - 'scam' AS remaining,
+        risk_score = 75 AND status = 'CONFIRMED' AND COALESCE(report_count, 0) = 0 AS managed
+      FROM address_risks
+      WHERE chain = $1 AND address = ANY($2::text[])
+        AND jsonb_typeof(tags::jsonb) = 'array' AND tags::jsonb ? 'SCAM_SNIFFER'
+      ORDER BY address FOR UPDATE
+    )
+    UPDATE address_risks AS p SET
+      tags = a.remaining,
+      risk_score = CASE WHEN a.managed AND a.remaining = '[]'::jsonb THEN 0 ELSE p.risk_score END,
+      risk_level = CASE WHEN a.managed AND a.remaining = '[]'::jsonb THEN 'UNKNOWN' ELSE p.risk_level END,
+      last_updated_at = clock_timestamp()
+    FROM affected AS a WHERE p.chain = a.chain AND p.address = a.address
+    RETURNING p.address, p.tags`, [current.chain, stale]);
+  const candidates = new Set(stale);
+  requireState(result.rows.length === result.rowCount && result.rows.every(row =>
+    candidates.delete(row.address) && Array.isArray(row.tags) && !row.tags.includes('SCAM_SNIFFER') &&
+    !row.tags.includes('scam')), 'community retirement failed');
+  return result.rowCount;
+}
+
 // Called on the same connection and transaction as all address_risks writes.
 async function activate(client, release, journal, proof, database) {
   checkRelease(release);
@@ -114,6 +146,11 @@ async function activate(client, release, journal, proof, database) {
   const abandoned = rows.filter(row => row.status === 'prepared' && row.version !== version);
   requireState(digest(abandoned.map(recoveryRef)) === digest(m.recovered), 'recovery version changed');
 
+  if (previous.length) {
+    requireState(digest(previous[0].manifest) === m.previous_version, 'invalid previous version');
+    const communityRetired = await retireCommunity(client, previous[0].manifest, m);
+    if (communityRetired) database = { ...database, communityRetired };
+  }
   await writeRows(client, previous.length, 'supersede', `
     UPDATE daily_sync_releases SET status = 'superseded'
     WHERE chain = 'sepolia' AND status = 'active' AND version = $1`, [m.previous_version]);

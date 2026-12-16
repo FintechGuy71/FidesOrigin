@@ -195,8 +195,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
            risk_level = EXCLUDED.risk_level,
            tags = EXCLUDED.tags,
            status = EXCLUDED.status,
-           last_updated_at = EXCLUDED.last_updated_at,
-           report_count = EXCLUDED.report_count
+           last_updated_at = EXCLUDED.last_updated_at
          ${RETURN_FIELDS}`,
         params
       );

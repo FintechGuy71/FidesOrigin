@@ -135,7 +135,7 @@ test('bootstrap and refresh cannot mask policy issues even with a valid digest a
     });
     for (issue of [
       'unexecutable_rule', 'missing_required_rules', 'rules_truncated', 'invalid_rule_weight',
-      'policy_unavailable', 'policy_read_failed', 'policy_changed', 'evaluation_failed',
+      'policy_unavailable', 'policy_read_failed', 'policy_changed', 'evaluation_failed', 'registry_disabled',
     ]) {
       await assert.rejects(preflight(checkPublic, backendFor(ctx)), /public/, issue);
     }

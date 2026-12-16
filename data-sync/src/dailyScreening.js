@@ -9,7 +9,7 @@ const exactSet = (actual, expected) => Array.isArray(actual) &&
 // ScreeningPolicy.from_active can hash an incomplete or unexecutable policy.
 // Only known evidence and scoring reasons are safe to accept before signing.
 const scoringReasons = ['address_history_unavailable', 'high_risk_score'];
-const readFallbacks = ['rpc_unavailable', 'registry_disabled', 'database_tag_fallback'];
+const readFallbacks = ['rpc_unavailable', 'database_tag_fallback'];
 const bootstrapReasons = new Set([...scoringReasons, ...readFallbacks, 'no_confirmed_version']);
 const publishedReasons = new Set([
   ...scoringReasons, 'risk_signals', 'community_unavailable', 'incomplete_release',
@@ -53,7 +53,7 @@ function matchesDecision(data, address, { release, snapshot, pending, preflight 
   const incomplete = !m.complete || m.pending_removals.length > 0;
   const expired = now >= Date.parse(m.expires_at);
   const community = m.community?.healthy === true;
-  const unavailable = s.registry_flag === null && (has('rpc_unavailable') || has('registry_disabled'));
+  const unavailable = s.registry_flag === null && has('rpc_unavailable');
   const updating = pending === true;
   if (expired || updating || unavailable) {
     // A failed or delayed release may leave an old version in a safe degraded

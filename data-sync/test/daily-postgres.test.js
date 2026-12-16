@@ -22,7 +22,7 @@ function database(t, respond) {
         assert.deepEqual(params, ['sepolia']);
         events.push('LOCK');
       } else events.push(command);
-      if (command === 'INSERT' || command === 'UPDATE') return respond(command, params);
+      if (command === 'INSERT' || command === 'UPDATE') return respond(command, params, sql);
       return { rows: [], rowCount: null };
     },
   };
@@ -66,4 +66,14 @@ test('a short or incorrect second batch cannot make the first 25 rows visible', 
       assert.deepEqual(events, ['BEGIN', 'SET', 'LOCK', 'INSERT', 'INSERT', 'ROLLBACK', 'end']);
     });
   }
+});
+
+test('upserts initialize a new profile without erasing existing independent reports', async t => {
+  const events = database(t, (_command, params, sql) => {
+    assert.equal(params[7], 0);
+    assert.doesNotMatch(sql.split('DO UPDATE SET')[1], /report_count\s*=/i);
+    return returned([entry(1)]);
+  });
+  assert.equal((await pushToBackendDb([entry(1)])).upserted, 1);
+  assert.deepEqual(events, ['BEGIN', 'SET', 'LOCK', 'INSERT', 'COMMIT', 'end']);
 });
