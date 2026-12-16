@@ -76,6 +76,39 @@ FROM accounts
 """)
 
 
+_SOURCE_KEYS = ("ofac", "uksl", "opensanctions", "scam_sniffer")
+_COUNT_KEYS = (
+    "risk_addresses_total", "risk_addresses_high", "sanctions_addresses",
+    "phishing_addresses", "overlap_addresses", "monitored_transactions", "blocked_today",
+)
+
+
+def _valid_snapshot(data: dict[str, Any]) -> bool:
+    """Never forward arbitrary cache data through the anonymous endpoint."""
+    if set(data) != {*_COUNT_KEYS, "sources", "methodology", "generated_at"}:
+        return False
+    if data["methodology"] != _METHODOLOGY:
+        return False
+    sources = data["sources"]
+    if not isinstance(sources, dict) or set(sources) != set(_SOURCE_KEYS):
+        return False
+    try:
+        if datetime.fromisoformat(data["generated_at"]).tzinfo is None:
+            return False
+    except (TypeError, ValueError):
+        return False
+    values = [data[k] for k in _COUNT_KEYS] + list(sources.values())
+    if any(type(n) is not int or n < 0 for n in values):
+        return False
+    total, high, sanctions, phishing, overlap = values[:5]
+    feeds = [sources[k] for k in _SOURCE_KEYS[:3]]
+    return bool(
+        high <= total and max(feeds) <= sanctions <= sum(feeds)
+        and phishing == sources["scam_sniffer"] and overlap <= min(sanctions, phishing)
+        and total == sanctions + phishing - overlap
+    )
+
+
 def _get_cache() -> "CacheService | None":
     """取共享 CacheService；容器未就绪时返回 None，调用方降级为直查。"""
     try:
@@ -105,7 +138,7 @@ async def get_public_stats(db: AsyncSession = Depends(get_db)) -> dict[str, Any]
     if cache is not None:
         try:
             cached = await cache.get_json(_STATS_CACHE_KEY)
-            if isinstance(cached, dict) and cached.get("methodology") == _METHODOLOGY:
+            if isinstance(cached, dict) and _valid_snapshot(cached):
                 return cached
         except Exception as e:  # 缓存读失败不应让统计端点 500
             logger.warning("public_stats_cache_read_failed", error=str(e))
@@ -114,7 +147,7 @@ async def get_public_stats(db: AsyncSession = Depends(get_db)) -> dict[str, Any]
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
     counts = dict((await db.execute(_INTELLIGENCE)).mappings().one())
-    sources = {key: counts.pop(key) for key in ("ofac", "uksl", "opensanctions", "scam_sniffer")}
+    sources = {key: counts.pop(key) for key in _SOURCE_KEYS}
     monitored_total = await _count(db, select(func.count(Transaction.id)))
     blocked_today = await _count(
         db,

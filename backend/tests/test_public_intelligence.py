@@ -77,3 +77,27 @@ async def test_only_supported_sources_are_counted_once(
     assert data["phishing_addresses"] == 2
     assert data["overlap_addresses"] == 1
     assert "0x" not in response.text
+
+
+async def test_do_not_forward_unexpected_cache_fields(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Cache:
+        value: dict[str, object] = {"methodology": "sepolia-tagged-v1", "addresses": ["private"]}
+
+        async def get_json(self, _key: str) -> dict[str, object]:
+            return self.value
+
+        async def set_json(self, _key: str, value: dict[str, object], *, expire: int) -> None:
+            assert expire > 0
+            self.value = value
+
+    cache = Cache()
+    monkeypatch.setattr(public, "_get_cache", lambda: cache)
+    url = "/api/v1/public/stats"
+    first = (await client.get(url)).json()
+    assert "addresses" not in first
+    assert first["risk_addresses_total"] == 0
+    assert (await client.get(url)).json() == first
+    cache.value["sources"] = {**first["sources"], "private": True}
+    assert (await client.get(url)).json()["sources"] == first["sources"]
