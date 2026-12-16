@@ -131,6 +131,12 @@ node scripts/daily-sync.js --dry-run
 - 档案变更在准备前按最新区块时间检查一小时冷却。若并发更新导致历史批次触发冷却跳过，恢复步骤须由两个节点核实原交易、跳过索引、原因和该区块内每项档案的实际结果。仅恢复计入旧交易，残缺版本不能激活。新计划按重新读取的链上状态计算。
 - 正式日更必须先应用迁移 009，并为同步角色授予对应表的必需权限。版本表缺失或不完整、权限不足、日志回读不符和事务提交失败都会停止实发。旧库可供只读诊断，预演仍可在没有数据库凭据的环境执行。
 
+### 只读核对 FATF 辖区分类
+
+在 `data-sync` 目录运行 `node scripts/weekly-classification-report.js daily-active.json [weekly-files trusted-checkpoint-hash]`。输入是已获准的 `daily_sync_releases` 活动行 JSON，须带完整清单、激活回执和终局日志。报告仅输出官方列名数和两类 FATF 标签及其他辖区标签的有效、待复核计数。程序不访问网络、不写库、不改链上标签，也不会按辖区新增列名。
+
+可选目录包含同轮 `weekly-checkpoint.json`、`weekly-preview.json`、`weekly-input.json`、`weekly-before.json`。本轮有变更时还需 `weekly-signed.jsonl` 和 `weekly-finality.json`。最后一个参数是独立可信的已确认检查点摘要，使用周任务 `sha(checkpoint)` 的编码。私有输入不在公开工件中，不能仅凭同一文件自算摘要认定可信。到达 `verification.validUntil`、缺少时效证据、无法绑定原始来源或未确认结果时，相应分类只计入待复核，已有官方列名保留。
+
 ### 4c. 关键日志与验证方式
 
 **跑批日志中应关注这几行**（GitHub Actions → Daily Sanctions Sync → Run daily sync）：

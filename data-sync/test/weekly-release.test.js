@@ -397,3 +397,167 @@ test('a missing last reply defers only that hash to finality without another sen
   };
   await assert.rejects(runBatches(snapshot, approval, io), /invalid hash/);
 });
+
+// The read-only consumer uses the actual checkpoint and verifyWeekly output.
+// Only the historical node, inclusion and index responses are simulated.
+async function classificationFixture(unchanged = false) {
+  const { id, toQuantity } = require('ethers');
+  const { verifyWeekly } = require('../scripts/weekly-finality');
+  const { digest: canonical } = require('../src/dailyRelease');
+  const snapshot = fixture(2);
+  const { input, before, report } = snapshot;
+  Object.assign(input.rows[1], { iso2: 'VE', level: 'greylist' });
+  const after = plan(input.rows, before, now / 1000);
+  if (unchanged) snapshot.before = after;
+  const sets = batches(unchanged ? [] : after);
+  Object.assign(report, { inputSha256: sha(input.rows), digest: digest(sets) });
+  if (unchanged) Object.assign(report, { batches: [], maximumWei: '0', changed: 0 });
+  else report.batches[0].dataHash = keccak256(sets[0].data);
+  const location = { permit, reference: null };
+  const saved = checkpoint(snapshot, location, null,
+    { ...schedule, WEEKLY_LOCATOR_HASH: sha(location) }, now);
+  const weekly = { checkpoint: saved, snapshot, trustedHash: sha(saved) };
+  if (!unchanged) {
+    const timestamp = now / 1000 + 12;
+    const hash = id('weekly transaction');
+    const mined = [{ hash, block: 12400, blockHash: id('12400'), gasUsed: 90000, feeWei: '90000', timestamp }];
+    weekly.signed = [{ kind: 'profiles', nonce: report.nonce, dataHash: report.batches[0].dataHash,
+      maximumWei: report.maximumWei, hash, attemptedAt: checkedAt }];
+    weekly.finality = await verifyWeekly({ ...snapshot, signed: weekly.signed, mined }, {
+      finalize: async () => [{ ...mined[0], kind: 'profiles', finalized: true }],
+      read: async (_url, method, args) => {
+        if (method === 'eth_chainId') return '0xaa36a7';
+        if (method === 'eth_getBlockByNumber') {
+          const n = args[0] === 'finalized' ? 12401 : Number(args[0]);
+          return { number: toQuantity(n), hash: id(String(n)), parentHash: id(String(n - 1)),
+            timestamp: toQuantity(timestamp) };
+        }
+        const prior = Number(args[1]) === 12399;
+        if (method === 'eth_getTransactionCount') return toQuantity(report.nonce + (prior ? 0 : 1));
+        if (method === 'eth_getBalance') return toQuantity(prior ? 100000 : 10000);
+        assert.fail('unexpected RPC');
+      },
+      index: async () => ({ hash, block: 12400, signatureVerified: true, updated: 2, indexed: 2,
+        finalized: 12401, indexHeight: 12401 }),
+      profiles: async (_url, _rows, height) => Number(height) === 12399 ? before :
+        after.map(row => ({ ...row, updated: timestamp })),
+    });
+    assert.equal(weekly.finality.complete, true);
+  }
+  const until = Date.parse(input.verification.validUntil);
+  const members = {};
+  for (const { address, iso2, level } of input.rows) {
+    members[address.toLowerCase()] = {
+      sources: ['ofac'], score: 100, review: false,
+      tags: ['OFAC_SDN_ADVANCED', 'country:' + iso2, 'fatf-' + level,
+        level === 'blacklist' ? 'fatf-call-for-action' : 'fatf-increased-monitoring'],
+    };
+  }
+  const manifest = {
+    schema: 'fidesorigin.daily.v1', chain: 'sepolia', chain_id: 11155111, storage: 'postgres',
+    evidence_at: new Date(until - 60000).toISOString(), expires_at: new Date(until + 3600000).toISOString(),
+    members, sources: { ofac: { healthy: true, document_sha256: 'a'.repeat(64) } },
+    risk_only: [], repair: [], removed: [], pending_removals: [], review_candidates: [],
+    community: { healthy: false, count: 0, digest: canonical([]), observed_at: checkedAt },
+  };
+  const version = canonical(manifest);
+  const block_hash = id('daily');
+  const proof = { chainId: 11155111, version, journal_digest: canonical([]), verified: [],
+    snapshot: { readers: ['one', 'two'], verified_profiles: 2, profile_digest: 'd'.repeat(64),
+      block_number: 14000, block_hash } };
+  const daily = { version, manifest, status: 'active', block_number: '14000', block_hash,
+    journal: [{ phase: 'activated', proof, database: { upserted: 2, delisted: 0 } }] };
+  return { daily, weekly, until };
+}
+
+test('a confirmed FATF edition expires at its exact boundary without changing official listings', async () => {
+  const { daily, weekly, until } = await classificationFixture();
+  const { classificationReport } = require('../scripts/weekly-classification-report');
+  const original = structuredClone(daily);
+  const current = classificationReport(daily, weekly, until - 1);
+  assert.equal(current.official_listings, 2);
+  assert.deepEqual(current.blacklist, { current: 1, review: 0 });
+  assert.deepEqual(current.greylist, { current: 1, review: 0 });
+  for (const at of [until, until + 1]) {
+    const expired = classificationReport(daily, weekly, at);
+    assert.equal(expired.official_listings, 2);
+    assert.equal(expired.reason, 'expired');
+    assert.deepEqual(expired.blacklist, { current: 0, review: 1 });
+    assert.deepEqual(expired.greylist, { current: 0, review: 1 });
+    assert.doesNotMatch(JSON.stringify(expired), /0x[a-f0-9]{40}|https:|country:|OFAC_SDN/);
+  }
+  assert.deepEqual(daily, original);
+});
+
+test('missing time, unbound source, unconfirmed submission or altered plan only downgrade classifications', async () => {
+  const { daily, weekly, until } = await classificationFixture();
+  const { classificationReport } = require('../scripts/weekly-classification-report');
+  for (const mutate of [
+    w => { delete w.checkpoint.verification.validUntil; },
+    w => { delete w.checkpoint.verification.documents; },
+    w => { delete w.trustedHash; }, w => { delete w.snapshot; },
+    w => { w.snapshot.input.rows[0].iso2 = 'US'; },
+    w => { w.finality.complete = false; }, w => { w.finality.remaining = 1; },
+    w => { w.finality.indexChecks[0].signatureVerified = false; },
+    w => { w.signed[0].hash = '0x' + '0'.repeat(64); },
+  ]) {
+    const copy = structuredClone(weekly);
+    mutate(copy);
+    const output = classificationReport(daily, copy, until - 1);
+    assert.equal(output.official_listings, 2);
+    assert.equal(output.blacklist.review + output.greylist.review, 2, mutate.toString());
+  }
+  assert.throws(() => classificationReport({ ...daily, status: 'prepared' }, weekly, until - 1));
+  const unchanged = await classificationFixture(true);
+  assert.equal(classificationReport(unchanged.daily, unchanged.weekly, until - 1).greylist.current, 1);
+});
+
+test('an unbound country or missing OFAC membership cannot add a new source to a valid UK listing', async () => {
+  const { daily, weekly, until } = await classificationFixture();
+  const { digest: canonical } = require('../src/dailyRelease');
+  const { classificationReport } = require('../scripts/weekly-classification-report');
+  const [uk, changed] = Object.values(daily.manifest.members);
+  uk.sources = ['hmt'];
+  daily.manifest.sources.hmt = { healthy: true };
+  changed.tags[1] = 'country:US';
+  daily.version = daily.journal[0].proof.version = canonical(daily.manifest);
+  const result = classificationReport(daily, weekly, until - 1);
+  assert.equal(result.official_listings, 2);
+  assert.equal(result.blacklist.review, 1);
+  assert.equal(result.greylist.review, 1);
+  assert.deepEqual(uk.sources, ['hmt']);
+});
+
+test('the offline report reads the weekly artifacts and emits only aggregate results, even with no timing evidence', async t => {
+  const { daily, weekly, until } = await classificationFixture();
+  const { digest: canonical } = require('../src/dailyRelease');
+  const { classificationReport, readWeekly } = require('../scripts/weekly-classification-report');
+  const fs = require('node:fs'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'classification-check-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [name, record] of Object.entries({
+    checkpoint: weekly.checkpoint, input: weekly.snapshot.input, before: weekly.snapshot.before,
+    preview: weekly.snapshot.report, finality: weekly.finality,
+  })) fs.writeFileSync(path.join(dir, 'weekly-' + name + '.json'), JSON.stringify(record));
+  fs.writeFileSync(path.join(dir, 'weekly-signed.jsonl'), JSON.stringify(weekly.signed[0]) + '\n');
+  const restored = readWeekly(dir, weekly.trustedHash);
+  assert.equal(classificationReport(daily, restored, until - 1).greylist.current, 1);
+
+  const file = path.join(dir, 'daily-active.json');
+  daily.manifest.community.observed_at = daily.manifest.evidence_at = new Date(Date.now() - 60000).toISOString();
+  daily.manifest.expires_at = new Date(Date.now() + 60000).toISOString();
+  daily.version = daily.journal[0].proof.version = canonical(daily.manifest);
+  fs.writeFileSync(file, JSON.stringify(daily));
+  const before = fs.readdirSync(dir);
+  const { spawnSync } = require('node:child_process');
+  const result = spawnSync(process.execPath, [require.resolve('../scripts/weekly-classification-report'), file],
+    { encoding: 'utf8', cwd: dir });
+  assert.equal(result.status, 0);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.reason, 'missing_validity');
+  assert.equal(output.official_listings, 2);
+  assert.equal(output.blacklist.review + output.greylist.review, 2);
+  assert.doesNotMatch(result.stdout + result.stderr, /0x[a-f0-9]{40}|country:|https:|OFAC_SDN/);
+  assert.deepEqual(fs.readdirSync(dir), before);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), daily);
+});
