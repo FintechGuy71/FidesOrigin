@@ -11,14 +11,56 @@ const signalLabels = {
   },
 };
 
+// The stored tags come from the backend's fallback markers and data-sync's
+// TAG_VOCABULARY. Only screening.sources describes current list evidence.
+const historicalListTags = new Set([
+  'SANCTIONED',
+  'SANCTIONED_LIST',
+  'SANCTIONS',
+  'SDN',
+  'OFAC',
+  'OFAC SDN',
+  'OFAC/SDN',
+  'OFAC_SDN',
+  'OFAC_SDN_ADVANCED',
+  'OFAC_SDN_ADVANCED_STATIC',
+  'OFAC_SDN_FALLBACK',
+  'HMT',
+  'OFSI',
+  'UKSL',
+  'HMT_OFSI',
+  'HMT_OFSI_STATIC',
+  'OPENSANCTIONS',
+  'OPEN_SANCTIONS',
+  'OPEN_SANCTIONS_STATIC',
+  'STATIC_SNAPSHOT',
+  'STATIC_CACHE',
+  'LOCAL_CACHE',
+  'CHAINALYSIS',
+  'INTERNAL',
+]);
+
+const historicalLabel: Record<Locale, string> = {
+  en: 'Historical risk tag (cannot confirm list membership)',
+  cn: '历史风险标签（不能证明已列入名单）',
+  tw: '歷史風險標籤（無法證明已列入名單）',
+  jp: '過去のリスクタグ（リスト掲載の証拠にはなりません）',
+};
+
 export function riskTagLabel(lang: Locale, tag: string): string {
+  if (historicalListTags.has(tag.trim().toUpperCase())) return historicalLabel[lang];
   return isRiskSignal(tag) ? signalLabels[lang][tag] : tag;
+}
+
+export function formatRiskTags(lang: Locale, tags: readonly string[]): string {
+  const labels = tags.map((tag) => riskTagLabel(lang, tag));
+  return [...new Set(labels)].join(', ') || '—';
 }
 
 /** The home page and the first demo tab have no separate risk factor row. */
 export function riskSummaryTags(risk: PublicRisk): string[] {
   const signals = risk.risk_factors.map(factorSignal).filter(isRiskSignal);
-  return [...new Set([...signals, ...risk.tags])];
+  return [...signals, ...risk.tags];
 }
 
 /** These signals describe where the flag came from. A list match needs its own evidence. */

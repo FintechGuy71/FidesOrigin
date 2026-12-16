@@ -7,7 +7,7 @@ import type { Dict } from '@/i18n/dictionaries/en';
 import type { Locale } from '@/i18n/locales';
 import ScreeningEvidence from '@/components/ScreeningEvidence';
 import { fetchPublicRisk, isScreeningAddress, type Screening } from '@/lib/risk-check';
-import { getRiskBadgeKind, riskFactorLabel, riskTagLabel } from '@/lib/risk-presentation';
+import { formatRiskTags, getRiskBadgeKind, riskFactorLabel } from '@/lib/risk-presentation';
 import { FIDES_COMPLIANCE_ADDRESS, SEPOLIA_CHAIN_ID, SUBGRAPH_URL as defaultSubgraph } from '@/lib/deployment';
 
 const AC_CSS = `
@@ -283,7 +283,7 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
         screening: api?.screening,
         unconfirmed: Boolean(profile),
         source: api ? dict.backendSource : dict.subgraphSource,
-        tags: (api?.tags ?? profile?.tags ?? []).map(tag => riskTagLabel(lang, tag)).join(', ') || '—',
+        tags: formatRiskTags(lang, api?.tags ?? profile?.tags ?? []),
         factors: api?.risk_factors.map(f => riskFactorLabel(lang, f)).join(', ') || '—',
       });
     } finally {

@@ -51,6 +51,141 @@ describe.each([
     'リスト未確認',
   ],
 ] as const)('screening signals in %s', (lang, registry, database, coverage, unknown) => {
+  const historical = {
+    en: 'Historical risk tag (cannot confirm list membership)',
+    cn: '历史风险标签（不能证明已列入名单）',
+    tw: '歷史風險標籤（無法證明已列入名單）',
+    jp: '過去のリスクタグ（リスト掲載の証拠にはなりません）',
+  }[lang];
+
+  it('shows only the historical meaning of a stored tag on the compact home screen', async () => {
+    const address = '0x' + '11'.repeat(20);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json({
+          address,
+          chain: 'sepolia',
+          risk_level: 'UNKNOWN',
+          risk_score: 0,
+          known_address: true,
+          tags: ['sanctioned'],
+          risk_factors: [],
+          screening: {
+            ...screening,
+            degraded: true,
+            reason_codes: ['no_confirmed_version'],
+          },
+        })
+      )
+    );
+    const home = render(<HeroScreen lang={lang} d={getDictionary(lang).home.hero.screen} />, {
+      container: document.createElement('div'),
+    });
+    fireEvent.change(home.getByRole('textbox'), { target: { value: address } });
+    fireEvent.submit(home.getByRole('textbox').closest('form')!);
+    const result = home.getByRole('status');
+    await waitFor(() => expect(result.textContent).toContain(historical));
+    expect(result.textContent).toContain(unknown);
+    expect(result.textContent).not.toContain('sanctioned');
+  });
+
+  it('keeps the database fallback block and shows one historical warning on both result pages', async () => {
+    const dict = getDictionary(lang);
+    const address = '0x0330070fd38ec3bb94f58fa55d40368271e9e54a';
+    // Mirrors the stored address and unavailable RPC in test_versioned_screening.py.
+    const response = {
+      address,
+      chain: 'sepolia',
+      risk_score: 100,
+      risk_level: 'CRITICAL',
+      known_address: true,
+      tags: ['sanctioned', 'OFAC_SDN_ADVANCED', 'STATIC_SNAPSHOT', 'customer-note'],
+      risk_factors: [{ name: 'database_risk_signal', score: 100 }],
+      screening: {
+        ...screening,
+        address,
+        action: 'block',
+        degraded: true,
+        registry_flag: null,
+        known_address: true,
+        triggered_rule_ids: [],
+        reason_codes: [
+          'no_confirmed_version',
+          'rpc_unavailable',
+          'database_tag_fallback',
+          'high_risk_score',
+        ],
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(url.includes('risk-check') ? response : { data: { protocolStats: null } })
+      )
+    );
+    const demo = render(<DemoExperience lang={lang} dict={dict.demo} />, {
+      container: document.createElement('div'),
+    });
+    fireEvent.click(demo.getByRole('button', { name: dict.demo.screenBtn }));
+    const checker = render(<AddressCheck lang={lang} dict={dict.addressCheck} />, {
+      container: document.createElement('div'),
+    });
+    fireEvent.change(checker.getByRole('textbox'), { target: { value: address } });
+    fireEvent.click(checker.getByRole('button', { name: dict.addressCheck.checkBtn }));
+    for (const result of [
+      demo.getByRole('status'),
+      checker.container.querySelector('.ac-result'),
+    ]) {
+      await waitFor(() => expect(result?.textContent).toContain('database_tag_fallback'));
+      const text = result?.textContent ?? '';
+      expect(text).toContain(unknown);
+      expect(text).toContain({ en: 'Block', cn: '阻止', tw: '阻止', jp: '拒否' }[lang]);
+      expect(text).toContain('CRITICAL');
+      expect(text).toContain('100');
+      expect(text).toContain(database);
+      expect(text).toContain('customer-note');
+      expect(text).not.toMatch(/sanctioned|OFAC_SDN_ADVANCED|STATIC_SNAPSHOT/i);
+      expect(text.split(historical)).toHaveLength(2);
+    }
+  });
+
+  it('does not convert an old source tag into a second source of a verified list match', async () => {
+    const dict = getDictionary(lang).demo;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json({
+          address: '0x0330070fd38ec3bb94f58fa55d40368271e9e54a',
+          chain: 'sepolia',
+          risk_level: 'CRITICAL',
+          risk_score: 100,
+          known_address: true,
+          tags: ['OFAC_SDN_ADVANCED'],
+          risk_factors: [{ name: 'registry_risk_signal' }],
+          screening: {
+            ...screening,
+            list_status: 'match',
+            quality: 'valid',
+            action: 'block',
+            registry_flag: true,
+            sources: ['hmt'],
+            reason_codes: ['registry_risk_signal'],
+          },
+        })
+      )
+    );
+    const view = render(<DemoExperience lang={lang} dict={dict} />, {
+      container: document.createElement('div'),
+    });
+    fireEvent.click(view.getByRole('button', { name: dict.screenBtn }));
+    const result = view.getByRole('status');
+    await waitFor(() => expect(result.textContent).toContain(historical));
+    expect(result.querySelector('dd')?.textContent).toBe('hmt');
+    expect(result.textContent).toContain(registry);
+    expect(result.textContent).not.toContain('OFAC');
+  });
+
   it('keeps a database signal visible on the home page and checker when no tags were supplied', async () => {
     const dict = getDictionary(lang);
     const address = '0x' + '42'.repeat(20);
