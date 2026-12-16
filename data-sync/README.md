@@ -112,8 +112,8 @@ sourceTags/mergeIntoChain），无需改主流程。
 | 阶段 | 行为 |
 |---|---|
 | 采集 | 每源独立抓取；单源异常不阻断其余源 |
-| 校验 | 逐条校验：地址格式、score 值域、来源标识（受控词表）、`fetchedAt` 时间戳、tier 与 score 一致性、标签可编码性与数量上限。**不合格条目不入库**，计入 `cache/provenance/provenance-<源>.json` 的 `rejected` |
-| 一致性比对 | 与上一轮 `accepted` 基线比对：产出低于 `expectMin`、或骤降 ≥50% 时告警（防源故障被误判为大面积下架） |
+| 校验 | 逐条检查地址、分数、来源标识、`fetchedAt` 时间戳、风险等级和标签。**不合格条目不入库**。正式运行将拒绝计数和最多 10 条样本写入 `cache/provenance/rejected-<源>.json`。排查时核对文件时间和当次日志 |
+| 一致性比对 | 产出低于 `expectMin` 或比上轮有效基线骤降 ≥50% 时告警。正式同步要求 OFAC 在线且通过校验，失败时在建树前停止。仅完整、健康的在线批次可更新对应源的 `provenance-<源>.json`，演练和回退均保留原基线 |
 | 分级 | 链上 tier `30/50/80/95`（`src/riskGrading.js` RISK_TIERS，进 Merkle leaf、被 PolicyEngine 阻断逻辑消费）。展示 level 已于 2026-10-02 **对齐链上**（50/80/95，无 UNKNOWN 共 4 档，链上 UNKNOWN+LOW 并入展示 LOW），单一事实源在 `packages/shared` RISK_THRESHOLDS，后端两引擎与前端均已对齐。对齐后同一 score 两端同档（scam 75 → 链上 MEDIUM / 展示 MEDIUM）。⚠️ 改展示阈值需同步 `packages/shared` + `backend/app/services/risk_engine*.py` + `apps/web` 硬编码 + 本文件 `SHARED_RISK_THRESHOLDS` 四处 |
 | 写链 | **增量**：先读链上现状做 diff，只写状态不一致的地址；无变化则零交易（幂等）。批次失败指数退避重试（`CHAIN_RETRY_ATTEMPTS` 默认 3） |
 | 写库 | 制裁名单 + 下架清零一批；风险源（scam）**单独一批、不写链** |
@@ -139,7 +139,7 @@ sourceTags/mergeIntoChain），无需改主流程。
 
 判读要点：
 
-- `rejected` 非 0 → 有数据被校验拦下，查 `cache/provenance/*.json` 的 `rejectedSamples`
+- `rejected` 非 0 时，查看正式任务的 `cache/provenance/rejected-<源>.json` 中的 `rejectedSamples`。演练只将拒绝原因写入日志。
 - 首次回填 tags 后，`Diff` 应长期为 `0 to write`；若每日都非 0，说明有字段抖动
 - 退出码：写链批次重试耗尽 / Merkle 推送失败 / 下架失败 → `exit 1`，workflow 显示 failure
 

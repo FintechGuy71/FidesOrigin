@@ -6,25 +6,19 @@
  *   1) 地址来源统一到规范地址表（src/adapters/canonicalAddresses.js）——
  *      原脚本硬编码的 Tornado 10 ETH / 1000 ETH 池是笔误变体（…b39dbf / …c3b53f291），
  *      真实池合约漏查（假阴性），笔误地址反而被当成真地址；
- *   2) 筛查错误不再被当成「未制裁」：
- *      原 catch 里 `error.response?.status === 404 || error.response?.status === 200`
- *      —— 200 分支在 catch 中不可达，401/403/429/5xx 会被上层 catch 收进 errors[]
- *      只打印不失败，于是「API 挂了」被报成「制裁地址: 0」+ SUCCESS 审计行；
- *      现在只有 404 算干净，其余一律算失败并让整轮失败；
+ *   2) 仅接受明确的筛查结果。404、接口错误和不完整的响应都会使本轮失败。
  *   3) 审计日志改用 prisma.syncLog（此前模型不存在 → TypeError → 进程仍 0 退出），
  *      且状态不再是硬编码 SUCCESS。
  */
 
 const axios = require('axios');
 const { createPrismaClient } = require('../src/utils/prismaClient');
-require('dotenv').config();
+const { screeningMatches, toRiskAddress } = require('../src/adapters/chainalysisScreening');
 
 const {
   canonicalAddresses,
   CANONICAL_SANCTIONED_ADDRESSES,
 } = require('../src/adapters/canonicalAddresses');
-
-const prisma = createPrismaClient();
 
 /**
  * 待筛查地址 = 规范制裁地址表（单一权威来源）+ 明确标注的对照组地址。
@@ -39,9 +33,10 @@ const KNOWN_ADDRESSES = canonicalAddresses().concat(
 );
 
 class ChainalysisDataFetcher {
-  constructor() {
-    this.apiKey = process.env.CHAINALYSIS_API_KEY;
-    // Chainalysis Sanctions Screening API (free tier)
+  constructor(apiKey = process.env.CHAINALYSIS_API_KEY, prisma) {
+    this._prisma = prisma;
+    this.apiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    // Legacy screening route. Confirm account-specific API access before use.
     this.baseURL = 'https://api.chainalysis.com/api/v1';
     
     this.client = axios.create({
@@ -51,10 +46,10 @@ class ChainalysisDataFetcher {
         'Content-Type': 'application/json',
       },
       timeout: 30000,
+      maxRedirects: 0,
     });
     
-    // 频率限制：免费版 5000 requests / 5 minutes
-    this.rateLimitDelay = 200; // 5 req/sec safe
+    this.rateLimitDelay = 200;
     this.requestCount = 0;
   }
 
@@ -65,26 +60,11 @@ class ChainalysisDataFetcher {
     console.log('🔍 测试 Chainalysis API 连接...\n');
     
     try {
-      // 使用一个已知地址测试
-      const testAddress = CANONICAL_SANCTIONED_ADDRESSES[0].address;
-      
-      const response = await this.client.post('/sanctions/screening', {
-        address: testAddress,
-        network: 'Ethereum',
-      });
-      
+      const result = await this.screenAddress(CANONICAL_SANCTIONED_ADDRESSES[0].address);
       console.log('✅ API 连接成功！');
-      console.log('📊 API 响应示例:');
-      console.log(JSON.stringify(response.data, null, 2));
-      
-      return { success: true, data: response.data };
-      
+      return { success: true, data: result };
     } catch (error) {
-      console.error('❌ API 连接失败:', error.message);
-      if (error.response) {
-        console.error('状态码:', error.response.status);
-        console.error('响应:', error.response.data);
-      }
+      console.error('❌ API 测试失败:', error.message);
       return { success: false, error: error.message };
     }
   }
@@ -112,7 +92,7 @@ class ChainalysisDataFetcher {
           sanctionedAddresses.push(result);
           console.log(`✅ [${i + 1}/${addresses.length}] ${address.slice(0, 20)}... - 制裁名单！`);
         } else {
-          console.log(`⭕ [${i + 1}/${addresses.length}] ${address.slice(0, 20)}... - 正常`);
+          console.log(`⭕ [${i + 1}/${addresses.length}] ${address.slice(0, 20)}... - 本次未命中`);
         }
         
         this.requestCount++;
@@ -142,49 +122,33 @@ class ChainalysisDataFetcher {
   /**
    * 筛查单个地址
    *
-   * @returns {Promise<object|null>} 被制裁时返回记录；确认干净时返回 null；
+   * @returns {Promise<object|null>} 命中时返回记录，本次未命中返回 null。
    *   失败时【抛错】（调用方据此判定本轮不可信）。
    */
   async screenAddress(address) {
-    try {
-      const response = await this.client.post('/sanctions/screening', {
-        address: address,
-        network: 'Ethereum',
-      });
-      
-      const data = response.data;
-      
-      // Chainalysis v1 response: { identifications: [...] }
-      const ids = data.identifications || [];
-      
-      if (ids.length > 0) {
-        return {
-          address: address.toLowerCase(),
-          chain: 'ethereum',
-          category: 'BLACKLIST',
-          label: 'sanctioned',
-          riskScore: 100,
-          isSanctioned: true,
-          tags: JSON.stringify(ids.map(s => s.category || s.list || 'OFAC')),
-          sources: JSON.stringify(['Chainalysis']),
-          metadata: JSON.stringify({
-            identifications: ids,
-            screenedAt: new Date().toISOString(),
-          }),
-        };
-      }
-      
-      return null; // HTTP 200 且无 identifications = 未被制裁
-      
-    } catch (error) {
-      // [FIX 2026-12-08 P1] 只有 404 视为「干净」。
-      //   401 key 被拒 / 403 无权限 / 429 限流 / 5xx 服务端错误 / 网络错误
-      //   —— 全部是「查不了」，不是「查过了没问题」。
-      if (error.response?.status === 404) {
-        return null;
-      }
-      throw error;
-    }
+    if (!this.apiKey) throw new Error('Chainalysis API key not configured');
+    const response = await this.client.post('/sanctions/screening', { address, network: 'Ethereum' });
+    const ids = screeningMatches(response, address, 'identifications');
+    if (!ids.length) return null;
+
+    return {
+      address: address.toLowerCase(),
+      chain: 'ethereum',
+      category: 'BLACKLIST',
+      label: 'sanctioned',
+      riskScore: 100,
+      isSanctioned: true,
+      tags: JSON.stringify(ids.map(s => s.category)),
+      sources: JSON.stringify(['Chainalysis']),
+      metadata: JSON.stringify({
+        identifications: ids,
+        screenedAt: new Date().toISOString(),
+      }),
+    };
+  }
+
+  get prisma() {
+    return this._prisma ??= createPrismaClient();
   }
 
   /**
@@ -197,15 +161,15 @@ class ChainalysisDataFetcher {
     let updatedCount = 0;
     const writeErrors = [];
     
-    for (const addr of addresses) {
+    for (const addr of addresses.map(toRiskAddress)) {
       try {
-        const existing = await prisma.riskAddress.findUnique({
+        const existing = await this.prisma.riskAddress.findUnique({
           where: { address: addr.address },
         });
         
         if (existing) {
           // 更新
-          await prisma.riskAddress.update({
+          await this.prisma.riskAddress.update({
             where: { address: addr.address },
             data: {
               category: addr.category,
@@ -218,7 +182,7 @@ class ChainalysisDataFetcher {
           updatedCount++;
         } else {
           // 创建
-          await prisma.riskAddress.create({
+          await this.prisma.riskAddress.create({
             data: addr,
           });
           newCount++;
@@ -241,7 +205,7 @@ class ChainalysisDataFetcher {
    */
   async writeSyncLog(payload) {
     try {
-      await prisma.syncLog.create({ data: payload });
+      await this.prisma.syncLog.create({ data: payload });
       return true;
     } catch (error) {
       console.error('❌ 审计日志写入失败（prisma.syncLog）:', error.message);
@@ -273,6 +237,7 @@ async function main() {
   console.log('========================================\n');
   
   const fetcher = new ChainalysisDataFetcher();
+  const prisma = fetcher.prisma;
   
   // 1. 测试API连接
   const testResult = await fetcher.testConnection();
@@ -384,6 +349,7 @@ async function main() {
 //   cron / GitHub Actions / 运维脚本全部把失败当成功。
 // require.main 守卫：让本模块可被测试 require（否则 import 即触发真实抓取）。
 if (require.main === module) {
+  require('dotenv').config();
   main().catch((error) => {
     console.error('❌ Chainalysis 抓取失败:', error);
     process.exit(1);

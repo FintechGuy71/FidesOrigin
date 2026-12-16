@@ -119,7 +119,7 @@ test('an empty database error or a missing write receipt cannot pass a live job'
   }
 });
 
-test('a daily dry run reads profiles without contacting either Redis instance', async t => {
+test('a dry run can preview cached OFAC profiles without Redis, but a live run must stop before writes', async t => {
   const { DailySyncService } = require('../scripts/daily-sync');
   const { ChainWriteLock } = require('../src/services/chainWriteLock');
   const { SOURCE_REGISTRY } = require('../src/provenance');
@@ -129,6 +129,7 @@ test('a daily dry run reads profiles without contacting either Redis instance', 
   process.env = { ...originalEnv, CHAIN_WRITE_REDIS_URL: 'redis://shared.invalid', REDIS_URL: 'redis://local.invalid' };
   t.after(() => { process.env = originalEnv; });
   t.mock.method(ChainWriteLock.prototype, 'connect', async () => assert.fail('preview attempted Redis'));
+  t.mock.method(require('../src/alertManager'), 'sendAlert', async () => {});
   // Isolate upstreams and disk while running the normal merge, diff and dry-run checks.
   for (const source of SOURCE_REGISTRY) {
     service[source.method] = async () => source.id === 'ofac'
@@ -147,4 +148,12 @@ test('a daily dry run reads profiles without contacting either Redis instance', 
   const result = await service.run(true);
   assert.equal(result.chain.toWrite, 1);
   assert.equal(result.backendDb.status, 'not_run');
+
+  service.primarySourceOk = false;
+  service.loadLocalCache = () => [];
+  service.fetchOFAC = async () => [{ address, source: 'OFAC_SDN_ADVANCED_STATIC', riskScore: 100 }];
+  const preview = await service.run(true);
+  assert.equal(preview.chain.toWrite, 1);
+  assert.equal(preview.sourceHealth.ofac, false);
+  await assert.rejects(service.run(false), /online OFAC/);
 });

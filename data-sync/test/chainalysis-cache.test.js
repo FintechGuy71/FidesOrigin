@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { DailySyncService } = require('../scripts/daily-sync');
 
 const address = '0x' + 'a'.repeat(40);
@@ -20,10 +21,7 @@ const daily = {
 function cacheFile(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chainalysis-test-'));
   const file = path.join(dir, 'snapshot.json');
-  t.after(() => {
-    fs.rmSync(file, { force: true });
-    fs.rmdirSync(dir);
-  });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return file;
 }
 
@@ -132,11 +130,12 @@ test('a positive without a live, independently confirmed sanction cannot establi
 test('a successful primary OFAC collection excludes addresses found only in old local snapshots', async t => {
   const downloader = require('../src/services/resilientDownload');
   const service = new DailySyncService();
-  const text = '<FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
-    + '<Feature FeatureTypeID="345">' + address + '</Feature>';
-  t.mock.method(downloader, 'downloadTextWithResume', async () => ({
-    text, metadata: { sha256: 'a'.repeat(64), resumed: false },
+  const text = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+    + '<Feature FeatureTypeID="345">' + address + '</Feature></root>';
+  t.mock.method(downloader, 'downloadWithResume', async () => ({
+    sha256: require('node:crypto').createHash('sha256').update(text).digest('hex'), digestVerified: true, resumed: false,
   }));
+  t.mock.method(fs, 'createReadStream', () => require('node:stream').Readable.from([Buffer.from(text)]));
   const exists = fs.existsSync;
   const read = fs.readFileSync;
   let json = true;
@@ -163,7 +162,7 @@ test('the static OFAC import cannot impersonate an online source or relabel vend
   const service = new DailySyncService();
   const file = cacheFile(t);
   fs.writeFileSync(file, JSON.stringify(snapshot()));
-  t.mock.method(downloader, 'downloadTextWithResume', async () => { throw Error('offline'); });
+  t.mock.method(downloader, 'downloadWithResume', async () => { throw Error('offline'); });
   const read = fs.readFileSync;
   const exists = fs.existsSync;
   const staticFile = 'ofac-crypto-sanctions.json';
@@ -181,20 +180,34 @@ test('the static OFAC import cannot impersonate an online source or relabel vend
   assert.equal(accepted[0].provenance.degraded, true);
 });
 
+test('a downloaded OFAC XML with a mismatched or missing digest cannot become its own fallback', async t => {
+  const service = new DailySyncService();
+  const xml = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+    + `<Feature FeatureTypeID="345">${address}</Feature></root>`;
+  const metadata = { sha256: '0'.repeat(64), digestVerified: true, resumed: false };
+  t.mock.method(require('../src/services/resilientDownload'), 'downloadWithResume', async () => metadata);
+  t.mock.method(fs, 'existsSync', name => path.basename(name) === 'ofac-sdn-advanced.xml');
+  t.mock.method(fs, 'statSync', () => ({ mtimeMs: Date.now() - 1000, size: Buffer.byteLength(xml) }));
+  t.mock.method(fs, 'createReadStream', () => require('node:stream').Readable.from([Buffer.from(xml)]));
+  await assert.rejects(service.fetchOFAC(), /digest/i);
+  assert.equal(service.primarySourceOk, false);
+  delete metadata.sha256;
+  await assert.rejects(service.fetchOFAC(), /digest/i);
+  assert.equal(service.primarySourceOk, false);
+});
+
 test('a fresh local XML fallback still requires independent online evidence for corroboration', async t => {
   const { validateBatch } = require('../src/provenance');
   const downloader = require('../src/services/resilientDownload');
   const service = new DailySyncService();
   const file = cacheFile(t);
   fs.writeFileSync(file, JSON.stringify(snapshot()));
-  const xml = '<FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
-    + `<Feature FeatureTypeID="345">${address}</Feature>`;
-  t.mock.method(downloader, 'downloadTextWithResume', async () => { throw Error('offline'); });
-  const read = fs.readFileSync;
+  const xml = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+    + `<Feature FeatureTypeID="345">${address}</Feature></root>`;
+  t.mock.method(downloader, 'downloadWithResume', async () => { throw Error('offline'); });
   t.mock.method(fs, 'existsSync', name => path.basename(name) === 'ofac-sdn-advanced.xml');
-  t.mock.method(fs, 'statSync', () => ({ mtimeMs: Date.now() - 60000 }));
-  t.mock.method(fs, 'readFileSync', (name, ...args) => path.basename(name) === 'ofac-sdn-advanced.xml'
-    ? xml : read(name, ...args));
+  t.mock.method(fs, 'statSync', () => ({ mtimeMs: Date.now() - 60000, size: Buffer.byteLength(xml) }));
+  t.mock.method(fs, 'createReadStream', () => require('node:stream').Readable.from([Buffer.from(xml)]));
   const rows = await service.fetchOFAC();
   const { accepted } = validateBatch(rows, { sourceId: 'ofac', fetchedAt });
   assert.equal(accepted.length, 1);
@@ -255,4 +268,51 @@ test('the offline check reports cache counts and failure states without printing
   assert.deepEqual(JSON.parse(valid.stdout), { status: 'ok', fetchedAt, screened: 3, positive: 2 });
   assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['snapshot.json']);
+});
+
+test('offline staging preserves the trusted bytes, screening time and independent daily match', t => {
+  const file = cacheFile(t);
+  const dir = path.join(path.dirname(file), 'staging');
+  const staged = path.join(dir, 'chainalysis-sanctions.json');
+  const raw = JSON.stringify(snapshot(), null, 2) + '\n';
+  const digest = createHash('sha256').update(raw).digest('hex');
+  fs.writeFileSync(file, raw);
+  const stage = () => spawnSync(process.execPath, [
+    require.resolve('../src/chainalysisCache'), '--stage', file, digest, dir,
+  ], { encoding: 'utf8', cwd: path.dirname(file) });
+  const result = stage();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { status: 'staged', fetchedAt, screened: 3, positive: 2 });
+  assert.equal(fs.readFileSync(staged, 'utf8'), raw);
+  assert.deepEqual(fs.readdirSync(dir), ['chainalysis-sanctions.json']);
+  const service = new DailySyncService();
+  assert.deepEqual(service.loadChainalysisCache([[daily]], staged).map(row => row.address), [address]);
+  assert.equal(service.chainalysisCache.matched, 1);
+  assert.equal(stage().status, 1);
+  assert.equal(fs.readFileSync(staged, 'utf8'), raw);
+});
+
+test('offline staging rejects tampering, old screenings and incomplete or foreign batches before writing', t => {
+  const file = cacheFile(t);
+  const dir = path.join(path.dirname(file), 'staging');
+  const old = new Date(Date.now() - 49 * 3600000).toISOString();
+  for (const [input, status, expected] of [
+    [snapshot(), 'invalid-arguments', ''],
+    [snapshot(), 'digest-mismatch', '0'.repeat(64)],
+    [snapshot({ fetchedAt: old }), 'stale'],
+    [snapshot({ complete: false }), 'invalid'],
+    [snapshot({ source: 'OFAC' }), 'invalid'],
+    [snapshot({ results: [] }), 'invalid'],
+  ]) {
+    const raw = JSON.stringify(input);
+    fs.writeFileSync(file, raw);
+    const digest = expected ?? createHash('sha256').update(raw).digest('hex');
+    const result = spawnSync(process.execPath, [
+      require.resolve('../src/chainalysisCache'), '--stage', file, digest, dir,
+    ], { encoding: 'utf8', cwd: path.dirname(file) });
+    assert.equal(result.status, 1);
+    assert.equal(JSON.parse(result.stdout).status, status);
+    assert.doesNotMatch(result.stdout + result.stderr, /0x[a-f0-9]{40}/i);
+    assert.equal(fs.existsSync(dir), false);
+  }
 });

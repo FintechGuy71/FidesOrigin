@@ -2,17 +2,16 @@
 const { ethers } = require('ethers');
 const fs = require('fs');
 const path = require('path');
-const axios = require('axios');
+const {
+  fetchScamSnifferAddresses, isCurrentScamSnifferBatch, parseScamSnifferSnapshot,
+} = require('../src/adapters/scamSniffer');
+const { writeJsonAtomic } = require('../src/utils/atomicWrite');
 const xml2js = require('xml2js');
 const { scoreToTier } = require('../src/merkleBuilder');
 const { syncProfilesToChain } = require('../src/chainProfileSync');
 const { checkContracts, checkSources, createDailyRunner } = require('../src/sepoliaPermissions');
 const { tagsForEntry } = require('../src/riskGrading');
 const { corroborate, withoutChainalysis } = require('../src/chainalysisCache');
-// [FIX 2026-12-09 P2] 提取/去重逻辑抽成模块级纯函数并导出，
-//   使 test/csv.test.js 能直接断言产品代码（此前测试在用例内复刻了一份实现，
-//   产品代码完全坏掉测试也照样绿）。sanctions-sync 无顶层副作用，可安全模块级引入。
-const { extractCryptoAddresses } = require('../sanctions-sync');
 const {
   SOURCE_REGISTRY,
   getSource,
@@ -48,47 +47,17 @@ const EVM_ADDRESS_SINGLE_RE = /0x[a-fA-F0-9]{40}(?![0-9a-fA-F])|0x[a-fA-F0-9]{40
  * ② 块内只捕 0x+40hex 形态（XBT/XMR/LTC 等非 EVM 币种天然被格式滤掉）。
  * 原实现对 ~200MB 全文正则，任何 40 位 hex（参考编号/哈希）都会被当作制裁地址写链。
  */
-function extractEvmAddresses(xml) {
-  // 1. 字典区：FeatureTypeID → 名称（<FeatureType ID="345" ...>Digital Currency Address - ETH</FeatureType>）
-  const typeNameById = new Map();
-  for (const m of xml.matchAll(/<FeatureType ID="(\d+)"[^>]*>([^<]*)<\/FeatureType>/g)) {
-    typeNameById.set(m[1], m[2].trim());
-  }
-  // 2. 逐 Feature 块过滤提取
-  // [FIX 2026-12-09 P2] 原实现 `xml.split(/<Feature\s/i)` 会把 ~200MB 全文物化成一个
-  //   「每块一个子串」的数组，同时原文仍存活；块内再 `chunk.match(/…/g)` 又物化一层匹配
-  //   数组。现改为 exec 循环只记偏移、块内地址直接进 Set，不再产生中间数组。
-  const out = new Set();
-  const marks = [];
-  const featureRe = /<Feature\s/gi;
-  let fm;
-  while ((fm = featureRe.exec(xml)) !== null) {
-    marks.push(fm.index, fm.index + fm[0].length);
-  }
-  const addrRe = new RegExp(EVM_ADDRESS_RE.source, 'g');
-  for (let i = 0; i < marks.length; i += 2) {
-    const chunk = xml.slice(marks[i + 1], i + 2 < marks.length ? marks[i + 2] : xml.length);
-    const gt = chunk.indexOf('>');
-    if (gt < 0) continue;
-    const idMatch = chunk.slice(0, gt).match(/FeatureTypeID="(\d+)"/);
-    if (!idMatch) continue;
-    const name = typeNameById.get(idMatch[1]) || '';
-    if (!name.startsWith('Digital Currency Address')) continue;
-    addrRe.lastIndex = 0;
-    let am;
-    while ((am = addrRe.exec(chunk)) !== null) out.add(am[0].toLowerCase());
-  }
-  return [...out];
-}
+const { extractEvmAddresses, readOfacAddresses } = require('../src/services/ofacReader');
+const { downloadSanctionsCsv, InvalidSanctionsCsv } = require('../src/services/sanctionsCsv');
 
 /**
- * 从 OpenSanctions targets.simple.csv 全文提取 EVM 地址（正则 + 大小写归一 + 去重）。
+ * 从 OpenSanctions targets.simple.csv 提取 EVM 地址，日常同步逐条传入完整 CSV 记录。
  *
  * [FIX 2026-12-09 P2] 原实现内联在 fetchOpenSanctions() 里，测试只能在用例内
  *   复刻同一份正则与 Set 去重逻辑 —— 产品代码坏掉测试也照样通过。
  *   现抽为纯函数并导出，测试直接断言它。
  *
- * @param {string} text CSV 全文
+ * @param {string} text 一条或多条完整 CSV 记录
  * @returns {string[]} 全小写、首次出现顺序、去重后的地址
  */
 function extractOpenSanctionsAddresses(text) {
@@ -114,7 +83,7 @@ function extractOpenSanctionsAddresses(text) {
  *
  * [FIX 2026-12-09 P2] 同上：原实现内联在 fetchHMT() 里，测试复刻了一份 seen 去重。
  *
- * 只消费 crypto.ethereum：本管道是 EVM 链上数据管道，链上 RiskRegistry / Merkle leaf
+ * 本管道仅消费 EVM 地址，链上 RiskRegistry / Merkle leaf
  * 只编码 0x 地址；OFSI 名单里的 BTC / TRON / LTC 地址不在管辖范围内（有意为之）。
  *
  * @param {Array<Record<string,string>>} records parseCSV 解析出的行
@@ -122,7 +91,6 @@ function extractOpenSanctionsAddresses(text) {
  */
 function extractHmtAddresses(records) {
   const seen = new Set();
-  const out = [];
   for (const r of records) {
     const remarks = r['Other Information'] || '';
     const fullAddress = [
@@ -132,15 +100,25 @@ function extractHmtAddresses(records) {
       r['Address Postal Code'] || r['Post/Zip Code'], r['Address Country'] || r['Country'],
     ].filter(Boolean).join(', ');
 
-    const crypto = extractCryptoAddresses(`${remarks} ${fullAddress}`);
-    for (const raw of (crypto.ethereum || [])) {
-      const addr = raw.toLowerCase();
-      if (seen.has(addr)) continue;
-      seen.add(addr);
-      out.push(addr);
+    // A complete adjacent 0x token terminates the preceding wallet. The last
+    // candidate still needs its own boundary to exclude hashes and partial tails.
+    const text = `${remarks} ${fullAddress}`;
+    for (const match of text.matchAll(/(?<![a-zA-Z0-9])(?:0x[a-fA-F0-9]{40})+/g)) {
+      const run = match[0];
+      const suffix = text[match.index + run.length] || '';
+      const end = /[a-zA-Z0-9]/.test(suffix) ? run.length - 42 : run.length;
+      for (let i = 0; i < end; i += 42) seen.add(run.slice(i, i + 42).toLowerCase());
     }
   }
-  return out;
+  return [...seen];
+}
+
+function saveSanctionsSnapshot(file, rows) {
+  try {
+    fs.writeFileSync(file, rows.map(row => row.address).join('\n') + '\n');
+  } catch (error) {
+    console.warn(`   ⚠️ ${path.basename(file)} snapshot write failed: ${error.message}`);
+  }
 }
 
 // Load environment variables from .env file
@@ -235,7 +213,7 @@ class DailySyncService {
     // [OpenSanctions 接入] 聚合源健康位，同上理由（独有 13 个以色列 NBCTF 地址）。
     this.openSanctionsOk = false;
     // [Scam Sniffer 接入] 风险源健康位。风险地址不写链、不参与下架 diff，
-    // 故无需纳入 SECONDARY_SOURCES 保留集；健康位仅用于快照新鲜度告警。
+    // 故无需纳入 SECONDARY_SOURCES 保留集；健康位控制独立风险批次入库。
     this.scamSnifferOk = false;
     
     // 确保目录存在
@@ -339,7 +317,7 @@ class DailySyncService {
 
   // ========== 1. 加载 OFAC 加密货币制裁地址 ==========
   // Only the current structured feed can establish a fresh OFAC listing.
-  async fetchOFAC() {
+  async fetchOFAC({ allowFallback = true } = {}) {
     console.log('📥 Loading OFAC crypto sanctions...');
     this.primarySourceOk = false;
     let addresses = [];
@@ -348,8 +326,8 @@ class DailySyncService {
     const advUrl = process.env.OFAC_ADVANCED_URL
       || 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
     const rawCache = path.join(CONFIG.cacheDir, 'ofac-sdn-advanced.xml');
-    const parsePrimary = (xml, sourceLabel, source = 'OFAC_SDN_ADVANCED') => {
-      const unique = extractEvmAddresses(xml);
+    const { maxXmlBytes } = require('../src/services/ofacArchive');
+    const parsePrimary = (unique, sourceLabel, source = 'OFAC_SDN_ADVANCED') => {
       if (unique.length === 0) {
         throw new Error('SDN_ADVANCED structured parse yielded 0 EVM addresses (OFAC format changed?)');
       }
@@ -359,24 +337,36 @@ class DailySyncService {
         addresses.push({ address: addr, source, riskScore: 100, reason: 'OFAC Sanctioned' });
       }
     };
+    let downloaded = false;
     try {
-      const { downloadTextWithResume } = require('../src/services/resilientDownload');
-      const { text, metadata } = await downloadTextWithResume(advUrl, rawCache, {
+      const { downloadWithResume } = require('../src/services/resilientDownload');
+      const metadata = await downloadWithResume(advUrl, rawCache, {
         inactivityMs: Number(process.env.OFAC_DOWNLOAD_INACTIVITY_MS) || 60000,
         maxDurationMs: Number(process.env.OFAC_DOWNLOAD_MAX_DURATION_MS) || 15 * 60 * 1000,
+        sharedDeadline: true,
+        maxTextBytes: maxXmlBytes,
         attempts: 3,
         requireDigest: true,
       });
-      parsePrimary(text, `official, sha256=${metadata.sha256.slice(0, 12)}…, resumed=${metadata.resumed}`);
+      downloaded = true;
+      if (metadata?.digestVerified !== true || !/^[0-9a-f]{64}$/.test(metadata.sha256)) {
+        throw new Error('Missing verified OFAC XML digest');
+      }
+      const rows = await readOfacAddresses(fs.createReadStream(rawCache), metadata.sha256);
+      parsePrimary(rows, `official, sha256=${metadata.sha256.slice(0, 12)}…, resumed=${metadata.resumed}`);
     } catch (e) {
+      // Once the download replaced rawCache, retrying it without its digest would
+      // trust the exact file that just failed integrity or structural validation.
+      if (downloaded || !allowFallback) throw e;
       console.log(`   ⚠️ SDN_ADVANCED fetch failed: ${e.message} — checking fresh raw cache`);
       let recovered = false;
       if (fs.existsSync(rawCache)) {
-        const ageMs = Date.now() - fs.statSync(rawCache).mtimeMs;
+        const { size, mtimeMs } = fs.statSync(rawCache);
+        const ageMs = Date.now() - mtimeMs;
         const maxAge = Number(process.env.OFAC_CACHE_MAX_AGE_MS) || 24 * 60 * 60 * 1000;
-        if (ageMs <= maxAge) {
+        if (size > 0 && size <= maxXmlBytes && ageMs >= 0 && ageMs <= maxAge) {
           try {
-            parsePrimary(fs.readFileSync(rawCache, 'utf8'),
+            parsePrimary(await readOfacAddresses(fs.createReadStream(rawCache)),
               `fresh raw cache, age=${Math.round(ageMs / 60000)}m`, 'OFAC_SDN_ADVANCED_STATIC');
             recovered = true;
           } catch (cacheError) {
@@ -453,19 +443,9 @@ class DailySyncService {
   }
 
   // ========== 1b. 加载英国 OFSI（HMT）制裁名单 ==========
-  /**
-   * @dev OFSI ConList.csv 是英国综合制裁名单（约 2 万条记录），加密钱包地址写在
-   *      Other Information 自由文本中。三个必须注意的点：
-   *      ① 首行是元数据（"Last Updated","<date>"），真表头在其后 —— 用
-   *         findHeaderLine 按列名定位，不硬编码行号（OFSI 改版会静默失效，
-   *         这正是原 HMTAdapter 产出 0 条的根因）。
-   *      ② 真实列名是 Address 1..6 / Other Information / Name 1..6 / Group ID，
-   *         不是 Address / Remarks。
-   *      ③ 地址提取复用 sanctions-sync 的 extractCryptoAddresses（带格式校验、去重）。
-   *      当前产量小（6 个 EVM 地址，其中 2 个为 OFAC 未覆盖的净新增），
-   *      但它是每日更新的官方源，OFSI 后续新增的加密地址会自动进入。
-   */
-  async fetchHMT() {
+  // UKSL and legacy OFSI both include metadata before the true header.
+  async fetchHMT({ saveSnapshot = true } = {}) {
+    this.hmtSourceOk = false;
     console.log('📥 Loading HMT/OFSI (UK) crypto sanctions...');
     let addresses = [];
     // 静态后备快照路径：与 OFAC 的 ofac-eth-source.txt 同模式。
@@ -476,34 +456,12 @@ class DailySyncService {
     const url = process.env.HMT_URL
       || 'https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.csv';
     try {
-      const { downloadTextWithResume } = require('../src/services/resilientDownload');
-      const { text } = await downloadTextWithResume(url, path.join(CONFIG.cacheDir, 'uk-sanctions-list.csv'), {
-        inactivityMs: 60000, maxDurationMs: 15 * 60 * 1000, attempts: 3,
-      });
-
-      const {
-        parseCSV, findHeaderLine, HMT_KNOWN_COLUMNS,
-      } = require('../sanctions-sync');
-
-      const headerLine = findHeaderLine(text.split('\n'), HMT_KNOWN_COLUMNS);
-      const records = parseCSV(text, { headerLine });
-      console.log(`   📄 HMT records: ${records.length} (header line ${headerLine})`);
-
-      // 只有成功解析出记录才置健康位。0 条记录意味着 CSV 结构变了或抓到了空内容
-      // （这正是原实现的静默失败形态），此时必须让下架 diff 停摆，不能放行。
-      if (records.length > 0) this.hmtSourceOk = true;
-
-      // OFSI 用别名行重复同一实体（如 AYASH / AYYASH 两行都列了同一批钱包），
-      // 同一地址会被多行重复命中 —— 先去重再入列，否则 hmt 统计虚高（10 vs 实际 6）。
-      //
-      // [Q14 说明·有意为之] 只消费 crypto.ethereum：本管道是 EVM 链上数据管道，
-      // 链上 RiskRegistry / Merkle leaf 只编码 0x 地址（合约地址语义=以太坊地址）。
-      // OFSI 名单里的 BTC / TRON / LTC 地址（extractCryptoAddresses 也能提取，但属
-      // 非 EVM 形态）不在本管道的管辖范围内，故按设计不接入。若未来需要多链，
-      // 应走独立的非 EVM 通道，而非复用这里的 EVM 抓取器。
-      // [FIX 2026-12-09 P2] 提取 + 列名兼容 + 别名行去重统一走模块级纯函数
-      //   extractHmtAddresses()（测试直接断言该函数，不再复刻实现）。
-      for (const addr of extractHmtAddresses(records)) {
+      const { addresses: unique, records, headerLine } = await downloadSanctionsCsv(
+        url, path.join(CONFIG.cacheDir, 'uk-sanctions-list.csv'), 'hmt', extractHmtAddresses
+      );
+      console.log(`   📄 HMT records: ${records} (header line ${headerLine})`);
+      this.hmtSourceOk = true;
+      for (const addr of unique) {
         addresses.push({
           address: addr,
           source: 'HMT_OFSI',
@@ -512,15 +470,9 @@ class DailySyncService {
         });
       }
 
-      // 落盘静态后备快照（健康位已置，说明本次产出可信）
-      if (this.hmtSourceOk) {
-        try {
-          fs.writeFileSync(snapshotFile, addresses.map(a => a.address).join('\n') + '\n');
-        } catch (e) {
-          console.log(`   ⚠️ HMT snapshot write failed: ${e.message}`);
-        }
-      }
+      if (saveSnapshot) saveSanctionsSnapshot(snapshotFile, addresses);
     } catch (e) {
+      if (e instanceof InvalidSanctionsCsv) throw e;
       // 端点故障 → 回退静态后备快照，避免其独有地址当天完全消失。
       // [Q13 FIX] 快照无时间戳语义上的"新鲜度"保证 —— 陈旧快照若照常置健康位，
       // 会放行下架 diff、掩盖"OFSI 今天真删了某地址"。故加年龄上限：超龄快照
@@ -581,7 +533,8 @@ class DailySyncService {
    *      许可：OpenSanctions 数据为 CC-BY-NC（非商业）；本管道仅做技术聚合与
    *      链上登记，原始制裁事实源仍是各司法辖区官方名单。
    */
-  async fetchOpenSanctions() {
+  async fetchOpenSanctions({ saveSnapshot = true } = {}) {
+    this.openSanctionsOk = false;
     console.log('📥 Loading OpenSanctions aggregated sanctions...');
     let addresses = [];
     // 静态后备快照路径：与 HMT 的 hmt-eth-source.txt 同模式，供端点故障时兜底。
@@ -589,14 +542,10 @@ class DailySyncService {
     const url = process.env.OPEN_SANCTIONS_URL
       || 'https://data.opensanctions.org/datasets/latest/sanctions/targets.simple.csv';
     try {
-      const { downloadTextWithResume } = require('../src/services/resilientDownload');
-      const { text } = await downloadTextWithResume(url, path.join(CONFIG.cacheDir, 'open-sanctions-targets.csv'), {
-        inactivityMs: 60000, maxDurationMs: 15 * 60 * 1000, attempts: 3,
-      });
-
-      // [FIX 2026-12-09 P2] 正则提取 + 大小写归一 + 去重统一走模块级纯函数
-      //   extractOpenSanctionsAddresses()（测试直接断言该函数，不再复刻实现）。
-      for (const addr of extractOpenSanctionsAddresses(text)) {
+      const { addresses: unique } = await downloadSanctionsCsv(
+        url, path.join(CONFIG.cacheDir, 'open-sanctions-targets.csv'), 'openSanctions', extractOpenSanctionsAddresses
+      );
+      for (const addr of unique) {
         addresses.push({
           address: addr,
           source: 'OPEN_SANCTIONS',
@@ -606,15 +555,10 @@ class DailySyncService {
       }
 
       // 成功产出才置健康位 + 落盘快照（>0 才可信，空响应=端点故障/格式变更）
-      if (addresses.length > 0) {
-        this.openSanctionsOk = true;
-        try {
-          fs.writeFileSync(snapshotFile, addresses.map(a => a.address).join('\n') + '\n');
-        } catch (e) {
-          console.log(`   ⚠️ OpenSanctions snapshot write failed: ${e.message}`);
-        }
-      }
+      this.openSanctionsOk = addresses.length > 0;
+      if (saveSnapshot && this.openSanctionsOk) saveSanctionsSnapshot(snapshotFile, addresses);
     } catch (e) {
+      if (e instanceof InvalidSanctionsCsv) throw e;
       // 聚合源失败不阻断主源：OFAC/HMT 仍是事实源，OpenSanctions 只是增量补充。
       // 回退静态快照，保住其独有地址当天的筛查覆盖（不置健康位 → 下架保护介入）。
       console.log(`   ⚠️ OpenSanctions fetch failed: ${e.message} — falling back to static snapshot`);
@@ -667,75 +611,30 @@ class DailySyncService {
    */
   async fetchScamSniffer() {
     console.log('📥 Loading Scam Sniffer phishing/scam blacklist...');
-    let addresses = [];
-    const snapshotFile = path.join(CONFIG.cacheDir, 'scam-sniffer-source.txt');
-    const url = process.env.SCAM_SNIFFER_URL
-      || 'https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json';
+    this.scamSnifferOk = false;
+    this.scamSnifferFetchedAt = null;
+    const rules = getSource('scamSniffer');
+    const makeRows = (addresses, fetchedAt, source) => Array.from(addresses, address => ({
+      address, fetchedAt, sources: [source], riskScore: 75,
+      reason: 'Scam Sniffer phishing/scam blacklist',
+    }));
     try {
-      const response = await axios.get(url, {
-        timeout: 120000,
-        responseType: 'text',
-        maxContentLength: 50 * 1024 * 1024,
-        maxBodyLength: 50 * 1024 * 1024,
-      });
-
-      // address.json 是 JSON 字符串数组，元素即 0x 地址；直接正则提取兜底（防格式变化）
-      // [FIX 2026-12-09 P2] exec 循环 + token 边界（同 extractOpenSanctionsAddresses）。
-      const seen = new Set();
-      const addrRe = new RegExp(EVM_ADDRESS_RE.source, 'g');
-      let rawMatch;
-      while ((rawMatch = addrRe.exec(String(response.data))) !== null) {
-        const addr = rawMatch[0].toLowerCase();
-        if (seen.has(addr)) continue;
-        seen.add(addr);
-        addresses.push({
-          address: addr,
-          // 注意：必须用复数 sources（与 mergeData 输出一致）——push-to-backend-db
-          // 读的是 e.sources；若用单数 source 会读不到，兜底成 ['OFAC'] 被误判为制裁。
-          sources: ['SCAM_SNIFFER'],
-          riskScore: 75,
-          reason: 'Scam Sniffer phishing/scam blacklist',
-        });
-      }
-
-      if (addresses.length > 0) {
-        this.scamSnifferOk = true;
-        try {
-          fs.writeFileSync(snapshotFile, addresses.map(a => a.address).join('\n') + '\n');
-        } catch (e) {
-          console.log(`   ⚠️ Scam Sniffer snapshot write failed: ${e.message}`);
-        }
-      }
+      const addresses = await fetchScamSnifferAddresses();
+      this.scamSnifferFetchedAt = new Date().toISOString();
+      return makeRows(addresses, this.scamSnifferFetchedAt, 'SCAM_SNIFFER');
     } catch (e) {
-      // 风险源失败不阻断主源（制裁管道独立运行），回退静态快照
-      console.log(`   ⚠️ Scam Sniffer fetch failed: ${e.message} — falling back to static snapshot`);
-      try {
-        if (fs.existsSync(snapshotFile)) {
-          const lines = fs.readFileSync(snapshotFile, 'utf8').split('\n')
-            .map(l => l.trim().toLowerCase())
-            .filter(l => /^0x[a-f0-9]{40}$/.test(l));
-          console.log(`   📦 Scam Sniffer static snapshot: ${lines.length} addresses`);
-          for (const addr of lines) {
-            addresses.push({
-              address: addr,
-              sources: ['SCAM_SNIFFER_STATIC'],
-              riskScore: 75,
-              reason: 'Scam Sniffer phishing/scam blacklist (static snapshot)',
-            });
-          }
-          const ageMs = Date.now() - fs.statSync(snapshotFile).mtimeMs;
-          if (lines.length > 0 && ageMs <= 48 * 60 * 60 * 1000) {
-            this.scamSnifferOk = true;
-          }
-        } else {
-          console.log('   ⚠️ No Scam Sniffer snapshot available');
-        }
-      } catch (e2) {
-        console.log(`   ⚠️ Scam Sniffer snapshot load failed: ${e2.message}`);
-      }
+      console.warn(`   ⚠️ Scam Sniffer fetch failed: ${e.message}`);
     }
-    console.log(`   ✅ Scam Sniffer: ${addresses.length} addresses`);
-    return addresses;
+    // A restored snapshot can have a new mtime. Keep its original timestamp for
+    // diagnostics only. Never treat a snapshot as a successful online fetch.
+    try {
+      const snapshot = fs.readFileSync(path.join(CONFIG.cacheDir, rules.snapshot), 'utf8');
+      const { addresses, fetchedAt } = parseScamSnifferSnapshot(snapshot, rules);
+      return makeRows(addresses, fetchedAt, 'SCAM_SNIFFER_STATIC');
+    } catch (e) {
+      console.warn(`   ⚠️ Scam Sniffer snapshot unavailable: ${e.message}`);
+      return [];
+    }
   }
 
   extractCryptoAddress(str) {
@@ -762,7 +661,7 @@ class DailySyncService {
    *
    * @param {string} sourceId SOURCE_REGISTRY 中的 id
    * @param {Array} items 抓取产出
-   * @param {object} [options] { fetchOk, error } —— fetchOk=false 表示本源抓取【抛错】
+   * @param {object} [options] { fetchOk, error, dryRun, requireOnline } —— 演练只读正式基线
    * @returns {Array} 通过校验的记录（保留原字段 + 补充 tier/tags/provenance）
    */
   validateSource(sourceId, items, options) {
@@ -771,9 +670,12 @@ class DailySyncService {
     //   旧实现里失败源照样走校验/比对/落盘 → accepted=0 写进 provenance 基线 →
     //   下一轮 previous=0 → 跌落检测被永久禁用；下架 diff 也会误判成大面积下架。
     const opts = options || {};
-    const fetchOk = opts.fetchOk !== false;
     const def = getSource(sourceId) || {};
     const fetchedAt = new Date().toISOString();
+    const isScamSniffer = sourceId === 'scamSniffer';
+    if (isScamSniffer) this.scamSnifferOk = false;
+    const fetchOk = opts.fetchOk !== false &&
+      (!isScamSniffer || isCurrentScamSnifferBatch(items, this.scamSnifferFetchedAt, def));
 
     if (!fetchOk) {
       console.error(`   ❌ ${sourceId}: 抓取失败 —— 本轮结果不可信，跳过校验与基线比对（不写入 accepted=0 的基线）`);
@@ -803,35 +705,29 @@ class DailySyncService {
 
     if (rejected.length) {
       console.log(`   ⚠️ ${rejected.length} record(s) rejected by provenance validation:`);
-      // 只打印前 3 条原因，避免日志爆炸；完整明细落 provenance 文件
+      // 只打印前 3 条原因，拒绝样本单独留档，不能覆盖跨轮次计数。
       for (const r of rejected.slice(0, 3)) {
         console.log(`      - ${r.raw && r.raw.address}: ${r.issues.join('; ')}`);
       }
       if (rejected.length > 3) console.log(`      ... and ${rejected.length - 3} more`);
+      if (!opts.dryRun && def.id) {
+        try {
+          writeJsonAtomic(path.join(CONFIG.provenanceDir, `rejected-${def.id}.json`), {
+            ...stats,
+            rejectedSamples: rejected.slice(0, 10).map(r => ({ address: r.raw?.address, issues: r.issues })),
+          });
+        } catch (error) {
+          console.error(`   ⚠️ ${sourceId} rejection report failed: ${error.message}`);
+        }
+      }
     }
     if (warnings.length) {
       console.log(`   ℹ️ ${warnings.length} validation warning(s) (non-blocking)`);
       for (const w of warnings.slice(0, 3)) console.log(`      - ${w.msg}`);
     }
 
-    // 落盘溯源记录（供下一轮比对 + 审计）
-    // [FIX 2026-12-08 P1] 写入结果必须被检查：返回值此前被直接丢弃 →
-    //   审计缺口在日志里毫无痕迹（跨轮次比对也随之失效）。
-    const provenanceResult = writeProvenance(sourceId, {
-      ...stats,
-      consistency: { previous: cmp.previous, warnings: cmp.warnings },
-      rejectedSamples: rejected.slice(0, 10).map((r) => ({
-        address: r.raw && r.raw.address,
-        issues: r.issues,
-      })),
-    }, CONFIG.provenanceDir);
-    if (!provenanceResult) {
-      console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：未配置 provenanceDir —— 跨轮次比对与审计不可用`);
-    } else if (provenanceResult.error) {
-      console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：${provenanceResult.error} —— 跨轮次比对与审计不可用`);
-    }
-
-    // 累积到本轮汇总（summary.provenance 消费，审计"不遗漏/不重复"）
+    const consistent = cmp.ok && accepted.length > 0 && !rejected.length && !stats.duplicates &&
+      accepted.every(row => row.sources.every(tag => def.sourceTags?.includes(tag)));
     this.lastProvenanceSummary = this.lastProvenanceSummary || {};
     this.lastProvenanceSummary[sourceId] = {
       input: stats.input,
@@ -840,8 +736,35 @@ class DailySyncService {
       duplicates: stats.duplicates,
       warnings: stats.warnings,
       previousCount: cmp.previous,
-      consistencyOk: cmp.ok,
+      consistencyOk: consistent,
     };
+
+    // A fallback may preserve sanctions coverage. Only a complete online
+    // batch can become the next comparison baseline or recovery snapshot.
+    const online = consistent && accepted.every(row => !row.provenance.degraded);
+    if (opts.requireOnline && !online) throw new Error('OFAC failed source validation before publication');
+    if (isScamSniffer && !online) return [];
+    if (online && !opts.dryRun) {
+      const saved = writeProvenance(sourceId, {
+        ...stats, consistency: { previous: cmp.previous, warnings: cmp.warnings }, rejectedSamples: [],
+      }, CONFIG.provenanceDir);
+      if (!saved || saved.error) {
+        console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：${saved?.error || '未配置 provenanceDir'}`);
+        if (isScamSniffer) return [];
+      } else if (isScamSniffer) {
+        try {
+          writeJsonAtomic(path.join(CONFIG.cacheDir, def.snapshot), {
+            fetchedAt: this.scamSnifferFetchedAt, addresses: accepted.map(row => row.address),
+          });
+        } catch (e) {
+          console.warn(`   ⚠️ Scam Sniffer snapshot write failed: ${e.message}`);
+          return [];
+        }
+      } else if (def.category === 'sanction' && def.snapshot) {
+        saveSanctionsSnapshot(path.join(CONFIG.cacheDir, def.snapshot), accepted);
+      }
+    }
+    if (isScamSniffer) this.scamSnifferOk = true;
 
     console.log(`   🔏 ${sourceId}: ${accepted.length} validated / ${stats.input} fetched` +
       ` (rejected ${rejected.length}, dup ${stats.duplicates}, warn ${warnings.length})`);
@@ -1290,38 +1213,37 @@ class DailySyncService {
     const fetched = {};   // sourceId → 校验通过的记录
     for (const src of SOURCE_REGISTRY) {
       const fn = this[src.method];
-      if (typeof fn !== 'function') {
-        // 注册表声明了不存在的方法：明确报错而非静默跳过（否则"漏采"不可见）
-        console.error(`   ❌ SOURCE_REGISTRY 声明的方法不存在: ${src.id}.${src.method}`);
-        fetched[src.id] = this.validateSource(src.id, [], {
-          fetchOk: false,
-          error: `method not found: ${src.method}`,
-        });
-        continue;
-      }
       let raw = [];
       // [FIX 2026-12-08 P1] 记录抓取是否成功：失败源不能被当成「抓到了 0 条」
       let fetchOk = true;
       let fetchError = null;
       try {
-        raw = (await fn.call(this)) || [];
+        if (typeof fn !== 'function') throw new Error(`method not found: ${src.method}`);
+        // Standalone CSV fetches may cache their results. A scheduled sync
+        // waits for provenance and cross-run checks before saving snapshots.
+        raw = (await fn.call(this, { allowFallback: dryRun, saveSnapshot: false })) || [];
       } catch (e) {
+        if (e instanceof InvalidSanctionsCsv) throw e;
         // 单源抓取异常不阻断其余源（各 fetcher 内部已多有兜底，此处为最外层防线）
         fetchOk = false;
         fetchError = e.message;
         console.error(`   ❌ ${src.id} fetch threw: ${e.message}`);
       }
+      // Cached sanctions can support a preview, never a live baseline, root or write.
+      if (!dryRun && src.primary && (!fetchOk || this.primarySourceOk !== true ||
+          !raw.length || raw.some(row => row.source !== 'OFAC_SDN_ADVANCED'))) {
+        throw new Error('Live sync requires a verified online OFAC feed');
+      }
       // 1b. 逐源可信度校验（来源标识/时间戳/字段完整性/分级一致/标签规范 + 跨轮次比对）
       //     校验不通过的条目在此被剔除并计入 provenance.rejected，不进入后续写链/入库。
-      fetched[src.id] = this.validateSource(src.id, raw, { fetchOk, error: fetchError });
+      fetched[src.id] = this.validateSource(src.id, raw, {
+        fetchOk, error: fetchError, dryRun, requireOnline: src.primary && !dryRun,
+      });
     }
 
     // [P1-1] 主源健康时昨日快照不参与合并——它就是昨天的合并结果，
     // 并入会让已下架地址自我复活；主源故障时它才作为后备参与。
     const localData = this.primarySourceOk ? [] : this.loadLocalCache();
-
-    // 风险源（scam/phishing）不写链、不进 merged，单独走后端库
-    const scamSnifferData = fetched.scamSniffer || [];
 
     // 2. 合并（只合并制裁源；scam 数据不进 merged，避免被写链/下架 diff 误处理）
     //    按注册表 category 动态选取，新增制裁源自动纳入。
@@ -1331,6 +1253,10 @@ class DailySyncService {
     // Chainalysis 仅补充本轮名单的交叉核验归因，不能单独增加地址或提高分数。
     const chainalysisData = this.loadChainalysisCache(sanctionSources);
     const merged = this.mergeData([...sanctionSources, localData, chainalysisData]);
+    // A later risk-only upsert must never replace a sanction or its attribution.
+    const sanctioned = new Set(merged.map(row => row.address.toLowerCase()));
+    const scamSnifferData = this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk
+      ? (fetched.scamSniffer || []).filter(row => !sanctioned.has(row.address.toLowerCase())) : [];
     
     if (merged.length === 0) {
       // [AUDIT-FIX] 0 条数据不再静默成功：主源 SDN_ADVANCED.XML 常态应有百余个
@@ -1419,7 +1345,9 @@ class DailySyncService {
       console.log(`   🗄️  Backend DB URL source: ${backendUrlSource}`);
       const { pushToBackendDb } = require('./push-to-backend-db');
       try {
-        for (const [batch, removed] of [[merged, delistResult.addresses || []], [scamSnifferData, []]]) {
+        const batches = [[merged, delistResult.addresses || []]];
+        if (scamSnifferData.length) batches.push([scamSnifferData, []]);
+        for (const [batch, removed] of batches) {
           const receipt = await pushToBackendDb(batch, removed);
           backendDbResults.push(receipt);
           if (!receipt || (!receipt.skipped &&
@@ -1620,8 +1548,8 @@ async function main() {
     // Preflight cannot guarantee that the subsequent database writes succeeded.
     const requireVerification = process.env.BACKEND_SYNC_REQUIRED === 'true'
       || ['schedule', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME);
-    if (!dryRun && requireVerification && !verified) {
-      console.error('Daily sync incomplete. See database, chain and public checks in the run summary.');
+    if (!dryRun && (result?.sourceHealth?.ofac !== true || (requireVerification && !verified))) {
+      console.error('Daily sync incomplete. See OFAC, database, chain and public checks in the run summary.');
       process.exit(1);
     }
     if (result?.runtimeVerification?.pass === false) {

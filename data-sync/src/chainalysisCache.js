@@ -2,16 +2,22 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { isAddress, ZeroAddress } = require('ethers');
 const { SOURCE_AUTHORITY } = require('./riskGrading');
 
 const defaultFile = path.join(__dirname, '../cache/chainalysis-sanctions.json');
 const MAX_AGE_MS = 48 * 60 * 60 * 1000;
 
-function readCache(file = defaultFile) {
+function readCache(file = defaultFile, expectedSha256) {
+  let bytes;
   let data;
   try {
-    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    bytes = fs.readFileSync(file);
+    if (expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== expectedSha256) {
+      return { status: 'digest-mismatch' };
+    }
+    data = JSON.parse(bytes.toString('utf8'));
   } catch (error) {
     return { status: error.code === 'ENOENT' ? 'missing' : 'unreadable' };
   }
@@ -47,6 +53,7 @@ function readCache(file = defaultFile) {
   return {
     status: 'ok', fetchedAt, screened: data.results.length,
     positive: addresses.size, addresses,
+    ...(expectedSha256 ? { bytes } : {}),
   };
 }
 
@@ -91,9 +98,35 @@ function withoutChainalysis(records) {
 
 module.exports = { corroborate, withoutChainalysis };
 
-// 离线诊断只报告批次状态和计数，不输出地址、不读取凭证、不更新文件。
+// 交接仅接受来自独立可信通道的摘要，原样保存已验证的字节和原始时间。
+// 使用新目录，杜绝覆盖已有批次。正式缓存和工作流均不在此处更新。
+function stageCache(file, digest, directory, ...extra) {
+  if (!file || !directory || extra.length || !/^[a-f0-9]{64}$/i.test(digest)) {
+    return { status: 'invalid-arguments' };
+  }
+  const { bytes, addresses, ...summary } = readCache(file, digest.toLowerCase());
+  if (!addresses) return summary;
+  const destination = path.join(directory, path.basename(defaultFile));
+  const tmp = destination + '.tmp';
+  try {
+    fs.mkdirSync(directory, { mode: 0o700 });
+  } catch (error) {
+    return { status: error.code === 'EEXIST' ? 'destination-exists' : 'stage-failed' };
+  }
+  try {
+    fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600, flush: true });
+    fs.renameSync(tmp, destination);
+  } catch {
+    try { fs.rmSync(tmp, { force: true }); fs.rmdirSync(directory); } catch { /* keep original error */ }
+    return { status: 'stage-failed' };
+  }
+  return { ...summary, status: 'staged' };
+}
+
+// 默认仍只离线检查，不输出地址、不读取凭证。
 if (require.main === module) {
-  const { addresses, ...summary } = readCache(process.argv[2]);
+  const { addresses, ...summary } = process.argv[2] === '--stage'
+    ? stageCache(...process.argv.slice(3)) : readCache(process.argv[2]);
   console.log(JSON.stringify(summary));
-  if (!addresses) process.exitCode = 1;
+  if (summary.status !== 'ok' && summary.status !== 'staged') process.exitCode = 1;
 }
