@@ -408,4 +408,50 @@ describe('Read-only governance inventory', function () {
     expect(claimed.checks.find((c) => c.name === 'diamond:owner').status).to.equal('blocked');
     expect(claimed.writeAuthorized).to.equal(false);
   });
+
+  it('reports missing read-only routes separately and verifies every remaining selector at the same anchor', async function () {
+    const loupe = await ethers.getContractAt('DiamondLoupeFacet', pilot.diamond.target);
+    const core = await ethers.getContractAt('ComplianceCoreFacet', pilot.diamond.target);
+    const omitted = [
+      pilot.admin.interface.getFunction('quarantineList').selector,
+      core.interface.getFunction('assessTransfer').selector,
+    ];
+    const calls = new Set();
+    const report = await inspect({
+      send: async (method, params) => {
+        if (method === 'eth_call' && params[0].to === pilot.diamond.target) {
+          const data = params[0].data;
+          const abi = loupe.interface;
+          if (data === abi.encodeFunctionData('facets', [])) {
+            const [facets] = abi.decodeFunctionResult('facets', await send(method, params));
+            return abi.encodeFunctionResult('facets', [
+              facets.map(([addr, selectors]) => [
+                addr,
+                selectors.filter((item) => !omitted.includes(item)),
+              ]),
+            ]);
+          }
+          if (data.startsWith(abi.getFunction('facetAddress').selector)) {
+            const [selector] = abi.decodeFunctionData('facetAddress', data);
+            calls.add(selector);
+            if (omitted.includes(selector))
+              return abi.encodeFunctionResult('facetAddress', [ethers.ZeroAddress]);
+          }
+        }
+        return send(method, params);
+      },
+    });
+    const { routeDifferences: delta } = report.diamond;
+    expect(report.diamond.routesStatus).to.equal('blocked');
+    expect(delta.missing.map((f) => f.signature)).to.have.members([
+      'quarantineList(uint256)',
+      'assessTransfer(address,address,uint256,address,uint256)',
+    ]);
+    expect(delta.missing.every((f) => f.mutability === 'view')).to.equal(true);
+    expect(delta.misrouted).to.be.empty;
+    expect(delta.readbackMismatch).to.be.empty;
+    expect(calls.size).to.equal(delta.compiledCount);
+    expect(delta.observedCount).to.equal(delta.compiledCount - 2);
+    expect(report.diamond.routeDigest).to.match(/^0x[0-9a-f]{64}$/);
+  });
 });

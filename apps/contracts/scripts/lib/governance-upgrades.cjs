@@ -70,8 +70,14 @@ function compiledSelectors() {
     const iface = new ethers.Interface(JSON.parse(fs.readFileSync(file, 'utf8')).abi);
     for (const fragment of iface.fragments) {
       if (fragment.type !== 'function' || fragment.name === 'initialize') continue;
-      if (!owners.has(fragment.selector)) owners.set(fragment.selector, new Set());
-      owners.get(fragment.selector).add(name);
+      if (!owners.has(fragment.selector))
+        owners.set(fragment.selector, {
+          selector: fragment.selector,
+          signature: fragment.format(),
+          mutability: fragment.stateMutability,
+          facets: [],
+        });
+      owners.get(fragment.selector).facets.push(name);
     }
   }
   return owners;
@@ -85,6 +91,17 @@ async function routes(reader, deployment, diamond) {
   );
   const expected = new Map(FACETS.map((name) => [address(deployment.diamond.facets[name]), name]));
   const compiled = compiledSelectors();
+  const delta = {
+    compiledCount: compiled.size,
+    observedCount: 0,
+    missing: [],
+    unexpected: [],
+    duplicate: [],
+    misrouted: [],
+    readbackMismatch: [],
+    readbackUnavailable: [],
+  };
+  diamond.routeDifferences = delta;
   if (
     address(deployment.diamond.diamond) !== target ||
     facets.length !== FACETS.length ||
@@ -100,19 +117,30 @@ async function routes(reader, deployment, diamond) {
       codeHash: await runtimeHash(reader, facetAddress),
     };
     for (const selector of functionSelectors) {
-      if (diamond.selectors[selector] || !compiled.get(selector)?.has(name)) return 'blocked';
+      const known = compiled.get(selector);
+      if (diamond.selectors[selector]) delta.duplicate.push(selector);
+      if (!known) delta.unexpected.push(selector);
+      else if (!known.facets.includes(name)) delta.misrouted.push({ ...known, observed: name });
       diamond.selectors[selector] = name;
     }
   }
   const entries = Object.keys(diamond.selectors).sort();
-  if (expected.size !== 0 || entries.length !== compiled.size) return 'blocked';
-  for (const selector of entries) {
-    const mapped = await reader.call(
-      target,
-      'facetAddress(bytes4) view returns (address)',
-      selector
-    );
-    if (mapped !== diamond.facets[diamond.selectors[selector]].address) return 'blocked';
+  delta.observedCount = entries.length;
+  delta.missing = [...compiled.values()].filter((item) => !diamond.selectors[item.selector]);
+  // Keep checking existing routes when a view or a write selector is absent from the loupe.
+  for (const selector of new Set([...entries, ...compiled.keys()])) {
+    const expectedAddress =
+      diamond.facets[diamond.selectors[selector]]?.address ?? ethers.ZeroAddress;
+    try {
+      const mapped = await reader.call(
+        target,
+        'facetAddress(bytes4) view returns (address)',
+        selector
+      );
+      if (mapped !== expectedAddress) delta.readbackMismatch.push(selector);
+    } catch {
+      delta.readbackUnavailable.push(selector);
+    }
   }
   diamond.routeDigest = ethers.keccak256(
     ethers.AbiCoder.defaultAbiCoder().encode(
@@ -120,7 +148,16 @@ async function routes(reader, deployment, diamond) {
       [entries, entries.map((key) => diamond.facets[diamond.selectors[key]].address)]
     )
   );
-  return 'pass';
+  if (
+    expected.size ||
+    delta.missing.length ||
+    delta.unexpected.length ||
+    delta.duplicate.length ||
+    delta.misrouted.length ||
+    delta.readbackMismatch.length
+  )
+    return 'blocked';
+  return delta.readbackUnavailable.length ? 'unknown' : 'pass';
 }
 
 async function readDiamond(reader, deployment, report, check) {
