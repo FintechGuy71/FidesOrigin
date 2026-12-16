@@ -224,3 +224,15 @@ test('even a no-op checks both nodes at one finalized block and reconciles every
     await assert.rejects(verifySnapshot(manifest, [], snapshotReader(fault)), /Sepolia verification failed/);
   }
 });
+
+test('a missing reply waits for the same hash only and times out without any broadcast', async () => {
+  const seen = [];
+  await assert.rejects(verifyAll([row], async (_, method, params, options) => {
+    if (method === 'eth_chainId') return '0xaa36a7';
+    assert.equal(method, 'eth_getTransactionReceipt');
+    assert.equal(options.pendingReceipt, true);
+    seen.push(params[0]);
+    return null;
+  }, { timeout: 0 }), /pending receipt/);
+  assert.deepEqual(seen, [row.hash, row.hash]);
+});

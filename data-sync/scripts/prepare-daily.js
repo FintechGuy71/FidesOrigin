@@ -1,9 +1,10 @@
 'use strict';
 
 const fs = require('node:fs');
-const { planDailyRelease, planRemovals } = require('../src/dailyRelease');
+const { planDailyRelease, planRemovals, digest } = require('../src/dailyRelease');
+const { estimatePlan } = require('../src/sepoliaPermissions');
 const { readHistory, prepare, appendRecord, recoveryRef } = require('../src/dailyStore');
-const { savePlan, journalPath, seal } = require('../src/dailyHandoff');
+const { savePlan, journalPath, seal, report } = require('../src/dailyHandoff');
 const { verifyAll, submissions } = require('./verify-daily-finality');
 const { withBackend } = require('./push-to-backend-db');
 
@@ -21,7 +22,7 @@ async function reconcile({ previous, prepared }, verify = verifyAll) {
   return [...prior];
 }
 
-async function prepareDaily({ contract, sanctioned, entries, ...input }, env = process.env) {
+async function prepareDaily({ contract, provider, currentRoot, batchSize, sanctioned, entries, ...input }, env = process.env) {
   const history = await withBackend(readHistory);
   const prior = await reconcile(history);
   const removals = await planRemovals(contract, entries, sanctioned, prior, Math.floor(Date.now() / 1000));
@@ -29,12 +30,16 @@ async function prepareDaily({ contract, sanctioned, entries, ...input }, env = p
     ...input, ...removals, entries, runId: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA,
     previous: history.previous, recovered: history.prepared.map(recoveryRef), storage: history.storage,
   });
+  release.manifest.calls = await estimatePlan(provider, release.manifest, currentRoot,
+    entries, input.initialProfiles, batchSize);
+  release.version = digest(release.manifest);
   savePlan(release, env);
   if (history.storage === 'postgres') {
     await withBackend(client => prepare(client, release));
   } else {
     console.warn('::warning::Migration 009 missing. No durable version pointer or cross-run journal. Check the redacted release artifact.');
   }
+  report(release, 'prepared');
 
   const journal = [];
   return {
@@ -48,7 +53,9 @@ async function prepareDaily({ contract, sanctioned, entries, ...input }, env = p
       journal.push(row);
     },
     seal(summary) {
-      return seal({ release, journal, entries, summary }, env);
+      const stage = seal({ release, journal, entries, summary }, env);
+      report(release, 'pending_finality');
+      return stage;
     },
   };
 }

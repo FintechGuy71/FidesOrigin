@@ -33,7 +33,7 @@ function savePlan(release, env) {
   requireRun(env);
   checkRelease(release);
   fs.writeFileSync(path.join(env.RUNNER_TEMP, 'daily-private-plan.json'), JSON.stringify(release), privateWrite);
-  report(release, 'prepared');
+  report(release, 'planned');
 }
 
 // Keep the private dataset on the runner. Only hashes cross workflow outputs.

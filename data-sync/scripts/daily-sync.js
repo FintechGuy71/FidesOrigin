@@ -1116,6 +1116,7 @@ class DailySyncService {
 
     const manifest = this.publication?.release.manifest;
     if (manifest) {
+      delisted.sort(); // Match the pre-priced nonce order.
       const expected = [...manifest.removed.filter(a => !manifest.repair.includes(a)),
         ...manifest.pending_removals].sort();
       if (digest([...delisted].sort()) !== digest(expected)) throw Error('Planned removal set changed');
@@ -1325,6 +1326,7 @@ class DailySyncService {
             const { prepareDaily } = require('./prepare-daily');
             this.publication = await prepareDaily({
               contract: this.contract, sanctioned: onchain, entries: merged, root: tree.root,
+              provider: this.provider, currentRoot: await this.merkleContract.merkleRoot(), batchSize: CONFIG.batchSize,
               evidenceAt: new Date().toISOString(), initialProfiles: profiles, review,
               observed: Object.fromEntries(Object.entries(this.lastProvenanceSummary)
                 .map(([id, source]) => [id, source.fetchedAt])),
@@ -1332,7 +1334,7 @@ class DailySyncService {
               online: { ofac: this.primarySourceOk, hmt: this.hmtSourceOk, openSanctions: this.openSanctionsOk },
               documents: this.documents, facts: this.sourceFacts,
             });
-            this.permissions.setPlan(merged, tree.root, profiles);
+            this.permissions.setPlan(merged, tree.root, profiles, this.publication.release.manifest.calls);
           }
         });
         if (this.permissions && (chainResult.ok !== true || chainResult.skipped)) {
