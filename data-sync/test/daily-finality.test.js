@@ -160,3 +160,67 @@ test('the original signed hash can be reconciled after a missing RPC reply, neve
   assert.throws(() => submissions([intent, signed, { ...sent, nonce: 5 }]), /journal/);
   assert.throws(() => submissions([intent, signed, intent, signed]), /journal/);
 });
+
+test('a pre-finality reorg invalidates the observed receipt even if the new height is finalized', async () => {
+  let reads = 0;
+  await assert.rejects(verifyAll([row], async (_, method) => {
+    if (method === 'eth_chainId') return '0xaa36a7';
+    if (method === 'eth_getTransactionReceipt') return {
+      status: '0x1', blockNumber: '0x10', transactionHash: row.hash,
+      blockHash: id(++reads <= 2 ? 'initial' : 'fork'),
+    };
+    if (method === 'eth_getBlockByNumber') return { number: '0x10' };
+    return {};
+  }), /receipt moved/);
+});
+
+const { verifySnapshot } = require('../scripts/verify-daily-finality');
+const { Interface, encodeBytes32String } = require('ethers');
+const { digest } = require('../src/dailyRelease');
+const state = new Interface([
+  'function getRiskProfile(address) returns(uint8,uint8,bytes32[],uint256,bool)',
+  'function getSanctionedAddresses() returns(address[])',
+  'function merkleRoot() returns(bytes32)',
+]);
+const active = '0x' + '1'.repeat(40);
+const removed = '0x' + '2'.repeat(40);
+const tags = [encodeBytes32String('sanctioned')];
+const manifest = {
+  root: id('root'),
+  members: { [active]: { score: 100, tier: 4, tag_digest: digest(tags) } },
+  pending_removals: [], removed: [removed],
+};
+
+function snapshotReader(fault = '') {
+  return async (url, method, params) => {
+    const second = url.includes('tenderly');
+    if (method === 'eth_chainId') return '0xaa36a7';
+    if (method === 'eth_getBlockByNumber') {
+      return {
+        number: params[0] === 'finalized' && second ? '0x12' : '0x10',
+        hash: id(second && fault === 'fork' ? 'fork' : 'block'),
+      };
+    }
+    assert.equal(method, 'eth_call');
+    assert.equal(params[1], '0x10');
+    const call = state.parseTransaction(params[0]);
+    let result;
+    if (call.name === 'merkleRoot') result = [fault === 'root' ? id('wrong') : manifest.root];
+    if (call.name === 'getSanctionedAddresses') result = [fault === 'membership' ? [removed] : [active]];
+    if (call.name === 'getRiskProfile') result = call.args[0] === active
+      ? [100, 4, fault === 'tags' ? [] : tags, 12, true]
+      : [0, 0, [], 12, fault === 'removal'];
+    return state.encodeFunctionResult(call.name, result);
+  };
+}
+
+test('even a no-op checks both nodes at one finalized block and reconciles every listed and removed address', async () => {
+  const result = await verifySnapshot(manifest, [], snapshotReader());
+  assert.equal(result.block_number, 16);
+  assert.equal(result.block_hash, id('block'));
+  assert.equal(result.readers.length, 2);
+  assert.equal(result.verified_profiles, 2);
+  for (const fault of ['fork', 'membership', 'root', 'tags', 'removal']) {
+    await assert.rejects(verifySnapshot(manifest, [], snapshotReader(fault)), /Sepolia verification failed/);
+  }
+});
