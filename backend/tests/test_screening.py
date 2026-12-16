@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app import database
 from app.controllers.dashboard import get_dashboard_events
+from app.core.di import get_db
 from app.models import RiskEvent, RiskLevel, Transaction
+from app.services.cache_publication import cache_after_commit
+from app.services.cache_service import CacheService
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -77,3 +83,41 @@ async def test_dashboard_joins_amount_by_transaction_hash_and_chain(
         "ethereum": 120,
         "unattributed": None,
     }
+
+
+@pytest.mark.noauth
+async def test_rollback_cannot_publish_a_cached_result_without_its_database_record(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    # The test dependency exposes the same session until the caller commits.
+    first = await client.get(f"{BASE}/risk?chain=ethereum")
+    assert first.status_code == 200, first.text
+    await db_session.rollback()
+    second = await client.get(f"{BASE}/risk?chain=ethereum")
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] != first.json()["id"]
+
+
+async def test_request_publishes_only_after_commit_and_discards_failed_savepoint(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        database, "get_async_session_maker", lambda: async_sessionmaker(db_session.bind)
+    )
+    cache = CacheService()
+    async with asynccontextmanager(get_db)() as session:
+        async with session.begin_nested() as savepoint:
+            cache_after_commit(session, cache, "aborted", {"score": 100}, 60)
+            await savepoint.rollback()
+        cache_after_commit(session, cache, "committed", {"score": 85}, 60)
+        assert await cache.get_json("committed") is None
+    assert await cache.get_json("aborted") is None
+    assert await cache.get_json("committed") == {"score": 85}
+
+    with pytest.raises(ValueError, match="abort"):
+        async with asynccontextmanager(get_db)() as session:
+            cache_after_commit(session, cache, "committed", {"score": 0}, 60)
+            raise ValueError("abort")
+    assert await cache.get_json("committed") == {"score": 85}

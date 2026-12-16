@@ -21,6 +21,7 @@ from app.schemas import RiskFactor
 from app.services import risk_metrics
 from app.services.alert_service import AlertService
 from app.services.blockscout_service import BlockscoutService
+from app.services.cache_publication import cache_after_commit
 from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
 
@@ -490,7 +491,7 @@ class RiskEngineService:
 
         # 检查缓存（非强制刷新）
         if not force_refresh:
-            cached = await self.cache.get_json(cache_key)
+            cached = await self.cache.get_optional_json(cache_key)
             if cached is not None:
                 if cached == "__NULL__":
                     return 0, RiskLevel.UNKNOWN, []
@@ -577,11 +578,7 @@ class RiskEngineService:
                 "level": risk_level.value,
                 "factors": [f.model_dump() for f in risk_factors]
             }
-            await self.cache.set_json(
-                cache_key,
-                cache_data,
-                expire=settings.RISK_CACHE_TTL
-            )
+            cache_after_commit(self.db, self.cache, cache_key, cache_data, settings.RISK_CACHE_TTL)
 
             # 高风险告警
             if total_score >= 60:
@@ -634,7 +631,7 @@ class RiskEngineService:
         cache_key = self.cache.tx_key(tx_hash, chain)
 
         # 检查缓存
-        cached = await self.cache.get_json(cache_key)
+        cached = await self.cache.get_optional_json(cache_key)
         if isinstance(cached, dict):
             return cached
 
@@ -714,9 +711,6 @@ class RiskEngineService:
                 "analyzed_at": datetime.now(UTC).isoformat(),
             }
 
-            # 缓存结果
-            await self.cache.set_json(cache_key, result, expire=settings.RISK_CACHE_TTL)
-
             # 保存到数据库
             try:
                 await self.transaction_repo.create(
@@ -732,6 +726,7 @@ class RiskEngineService:
                     risk_indicators=indicators,
                     status=tx_data.get("status") or "pending"  # [AUDIT FIX 2026-12-10] pending 交易该键为 null，显式 None 会绕过列默认值写入 NULL
                 )
+                cache_after_commit(self.db, self.cache, cache_key, result, settings.RISK_CACHE_TTL)
             except Exception as e:
                 # [AUDIT FIX 2026-09-24 B19] 日志事件名原为 transaction_cache_failed，
                 # 实为数据库持久化失败（与缓存无关），按实名记录便于排查。
