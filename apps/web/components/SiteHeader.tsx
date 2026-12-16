@@ -53,6 +53,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
   const [langOpen, setLangOpen] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [scrolled, setScrolled] = useState(false);
+  const [walletReady, setWalletReady] = useState(false);
   const ready = useHydrationReady();
   const headerRef = useRef<HTMLElement>(null);
   const pendingFocus = useRef<number | null>(null);
@@ -302,7 +303,7 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
             </div>}
           </div>}
           {wallet && <div className="wallet-connect-wrap">
-            <button className="wallet-btn" id="wallet-btn" aria-label={dict.nav.connect}>{dict.nav.connect}</button>
+            <button className="wallet-btn" id="wallet-btn" disabled={!walletReady} aria-label={dict.nav.connect}>{dict.nav.connect}</button>
             <div className="wallet-connected" id="wallet-connected"><div className="wallet-info"><span className="wallet-address" id="wallet-address" /><span className="wallet-network-badge" id="wallet-network">Sepolia</span></div><button className="wallet-disconnect" id="wallet-disconnect" aria-label={dict.nav.disconnect}>{dict.nav.disconnect}</button></div>
           </div>}
           <Link href={localize("/verification", lang)} prefetch={false} className="site-dashboard">{chrome.verification}<ArrowIcon /></Link>
@@ -322,9 +323,9 @@ export default function SiteHeader({ lang, pagePath, availableLocales, wallet }:
       {mobileOpen && <div id="mobile-menu" ref={mobileRef} className="site-mobile" role="dialog" aria-modal="true" aria-label={dict.nav.mobileNav}>
         <div className="site-mobile-head"><span>{dict.nav.mainNav}</span><button type="button" className="site-mobile-close" aria-label={dict.nav.closeMenu} onClick={() => { setMobileOpen(false); mobileButtonRef.current?.focus(); }}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19" stroke="currentColor" strokeWidth="1.5" /></svg></button></div>
         {mobileLinks()}
-        {wallet && <div className="site-mobile-wallet"><div className="mobile-wallet-area" id="mobile-wallet-connected"><span id="mobile-wallet-address" /><button id="mobile-wallet-disconnect" aria-label={dict.nav.disconnect}>{dict.nav.disconnect}</button></div><button className="wallet-btn" id="mobile-wallet-btn" aria-label={dict.nav.connect}>{dict.nav.connect}</button></div>}
+        {wallet && <div className="site-mobile-wallet"><div className="mobile-wallet-area" id="mobile-wallet-connected"><span id="mobile-wallet-address" /><button id="mobile-wallet-disconnect" aria-label={dict.nav.disconnect}>{dict.nav.disconnect}</button></div><button className="wallet-btn" id="mobile-wallet-btn" disabled={!walletReady} aria-label={dict.nav.connect}>{dict.nav.connect}</button></div>}
       </div>}
-      {wallet && <Script src="/wallet-connect.js" strategy="afterInteractive" />}
+      {wallet && <Script src="/wallet-connect.js" strategy="afterInteractive" onReady={() => setWalletReady(true)} />}
     </header>
   );
 }

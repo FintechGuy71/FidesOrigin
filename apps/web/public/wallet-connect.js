@@ -122,27 +122,26 @@
     }
   }
 
-  function message(value) {
+  function message(value, action) {
     display('compliance-panel', true);
     display('compliance-result', false);
     text('wallet-status', value);
+    if (action) element('wallet-status')?.append(document.createElement('br'), action);
     const panel = element('compliance-panel');
     if (panel) {
       panel.focus({ preventScroll: true });
-      panel.scrollIntoView({ block: 'center' });
+      // The focused action must stay under the pointer between press and release.
+      panel.scrollIntoView({ block: 'center', behavior: 'instant' });
     }
   }
 
   function promptNetwork() {
-    message(t('switchSepolia'));
-    const target = element('wallet-status');
-    if (!target) return;
     const action = document.createElement('button');
     action.type = 'button';
     action.id = 'wallet-switch-sepolia';
     action.className = 'fio-btn fio-btn-primary';
     action.textContent = t('switchAction');
-    target.append(document.createElement('br'), action);
+    message(t('switchSepolia'), action);
   }
 
   async function loadEthers() {
