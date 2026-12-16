@@ -116,24 +116,43 @@ function planDailyRelease(input) {
   }
   const manifest = {
     schema: 'fidesorigin.daily.v1', chain: 'sepolia', chain_id: 11155111,
+    storage: input.storage ?? 'postgres',
     run_id: runId, commit, previous_version: previous?.version ?? null,
     evidence_at: evidenceAt, expires_at: new Date(Date.parse(evidenceAt) + 26 * 3600000).toISOString(),
     root, sources: sourceEvidence, members, facts, review_candidates: addresses(review),
     changed: addresses(changed), removed: addresses(removed),
     pending_removals: addresses(pending), complete: pending.length === 0,
-    repair: addresses(repair),
+    repair: addresses(repair), recovered: input.recovered ?? [],
     risk_only: addresses(riskOnly.filter(a => !members[a] && !pending.includes(a))),
   };
-  return { manifest, version: digest(manifest) };
+  return { manifest, version: digest(manifest), storage: manifest.storage };
 }
 
 function checkRelease(release, now = Date.now()) {
   const { version, manifest: m } = release;
   insist(m.schema === 'fidesorigin.daily.v1' && m.chain === 'sepolia' && m.chain_id === 11155111 &&
+    ['postgres', 'compatibility'].includes(release.storage) && release.storage === m.storage &&
     version === digest(m), 'invalid manifest digest or scope');
   insist(Date.parse(m.evidence_at) <= now && now < Date.parse(m.expires_at), 'future or expired release');
   insist(m.repair.every(a => m.removed.includes(a)), 'unexpected removal repair');
   addresses([...Object.keys(m.members), ...m.removed, ...m.pending_removals, ...m.review_candidates]);
+}
+
+function validateFinality(release, journal, proof, now) {
+  checkRelease(release, now);
+  const { manifest: m } = release;
+  const s = proof.snapshot;
+  const signed = journal.filter(row => row.phase === 'signed');
+  insist(proof.version === release.version && proof.chainId === m.chain_id &&
+    proof.journal_digest === digest(journal) && Array.isArray(proof.verified) &&
+    proof.verified.length === signed.length && proof.verified.every((row, i) =>
+      row.finalized === true && row.hash === signed[i].hash && row.kind === signed[i].kind &&
+      row.block <= s?.block_number) &&
+    s?.readers?.length === 2 && new Set(s.readers).size === 2 &&
+    Number.isSafeInteger(s.block_number) && s.block_number > 0 &&
+    /^0x[0-9a-f]{64}$/.test(s.block_hash) && /^[0-9a-f]{64}$/.test(s.profile_digest) &&
+    s.verified_profiles === Object.keys(m.members).length + m.pending_removals.length + m.removed.length,
+  'invalid finality proof');
 }
 
 function databaseChanges(manifest) {
@@ -165,5 +184,6 @@ function publicEvidence({ version, manifest: m }, status) {
 }
 
 module.exports = {
-  planDailyRelease, planRemovals, partitionListings, digest, checkRelease, databaseChanges, publicEvidence,
+  planDailyRelease, planRemovals, partitionListings, digest, checkRelease, validateFinality,
+  databaseChanges, publicEvidence,
 };
