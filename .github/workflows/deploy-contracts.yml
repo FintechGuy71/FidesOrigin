@@ -13,6 +13,10 @@ on:
       confirm:
         description: 'Type DEPLOY to confirm'
         required: true
+      chain_id:
+        description: 'Enter the Sepolia chain ID 11155111 to confirm the destination'
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -48,25 +52,42 @@ jobs:
       - name: Run tests
         run: pnpm --dir apps/contracts test
 
+      - name: Test source verification offline
+        run: python3 apps/contracts/scripts/test_verify_etherscan_direct.py
+
+      # GitHub expression equality ignores case. Check spelling before exposing the signer.
+      - name: Check the exact branch and confirmation
+        env:
+          REQUESTED_NETWORK: ${{ github.event.inputs.network }}
+          CONFIRMATION: ${{ github.event.inputs.confirm }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && "$REQUESTED_NETWORK" == sepolia && "$CONFIRMATION" == DEPLOY ]]
+
       # Only the explicitly confirmed deployment step receives the testnet signer.
       - name: Deploy
-        if: github.event.inputs.confirm == 'DEPLOY'
+        id: deploy
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          github.event.inputs.network == 'sepolia' &&
+          github.event.inputs.confirm == 'DEPLOY' &&
+          github.event.inputs.chain_id == '11155111'
         env:
+          CONFIRM_DEPLOY: ${{ github.event.inputs.chain_id }}
           ADMIN_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
           SEPOLIA_RPC: ${{ secrets.SEPOLIA_RPC }}
-        run: pnpm --dir apps/contracts exec hardhat run scripts/deploy-full.js --network ${{ github.event.inputs.network }}
+        run: pnpm --dir apps/contracts exec hardhat run scripts/deploy-full.js --network sepolia
 
       # Source verification is optional; deployment state is checked by the script
       # and subsequent read-only acceptance checks, not inferred from this step.
       - name: Verify on Etherscan
-        if: success()
+        if: steps.deploy.outcome == 'success'
         continue-on-error: true
         env:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
         run: |
           cd apps/contracts
           if [ -n "$ETHERSCAN_API_KEY" ]; then
-            python3 scripts/verify_etherscan_direct.py
+            python3 scripts/verify_etherscan_direct.py --submit --deployment deployments/sepolia-latest.json
           else
             echo "ETHERSCAN_API_KEY is not configured; skipping source verification"
           fi
