@@ -67,7 +67,8 @@ export function riskSummaryTags(risk: PublicRisk): string[] {
 export function riskFactorLabel(lang: Locale, factor: PublicRisk['risk_factors'][number]): string {
   const signal = factorSignal(factor);
   if (signal) return signalLabels[lang][signal];
-  return factor.description || factor.name || factor.type || '';
+  // Older responses may put a bare source label in either the tag or factor field.
+  return riskTagLabel(lang, factor.description || factor.name || factor.type || '');
 }
 
 export type RiskBadgeKind = 'unknown' | 'low' | 'medium' | 'high';

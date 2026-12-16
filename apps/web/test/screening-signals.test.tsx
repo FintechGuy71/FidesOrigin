@@ -237,6 +237,7 @@ describe.each([
       risk_factors: [
         { name: 'registry_risk_signal', description: 'OFAC SDN match' },
         { type: 'database_risk_signal', description: 'OFAC SDN match' },
+        { name: 'OFAC SDN' },
         { name: 'custom', description: 'operator note' },
       ],
     };
@@ -253,7 +254,8 @@ describe.each([
     expect(status.textContent).toContain(registry);
     expect(status.textContent).toContain(database);
     expect(status.textContent).toContain('operator note');
-    expect(status.textContent).not.toContain('OFAC SDN match');
+    expect(status.textContent).toContain(historical);
+    expect(status.textContent).not.toContain('OFAC SDN');
   });
 
   it.each([true, false])('keeps signals distinct from a list match (compact=%s)', (compact) => {
