@@ -59,6 +59,8 @@ export type { CompleteSet, SanctionStatus } from './sanctions';
 export { buildPilotIntent, buildPilotPermit, buildPilotRelease, PILOT_ASSET_ABI, PILOT_TRANSFER_SELECTOR } from './pilot-data';
 export type { PilotDomain, PilotIntent, PilotInteger, PilotRelease, PilotPermit } from './pilot-data';
 export { verifyPilotEvidence } from './pilot-evidence';
+export { checkPilotCall } from './pilot-call';
+export type { PilotCall, PilotCallLimits } from './pilot-call';
 export type { PilotAuthoritySnapshot, PilotBalances, PilotEvidence, PilotReceipt, PilotVerification } from './pilot-evidence';
 export { assessTransferEffect } from './transfer-effect';
 export type { TransferEvidence, TransferEffect } from './transfer-effect';
