@@ -84,7 +84,9 @@ test("demo tabs are keyboard operable and both queries render API results", asyn
   await expect(screenTab).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "Screen Address" }).click();
   await expect(page.locator("#demo-panel-screen")).toContainText("CRITICAL");
-  await expect(page.locator("#demo-panel-screen")).toContainText("OFAC_SDN_ADVANCED");
+  const historical = "Historical risk tag (cannot confirm list membership)";
+  await expect(page.locator("#demo-panel-screen")).toContainText(historical);
+  await expect(page.locator("#demo-panel-screen")).not.toContainText("OFAC_SDN_ADVANCED");
   await screenTab.focus();
   await page.keyboard.press("ArrowRight");
   const riskTab = page.getByRole("tab", { name: "Risk Score", exact: true });
@@ -92,7 +94,8 @@ test("demo tabs are keyboard operable and both queries render API results", asyn
   await expect(riskTab).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "Check Risk", exact: true }).click();
   await expect(page.locator("#demo-panel-risk")).toContainText("100/100");
-  await expect(page.locator("#demo-panel-risk")).toContainText("OFAC SDN");
+  await expect(page.locator("#demo-panel-risk")).toContainText(historical);
+  await expect(page.locator("#demo-panel-risk")).not.toContainText("OFAC SDN");
   await expect(page.locator("#demo-panel-risk")).toHaveCSS("opacity", "1");
   await expect(page.locator("#demo-panel-risk .demo-result")).toHaveAttribute("role", "status");
 });

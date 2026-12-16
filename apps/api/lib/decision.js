@@ -24,6 +24,10 @@ function completeNoMatch(s, data) {
   const hash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value) && !/^0x0+$/i.test(value);
   return s.operation === 'screen' && s.quality === 'valid' && s.list_status === 'no_match' &&
     s.degraded === false && !data.error_code && Number.isFinite(data.risk_score) &&
+    (s.triggered_rule_ids === undefined || (Array.isArray(s.triggered_rule_ids) && !s.triggered_rule_ids.length)) &&
+    (data.risk_factors === undefined || (Array.isArray(data.risk_factors) && !data.risk_factors.length)) &&
+    (data.tags == null || (Array.isArray(data.tags) && data.tags.every(tag =>
+      typeof tag === 'string' && tag !== 'registry_risk_signal' && tag !== 'database_risk_signal'))) &&
     data.risk_score >= 0 && data.risk_score < 80 && s.registry_flag === false && s.community_listed === false &&
     Array.isArray(s.sources) && !s.sources.length && Array.isArray(s.reason_codes) && !s.reason_codes.length &&
     Array.isArray(s.covered_sources) && s.covered_sources.length > 0 &&

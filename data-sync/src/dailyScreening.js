@@ -8,8 +8,9 @@ const exactSet = (actual, expected) => Array.isArray(actual) &&
 
 // ScreeningPolicy.from_active can hash an incomplete or unexecutable policy.
 // Only known evidence and scoring reasons are safe to accept before signing.
-const scoringReasons = ['address_history_unavailable', 'high_risk_score'];
+const scoringReasons = ['address_history_unavailable', 'high_risk_score', 'registry_risk_signal'];
 const readFallbacks = ['rpc_unavailable', 'database_tag_fallback'];
+const databaseMarkers = new Set(['OFAC', 'sanctioned', 'sdn', 'STATIC_SNAPSHOT']);
 const bootstrapReasons = new Set([...scoringReasons, ...readFallbacks, 'no_confirmed_version']);
 const publishedReasons = new Set([
   ...scoringReasons, 'risk_signals', 'community_unavailable', 'incomplete_release',
@@ -37,13 +38,58 @@ function validScope(data, address) {
     digest(s) === checksum;
 }
 
+// Each scored rule has one ID. Independent fallback signals have none, even
+// though their weighted scores still contribute to the capped total.
+function validFactors(data, independent) {
+  const ids = data.screening.triggered_rule_ids;
+  const factors = data.risk_factors;
+  return data.screening.known_address === true && Array.isArray(ids) &&
+    ids.length === factors.length - Number(independent) &&
+    ids.every(Number.isSafeInteger) && new Set(ids).size === ids.length &&
+    new Set(factors.map(f => f.name)).size === factors.length &&
+    factors.every(f => typeof f.name === 'string' && f.name.length > 0 &&
+      Number.isFinite(f.weight) && f.weight > 0 && f.weight <= 1 &&
+      Number.isFinite(f.score) && f.score > 0 && f.score <= 100 * f.weight + 1e-12) &&
+    Math.min(100, factors.reduce((sum, f) => sum + f.score, 0)) === data.risk_score;
+}
+
+// A source-scoped rule cannot claim a registry hit without a confirmed match
+// from that source. The separate signal still blocks, regardless of its weight.
+function validSignals(data, has) {
+  const s = data.screening;
+  const registry = s.registry_flag;
+  if (![true, false, null].includes(registry) || has('rpc_unavailable') !== (registry === null)) return false;
+  const highScore = registry !== true && data.risk_score >= 80;
+  if (has('high_risk_score') !== highScore || (s.action === 'block') !== (registry === true || highScore)) {
+    return false;
+  }
+  const factors = data.risk_factors ?? [];
+  const signal = factors.some(f => f.name === 'registry_risk_signal');
+  const database = factors.some(f => f.name === 'database_risk_signal');
+  const sanctioned = factors.some(f => f.name === 'sanctioned_list');
+  if (signal !== has('registry_risk_signal')) return false;
+  // An unscoped rule retains its own ID on a legacy tag fallback.
+  if (database || has('database_tag_fallback') || (sanctioned && registry === null)) {
+    return registry === null && s.degraded && has('database_tag_fallback') && !signal &&
+      database !== sanctioned && Array.isArray(data.tags) && data.tags.some(tag => databaseMarkers.has(tag)) &&
+      validFactors(data, database);
+  }
+  if (!signal) return !sanctioned || registry === true;
+  const ofac = s.quality === 'valid' && s.list_status === 'match' && s.sources.includes('ofac');
+  return registry === true && !ofac && !sanctioned && validFactors(data, true);
+}
+
 function matchesDecision(data, address, { release, snapshot, pending, preflight }, now) {
   if (!validScope(data, address)) return false;
   const s = data.screening;
   const reasons = !release ? bootstrapReasons : preflight ? refreshReasons : publishedReasons;
   if (s.reason_codes.some(code => !reasons.has(code))) return false;
   const has = code => s.reason_codes.includes(code);
+  if (!validSignals(data, has)) return false;
   if (!release) return preflight && s.data_version === null && has('no_confirmed_version') &&
+    s.root === null && s.block_hash === null && s.block_number === null &&
+    s.evidence_at === null && s.expires_at === null && s.community_listed === null &&
+    exactSet(s.sources, []) && exactSet(s.covered_sources, []) &&
     s.list_status === 'unknown' && s.quality === 'unavailable' && s.degraded && s.action !== 'allow';
 
   const m = release.manifest;

@@ -175,3 +175,22 @@ test('localizes registry evidence separately from database fallback without asse
     for (const row of translated) assert.doesNotMatch(row.description, /OFAC|sanctions|制裁/);
   }
 });
+
+test('source-specific policy fallback uses translated risk signals without claiming a listing', () => {
+  const { localizeEvidence } = require('../lib/public/risk-descriptions');
+  const signals = [
+    { name: 'registry_risk_signal', description: 'Sepolia RiskRegistry 风险标记（链上回读）' },
+    { name: 'database_risk_signal', description: '数据库风险标签（链上回读不可用，来源待核）' },
+  ];
+  const other = { ...signals[0], name: 'custom' };
+  const wrong = { ...signals[1], name: signals[0].name };
+  for (const [lang, chain, database] of [
+    ['en', 'on-chain', 'database'], ['cn', '链上', '数据库'], ['tw', '鏈上', '資料庫'], ['jp', 'オンチェーン', 'データベース'],
+  ]) {
+    const { risk_factors: translated } = localizeEvidence({ risk_factors: [...signals, other, wrong] }, lang);
+    assert.ok(translated[0].description.includes(chain));
+    assert.ok(translated[1].description.includes(database));
+    assert.deepEqual(translated.slice(2), [other, wrong]);
+    for (const row of translated) assert.doesNotMatch(row.description, /OFAC|sanctions|制裁/);
+  }
+});

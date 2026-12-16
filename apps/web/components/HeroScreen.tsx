@@ -7,6 +7,7 @@ import type { Dict } from "@/i18n/dictionaries/en";
 import { localize, type Locale } from "@/i18n/locales";
 import ScreeningEvidence from "@/components/ScreeningEvidence";
 import { fetchPublicRisk, isScreeningAddress, type Screening } from "@/lib/risk-check";
+import { riskSummaryTags, riskTagLabel } from "@/lib/risk-presentation";
 
 type State =
   | { kind: "idle" }
@@ -30,7 +31,7 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
     setState({ kind: "checking" });
     const data = await fetchPublicRisk(value, lang);
     setState(data
-      ? { kind: "done", score: data.risk_score, level: data.risk_level, tag: data.tags[0] ?? null, screening: data.screening }
+      ? { kind: "done", score: data.risk_score, level: data.risk_level, tag: riskSummaryTags(data)[0] ?? null, screening: data.screening }
       : { kind: "error" });
   };
 
@@ -73,7 +74,7 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
             <span className="fio-num">{d.scoreLabel} {state.score}/100</span>
             {state.level === "UNKNOWN" && <span>{d.unknownHint}</span>}
             <ScreeningEvidence lang={lang} compact screening={state.screening} />
-          {state.tag && <span>{state.tag}</span>}
+            {state.tag && <span>{riskTagLabel(lang, state.tag)}</span>}
             <Link href={localize("/demo", lang)} prefetch={false}>{d.fullDemo} ↗</Link>
           </>
         )}

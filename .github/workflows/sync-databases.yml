@@ -16,7 +16,8 @@ jobs:
     timeout-minutes: 18
     services:
       postgres:
-        image: postgres:16
+        # Docker Official Image mirrored on ECR Public. Pin the same multi-platform index.
+        image: public.ecr.aws/docker/library/postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_DB: sync_test
           POSTGRES_PASSWORD: ci-postgres
@@ -62,8 +63,11 @@ jobs:
           node scripts/check-community-projection.cjs
       - name: Check pruned Node 24 Alpine images without starting the scheduler
         run: |
+          # Change only the registry of digest-pinned stages on the runner.
+          set -o pipefail
           for provider in sqlite postgres; do
-            docker build --build-arg DB_PROVIDER="$provider" -t "sync-ci:$provider" .
+            sed -E 's|^FROM (node:[^ ]+@sha256:[a-f0-9]{64})|FROM public.ecr.aws/docker/library/\1|' Dockerfile \
+              | docker build -f - --build-arg DB_PROVIDER="$provider" -t "sync-ci:$provider" .
             url='file:/tmp/smoke.db'
             if [ "$provider" = postgres ]; then url='postgresql://127.0.0.1:1/unused'; fi
             docker run --rm --network none -e DATABASE_URL="$url" "sync-ci:$provider" \

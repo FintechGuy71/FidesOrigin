@@ -533,6 +533,233 @@ async def test_rule_activation_during_rpc_applies_before_a_clean_result(
     assert body["risk_score"] == 100
 
 
+async def activate_legacy_ofac(db: AsyncSession, data: dict[str, Any] | None = None) -> int:
+    from sqlalchemy import select
+
+    db.add_all(
+        [
+            RiskRule(
+                name="sanctioned_list",
+                condition={"source": "OFAC SDN"},
+                risk_score_impact=100,
+                priority=1,
+            ),
+            RiskRule(name="scam_list", risk_score_impact=75, priority=2),
+        ]
+    )
+    if data is not None:
+        db.add(
+            DailySyncRelease(
+                chain="sepolia",
+                status="active",
+                version=checksum(data),
+                manifest=data,
+                activated_at=datetime.now(UTC),
+                block_number=188,
+                block_hash=BLOCK,
+            )
+        )
+    await db.commit()
+    rule_id = await db.scalar(select(RiskRule.id).where(RiskRule.name == "sanctioned_list"))
+    assert rule_id is not None
+    return rule_id
+
+
+def assert_signal(row: dict[str, Any], factor: str, reason: str) -> None:
+    result = row["screening"]
+    assert result["action"] == "block" and result["transaction_authorized"] is False
+    assert result["triggered_rule_ids"] == [] and reason in result["reason_codes"]
+    assert "unexecutable_rule" not in result["reason_codes"]
+    assert result["known_address"] and row["risk_score"] == 100
+    assert [entry["name"] for entry in row["risk_factors"]] == [factor]
+    assert "OFAC" not in row["risk_factors"][0]["description"]
+    assert result["decision_digest"] == checksum(
+        {k: v for k, v in result.items() if k != "decision_digest"}
+    )
+
+
+async def test_legacy_ofac_bootstrap_registry_and_database_keep_their_scores(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from app.models import AddressRisk
+
+    await activate_legacy_ofac(db_session)
+
+    async def read(address: str) -> dict[str, Any]:
+        response = await client.get(
+            f"/api/v1/address/{address}/risk?chain=sepolia&force_refresh=true"
+        )
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    registry_hit = await read(HIT)
+    assert registry_hit["screening"]["list_status"] == "unknown"
+    assert "no_confirmed_version" in registry_hit["screening"]["reason_codes"]
+    assert_signal(registry_hit, "registry_risk_signal", "registry_risk_signal")
+    miss = (await read(MISS))["screening"]
+    assert miss["reason_codes"] == ["no_confirmed_version"] and miss["action"] == "review"
+    assert miss["list_status"] == "unknown" and not miss["sources"]
+    db_session.add(AddressRisk(address=REVIEW, chain="sepolia", tags=["sanctioned"]))
+    await db_session.commit()
+    rpc["available"] = False
+    fallback = await read(REVIEW)
+    assert_signal(fallback, "database_risk_signal", "database_tag_fallback")
+    assert "high_risk_score" in fallback["screening"]["reason_codes"]
+    assert fallback["screening"]["list_status"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("factor", "reason"),
+    [
+        ("registry_risk_signal", "registry_risk_signal"),
+        ("database_risk_signal", "database_tag_fallback"),
+    ],
+)
+async def test_reserved_signal_cannot_trigger_a_same_named_stored_rule(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    factor: str,
+    reason: str,
+) -> None:
+    from app.models import AddressRisk
+
+    await activate_legacy_ofac(db_session)
+    if factor == "database_risk_signal":
+        rpc["available"] = False
+        db_session.add(AddressRisk(address=HIT, chain="sepolia", tags=["sanctioned"]))
+    custom = RiskRule(
+        name=f"{factor}_internal", condition={"always_apply": True}, risk_score_impact=4, priority=4
+    )
+    db_session.add_all(
+        [RiskRule(name=factor, condition={"always_apply": True}, risk_score_impact=7), custom]
+    )
+    await db_session.commit()
+    response = await client.get(f"/api/v1/address/{HIT}/risk?chain=sepolia&force_refresh=true")
+    assert response.status_code == 200, response.text
+    row = response.json()
+    result = row["screening"]
+    assert result["triggered_rule_ids"] == [custom.id]
+    assert [entry["name"] for entry in row["risk_factors"]] == [factor, custom.name]
+    assert result["degraded"] and "unexecutable_rule" in result["reason_codes"]
+    assert reason in result["reason_codes"] and result["known_address"]
+    assert result["action"] == "block" and row["risk_score"] == 100
+    assert result["decision_digest"] == checksum(
+        {k: v for k, v in result.items() if k != "decision_digest"}
+    )
+
+
+@pytest.mark.usefixtures("client", "rpc")
+async def test_reserved_rule_cannot_replay_a_cached_custom_score_as_evidence(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.cache_service import CacheService
+
+    rule_id = await activate_legacy_ofac(db_session, manifest())
+    name = "registry_risk_signal"
+    db_session.add(RiskRule(name=name, condition={"always_apply": True}, risk_score_impact=100))
+    await db_session.commit()
+
+    async def old_score(_cache: CacheService, _key: str) -> dict[str, Any]:
+        return {
+            "evaluated_at": datetime.now(UTC).isoformat(),
+            "score": 100,
+            "level": "CRITICAL",
+            "factors": [{"name": name, "weight": 1, "score": 100}],
+        }
+
+    monkeypatch.setattr(CacheService, "get_optional_json", old_score)
+    engine = get_container().get_risk_engine(db_session)
+    score, _, factors, miss = await engine.screen_address(MISS, "sepolia")
+    assert score == 0 and not factors
+    assert miss.degraded and miss.action == "review" and not miss.known_address
+    assert miss.reason_codes == ["unexecutable_rule"] and not miss.triggered_rule_ids
+    assert miss.policy_version is None
+    score, _, factors, hit = await engine.screen_address(HIT, "sepolia")
+    assert hit.degraded and hit.action == "block" and score == 100
+    assert hit.triggered_rule_ids == [rule_id] and factors[0].name == "sanctioned_list"
+
+
+async def test_exact_stored_source_requires_verified_ofac_membership_for_rule_attribution(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    data = manifest()
+    hmt = "0x" + "dc" * 20
+    data["members"][hmt] = {**data["members"][HIT], "sources": ["hmt"]}
+    data["sources"]["hmt"].update(count=2, digest=checksum(sorted([HIT, hmt])))
+    rpc["listed"].add(hmt)
+    rule_id = await activate_legacy_ofac(db_session, data)
+    batch = await client.post(
+        "/api/v1/address/batch-check",
+        json={
+            "chainId": 11155111,
+            "addresses": [HIT, hmt, MISS, COMMUNITY],
+        },
+    )
+    assert batch.status_code == 200, batch.text
+    verified, other, clean, community = batch.json()["results"]
+    assert verified["screening"]["triggered_rule_ids"] == [rule_id]
+    assert verified["screening"]["sources"] == ["hmt", "ofac"]
+    assert verified["risk_factors"][0]["name"] == "sanctioned_list"
+    assert verified["screening"]["reason_codes"] == []
+    assert_signal(other, "registry_risk_signal", "registry_risk_signal")
+    assert other["screening"]["sources"] == ["hmt"] and other["screening"]["list_status"] == "match"
+    assert (
+        clean["screening"]["action"] == "allow" and clean["screening"]["list_status"] == "no_match"
+    )
+    assert community["risk_score"] == 75 and community["screening"]["action"] == "review"
+    assert community["risk_factors"][0]["name"] == "scam_list"
+    protected = await client.get(
+        f"/api/v1/address/{MISS}/risk?chain=sepolia&asset=native&operation=transfer"
+    )
+    assert protected.json()["screening"]["action"] == "review"
+
+
+async def test_legacy_ofac_requires_fresh_official_evidence_but_is_independent_of_community(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+) -> None:
+    from sqlalchemy import update
+
+    data = manifest()
+    rule_id = await activate_legacy_ofac(db_session, data)
+    changes: list[tuple[dict[str, Any], str]] = [
+        ({"complete": False, "pending_removals": [MISS]}, "incomplete_release"),
+        (
+            {"expires_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat()},
+            "evidence_outside_window",
+        ),
+        (
+            {"sources": {**data["sources"], "ofac": {**data["sources"]["ofac"], "healthy": False}}},
+            "source_unavailable",
+        ),
+        ({"members": {HIT: {**data["members"][HIT], "review": True}}}, "source_review_required"),
+        ({"community": {**data["community"], "healthy": False}}, "community_unavailable"),
+    ]
+    for patch, reason in changes:
+        changed = {**data, **patch}
+        await db_session.execute(
+            update(DailySyncRelease).values(version=checksum(changed), manifest=changed)
+        )
+        await db_session.commit()
+        response = await client.get(f"/api/v1/address/{HIT}/risk?chain=sepolia&force_refresh=true")
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert reason in result["screening"]["reason_codes"]
+        if reason == "community_unavailable":
+            assert result["screening"]["triggered_rule_ids"] == [rule_id]
+            assert result["risk_factors"][0]["name"] == "sanctioned_list"
+        else:
+            assert_signal(result, "registry_risk_signal", "registry_risk_signal")
+    assert len(rpc["blocks"]) == 5
+
+
 def observation_command() -> ReviewCommand:
     now = datetime.now(UTC)
     return ReviewCommand.model_validate(

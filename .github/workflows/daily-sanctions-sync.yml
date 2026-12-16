@@ -58,7 +58,8 @@ jobs:
     # 跨平台写入须配置共享 Redis 并启用 CHAIN_WRITE_REDIS_REQUIRED，禁止回退至本地实例。
     services:
       redis:
-        image: redis:7-alpine
+        # Docker Official Image mirrored on ECR Public. Pin the same multi-platform index.
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-

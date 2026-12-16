@@ -24,6 +24,12 @@ export type Screening = {
   reason_codes: string[];
 };
 
+export function isRiskSignal(
+  code: unknown
+): code is 'registry_risk_signal' | 'database_risk_signal' {
+  return code === 'registry_risk_signal' || code === 'database_risk_signal';
+}
+
 function validScreening(s: Screening): boolean {
   return (
     s?.chain === 'sepolia' &&
@@ -44,6 +50,7 @@ function validScreening(s: Screening): boolean {
         Date.parse(s.evidence_at) <= Date.now() &&
         Date.now() < Date.parse(s.expires_at) &&
         s.sources?.length === 0 &&
+        s.reason_codes?.length === 0 &&
         (s.covered_sources?.length ?? 0) > 0)) &&
     [s.sources, s.reason_codes, s.covered_sources ?? []].every(
       (list) => Array.isArray(list) && list.every((v) => typeof v === 'string')
@@ -67,6 +74,10 @@ export type PublicRisk = {
   transactions_count?: number;
   last_updated_at?: string | null;
 };
+
+export function factorSignal(factor: PublicRisk['risk_factors'][number]) {
+  return [factor.name, factor.type].find(isRiskSignal);
+}
 
 export function isScreeningAddress(value: string) {
   return /^0x[0-9a-fA-F]{40}$/.test(value.trim());
@@ -131,6 +142,9 @@ export async function fetchPublicRisk(
           (f.description == null || typeof f.description === 'string')
       )
     )
+      return null;
+
+    if (screening?.action === 'allow' && (tags.some(isRiskSignal) || factors.some(factorSignal)))
       return null;
 
     return {
