@@ -17,6 +17,7 @@ from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.services.alert_service import AlertService
 from app.services.blockscout_service import BlockscoutService
+from app.services.cache_publication import CachePublications
 from app.services.cache_service import CacheService
 from app.services.risk_engine_service import RiskEngineService
 from app.services.risk_sync_service import RiskSyncService
@@ -247,12 +248,15 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
     from app.database import get_async_session_maker
 
     session = get_async_session_maker()()
+    publications = CachePublications(session)
     try:
         yield session
         await session.commit()
     except Exception:
         await session.rollback()
         raise
+    else:
+        await publications.publish()
     finally:
         await session.close()
 

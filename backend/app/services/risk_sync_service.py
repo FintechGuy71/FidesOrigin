@@ -24,6 +24,7 @@ from app.core.message_queue import MessageQueue, get_message_queue
 from app.models import RiskLevel
 from app.repositories.address_repository import AddressRepository
 from app.services.alert_service import AlertService
+from app.services.cache_publication import cache_after_commit
 from app.services.cache_service import CacheService
 
 logger = get_logger(__name__)
@@ -387,7 +388,7 @@ class RiskSyncService:
 
         # 清除缓存
         cache_key = self.cache.risk_key(address, chain)
-        await self.cache.delete(cache_key)
+        cache_after_commit(self.db, self.cache, cache_key)
 
         logger.info(
             "local_state_updated_after_queue_sync",
