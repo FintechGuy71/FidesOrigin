@@ -67,7 +67,7 @@ const en = {
     step1Title: "Submit an address",
     step1Desc: "Your browser sends the address to the public risk API with the Sepolia network ID.",
     step2Title: "Check the evidence",
-    step2Desc: "The service checks off-chain intelligence and can read sanctions status from the Sepolia registry.",
+    step2Desc: "The service checks off-chain risk information and the Sepolia registry. List membership is verified separately.",
     step3Title: "Interpret the score",
     step3Desc: "UNKNOWN means no rating is available. This demo does not execute a transaction or decide whether to approve one.",
     screenAddressLabel: "Address to screen",

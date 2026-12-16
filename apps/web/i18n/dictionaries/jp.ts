@@ -68,7 +68,7 @@ const jp: Dict = {
     step1Title: "アドレスを送信",
     step1Desc: "ブラウザから公開リスク API にアドレスと Sepolia のネットワーク ID を送信します。",
     step2Title: "根拠を確認",
-    step2Desc: "サービスはオフチェーンのリスク情報を照会し、Sepolia のレジストリから制裁の対象かどうかも確認できます。",
+    step2Desc: "オフチェーンのリスク情報と Sepolia レジストリのリスクフラグを照会し、リストへの掲載は別途確認します。",
     step3Title: "スコアを読み取る",
     step3Desc: "UNKNOWN は評価がないことを示します。このデモでは取引の実行や承認の判断は行いません。",
     screenAddressLabel: "スクリーニング対象アドレス",

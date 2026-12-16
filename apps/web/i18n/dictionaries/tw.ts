@@ -68,7 +68,7 @@ const tw: Dict = {
     step1Title: "提交地址",
     step1Desc: "瀏覽器向公開風險 API 傳送地址與 Sepolia 網路識別碼。",
     step2Title: "核對依據",
-    step2Desc: "服務端查詢鏈下風險情報，亦可從 Sepolia 登錄檔讀取制裁狀態。",
+    step2Desc: "服務端查詢鏈下風險情報和 Sepolia 登錄檔的風險標記，另行核實名單歸屬。",
     step3Title: "解讀評分",
     step3Desc: "UNKNOWN 表示暫無評級。示範僅提供查詢結果，不執行交易或作出審批決定。",
     screenAddressLabel: "待篩查地址",

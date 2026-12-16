@@ -20,6 +20,10 @@ const copy = {
     data: 'Data version',
     reason: 'Reason codes',
     details: 'Screening evidence',
+    registry: 'Registry risk flag detected on Sepolia. Check list membership separately.',
+    database:
+      'Database risk tag used because the on-chain check was unavailable. The source remains unverified.',
+    ofacCoverage: 'OFAC SDN coverage is incomplete. Manual review is required.',
     community: 'Community evidence is incomplete. Review the available signals.',
     unconfirmed: 'Index freshness unverified. Review required.',
   },
@@ -41,6 +45,9 @@ const copy = {
     data: '数据版本',
     reason: '原因码',
     details: '筛查依据',
+    registry: 'Sepolia 注册表风险标记已触发，是否列入名单需另行核实。',
+    database: '链上查询不可用，已采用数据库风险标签，来源待核实。',
+    ofacCoverage: 'OFAC SDN 名单覆盖不完整，需要人工复核。',
     community: '社区风险来源不可用或证据不完整，已保留可核实信号，请人工复核。',
     unconfirmed: '索引时效未核实，需要复核。',
   },
@@ -62,6 +69,9 @@ const copy = {
     data: '資料版本',
     reason: '原因碼',
     details: '篩查依據',
+    registry: 'Sepolia 登錄檔風險標記已觸發，是否列入名單需另行核實。',
+    database: '無法查詢鏈上狀態，已採用資料庫風險標籤，來源待核實。',
+    ofacCoverage: 'OFAC SDN 名單涵蓋不完整，需要人工複核。',
     community: '社群風險證據不完整，請人工複核現有資訊。',
     unconfirmed: '索引時效未核實，需要複核。',
   },
@@ -83,6 +93,11 @@ const copy = {
     data: 'データ版',
     reason: '理由コード',
     details: '審査の根拠',
+    registry:
+      'Sepolia レジストリのリスクフラグを検出しました。リストへの掲載は別途確認してください。',
+    database:
+      'オンチェーンで確認できないため、データベースのリスクタグを使用しました。情報源は未確認です。',
+    ofacCoverage: 'OFAC SDN リストの取得が不完全です。手動で確認してください。',
     community: 'コミュニティの情報が不完全です。取得済みの情報を再確認してください。',
     unconfirmed: 'インデックスの鮮度は未確認です。再確認が必要です。',
   },
@@ -102,17 +117,20 @@ export default function ScreeningEvidence({
   const d = copy[lang];
   if (!s) return unconfirmed ? <span>{d.unconfirmed}</span> : null;
   const summary = [d[s.list_status], d[s.quality], d[s.action]].join(' · ');
-  if (compact)
-    return (
-      <span>
-        {summary} · {d.note}
-      </span>
-    );
+  const notes = [
+    s.reason_codes.includes('registry_risk_signal') && d.registry,
+    s.reason_codes.includes('database_tag_fallback') && d.database,
+    s.reason_codes.includes('ofac_coverage_unavailable') && d.ofacCoverage,
+    s.reason_codes.includes('community_unavailable') && d.community,
+  ].filter((note): note is string => typeof note === 'string');
+  if (compact) return <span>{[summary, ...notes, d.note].join(' · ')}</span>;
   return (
     <div style={{ overflowWrap: 'anywhere', marginBlockStart: 12 }}>
       <div>{summary}</div>
       <small>{d.note}</small>
-      {s.reason_codes.includes('community_unavailable') && <p>{d.community}</p>}
+      {notes.map((note) => (
+        <p key={note}>{note}</p>
+      ))}
       <details>
         <summary style={{ cursor: 'pointer' }}>{d.details}</summary>
         <dl>

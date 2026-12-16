@@ -73,6 +73,33 @@ it('keeps the evidence timestamp distinct from the retrieval timestamp', async (
   expect(await fetchPublicRisk(address, 'cn')).toMatchObject({ ...low, screening: current });
 });
 it.each([
+  { reason_codes: ['registry_risk_signal'] },
+  { reason_codes: ['database_tag_fallback'] },
+  { reason_codes: ['ofac_coverage_unavailable'] },
+  { risk_factors: [{ name: 'registry_risk_signal' }] },
+  { risk_factors: [{ type: 'database_risk_signal' }] },
+  { tags: ['database_risk_signal'] },
+])('rejects a passing verdict contradicted by %j', async ({ reason_codes, ...signals }) => {
+  const decision = {
+    ...screening,
+    list_status: 'no_match',
+    action: 'allow',
+    quality: 'valid',
+    sources: [],
+    covered_sources: ['ofac', 'hmt', 'openSanctions'],
+    reason_codes: reason_codes ?? [],
+    evidence_at: new Date(Date.now() - 60000).toISOString(),
+    expires_at: new Date(Date.now() + 60000).toISOString(),
+    read_at: new Date().toISOString(),
+    degraded: false,
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(Response.json({ ...low, ...signals, screening: decision }))
+  );
+  expect(await fetchPublicRisk(address, 'cn')).toBeNull();
+});
+it.each([
   { chain: 'ethereum' },
   { asset: 'native' },
   { operation: 'transfer' },

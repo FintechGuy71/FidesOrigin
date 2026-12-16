@@ -68,7 +68,7 @@ const cn: Dict = {
     step1Title: "提交地址",
     step1Desc: "浏览器向公开风险 API 发送地址和 Sepolia 网络标识。",
     step2Title: "核对依据",
-    step2Desc: "服务端查询链下风险情报，也可从 Sepolia 注册表读取制裁状态。",
+    step2Desc: "服务端查询链下风险情报和 Sepolia 注册表中的风险标记，另行核实名单归属。",
     step3Title: "解读评分",
     step3Desc: "UNKNOWN 表示暂无评级。演示只提供查询结果，不执行交易或作出审批决定。",
     screenAddressLabel: "待筛查地址",
