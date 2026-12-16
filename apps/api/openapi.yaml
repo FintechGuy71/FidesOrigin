@@ -1160,7 +1160,21 @@ components:
         quality: { type: string, enum: [valid, stale, conflict, unavailable] }
         action: { type: string, enum: [block, review, allow] }
         transaction_authorized: { type: boolean, enum: [false] }
-        sources: { type: array, items: { type: string } }
+        sources:
+          { type: array, items: { type: string }, description: Sources matching the address. }
+        covered_sources:
+          { type: array, items: { type: string }, description: Sources in the evaluated snapshot. }
+        schema_version: { type: string, enum: [screening.v1] }
+        address: { type: string }
+        degraded: { type: boolean }
+        registry_flag: { type: boolean, nullable: true }
+        community_listed: { type: boolean, nullable: true }
+        registry_read_at: { type: string, format: date-time, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
+        decision_digest:
+          { type: string, description: SHA-256 of the canonical decision excluding this field. }
+        triggered_rule_ids: { type: array, items: { type: integer } }
+        risk_score: { type: string }
         reason_codes: { type: array, items: { type: string } }
         policy_version: { type: string, nullable: true }
         data_version: { type: string, nullable: true }

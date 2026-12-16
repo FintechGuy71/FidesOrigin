@@ -1,3 +1,4 @@
+import { confirmedLow } from "./screening-fixture";
 import { test, expect, type Page } from "@playwright/test";
 
 async function mockMetrics(page: Page) {
@@ -94,7 +95,7 @@ test("hero screening validates, submits once and renders a real result state", a
     return route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ risk_score: 0, risk_level: "low", tags: [] }),
+      body: JSON.stringify(confirmedLow(route)),
     });
   });
   await page.goto("/", { waitUntil: "networkidle" });

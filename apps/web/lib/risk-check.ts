@@ -17,6 +17,10 @@ export type Screening = {
   evidence_at: string | null;
   read_at: string | null;
   sources: string[];
+  covered_sources?: string[];
+  expires_at?: string | null;
+  degraded?: boolean;
+  address?: string;
   reason_codes: string[];
 };
 
@@ -35,8 +39,13 @@ function validScreening(s: Screening): boolean {
         !!s.evidence_at &&
         !!s.data_version &&
         !!s.policy_version &&
-        s.sources?.length > 0)) &&
-    [s.sources, s.reason_codes].every(
+        !s.degraded &&
+        !!s.expires_at &&
+        Date.parse(s.evidence_at) <= Date.now() &&
+        Date.now() < Date.parse(s.expires_at) &&
+        s.sources?.length === 0 &&
+        (s.covered_sources?.length ?? 0) > 0)) &&
+    [s.sources, s.reason_codes, s.covered_sources ?? []].every(
       (list) => Array.isArray(list) && list.every((v) => typeof v === 'string')
     ) &&
     [s.evidence_at, s.read_at].every(
@@ -97,6 +106,11 @@ export async function fetchPublicRisk(
       return null;
     if (data.chain != null && data.chain !== 'sepolia') return null;
     const screening = data.screening;
+    if (
+      screening?.address !== undefined &&
+      screening.address.toLowerCase() !== address.trim().toLowerCase()
+    )
+      return null;
     if (
       screening !== undefined &&
       (!validScreening(screening) || !data.address || data.chain !== 'sepolia')

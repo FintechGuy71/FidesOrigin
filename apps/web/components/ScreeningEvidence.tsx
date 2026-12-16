@@ -112,7 +112,10 @@ export default function ScreeningEvidence({
         <summary style={{ cursor: 'pointer' }}>{d.details}</summary>
         <dl>
           {[
-            [d.source, s.sources.join(', ')],
+            [
+              d.source,
+              (s.list_status === 'no_match' ? (s.covered_sources ?? []) : s.sources).join(', '),
+            ],
             [d.evidence, s.evidence_at],
             [d.data, s.data_version],
             [d.policy, s.policy_version],

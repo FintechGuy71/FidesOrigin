@@ -1,3 +1,4 @@
+import { confirmedLow } from "./screening-fixture";
 import { test, expect, type Page } from "@playwright/test";
 import screeningTotals from "./protocol-stats.json";
 
@@ -105,7 +106,7 @@ test("address check coalesces Enter and click during a slow request", async ({ p
   await page.route("**/v1/public/risk-check*", async route => {
     queries += 1;
     await new Promise(resolve => setTimeout(resolve, 500));
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_score: 0, risk_level: "low", tags: [], risk_factors: [] }) });
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(confirmedLow(route)) });
   });
   await page.route("https://api.studio.thegraph.com/**", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { protocolStats: null } }) }));
   await page.goto("/address-check", { waitUntil: "networkidle" });

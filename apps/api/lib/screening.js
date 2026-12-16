@@ -27,6 +27,21 @@ function screeningContext(input) {
   return { ...resolved, fields, query: new URLSearchParams({ chain: resolved.chain, ...fields }).toString() };
 }
 
+function completeNoMatch(s, data) {
+  const now = Date.now();
+  const hash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value) && !/^0x0+$/i.test(value);
+  return s.operation === 'screen' && s.quality === 'valid' && s.list_status === 'no_match' &&
+    s.degraded === false && !data.error_code && Number.isFinite(data.risk_score) &&
+    data.risk_score >= 0 && data.risk_score < 80 && s.registry_flag === false && !s.community_listed &&
+    Array.isArray(s.sources) && !s.sources.length && Array.isArray(s.reason_codes) && !s.reason_codes.length &&
+    Array.isArray(s.covered_sources) && s.covered_sources.length > 0 &&
+    s.covered_sources.every(source => typeof source === 'string' && source.length > 0) &&
+    [s.policy_version, s.data_version].every(value => typeof value === 'string' && value.length > 0) &&
+    typeof s.evidence_at === 'string' && typeof s.expires_at === 'string' &&
+    Date.parse(s.evidence_at) <= now && now < Date.parse(s.expires_at) &&
+    Number.isSafeInteger(s.block_number) && s.block_number > 0 && hash(s.block_hash) && hash(s.root);
+}
+
 // During a rolling deployment the previous backend can answer unscoped reads.
 // Require the echoed scope for any request that depends on the new protocol.
 function matchesScope(data, address, context) {
@@ -35,6 +50,7 @@ function matchesScope(data, address, context) {
   const s = data.screening;
   if (s === undefined) return Object.keys(context.fields).length === 0;
   return data.chain === context.chain && s?.chain === context.chain &&
+    (s.address === undefined || (typeof s.address === 'string' && s.address.toLowerCase() === address.toLowerCase())) &&
     s.operation === (context.fields.operation ?? 'screen') &&
     (s.asset === null ? context.fields.asset === undefined :
       typeof s.asset === 'string' && s.asset.toLowerCase() === context.fields.asset) &&
@@ -42,7 +58,7 @@ function matchesScope(data, address, context) {
     ['match', 'no_match', 'unknown'].includes(s.list_status) &&
     ['valid', 'stale', 'conflict', 'unavailable'].includes(s.quality) &&
     ['block', 'review', 'allow'].includes(s.action) &&
-    (s.action !== 'allow' || (s.quality === 'valid' && s.list_status === 'no_match' && !data.error_code));
+    (s.action !== 'allow' || completeNoMatch(s, data));
 }
 
 module.exports = { screeningContext, matchesScope };

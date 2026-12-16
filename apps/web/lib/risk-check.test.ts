@@ -56,7 +56,19 @@ it.each([undefined, screening, { ...screening, list_status: 'match', action: 'bl
   }
 );
 it('keeps the evidence timestamp distinct from the retrieval timestamp', async () => {
-  const current = { ...screening, list_status: 'no_match', action: 'allow', quality: 'valid' };
+  const current = {
+    ...screening,
+    list_status: 'no_match',
+    action: 'allow',
+    quality: 'valid',
+    sources: [],
+    covered_sources: ['ofac', 'hmt', 'opensanctions'],
+    reason_codes: [],
+    evidence_at: new Date(Date.now() - 60000).toISOString(),
+    expires_at: new Date(Date.now() + 60000).toISOString(),
+    read_at: new Date().toISOString(),
+    degraded: false,
+  };
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...low, screening: current })));
   expect(await fetchPublicRisk(address, 'cn')).toMatchObject({ ...low, screening: current });
 });

@@ -208,3 +208,26 @@ test('only explicit inactive drafts can store an unsupported single condition', 
   assert.match(String(call.mock.calls[0].arguments[0]), /\/api\/v1\/rules\/drafts$/);
   assert.equal(JSON.parse(String(call.mock.calls[0].arguments[1].body)).is_active, false);
 });
+
+test('only a current, complete read-only no-match can be shown as allow', async t => {
+  const now = Date.now();
+  const assessment = {
+    address: ADDRESS, operation: 'screen', chain: 'sepolia', asset: null, action: 'allow',
+    transaction_authorized: false, quality: 'valid', list_status: 'no_match',
+    sources: [], covered_sources: ['test-list'], reason_codes: [], policy_version: 'p1',
+    data_version: 'v2', degraded: false, registry_flag: false,
+    evidence_at: new Date(now - 60000).toISOString(), expires_at: new Date(now + 60000).toISOString(),
+    block_number: 1, block_hash: '0x' + '1'.repeat(64), root: '0x' + '2'.repeat(64),
+  };
+  let screening;
+  t.mock.method(global, 'fetch', async () => Response.json({
+    address: ADDRESS, chain: 'sepolia', risk_score: 0, screening,
+  }));
+  for (const change of [{}, { expires_at: new Date(now - 1).toISOString() }, { address: '0x' + '1'.repeat(40) },
+    { covered_sources: [] }, { registry_flag: true }, { degraded: true }, { data_version: null }, { root: null }]) {
+    screening = { ...assessment, ...change };
+    const output = res();
+    await riskHandler(req('GET', undefined, { address: ADDRESS }), output);
+    assert.equal(output.statusCode, Object.keys(change).length ? 502 : 200);
+  }
+});
