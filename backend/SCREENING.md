@@ -22,7 +22,9 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 
 有已验证版本时，先完成注册表查询，再在共享事务锁内读取最新策略。规则发布与筛查冲突时，单查返回 HTTP 409，批量返回 `evaluation_failed` 和 `policy_changed`，可在规则发布完成后重试。
 
-激活时检查可执行条件和最多 50 条的容量。只读筛查也检测历史超限、必备规则缺失或无法执行的条件。必备规则为 `sanctioned_list`、`scam_list`，条件均为空对象。`reported_address`、`high_frequency_transactions`、`new_address`、`large_amount_transfer` 分别接受单个正阈值 `min_reports`、`max_transactions_per_hour`、`min_days`、`threshold_eth`，也可用空对象沿用各自默认值。其他名称仅支持 `{"always_apply":true}`。启用时权重范围为 (0,1]，影响分范围为 (0,100]，最多两位小数。
+激活时检查可执行条件和最多 50 条的容量。只读筛查也检测历史超限、必备规则缺失或无法执行的条件。新发布的必备规则 `sanctioned_list`、`scam_list` 的条件均为空对象。`reported_address`、`high_frequency_transactions`、`new_address`、`large_amount_transfer` 分别接受单个正阈值 `min_reports`、`max_transactions_per_hour`、`min_days`、`threshold_eth`，也可用空对象沿用各自默认值。`registry_risk_signal` 和 `database_risk_signal` 是独立风险信号的保留名，不得用作启用的规则名称。其他自定义名称仅支持 `{"always_apply":true}`。启用时权重范围为 (0,1]，影响分范围为 (0,100]，最多两位小数。
+
+只读筛查兼容存量 `sanctioned_list` 的精确条件 `{"source":"OFAC SDN"}`，保留原条件参与策略摘要。只有在同一有效版本覆盖 OFAC、该地址命中 `ofac` 且注册表确认标记时，才计入这条规则的 ID。其他注册表风险标记、链上不可用时的数据库风险标签分别列为 `registry_risk_signal` 和 `database_risk_signal`。两者保留风险评分和对应的阻断或复核要求，不证明 OFAC 列名，也不计为规则命中。缺少 OFAC 覆盖时不能以未命中放行。该兼容逻辑不会改写已有规则或扩大新规则允许的条件。
 
 创建停用草稿走管理员认证的 `POST /api/v1/rules/drafts`，必须显式传 `is_active=false`。旧部署未提供该端点时应停止，禁止自动改投旧创建端点。
 
@@ -30,7 +32,7 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 
 在 backend 目录运行 `python -m app.monitor_reviews`。通过进程私有环境注入有效的管理员 JWT `FIDES_MONITOR_ADMIN_TOKEN` 和租户 API 密钥 `FIDES_MONITOR_API_KEY`，以及与服务一致的安全配置和数据库连接。不要把凭证放进命令行、样本或日志。标准输入接收单个 JSON 对象，最多 16 KiB。成功返回一个 JSON 回执，失败在标准错误中写入固定错误代码并返回非零退出码。
 
-以下是合成观察样本。接入方每次需提供当前已确认的持仓区块、最小单位整数余额，以及经可信凭证源核验的最新状态和时间。命令相信该人工或上游断言，不独立验证持仓终局性或凭证签发。
+以下是合成观察样本。使用时将 `<finalized_block_hash>` 替换为与区块高度对应的哈希，格式为 `0x` 加 64 位十六进制字符。接入方每次需提供当前已确认的持仓区块、最小单位整数余额，以及经可信凭证源核验的最新状态和时间。命令相信该人工或上游断言，不独立验证持仓终局性或凭证签发。
 
 ```json
 {
@@ -43,7 +45,7 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
   "observation": {
     "finalized": true,
     "block_number": 200,
-    "block_hash": "0x5656565656565656565656565656565656565656565656565656565656565656",
+    "block_hash": "<finalized_block_hash>",
     "balance": "50",
     "credential_version": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "credential_status": "valid",
