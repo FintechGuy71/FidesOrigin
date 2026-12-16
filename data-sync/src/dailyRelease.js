@@ -146,7 +146,7 @@ function planDailyRelease(input) {
 function checkRelease(release, now = Date.now()) {
   const { version, manifest: m } = release;
   insist(m.schema === 'fidesorigin.daily.v1' && m.chain === 'sepolia' && m.chain_id === 11155111 &&
-    ['postgres', 'compatibility'].includes(release.storage) && release.storage === m.storage &&
+    release.storage === 'postgres' && release.storage === m.storage &&
     version === digest(m), 'invalid manifest digest or scope');
   insist(Date.parse(m.evidence_at) <= now && now < Date.parse(m.expires_at), 'future or expired release');
   insist(m.repair.every(a => m.removed.includes(a)), 'unexpected removal repair');

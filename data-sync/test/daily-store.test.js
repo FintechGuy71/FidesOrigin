@@ -14,12 +14,61 @@ const manifest = {
 const release = { version: digest(manifest), manifest, storage: 'postgres' };
 const snapshot = { block_number: 45, block_hash: '0x' + 'a'.repeat(64) };
 
-test('only a completely unmigrated database may use the explicit compatibility mode', async () => {
+test('only a completely unmigrated database may use the read-only history fallback', async () => {
   const db = rows => ({ query: async () => ({ rows }) });
   assert.equal((await readHistory(db([{ releases: false, outbox: false }]))).storage, 'compatibility');
   await assert.rejects(readHistory(db([{ releases: true, outbox: false }])), /incomplete/);
   await assert.rejects(readHistory(db([])), /incomplete/);
   await assert.rejects(readHistory({ query: async () => { throw Error('offline'); } }), /offline/);
+});
+
+test('missing migration 009 cannot prepare a real daily plan, even with zero chain changes', async t => {
+  const { prepareDaily } = require('../scripts/prepare-daily');
+  const { Client } = require('pg');
+  t.mock.property(process, 'env', { BACKEND_DATABASE_URL: 'postgresql://localhost/unused' });
+  t.mock.method(Client.prototype, 'connect', async () => {});
+  t.mock.method(Client.prototype, 'end', async () => {});
+  t.mock.method(Client.prototype, 'query', async () => ({ rows: [{ releases: false, outbox: false }] }));
+  await assert.rejects(prepareDaily({ entries: [], sanctioned: [] }), /009/);
+  const legacy = { ...manifest, storage: 'compatibility' };
+  const { checkRelease } = require('../src/dailyRelease');
+  assert.throws(() => checkRelease({ version: digest(legacy), storage: legacy.storage, manifest: legacy }), /scope/);
+});
+
+test('planning takes the projection lock and commits before returning to the signer', async () => {
+  const calls = [];
+  const db = { async query(sql, params) {
+    if (sql.includes('pg_advisory_xact_lock(')) {
+      assert.match(sql, /hashtext\('fidesorigin\.daily\.release'\)/);
+      assert.deepEqual(params, ['sepolia']);
+      calls.push('LOCK');
+    } else calls.push(sql.trim().split(/\s+/)[0]);
+    return { rowCount: 1 };
+  } };
+  await prepare(db, release);
+  assert.deepEqual(calls, ['BEGIN', 'SET', 'LOCK', 'INSERT', 'COMMIT']);
+});
+
+test('journal acknowledgement requires an exact persisted prefix and a successful commit', async () => {
+  const intent = { phase: 'intent', nonce: 5 };
+  const signed = { ...intent, phase: 'signed', hash: '0x' + '1'.repeat(64) };
+  for (const mode of ['wrong journal', 'commit failure', 'ok']) {
+    const calls = [];
+    const db = { async query(sql) {
+      const op = sql.trim().split(/\s+/)[0];
+      calls.push(op);
+      if (op === 'COMMIT' && mode === 'commit failure') throw Error('commit unavailable');
+      return { rowCount: 1, rows: [{ journal: mode === 'wrong journal' ? [intent] : [intent, signed] }] };
+    } };
+    const record = appendRecord(db, release, [intent], signed);
+    if (mode === 'ok') {
+      await record;
+      assert.deepEqual(calls, ['BEGIN', 'SET', 'UPDATE', 'COMMIT']);
+    } else {
+      await assert.rejects(record, /journal|commit/);
+      assert.equal(calls.at(-1), 'ROLLBACK');
+    }
+  }
 });
 
 test('no successful intent or hash acknowledgement without the expected durable row', async () => {
@@ -41,7 +90,6 @@ test('a migrated but read-only database cannot approve a daily signing plan', as
   const db = { query: async () => ({ rows: [{ releases: true, outbox: true, writable: false }] }) };
   await assert.rejects(readHistory(db), /journal privileges/);
 });
-
 
 test('activation retains the finalized proof and actual row counts with the release', async () => {
   const prepared = { ...release, journal: [], status: 'prepared' };
