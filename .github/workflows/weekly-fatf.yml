@@ -3,6 +3,17 @@ on:
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/weekly-fatf.yml'
+      - 'data-publisher/src/**'
+      - 'data-publisher/package*.json'
+      - 'data-publisher/scripts/weekly-input.ts'
+      - 'data-sync/package*.json'
+      - 'data-sync/src/sepolia*.js'
+      - 'data-sync/src/weeklyFatf.js'
+      - 'data-sync/scripts/weekly-fatf.js'
   pull_request:
     paths:
       - '.github/workflows/weekly-fatf.yml'
