@@ -8,7 +8,7 @@
 const { Client } = require('pg');
 const { sharedRiskLevel, tagsForEntry } = require('../src/riskGrading');
 const { databaseChanges, validateFinality } = require('../src/dailyRelease');
-const { activate, journalStorage, transaction } = require('../src/dailyStore');
+const { activate, readHistory, transaction } = require('../src/dailyStore');
 
 function backendClient(url, env = process.env) {
   const ssl = env.DB_SSL === 'disable'
@@ -40,7 +40,9 @@ async function requireBackend(env = process.env, connect = backendClient) {
   try {
     client = connect(env.BACKEND_DATABASE_URL, env);
     await client.connect();
-    if ((await journalStorage(client)) !== 'postgres') throw Error('Missing migration 009');
+    const history = await readHistory(client);
+    if (history.storage !== 'postgres') throw Error('Missing migration 009');
+    return history;
   } catch {
     throw Error('Backend database not ready for sync');
   } finally {

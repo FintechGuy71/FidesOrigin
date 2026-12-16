@@ -1556,7 +1556,7 @@ class DailySyncService {
       };
     } else {
       const { verifyDailyRuntime } = require('./verify-daily-runtime');
-      summary.runtimeVerification = await verifyDailyRuntime(summary, { initialProfiles });
+      summary.runtimeVerification = await verifyDailyRuntime(summary, { initialProfiles, legacyLocal: true });
       if (!summary.runtimeVerification.pass) {
         await sendAlert('Daily runtime verification failed; inspect runtimeVerification.checks in the sync log');
       }

@@ -56,7 +56,7 @@ async function publishDaily(env, journal, proof) {
   }
 
   // Retain the live runtime/public checks in addition to the pinned readback.
-  summary.runtimeVerification = await verifyDailyRuntime(summary);
+  summary.runtimeVerification = await verifyDailyRuntime(summary, { release, snapshot: proof.snapshot });
   writeSyncReport(summary, env);
   const verified = recordEvidence(summary, env);
   report(release, status, { ...detail, runtime_verified: verified });

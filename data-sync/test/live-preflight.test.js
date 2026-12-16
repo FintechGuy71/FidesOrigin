@@ -12,6 +12,7 @@ test('the database must exist, be writable and support the required privileges b
     connect: async () => log.push('connected'),
     query: async (sql) => {
       log.push(sql);
+      if (sql.includes('FROM daily_sync_releases')) return { rows: [] };
       return { rows: [{ releases: true, outbox: true, writable: true }] };
     },
     end: async () => log.push('closed'),

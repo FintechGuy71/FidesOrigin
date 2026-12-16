@@ -53,7 +53,7 @@ async function readHistory(client) {
   const storage = await journalStorage(client);
   if (storage !== 'postgres') return { storage, previous: null, prepared: [] };
   const { rows } = await client.query(`
-    SELECT version, status, manifest, journal FROM daily_sync_releases
+    SELECT version, status, manifest, journal, block_number, block_hash FROM daily_sync_releases
     WHERE chain = 'sepolia' AND status IN ('active', 'prepared') ORDER BY version`);
   for (const row of rows) {
     requireState(row.version === digest(row.manifest) && row.manifest.chain === 'sepolia' &&
