@@ -21,3 +21,11 @@ The CLI accepts only an unforked Hardhat EDR network with chain ID 31337. It dep
 - The verifier checks the actual caller, receipt status, ordered asset logs, balances, unused-to-used nonce, exact quota and unchanged Diamond spending. Parent and receipt-block reads are valid for this one-transaction-per-block simulator. For shared blocks, reconstruct preceding transactions and verify independent finality before reporting external settlement.
 
 The contracts reject chains other than 31337 and Sepolia 11155111. The rehearsal has no remote deployment path. The separate [frozen Sepolia experiment](PILOT_SEPOLIA.md) permits only the two constructor transactions. Activating any future asset would require independently approved synthetic wallets, addresses, source and policy manifests, role separation, confirmed hook ownership and release witnesses.
+
+## Scenario 17 — legacy whitelist and pilot hard denials
+
+The local EDR test uses the real `FidesCompliance` proposal, 48-hour delay and execution to whitelist the receiver. It tightens the local quarantine threshold to 15 while leaving Guard and Diamond checks intact. At the same score of 15, `previewTransaction` changes from denied to allowed only after the whitelist update executes.
+
+The legacy whitelist can exempt either party from score thresholds and skip the downstream engine decision. Guard blocks and explicit sanctions still apply. The legacy preview stays positive during a Diamond pause and for a 121-unit request. `PilotAsset.executeTransfer` consults no legacy whitelist. It rejects both cases, a pilot freeze, a new sanction against the same low-score receiver, an unauthorized executor, a missing payer signature and a missing issuer permit.
+
+After each rejection the test checks payer and receiver balances of 1,000 and 0, all 120 units of quota remaining, an unused nonce, unchanged cooldown and zero Diamond spending. No transfer or intent-consumption log survives. These checks cover the isolated pilot only. The legacy exemptions remain in place and the test makes no changes to deployed contracts.
