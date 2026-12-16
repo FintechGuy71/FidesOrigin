@@ -1208,14 +1208,17 @@ class DailySyncService {
 
   // ========== 8. 写日志 ==========
   writeLog(summary) {
+    const report = process.env.GITHUB_ACTIONS === 'true'
+      ? require('../src/dailyEvidence').writeSyncReport(summary) : null;
     if (summary.dryRun) {
       writeJsonAtomic(path.join(CONFIG.logDir, 'daily-preview.json'), {
         status: 'preview', dryRun: true, timestamp: summary.timestamp,
-        stats: summary.stats, sourceHealth: summary.sourceHealth, merkle: summary.merkle,
+        stats: (report || summary).stats, sourceHealth: (report || summary).sourceHealth, merkle: summary.merkle,
         review_candidates: summary.reviewCandidates,
         candidates: summary.chainDiff.candidateCount, readErrors: summary.chainDiff.readErrors,
       });
     }
+    if (report) return;
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const logFile = path.join(CONFIG.logDir, `sync-${timestamp}.json`);
     fs.writeFileSync(logFile, JSON.stringify(summary, null, 2));

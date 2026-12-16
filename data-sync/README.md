@@ -122,6 +122,7 @@ node scripts/daily-sync.js --dry-run
 
 **故障恢复**
 
+- 每轮查看 `logs/sync-<run_id>.json` 的输入与去重数、各源健康状态、Chainalysis 缺口、下架结果、实际写库计数、各阶段差异及读取错误。验收须在 `runtimeVerification.checks` 中分别确认 chain 与 public 未跳过且通过。`null` 表示未获数据。工件按运行编号上传，只含获准的统计字段，排除原始地址和报错文本。
 - 先查 `daily-publication.json`。只有 `active` 表示数据库已激活，`finalized` 仅表示在两个节点的同一终局区块核对过交易、名单、根和档案。存在待撤销地址时 `complete=false`。缓存或后续公开端点检查失败时，先核对已提交的版本和回执。
 - 在隔离目录将归档的 `sepolia-submissions.jsonl` 放入 `data-sync/logs/`，从 `data-sync` 执行 `node scripts/verify-daily-finality.js` 可只读复核原交易。单凭归档无法恢复私有清单或激活版本。原始证据和签名交易正文不上传到 Actions 工件。
 - 应用后端迁移 009 后，下一轮会先核实所有未完成版本的原始哈希，再按链上差异补全。只有意图、哈希缺失或终局不确定时会阻止新签名，需要核对原账号和 nonce。已经链上撤销但库内仍有旧标记的记录会在终局确认后修复。

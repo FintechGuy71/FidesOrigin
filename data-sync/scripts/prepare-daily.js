@@ -7,6 +7,7 @@ const { readHistory, prepare, appendRecord, recoveryRef } = require('../src/dail
 const { savePlan, journalPath, seal, report } = require('../src/dailyHandoff');
 const { verifyAll, submissions } = require('./verify-daily-finality');
 const { withBackend } = require('./push-to-backend-db');
+const { writeSyncReport } = require('../src/dailyEvidence');
 
 async function reconcile({ previous, prepared }, verify = verifyAll) {
   const prior = new Set([
@@ -49,6 +50,7 @@ async function prepareDaily({ contract, provider, currentRoot, batchSize, sancti
     },
     seal(summary) {
       const stage = seal({ release, journal, entries, summary }, env);
+      writeSyncReport(stage.acceptance, env);
       report(release, 'pending_finality');
       return stage;
     },

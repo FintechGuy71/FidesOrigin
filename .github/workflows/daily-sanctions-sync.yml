@@ -200,5 +200,6 @@ jobs:
             data-sync/logs/sepolia-finality.json
             data-sync/logs/daily-publication.json
             data-sync/logs/daily-preview.json
+            data-sync/logs/sync-${{ github.run_id }}.json
           retention-days: 30
           if-no-files-found: warn
