@@ -13,7 +13,7 @@ const { prepare } = require('./weekly-fatf');
 const primary = {
   url: 'https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html',
   asOf: '2026-10-30',
-  reviewedAt: '2026-12-16T14:34:31.763Z',
+  reviewedAt: '2026-12-16T14:46:17.668Z',
   blacklist: ['KP', 'IR', 'MM'],
   greylist: [
     'AO',
@@ -36,7 +36,7 @@ const primary = {
     'YE',
   ],
 };
-const prior = '1d93515fb439f60424f1e929808d23fc89efa268';
+const prior = '920ca07e04d0f90033686580957ab235242cf9f5';
 const repo = 'FintechGuy71/FidesOrigin';
 const start = 3995;
 const limits = [6904295n, 7733555n, 7457140n, 6681058n];
@@ -73,12 +73,12 @@ function reviewedRows(input, now = Date.now()) {
   fresh(now);
   checkInput(input, now);
   assert.equal(input.verification.asOf, primary.asOf);
-  assert.equal(input.ofac.version, '20261216121005-don');
-  assert.equal(input.ofac.checksum, '4d37b5ee76725f3987a63c8465e12da65f2c17b1');
-  assert.equal(input.ofac.bytes, 55488241);
+  assert.equal(input.ofac.version, '20261216141856-ntk');
+  assert.equal(input.ofac.checksum, '0f92f5c6ae442f7957d358e2e5fbfce22c5fb5d1');
+  assert.equal(input.ofac.bytes, 55453150);
   assert.equal(
     input.ofac.sha256,
-    '8e6b0660a90617c98dbed7c97cbb0ac95175cddad9c8dc682b95c5952838324f'
+    '831d50f8c7ac6be80570bf5e3fe6ca3cfb2e2ebd20e9a7e6dfd8d29e43c3b40b'
   );
   const rows = input.rows.map(({ address, iso2 }) => ({
     address,
@@ -176,6 +176,9 @@ async function preflight(input) {
 
 if (require.main === module) {
   const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  if (/^\d{14}-[a-z0-9]{3}$/.test(input.ofac?.version)) {
+    console.log('Collected public OFAC export', input.ofac.version);
+  }
   preflight(input)
     .then(({ before, report }) => {
       fs.mkdirSync('logs', { recursive: true });
