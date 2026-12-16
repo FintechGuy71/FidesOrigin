@@ -492,6 +492,12 @@ class RiskEngineService:
         score, level, factors, _ = await self.screen_address(address, chain, force_refresh)
         return score, level, factors
 
+    async def _read_policy(self, *, protect: bool = False) -> ScreeningPolicy:
+        if protect:
+            await self.rule_repo.lock_for_screening()
+        rows = await self.rule_repo.get_active_rules(include_overflow=True)
+        return ScreeningPolicy.from_active(rows)
+
     async def screen_address(
         self,
         address: str,
@@ -504,13 +510,19 @@ class RiskEngineService:
         read_only: bool = False,
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
         address = address.lower()
-        policy = ScreeningPolicy.from_active(await self.rule_repo.get_active_rules(include_overflow=True))
         daily = await DailyEvidence.load(self.db, chain)
+        # A versioned release always requires the registry. Read its policy only
+        # after the network call, so rules published while waiting are visible.
+        policy = await self._read_policy() if daily.manifest is None else None
         evidence = await daily.for_address(
-            address, chain, read_registry=any(rule.name == "sanctioned_list" for rule in policy.rules),
+            address, chain, read_registry=policy is None or any(
+                rule.name == "sanctioned_list" for rule in policy.rules
+            ),
             refresh=force_refresh or operation == "transfer",
         )
         await daily.lock_projection(self.db, chain)
+        if policy is None:
+            policy = await self._read_policy(protect=True)
         return await self._screen(
             address, chain, asset, operation, principal, policy, evidence, force_refresh, read_only,
         )
@@ -565,16 +577,21 @@ class RiskEngineService:
 
         try:
             async with asyncio.timeout_at(deadline):
-                policy = ScreeningPolicy.from_active(await self.rule_repo.get_active_rules(include_overflow=True))
                 daily = await DailyEvidence.load(self.db, chain)
-                read_registry = any(rule.name == "sanctioned_list" for rule in policy.rules)
+                if daily.manifest is None:
+                    policy = await self._read_policy()
+                read_registry = daily.manifest is not None or any(
+                    rule.name == "sanctioned_list" for rule in policy.rules
+                )
                 async with asyncio.TaskGroup() as group:
                     for address in dict.fromkeys(validated):
                         if address is not None:
                             group.create_task(observe(address))
                 await daily.lock_projection(self.db, chain)
-        except ConflictException:
-            snapshot_issue = "release_changed"
+                if daily.manifest is not None:
+                    policy = await self._read_policy(protect=True)
+        except ConflictException as exc:
+            snapshot_issue = "policy_changed" if exc.details.get("reason") == "policy_changed" else "release_changed"
             observed.clear()
         except TimeoutError:
             observed.clear()

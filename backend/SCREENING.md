@@ -20,6 +20,8 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 
 ## 规则
 
+有已验证版本时，先完成注册表查询，再在共享事务锁内读取最新策略。规则发布与筛查冲突时，单查返回 HTTP 409，批量返回 `evaluation_failed` 和 `policy_changed`，可在规则发布完成后重试。
+
 激活时检查可执行条件和最多 50 条的容量。只读筛查也检测历史超限、必备规则缺失或无法执行的条件。必备规则为 `sanctioned_list`、`scam_list`，条件均为空对象。`reported_address`、`high_frequency_transactions`、`new_address`、`large_amount_transfer` 分别接受单个正阈值 `min_reports`、`max_transactions_per_hour`、`min_days`、`threshold_eth`，也可用空对象沿用各自默认值。其他名称仅支持 `{"always_apply":true}`。启用时权重范围为 (0,1]，影响分范围为 (0,100]，最多两位小数。
 
 创建停用草稿走管理员认证的 `POST /api/v1/rules/drafts`，必须显式传 `is_active=false`。旧部署未提供该端点时应停止，禁止自动改投旧创建端点。

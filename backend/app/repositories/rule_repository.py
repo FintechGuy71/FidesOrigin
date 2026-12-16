@@ -57,13 +57,26 @@ class RuleRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def reserve_activation(self) -> None:
-        """Serialize admission, including concurrent writers competing for slot 50."""
+    async def _lock_mutation(self) -> None:
         await self.db.execute(
             select(func.pg_advisory_xact_lock(
                 func.hashtext("fidesorigin.risk_rules"), func.hashtext(func.current_schema())
             ))
         )
+
+    async def lock_for_screening(self) -> None:
+        """Pair a versioned screening read with all active policy writers."""
+        locked = await self.db.scalar(
+            select(func.pg_try_advisory_xact_lock_shared(
+                func.hashtext("fidesorigin.risk_rules"), func.hashtext(func.current_schema())
+            ))
+        )
+        if locked is not True:
+            raise ConflictException("Policy is updating. Retry screening", {"reason": "policy_changed"})
+
+    async def reserve_activation(self) -> None:
+        """Serialize admission, including concurrent writers competing for slot 50."""
+        await self._lock_mutation()
         active = await self.db.scalar(
             select(func.count(RiskRule.id)).where(RiskRule.is_active.is_(True))
         )
@@ -99,7 +112,7 @@ class RuleRepository:
         self,
         name: str,
         description: str | None = None,
-        rule_type: str = "",
+        rule_type: str = "PATTERN",
         category: str = "",
         condition: dict[str, object] | None = None,
         risk_weight: float = 1.0,
@@ -172,6 +185,8 @@ class RuleRepository:
             )
         if is_active and not rule.is_active:
             await self.reserve_activation()
+        elif rule.is_active:
+            await self._lock_mutation()
 
         # 检查名称冲突
         if name and name != rule.name:
@@ -208,9 +223,9 @@ class RuleRepository:
 
     async def delete(self, rule_id: int) -> None:
         """删除规则"""
-        rule = await self.get_by_id(rule_id)
-        if not rule:
-            raise NotFoundException("RiskRule", str(rule_id))
+        rule = await self._for_update(rule_id)
+        if rule.is_active:
+            await self._lock_mutation()
 
         await self.db.delete(rule)
         await self.db.flush()
@@ -223,6 +238,8 @@ class RuleRepository:
         if not rule.is_active:
             require_executable(rule.name, rule.condition, rule.risk_weight, rule.risk_score_impact)
             await self.reserve_activation()
+        else:
+            await self._lock_mutation()
         rule.is_active = not rule.is_active
         rule.updated_by = safe_audit_principal(updated_by)
         await self.db.flush()
@@ -296,6 +313,7 @@ class RuleRepository:
             .where(RiskRule.is_active.is_(True))
             .order_by(RiskRule.priority, RiskRule.id)
             .limit(self.MAX_ACTIVE_RULES + 1)
+            .execution_options(populate_existing=True)
         )
         rules = list(result.scalars().all())
         if len(rules) > self.MAX_ACTIVE_RULES:
