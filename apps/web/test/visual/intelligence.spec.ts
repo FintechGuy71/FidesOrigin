@@ -85,3 +85,30 @@ test('the source link opens the explanation and rechecks an older session observ
   await expect(page.locator('[data-risk-total]')).toHaveText('2,674');
   await expect(page.locator('#intelligence-method dd').last()).toBeVisible();
 });
+
+test('on mobile the floating button never covers an expanded metric or its source links', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/v1/public/stats*', (route) => route.fulfill({ json: publicStats }));
+  await page.goto('/cn/verification#intelligence-method');
+  const total = page.locator('#intelligence-method dd').last();
+  await expect(total).toBeVisible();
+  await total.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    window.scrollBy(0, rect.top + rect.height / 2 - (innerHeight - 46));
+  });
+  await expect
+    .poll(() =>
+      total.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        return document.elementFromPoint(rect.left + 6, rect.top + rect.height / 2) === node;
+      })
+    )
+    .toBeTruthy();
+  const scrollTop = page.locator('.scroll-top');
+  await expect(scrollTop).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(scrollTop).toBeVisible();
+});

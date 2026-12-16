@@ -166,6 +166,10 @@
     line-height: 1.65;
     scroll-margin-top: 5rem;
   }
+  body:has(.intelligence-method[open][data-in-view]) .scroll-top {
+    visibility: hidden;
+    pointer-events: none;
+  }
   .intelligence-method summary { padding-block: 1rem; font-weight: 550; cursor: pointer; }
   .intelligence-breakdown { display: grid; gap: 1.5rem 4rem; padding-block: .5rem 1rem; }
   .intelligence-breakdown p { color: var(--text-secondary); margin-bottom: 1rem; }

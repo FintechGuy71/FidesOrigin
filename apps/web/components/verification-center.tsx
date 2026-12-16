@@ -42,7 +42,15 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
     }
     showMethod();
     window.addEventListener("hashchange", showMethod);
-    return () => window.removeEventListener("hashchange", showMethod);
+    // The floating scroll control occupies the same right edge as the counts.
+    const observer = new IntersectionObserver(([entry]) => {
+      entry.target.toggleAttribute("data-in-view", entry.isIntersecting);
+    });
+    if (methodRef.current) observer.observe(methodRef.current);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("hashchange", showMethod);
+    };
   }, []);
   const contracts = [
     { name: "RiskRegistry", address: RISK_REGISTRY_ADDRESS, role: d.riskRegistryRole },
