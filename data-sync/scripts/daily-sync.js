@@ -1345,19 +1345,18 @@ class DailySyncService {
       console.log(`   🗄️  Backend DB URL source: ${backendUrlSource}`);
       const { pushToBackendDb } = require('./push-to-backend-db');
       try {
-        const batches = [[merged, delistResult.addresses || []]];
-        if (scamSnifferData.length) batches.push([scamSnifferData, []]);
-        for (const [batch, removed] of batches) {
-          const receipt = await pushToBackendDb(batch, removed);
-          backendDbResults.push(receipt);
-          if (!receipt || (!receipt.skipped &&
-              (receipt.upserted !== batch.length || receipt.delisted !== removed.length))) {
-            throw new Error('Missing or incomplete database write receipt');
-          }
-        }
-        if (backendDbResults.some(row => !row.skipped) &&
-            backendDbResults.some(row => row.skipped && row.reason !== 'empty')) {
-          throw new Error('Only part of the database sync completed');
+        // One transaction covers both sources. A cooling-down sanction must not
+        // be downgraded by a phishing record. A confirmed removal may retain it.
+        const pending = new Set((delistResult.rateLimited || []).map(item => item.address));
+        const riskOnly = scamSnifferData.filter(row => !pending.has(row.address));
+        const retained = new Set(riskOnly.map(row => row.address));
+        const removed = (delistResult.addresses || []).filter(address => !retained.has(address));
+        const batch = [...merged, ...riskOnly];
+        const receipt = await pushToBackendDb(batch, removed);
+        backendDbResults.push(receipt);
+        if (!receipt || (!receipt.skipped &&
+            (receipt.upserted !== batch.length || receipt.delisted !== removed.length))) {
+          throw new Error('Missing or incomplete database write receipt');
         }
       } catch {
         // AggregateError may have an empty message. Never derive success from
@@ -1368,7 +1367,7 @@ class DailySyncService {
     }
 
     // 5. 保存
-    this.saveDatabase(merged, dryRun);
+    if (dryRun || !backendDbError) this.saveDatabase(merged, dryRun);
     
     // 6. 汇总
     //    stats.sources 由注册表驱动 —— 新增源自动出现在汇总里，不会漏统计。
