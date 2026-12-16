@@ -6,6 +6,19 @@ const sources = ['hmt', 'ofac', 'openSanctions'];
 const exactSet = (actual, expected) => Array.isArray(actual) &&
   digest([...actual].sort()) === digest([...expected].sort());
 
+// ScreeningPolicy.from_active can hash an incomplete or unexecutable policy.
+// Only known evidence and scoring reasons are safe to accept before signing.
+const scoringReasons = ['address_history_unavailable', 'high_risk_score'];
+const readFallbacks = ['rpc_unavailable', 'registry_disabled', 'database_tag_fallback'];
+const bootstrapReasons = new Set([...scoringReasons, ...readFallbacks, 'no_confirmed_version']);
+const publishedReasons = new Set([
+  ...scoringReasons, 'risk_signals', 'community_unavailable', 'incomplete_release',
+  'pending_removal', 'source_review_required',
+]);
+const refreshReasons = new Set([
+  ...publishedReasons, ...readFallbacks, 'release_in_progress', 'evidence_outside_window',
+]);
+
 // Same canonical JSON contract as apps/api/lib/decision.js. The digest checks
 // integrity only. Compare the evidence to the independent database/chain view.
 function validScope(data, address) {
@@ -14,6 +27,7 @@ function validScope(data, address) {
   return data?.address === address && data.chain === 'sepolia' && !data.error_code &&
     s.schema_version === 'screening.v1' && s.address === address && s.chain === 'sepolia' &&
     s.operation === 'screen' && s.asset === null && s.transaction_authorized === false &&
+    typeof s.policy_version === 'string' && /^[0-9a-f]{64}$/.test(s.policy_version) &&
     typeof s.risk_score === 'string' && /^[0-9]+(?:\.[0-9]+)?$/.test(s.risk_score) &&
     Number.isFinite(score) && score >= 0 && score <= 100 && Number(s.risk_score) === score &&
     ['match', 'no_match', 'unknown'].includes(s.list_status) &&
@@ -26,6 +40,8 @@ function validScope(data, address) {
 function matchesDecision(data, address, { release, snapshot, pending, preflight }, now) {
   if (!validScope(data, address)) return false;
   const s = data.screening;
+  const reasons = !release ? bootstrapReasons : preflight ? refreshReasons : publishedReasons;
+  if (s.reason_codes.some(code => !reasons.has(code))) return false;
   const has = code => s.reason_codes.includes(code);
   if (!release) return preflight && s.data_version === null && has('no_confirmed_version') &&
     s.list_status === 'unknown' && s.quality === 'unavailable' && s.degraded && s.action !== 'allow';
@@ -61,17 +77,12 @@ function matchesDecision(data, address, { release, snapshot, pending, preflight 
       (!expired && has('community_unavailable') === community) ||
       ((quality !== 'valid' || !community) && !s.degraded)) return false;
 
-  const policyKnown = typeof s.policy_version === 'string' && s.policy_version.length > 0;
-  if (!preflight && (!policyKnown || s.reason_codes.some(code => ![
-    'community_unavailable', 'incomplete_release', 'pending_removal', 'source_review_required',
-    'address_history_unavailable', 'high_risk_score', 'risk_signals',
-  ].includes(code)))) return false;
   if (!preflight && ((member && data.risk_score < member.score) ||
       (communityHit && data.risk_score < 75))) return false;
   if (s.registry_flag === true || status === 'match') return s.action === 'block';
   if (data.risk_score >= 80) return s.action === 'block' && has('high_risk_score');
   if (s.action === 'allow') return status === 'no_match' && quality === 'valid' && !s.degraded &&
-    !s.reason_codes.length && s.registry_flag === false && communityHit === false && policyKnown;
+    !s.reason_codes.length && s.registry_flag === false && communityHit === false;
   return s.action === 'review' && s.reason_codes.length > 0 &&
     (s.degraded || has('risk_signals') || has('source_review_required'));
 }
