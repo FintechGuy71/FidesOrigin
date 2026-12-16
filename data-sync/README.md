@@ -101,7 +101,7 @@ node scripts/daily-sync.js --dry-run
 
 正式日更入口是主分支的 [Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml)。手动触发默认预演。预演不签名、不连写锁、不写后端库，允许使用缓存。三源在线且可读取链上名单时，预演与正式发布采用相同的待复核筛选规则。降级预演的 `review_candidates` 为 `null`，不能据此推断待复核地址为零。
 
-独立的非 Actions 本地写入命令保留原行为，不具备下述分步终局和版本激活保障。恢复时不可用它重放已提交交易。
+独立的非 Actions 本地写入命令保留原行为。在 Actions 外执行 `node scripts/daily-sync.js` 仍可能真实签名和写库，不受下述迁移 009 门禁、签名前后 PostgreSQL 日志确认、分步终局和版本激活保障约束。恢复时不可用它重放已提交交易。
 
 ### 4b. 管道行为说明（来源注册表 / 校验 / 增量写入）
 
