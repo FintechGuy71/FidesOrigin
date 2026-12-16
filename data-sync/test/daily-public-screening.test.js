@@ -124,6 +124,112 @@ function backendFor(ctx) {
   });
 }
 
+function registrySignal(row, score = 100) {
+  row.risk_score = score;
+  row.risk_factors = [{ name: 'registry_risk_signal', score, weight: score / 100 }];
+  Object.assign(row.screening, {
+    registry_flag: true, known_address: true, triggered_rule_ids: [],
+    action: 'block', risk_score: String(score),
+  });
+  row.screening.reason_codes.push('registry_risk_signal');
+}
+
+test('a confirmed UK-only hit remains blocked by the registry without claiming the OFAC rule', async t => {
+  const ctx = context();
+  ctx.release.manifest.members[member] = { score: 70, sources: ['hmt'], review: false };
+  ctx.release.version = digest(ctx.release.manifest);
+  let score = 70;
+  responses(t, ctx, row => {
+    if (row.address === member) registrySignal(row, score);
+  });
+  await preflight(checkPublic, backendFor(ctx));
+  assert.equal((await checkPublic(ctx)).pass, true);
+  score = 69;
+  assert.equal((await checkPublic(ctx)).pass, false);
+});
+
+test('an unconfirmed registry hit blocks even at a lower weight and can coexist with a real rule', async t => {
+  for (const ctx of [{}, context({ expired: true }), context({ pending: true })]) {
+    responses(t, ctx, row => {
+      if (row.address !== (ctx.release ? member : ZERO)) return;
+      registrySignal(row, 30);
+      row.risk_factors.push({ name: 'reported_address', weight: 1, score: 10 });
+      row.screening.triggered_rule_ids.push(7);
+      row.risk_score = 40;
+      row.screening.risk_score = '40.0';
+    });
+    await preflight(checkPublic, backendFor(ctx));
+    assert.equal((await checkPublic(ctx)).pass, false);
+    t.mock.restoreAll();
+  }
+});
+
+test('an independent registry signal cannot fabricate OFAC attribution, coverage or rule execution', async t => {
+  const ctx = context();
+  responses(t, ctx, row => { if (row.address === member) registrySignal(row); });
+  await assert.rejects(preflight(checkPublic, backendFor(ctx)), /public/);
+  assert.equal((await checkPublic(ctx)).pass, false);
+  t.mock.restoreAll();
+
+  let change;
+  responses(t, {}, row => {
+    registrySignal(row);
+    change(row.screening, row);
+  });
+  for (change of [
+    s => { s.registry_flag = false; }, s => { s.action = 'review'; }, s => { s.action = 'allow'; },
+    s => { s.sources = ['ofac']; }, s => { s.covered_sources = ['ofac']; },
+    s => { s.block_hash = ctx.snapshot.block_hash; }, s => { s.triggered_rule_ids = [7]; },
+    s => { s.reason_codes.pop(); }, s => { s.reason_codes.push('unexecutable_rule'); },
+    s => { s.reason_codes.push('ofac_coverage_unavailable'); },
+    (_, row) => { row.risk_factors = []; }, (_, row) => { row.risk_factors[0].weight = 0; },
+    (_, row) => { row.risk_factors[0].weight = 0.1; },
+    (_, row) => { row.risk_factors[0].score = 30; },
+    (_, row) => { row.risk_factors[0].name = 'sanctioned_list'; },
+  ]) await assert.rejects(preflight(checkPublic, backendFor({})), /public/, change.toString());
+});
+
+function databaseSignal(row, scoped = true) {
+  row.tags = ['sanctioned'];
+  row.risk_score = 90;
+  row.risk_factors = [{ name: scoped ? 'database_risk_signal' : 'sanctioned_list', weight: 0.9, score: 90 }];
+  Object.assign(row.screening, {
+    registry_flag: null, known_address: true, triggered_rule_ids: scoped ? [] : [9],
+    list_status: 'unknown', quality: 'unavailable', degraded: true, action: 'block', risk_score: '90.0',
+  });
+  row.screening.reason_codes.push('rpc_unavailable', 'database_tag_fallback', 'high_risk_score');
+}
+
+test('a real database tag is only a fallback during a failed registry read, never publication proof', async t => {
+  for (const ctx of [{}, context()]) {
+    for (const scoped of [true, false]) {
+      responses(t, ctx, row => {
+        if (row.address === (ctx.release ? member : ZERO)) databaseSignal(row, scoped);
+      });
+      await preflight(checkPublic, backendFor(ctx));
+      assert.equal((await checkPublic(ctx)).pass, false);
+      t.mock.restoreAll();
+    }
+  }
+});
+
+test('a database signal requires the exact tag, failed read, matching score and no invented rule', async t => {
+  let change;
+  responses(t, {}, row => {
+    databaseSignal(row);
+    change(row.screening, row);
+  });
+  for (change of [
+    (_, row) => { row.tags = ['not-sanctioned']; }, (_, row) => { row.risk_factors = []; },
+    s => { s.known_address = false; },
+    s => { s.registry_flag = false; }, s => { s.action = 'allow'; }, s => { s.action = 'review'; },
+    s => { s.reason_codes = s.reason_codes.filter(r => r !== 'database_tag_fallback'); },
+    s => { s.reason_codes = s.reason_codes.filter(r => r !== 'rpc_unavailable'); },
+    s => { s.reason_codes = s.reason_codes.filter(r => r !== 'high_risk_score'); },
+    s => { s.triggered_rule_ids = [9]; }, s => { s.reason_codes.push('registry_risk_signal'); },
+  ]) await assert.rejects(preflight(checkPublic, backendFor({})), /public/, change.toString());
+});
+
 test('bootstrap and refresh cannot mask policy issues even with a valid digest and a safe action', async t => {
   for (const ctx of [{}, context(), context({ expired: true }), context({ pending: true })]) {
     let issue;
@@ -136,6 +242,7 @@ test('bootstrap and refresh cannot mask policy issues even with a valid digest a
     for (issue of [
       'unexecutable_rule', 'missing_required_rules', 'rules_truncated', 'invalid_rule_weight',
       'policy_unavailable', 'policy_read_failed', 'policy_changed', 'evaluation_failed', 'registry_disabled',
+      'ofac_coverage_unavailable', 'database_tag_fallback',
     ]) {
       await assert.rejects(preflight(checkPublic, backendFor(ctx)), /public/, issue);
     }
