@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { recoverAddress } from 'ethers';
+import { Interface, recoverAddress } from 'ethers';
 import {
+  checkPilotCall,
+  PILOT_ASSET_ABI,
   buildPilotIntent,
   buildPilotPermit,
   buildPilotRelease,
@@ -61,11 +63,110 @@ describe('PilotAsset typed data', () => {
   });
 });
 
+const limits = {
+  ...domain,
+  executor: intent.executor,
+  payer: intent.from,
+  recipient: intent.to,
+  issuer: intent.issuer,
+  issuerEpoch: 1,
+  maxAmount: '100',
+  dataVersion: 1,
+  policyVersion: 1,
+  validAfter: intent.validAfter,
+  validUntil: intent.deadline,
+};
+
+describe('read-only wallet constraints', () => {
+  const abi = new Interface(PILOT_ASSET_ABI);
+  const message = buildPilotIntent(domain, intent).message;
+  // Opaque placeholders. Matching a local policy does not validate signatures.
+  const encode = (fields = {}) =>
+    abi.encodeFunctionData('executeTransfer', [{ ...message, ...fields }, '0x01', '0x02']);
+  const call = {
+    from: intent.executor,
+    to: domain.verifyingContract,
+    chainId: domain.chainId,
+    value: 0,
+    data: encode(),
+  };
+  const now = intent.validAfter;
+
+  it('reports only a local match for the exact single call', () => {
+    expect(checkPilotCall(call, limits, now)).toEqual({
+      matches: true,
+      transactionAuthorized: false,
+      reasonCode: 'within_limits',
+    });
+  });
+
+  it('rejects a wrapper, batch, re-delegation, wrong executor, asset, chain, or native value', () => {
+    for (const change of [
+      { calls: [call] },
+      { delegatecall: true },
+      { authorizationList: [] },
+      { operation: 1 },
+      { to: intent.from },
+      { from: intent.to },
+      { chainId: 11155111 },
+      { value: 1 },
+      { data: '0xdeadbeef' + call.data.slice(10) },
+      { data: call.data + '00' },
+      { data: call.data.slice(0, -2) + '01' },
+      { data: encode({ selector: '0xdeadbeef' }) },
+    ])
+      expect(checkPilotCall({ ...call, ...change }, limits, now).matches).toBe(false);
+  });
+
+  it('rejects altered calldata fields or expired or looser limits', () => {
+    for (const field of [
+      { to: intent.executor },
+      { from: intent.executor },
+      { executor: intent.to },
+      { amount: '101' },
+      { issuer: intent.executor },
+      { issuerEpoch: 2 },
+      { dataVersion: 2 },
+      { policyVersion: 2 },
+      { deadline: intent.deadline + 1 },
+    ])
+      expect(checkPilotCall({ ...call, data: encode(field) }, limits, now).matches).toBe(false);
+    for (const time of [now - 1, intent.deadline])
+      expect(checkPilotCall(call, limits, time).matches).toBe(false);
+    expect(checkPilotCall(call, { ...limits, maxAmount: '99' }, now).matches).toBe(false);
+    expect(checkPilotCall(call, { ...limits, validAfter: now + 1 }, now + 2).matches).toBe(false);
+  });
+});
+
 // Do not commit signatures. Supply the output of apps/contracts/scripts/rehearse-pilot.js.
 const path = process.env.FIDES_PILOT_VECTOR;
 if (path) {
   const vector = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
   describe('Hardhat EDR rehearsal', () => {
+    it('accepts only the exact direct EDR transaction within wallet constraints', () => {
+      const { chainId, receipt, intent, calldata: data, blockTime, release } = vector;
+      const call = { chainId, from: receipt.from, to: receipt.to, value: 0, data };
+      const expected = {
+        ...vector.domain,
+        executor: intent.executor,
+        payer: intent.from,
+        recipient: intent.to,
+        issuer: intent.issuer,
+        issuerEpoch: intent.issuerEpoch,
+        maxAmount: '100',
+        dataVersion: release.dataVersion,
+        policyVersion: release.policyVersion,
+        validAfter: release.validAfter,
+        validUntil: release.validUntil,
+      };
+      expect(checkPilotCall(call, expected, blockTime)).toMatchObject({
+        matches: true,
+        transactionAuthorized: false,
+      });
+      expect(checkPilotCall({ ...call, data: data + '00' }, expected, blockTime).matches).toBe(
+        false
+      );
+    });
     it('checks issuer epoch, witnesses, release and qualifications against an independent snapshot', () => {
       const snapshot = {
         chainId: vector.chainId,
