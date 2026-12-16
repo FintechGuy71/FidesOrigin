@@ -117,12 +117,74 @@ test('bootstrap preflight checks the scoped protocol without assuming a list or 
   await assert.rejects(preflight(checkPublic, async () => ({ previous: null, prepared: [] })), /public/);
 });
 
+function backendFor(ctx) {
+  return async () => ({
+    previous: ctx.release ? { ...ctx.release, ...ctx.snapshot } : null,
+    prepared: ctx.pending ? [{}] : [],
+  });
+}
+
+test('bootstrap and refresh cannot mask policy issues even with a valid digest and a safe action', async t => {
+  for (const ctx of [{}, context(), context({ expired: true }), context({ pending: true })]) {
+    let issue;
+    responses(t, ctx, ({ screening }) => {
+      // Keep a block on an official match, or degrade the bootstrap sample to review.
+      if (screening.address !== (ctx.release ? member : ZERO)) return;
+      screening.degraded = true;
+      screening.reason_codes.push(issue);
+    });
+    for (issue of [
+      'unexecutable_rule', 'missing_required_rules', 'rules_truncated', 'invalid_rule_weight',
+      'policy_unavailable', 'policy_read_failed', 'policy_changed', 'evaluation_failed',
+    ]) {
+      await assert.rejects(preflight(checkPublic, backendFor(ctx)), /public/, issue);
+    }
+    t.mock.restoreAll();
+  }
+});
+
+test('every preflight needs a real policy version, even before the first data release', async t => {
+  for (const ctx of [{}, context({ expired: true }), context({ pending: true })]) {
+    let version;
+    responses(t, ctx, ({ screening }) => { screening.policy_version = version; });
+    for (version of [null, undefined, '', '   ', 42, 'draft', 'g'.repeat(64), ['3'.repeat(64)]]) {
+      await assert.rejects(preflight(checkPublic, backendFor(ctx)), /public/, String(version));
+    }
+    t.mock.restoreAll();
+  }
+});
+
+test('preflight refuses policy read errors and policy drift across valid samples', async t => {
+  t.mock.method(global, 'fetch', async () => Response.json({}, { status: 503 }));
+  await assert.rejects(preflight(checkPublic, backendFor({})), /HTTP 503/);
+  t.mock.restoreAll();
+  const ctx = context({ pending: true });
+  responses(t, ctx, ({ screening }) => {
+    if (screening.address === member) screening.policy_version = '4'.repeat(64);
+  });
+  await assert.rejects(preflight(checkPublic, backendFor(ctx)), /public/);
+});
+
+test('preflight accepts known data fallbacks alongside an executable policy', async t => {
+  responses(t, {}, ({ screening }) => {
+    screening.registry_flag = null;
+    screening.reason_codes.push('rpc_unavailable', 'address_history_unavailable');
+  });
+  await preflight(checkPublic, backendFor({}));
+  t.mock.restoreAll();
+  const ctx = context({ expired: true, pending: true });
+  responses(t, ctx, ({ screening }) => {
+    screening.quality = 'stale';
+    screening.reason_codes.push('release_in_progress', 'community_unavailable');
+  });
+  await preflight(checkPublic, backendFor(ctx));
+  assert.equal((await checkPublic(ctx)).pass, false);
+});
+
 test('an expired or interrupted release can be refreshed only when preflight reports that exact safe degradation', async t => {
   for (const options of [{ expired: true }, { pending: true }]) {
     const ctx = context(options);
-    const backend = async () => ({
-      previous: { ...ctx.release, ...ctx.snapshot }, prepared: ctx.pending ? [{}] : [],
-    });
+    const backend = backendFor(ctx);
     responses(t, ctx);
     await preflight(checkPublic, backend);
     assert.equal((await checkPublic(ctx)).pass, false);
