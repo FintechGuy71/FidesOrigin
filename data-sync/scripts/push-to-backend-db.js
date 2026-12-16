@@ -7,6 +7,8 @@
 
 const { Client } = require('pg');
 const { sharedRiskLevel, tagsForEntry } = require('../src/riskGrading');
+const { databaseChanges, validateFinality } = require('../src/dailyRelease');
+const { activate, readHistory } = require('../src/dailyStore');
 
 function backendClient(url, env = process.env) {
   const ssl = env.DB_SSL === 'disable'
@@ -16,6 +18,19 @@ function backendClient(url, env = process.env) {
         ...(env.DB_SSL_CA ? { ca: env.DB_SSL_CA } : {}),
       };
   return new Client({ connectionString: url, ssl, connectionTimeoutMillis: 20000 });
+}
+
+async function withBackend(operation) {
+  if (!process.env.BACKEND_DATABASE_URL) throw Error('Backend database must be configured');
+  const client = backendClient(process.env.BACKEND_DATABASE_URL);
+  try {
+    await client.connect();
+    return await operation(client);
+  } catch {
+    throw Error('Backend publication history could not be read or persisted');
+  } finally {
+    await client.end();
+  }
 }
 
 // Same role, relation and TLS policy as the live upsert, without mutating a row.
@@ -106,6 +121,8 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
 
   const chain = process.env.BACKEND_CHAIN || 'sepolia';
   if (!/^[a-z0-9_-]+$/i.test(chain)) throw new Error('Invalid BACKEND_CHAIN');
+  const publication = options.publication;
+  if (publication && chain !== publication.release.manifest.chain) throw Error('Wrong publication chain');
   const addresses = [...entries.map(row => row.address), ...delistedAddresses].map(a => a.toLowerCase());
   if (new Set(addresses).size !== addresses.length) throw new Error('Duplicate or conflicting backend update');
 
@@ -190,6 +207,14 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
       console.log(`   🗑️ Zeroing ${delistedAddresses.length} delisted addresses...`);
       const now = new Date().toISOString();
       for (const addr of delistedAddresses) {
+        if (publication?.release.manifest.repair.includes(addr)) {
+          // Only an older, recorded removal whose *finalized* profile is now
+          // zero may repair a missing tombstone. A first zero-row write fails.
+          await client.query(`INSERT INTO address_risks
+            (id, address, chain, risk_score, risk_level, tags, status, last_updated_at, report_count)
+            VALUES (gen_random_uuid(), $1, $2, 0, $3, '[]'::jsonb, 'CONFIRMED', $4, 0)
+            ON CONFLICT (address, chain) DO NOTHING`, [addr, chain, DELISTED_RISK_LEVEL, now]);
+        }
         const result = await client.query(
           `UPDATE address_risks
              SET risk_score = 0, risk_level = $4, tags = '[]'::jsonb,
@@ -205,6 +230,15 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
       console.log(`   ✅ ${delisted} delisted addresses zeroed`);
     }
 
+    if (publication) {
+      const { release, journal, proof } = publication;
+      validateFinality(release, journal, proof);
+      if (release.storage === 'postgres') {
+        await activate(client, release, journal, proof.snapshot);
+      } else if ((await readHistory(client)).storage !== 'compatibility') {
+        throw Error('Journal schema changed during publication');
+      }
+    }
     await client.query('COMMIT');
     console.log(`   ✅ Backend DB sync complete: ${upserted} upserted, ${delisted} delisted`);
     return { upserted, delisted };
@@ -214,6 +248,16 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
   } finally {
     await client.end();
   }
+}
+
+async function publishFinalized(release, journal, proof) {
+  validateFinality(release, journal, proof);
+  const { entries, removed } = databaseChanges(release.manifest);
+  const receipt = await pushToBackendDb(entries, removed, { publication: { release, journal, proof } });
+  if (receipt.upserted !== entries.length || receipt.delisted !== removed.length) {
+    throw Error('Missing publication receipt');
+  }
+  return receipt;
 }
 
 // 独立运行：node scripts/push-to-backend-db.js（读 cache/risk-database.json）
@@ -233,4 +277,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { pushToBackendDb, requireBackend };
+module.exports = { pushToBackendDb, requireBackend, withBackend, publishFinalized };

@@ -86,3 +86,27 @@ test('a missing source, a stale release or a conflicting list cannot activate', 
   assert.equal(report.status, 'prepared');
   assert.ok(!JSON.stringify(report).includes(a));
 });
+
+test('a finalized snapshot can activate only its original run, signed journal and complete membership', () => {
+  const { validateFinality } = require('../src/dailyRelease');
+  const release = plan([row(a, ofac), row(b, hmt, open)]);
+  const proof = {
+    version: release.version, chainId: 11155111, verified: [], journal_digest: digest([]),
+    snapshot: { readers: ['one', 'two'], block_number: 123, block_hash: '0x' + 'a'.repeat(64),
+      verified_profiles: 2, profile_digest: '1'.repeat(64) },
+  };
+  const at = Date.parse(observedAt);
+  validateFinality(release, [], proof, at);
+  for (const change of [
+    p => { p.version = 'f'.repeat(64); },
+    p => { p.chainId = 1; },
+    p => { p.snapshot.verified_profiles--; },
+    p => { p.snapshot.readers = ['one', 'one']; },
+    p => { p.snapshot.block_hash = null; },
+    p => { p.journal_digest = 'a'.repeat(64); },
+  ]) {
+    const bad = structuredClone(proof);
+    change(bad);
+    assert.throws(() => validateFinality(release, [], bad, at), /finality/);
+  }
+});
