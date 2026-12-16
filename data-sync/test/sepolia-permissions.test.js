@@ -385,3 +385,33 @@ test('a wallet signing for a different account cannot broadcast a valid-looking 
   assert.equal(op.sent.length, 0);
   assert.deepEqual(op.recorded.map(row => row.phase), ['intent']);
 });
+
+test('a complete daily plan that exceeds the shared fee cap fails before the first signature', async () => {
+  const { estimatePlan } = require('../src/sepoliaPermissions');
+  const op = mockOperator({
+    estimateGas: async () => 12000000n,
+    getFeeData: async () => ({ maxFeePerGas: 1000000000n, maxPriorityFeePerGas: 1n }),
+  });
+  const rows = [1, 2, 3, 4].map(n => ({ ...entries[0], address: '0x' + String(n).repeat(40) }));
+  const manifest = { root, changed: rows.map(row => row.address), removed: [], repair: [] };
+  await assert.rejects(estimatePlan(op.signer.provider, manifest, root, rows, new Map(), 1), /budget/);
+  assert.deepEqual(op.sent, []);
+  assert.deepEqual(op.recorded, []);
+});
+
+test('the prepared call set binds the current nonce, exact input and original signing scope', async t => {
+  const { estimatePlan } = require('../src/sepoliaPermissions');
+  const op = mockOperator();
+  const manifest = { root, changed: [account], removed: [removed], repair: [] };
+  const calls = await estimatePlan(op.signer.provider, manifest, id('previous'), entries, new Map(), 50);
+  assert.deepEqual(calls.map(call => [call.kind, call.nonce]), [['profiles', 5], ['merkle', 6], ['delist', 7]]);
+  t.mock.getter(Transaction.prototype, 'from', () => owner);
+  const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
+  p.setPlan(entries, root, new Map(), calls);
+  await assert.rejects(p.runner.sendTransaction(publish), /planned call/);
+  assert.equal(op.recorded.length, 0);
+  await p.runner.sendTransaction(batch);
+  assert.equal(op.sent.length, 1);
+  await assert.rejects(p.runner.sendTransaction(publish), /nonce/);
+  assert.equal(op.sent.length, 1);
+});

@@ -155,6 +155,11 @@ function validateFinality(release, journal, proof, now) {
   const { manifest: m } = release;
   const s = proof.snapshot;
   const signed = journal.filter(row => row.phase === 'signed');
+  if (m.calls) {
+    insist(m.calls.length === signed.length && m.calls.every((call, i) =>
+      signed[i].kind === call.kind && signed[i].dataHash === call.dataHash &&
+      signed[i].nonce === call.nonce), 'incomplete planned calls at finality');
+  }
   insist(proof.version === release.version && proof.chainId === m.chain_id &&
     proof.journal_digest === digest(journal) && Array.isArray(proof.verified) &&
     proof.verified.length === signed.length && proof.verified.every((row, i) =>
@@ -191,6 +196,7 @@ function publicEvidence({ version, manifest: m }, status) {
       added: s.added.length, withdrawn: s.withdrawn.length, healthy: s.healthy,
     }])),
     changed: m.changed.length, removed: m.removed.length, repaired: m.repair.length,
+    planned_calls: m.calls?.length ?? null,
     pending_removals: m.pending_removals.length, review_candidates: m.review_candidates.length,
   };
 }

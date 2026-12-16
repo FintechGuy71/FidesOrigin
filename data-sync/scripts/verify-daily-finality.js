@@ -156,7 +156,15 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
     let highest = 0;
     const first = new Map();
     for (const row of rows) {
-      const r = await read(url, 'eth_getTransactionReceipt', [row.hash]);
+      const receiptDeadline = Math.min(deadline, Date.now() + 180000);
+      let r;
+      do {
+        r = await read(url, 'eth_getTransactionReceipt', [row.hash], { pendingReceipt: true });
+        if (r === null) {
+          check(Date.now() < receiptDeadline, 'pending receipt, reconcile the original hash');
+          await sleep(5000);
+        }
+      } while (r === null);
       check(
         r.status === '0x1' && r.transactionHash === row.hash && Number(r.blockNumber) > 0,
         'receipt'
