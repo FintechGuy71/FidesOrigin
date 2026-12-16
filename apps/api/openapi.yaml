@@ -1615,6 +1615,10 @@ components:
       type: object
       required: [name, rule_type, category, condition]
       properties:
+        is_active:
+          type: boolean
+          default: true
+          description: Set false for an inactive draft. The gateway uses the draft-only backend route.
         name:
           type: string
           minLength: 3
@@ -1623,8 +1627,9 @@ components:
             Must be one of the six strategies the backend engine can execute
             (reported_address, high_frequency_transactions, new_address,
             large_amount_transfer, sanctioned_list, scam_list), unless
-            condition.always_apply is true. Otherwise the gateway returns 400
-            NON_EXECUTABLE_RULE.
+            condition is exactly {always_apply: true}. Additional unimplemented conditions
+            can be saved as inactive drafts. Activation validates the full merged rule,
+            score, weight and capacity (at most 50 active rules).
         description:
           type: string
           maxLength: 1000

@@ -195,3 +195,16 @@ test('scoped checks reject silently dropped, misbound or authorizing upstream re
     assert.equal(output.statusCode, 502);
   }
 });
+
+test('only explicit inactive drafts can store an unsupported single condition', async t => {
+  const rule = { name: 'future_rule', rule_type: 'PATTERN', category: 'compliance', condition: { future: true } };
+  const call = t.mock.method(global, 'fetch', async () => Response.json({ id: 2, is_active: false }, { status: 201 }));
+  for (const is_active of [true, undefined, 'false', 0, false]) {
+    const response = res();
+    await rulesHandler(req('POST', { ...rule, is_active }, {}, true), response);
+    assert.equal(response.statusCode, is_active === false ? 201 : 400);
+  }
+  assert.equal(call.mock.callCount(), 1);
+  assert.match(String(call.mock.calls[0].arguments[0]), /\/api\/v1\/rules\/drafts$/);
+  assert.equal(JSON.parse(String(call.mock.calls[0].arguments[1].body)).is_active, false);
+});
