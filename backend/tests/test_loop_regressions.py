@@ -258,7 +258,7 @@ async def test_auth_verification_failure_does_not_leak_quota(monkeypatch: pytest
     async def fail_verify(_key: str, _db: AsyncSession) -> None:
         raise ConnectionError("auth store unavailable")
 
-    monkeypatch.setattr(security, "verify_api_key", fail_verify)
+    monkeypatch.setattr(security, "verify_api_key_record", fail_verify)
     monitor._pending_auth_count = 0
     ws = FakeWebSocket([json.dumps({"type": "auth", "api_key": "secret"})])
     await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, AsyncSession(), WebSocketManager())
@@ -475,10 +475,11 @@ async def test_websocket_event_type_filtering() -> None:
 async def test_subscribe_and_partial_update_preserve_protocol_state(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.controllers import monitor
     from app.core import security
+    from app.models import APIKey
     from app.services.websocket_manager import WebSocketManager
 
-    async def valid_key(_key: str, _db: AsyncSession) -> bool:
-        return True
+    async def valid_key(_key: str, _db: AsyncSession) -> APIKey:
+        return APIKey(id=701)
 
     class EmptyRepository:
         async def get_by_address(self, _address: str) -> None:
@@ -488,7 +489,7 @@ async def test_subscribe_and_partial_update_preserve_protocol_state(monkeypatch:
         def get_address_repository(self, _db: AsyncSession) -> EmptyRepository:
             return EmptyRepository()
 
-    monkeypatch.setattr(security, "verify_api_key", valid_key)
+    monkeypatch.setattr(security, "verify_api_key_record", valid_key)
     monkeypatch.setattr(monitor, "get_container", lambda: Container())
     ws = FakeWebSocket(
         [
@@ -511,3 +512,113 @@ async def test_subscribe_and_partial_update_preserve_protocol_state(monkeypatch:
     assert updates[1]["event_types"] == ["transaction"]
     assert updates[1]["addresses"] == [VALID_ADDRESS]
     assert monitor._pending_auth_count == 0
+
+
+@pytest.mark.asyncio
+async def test_monitor_rejects_cross_tenant_and_cross_version_publication() -> None:
+    from app.schemas import MonitorScope, MonitorStreamMessage, MonitorSubscription
+    from app.services.websocket_manager import WebSocketManager
+
+    manager = WebSocketManager()
+    scope = MonitorScope(
+        chain="sepolia",
+        asset="native",
+        purpose="fund",
+        policy_version="a" * 64,
+        data_version="b" * 64,
+    )
+    ws = FakeWebSocket()
+    await manager.connect(
+        ws, "own", MonitorSubscription(addresses=[VALID_ADDRESS], tenant_id=4, scope=scope)
+    )
+    others = [
+        (5, scope),
+        (4, None),
+        (4, scope.model_copy(update={"chain": "ethereum"})),
+        (4, scope.model_copy(update={"asset": VALID_ADDRESS})),
+        (4, scope.model_copy(update={"purpose": "wallet"})),
+        (4, scope.model_copy(update={"policy_version": "f" * 64})),
+        (4, scope.model_copy(update={"data_version": "c" * 64})),
+    ]
+    for index, (tenant, other) in enumerate(others):
+        await manager.connect(
+            FakeWebSocket(),
+            f"other{index}",
+            MonitorSubscription(addresses=[VALID_ADDRESS], tenant_id=tenant, scope=other),
+        )
+    msg = MonitorStreamMessage(
+        type="risk_alert",
+        data={"address": VALID_ADDRESS, "risk_score": 88},
+        scope=scope,
+        tenant_id=4,
+    )
+    assert await manager.broadcast_to_address(VALID_ADDRESS, msg) == 1
+    assert await manager.broadcast(msg) == 1
+    assert not await manager.send_message("other0", msg)
+    assert len(ws.sent) == 2 and "tenant_id" not in json.dumps(ws.sent)
+    assert ws.sent[0]["scope"] == scope.model_dump()
+    assert not await manager.broadcast(
+        MonitorStreamMessage(type="risk_alert", data={"address": VALID_ADDRESS, "chain": "sepolia"})
+    )
+    assert (
+        await manager.broadcast(
+            MonitorStreamMessage(type="risk_alert", data={"address": VALID_ADDRESS})
+        )
+        == 1
+    )
+    assert len(ws.sent) == 2
+
+
+@pytest.mark.asyncio
+async def test_scoped_stream_uses_verified_record_and_ignores_unscoped_history(
+    db_session: AsyncSession,
+) -> None:
+    from app.controllers import monitor
+    from app.schemas import MonitorSubscription
+    from app.services.websocket_manager import WebSocketManager
+    from tests.test_api import create_test_api_key
+
+    manager = WebSocketManager()
+    tenant = await create_test_api_key(db_session, key="synthetic-stream")
+    await manager.connect(
+        FakeWebSocket(),
+        "unrelated",
+        MonitorSubscription(tenant_id=tenant.id + 1, addresses=[VALID_ADDRESS]),
+    )
+    scope = {
+        "chain": "sepolia",
+        "asset": "native",
+        "purpose": "fund",
+        "data_version": "d" * 64,
+        "policy_version": "e" * 64,
+    }
+    auth = {"type": "auth", "api_key": "synthetic-stream", "scope": scope}
+    for bad in (
+        {**auth, "scope": {**scope, "chain": "other"}},
+        {**auth, "scope": {**scope, "tenant_id": tenant.id + 1}},
+        {**auth, "tenant_id": tenant.id + 1},
+    ):
+        rejected = FakeWebSocket([json.dumps(bad)])
+        await monitor.monitor_stream(rejected, VALID_ADDRESS, 0, db_session, manager)
+        assert rejected.closed and rejected.closed[0] == 4001
+
+    ws = FakeWebSocket(
+        [
+            json.dumps(auth),
+            json.dumps({"type": "update_subscription", "min_risk_score": 5}),
+            json.dumps({"type": "update_subscription", "scope": {**scope, "purpose": "different"}}),
+            json.dumps({"type": "get_stats"}),
+        ]
+    )
+    await monitor.monitor_stream(ws, VALID_ADDRESS, 0, db_session, manager)
+    frames = [frame["data"] for frame in ws.sent if isinstance(frame["data"], dict)]
+    assert [frame["event"] for frame in frames] == [
+        "connected",
+        "subscription_updated",
+        "error",
+        "stats",
+    ]
+    assert frames[0]["subscribed_scope"] == scope
+    assert frames[-1]["stats"]["connections"] == [frames[0]["client_id"]]
+    assert "unrelated" not in json.dumps(ws.sent)
+    assert not db_session.in_transaction()

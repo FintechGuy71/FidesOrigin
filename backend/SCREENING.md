@@ -57,3 +57,9 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 - 将 `action` 改为 `history` 并去掉 `observation`，可取最近 100 条回执和到期标记。人审动作同样不传观察，另传最新的 `expected_event_id` 和外部依据的 `evidence_digest`（64 位小写十六进制摘要）。保留外部依据供复核。
 - 支持 `review`、`escalate`、`appeal`、`request_correction`、`confirm_correction`、`acknowledge_notice` 和 `close`。申请更正后先提交新的观察，确认更正后需记录已通知的依据才能结案。人审通过、确认更正和结案前重新筛查并核对版本及凭证新鲜度。`MONITOR_CREDENTIAL_MAX_AGE_SECONDS` 默认 3600 秒，另受凭证自身有效期限制。
 - 命令记录人工处置过程，不发通知、不放行交易、不冻结或转移资产。没有新的公开写接口。
+
+## WebSocket 范围
+
+`/api/v1/monitor/stream` 的原有认证帧可增加 `scope`，其中包含 `chain`、`asset`（小写）、`purpose`、`data_version` 和 `policy_version`。服务端仅从已核验的 API 密钥记录确定租户。切换范围需要重新认证。同地址只有在租户和全部范围字段匹配时才能接收对应的定向消息。原有无范围订阅仅接收无版本的 Ethereum 公共地址消息。连接统计仅显示同一密钥的连接。
+
+这是进程内路由。调用方需为版本化消息显式提供 `MonitorStreamMessage` 的 `tenant_id`、`scope` 和 `data.address`。系统不在各进程间自动转发，也不自动广播内部复核回执。
