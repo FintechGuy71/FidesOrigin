@@ -149,6 +149,16 @@ test('a dry run can preview cached OFAC profiles without Redis, but a live run m
   assert.equal(result.chain.toWrite, 1);
   assert.equal(result.backendDb.status, 'not_run');
 
+  service.fetchOpenSanctions = async () => [
+    { address: '0x' + '2'.repeat(40), source: 'OPEN_SANCTIONS', riskScore: 100 },
+  ];
+  const review = await service.run(true);
+  assert.equal(review.reviewCandidates, 1);
+  assert.equal(review.stats.merged, 1);
+  assert.equal(review.chain.toWrite, 1);
+  assert.equal(review.backendDb.status, 'not_run');
+  service.fetchOpenSanctions = async () => [];
+
   service.primarySourceOk = false;
   service.loadLocalCache = () => [];
   service.fetchOFAC = async () => [{ address, source: 'OFAC_SDN_ADVANCED_STATIC', riskScore: 100 }];
