@@ -103,3 +103,8 @@ jobs:
           echo "✅ GitHub Packages serves @fintechguy71/fidesorigin-sdk@$PUBLISHED_VERSION"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install the exact registry version into a clean consumer
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/check-published-sdk.sh sdk

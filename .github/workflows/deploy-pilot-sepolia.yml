@@ -1,0 +1,127 @@
+name: Frozen Sepolia pilot
+run-name: Frozen Sepolia pilot / ${{ inputs.confirm }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Reviewed full main commit SHA
+        type: string
+        required: true
+      start_nonce:
+        description: Agreed latest and pending nonce from two independent Sepolia RPCs
+        type: string
+        required: true
+      confirm:
+        description: Only CREATE_FROZEN_PILOT can submit. PLAN uses no signing key.
+        type: choice
+        required: true
+        default: PLAN
+        options: [PLAN, CREATE_FROZEN_PILOT]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: fidesorigin-daily-sanctions-sync
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    if: >-
+      github.repository == 'FintechGuy71/FidesOrigin' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == '1' && inputs.revision == github.sha
+    environment: sepolia
+    runs-on: ubuntu-latest
+    timeout-minutes: 52
+    env:
+      PILOT_START_NONCE: ${{ inputs.start_nonce }}
+      PILOT_DEPLOYER: '0x5F6Ae278e7a62E64F9F467a91B693f372b84a374'
+      PILOT_JOURNAL_DIR: ${{ github.workspace }}/apps/contracts/cache/pilot-sepolia
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check exact revision and intent
+        env:
+          REVISION: ${{ inputs.revision }}
+          MODE: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" == "$REVISION" && "$(git rev-parse HEAD)" == "$REVISION" ]]
+          [[ "$MODE" == PLAN || "$MODE" == CREATE_FROZEN_PILOT ]]
+          [[ "$PILOT_START_NONCE" =~ ^(0|[1-9][0-9]{0,8})$ ]]
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.6.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build and rehearse without secrets
+        run: |
+          set -euo pipefail
+          pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
+          (cd data-sync && npm ci --ignore-scripts --no-audit --omit=dev)
+          pnpm --dir apps/contracts build
+          pnpm --dir apps/contracts exec hardhat test mocha test/PilotAsset.test.js test/PilotSepolia.test.js --network hardhat
+          (cd apps/contracts && node scripts/rehearse-pilot.js > "$RUNNER_TEMP/local-pilot.json")
+      - name: Verify the fixed chain, deployment templates, balance and nonce
+        working-directory: apps/contracts
+        env:
+          SEPOLIA_RPC: ${{ secrets.SEPOLIA_RPC }}
+        run: node scripts/deploy-pilot-sepolia.js --plan
+      - name: Refuse a repeated deployment even after a nonce change
+        if: inputs.confirm == 'CREATE_FROZEN_PILOT'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify-pilot-dispatch.cjs
+      - name: Create two frozen pilot contracts
+        if: inputs.confirm == 'CREATE_FROZEN_PILOT'
+        working-directory: apps/contracts
+        timeout-minutes: 15
+        env:
+          CONFIRM_DEPLOY: '11155111'
+          PILOT_CONFIRM: ${{ inputs.confirm }}
+          SEPOLIA_RPC: ${{ secrets.SEPOLIA_RPC }}
+          ADMIN_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+          REDIS_URL: redis://127.0.0.1:6379
+          CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
+          CHAIN_WRITE_REDIS_URL: ${{ secrets.CHAIN_WRITE_REDIS_URL }}
+        run: node scripts/deploy-pilot-sepolia.js --submit
+      - name: Confirm original receipts on an independent endpoint
+        if: inputs.confirm == 'CREATE_FROZEN_PILOT'
+        timeout-minutes: 23
+        working-directory: apps/contracts
+        env:
+          SEPOLIA_RPC: https://ethereum-sepolia-rpc.publicnode.com
+          PILOT_REQUIRE_FINALIZED: 'true'
+        run: |
+          set -euo pipefail
+          for attempt in {1..40}; do
+            rc=0
+            node scripts/deploy-pilot-sepolia.js --recover && exit 0 || rc=$?
+            [[ "$rc" == 2 ]] || exit "$rc"
+            sleep 30
+          done
+          exit 2
+      - name: Preserve only the public creation journal
+        if: always() && inputs.confirm == 'CREATE_FROZEN_PILOT'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: frozen-pilot-${{ github.run_id }}
+          path: apps/contracts/cache/pilot-sepolia/*.json
+          if-no-files-found: warn
+          retention-days: 90
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 5
