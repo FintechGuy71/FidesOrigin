@@ -112,6 +112,7 @@ def rpc(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
     monkeypatch.setattr(registry.settings, "CHAIN_READ_FALLBACK_ENABLED", True)
+    monkeypatch.setattr(registry.chain_registry_service, "_cache", {})
     monkeypatch.setattr(registry.settings, "SEPOLIA_RPC_URLS", "https://rpc.example.test")
     return state
 
@@ -463,6 +464,53 @@ async def test_projection_guard_excludes_publication_only_until_commit(
         assert (await asyncio.wait_for(client.get(url), timeout=3)).status_code == 409
     assert (await client.get(url)).status_code == 200
     assert len(rpc["blocks"]) == 3
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_rule_activation_during_rpc_applies_before_a_clean_result(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    batch: bool,
+) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.repositories.rule_repository import RuleRepository
+
+    await activate(db_session, manifest())
+    rpc["entered"], rpc["resume"] = asyncio.Event(), asyncio.Event()
+    check = asyncio.create_task(
+        client.post(
+            "/api/v1/address/batch-check",
+            json={
+                "addresses": [MISS],
+                "chainId": 11155111,
+            },
+        )
+        if batch
+        else client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
+    )
+    try:
+        await asyncio.wait_for(rpc["entered"].wait(), timeout=3)
+        async with AsyncSession(db_session.bind) as operator, operator.begin():
+            new_rule = await asyncio.wait_for(
+                RuleRepository(operator).create(
+                    name="emergency",
+                    rule_type="MANUAL",
+                    condition={"always_apply": True},
+                    risk_score_impact=100,
+                ),
+                timeout=2,
+            )
+            rule_id = new_rule.id
+    finally:
+        rpc["resume"].set()
+    response = await asyncio.wait_for(check, timeout=5)
+    assert response.status_code == 200, response.text
+    body = response.json()["results"][0] if batch else response.json()
+    assert body["screening"]["action"] == "block"
+    assert body["screening"]["triggered_rule_ids"] == [rule_id]
+    assert body["risk_score"] == 100
 
 
 def observation_command() -> ReviewCommand:

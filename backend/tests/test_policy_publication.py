@@ -124,3 +124,27 @@ async def test_default_rule_seed_cannot_overflow_an_existing_policy(
     await database.ensure_default_rules()
     total, _ = await RuleRepository(db_session).list()
     assert total == 50
+
+
+@pytest.mark.parametrize("mutation", ["update", "toggle", "delete", "create"])
+async def test_versioned_screening_refuses_a_partially_published_policy(
+    db_session: AsyncSession,
+    mutation: str,
+) -> None:
+    repo = RuleRepository(db_session)
+    existing = await repo.create(name="sanctioned_list", risk_score_impact=100)
+    await db_session.commit()
+    sessions = async_sessionmaker(db_session.bind)
+    async with sessions.begin() as writer:
+        rules = RuleRepository(writer)
+        if mutation == "update":
+            await rules.update(existing.id, risk_score_impact=90)
+        elif mutation == "toggle":
+            await rules.toggle(existing.id)
+        elif mutation == "delete":
+            await rules.delete(existing.id)
+        else:
+            await rules.create(name="scam_list", risk_score_impact=75)
+        with pytest.raises(ConflictException, match="Policy is updating"):
+            await repo.lock_for_screening()
+    await repo.lock_for_screening()
