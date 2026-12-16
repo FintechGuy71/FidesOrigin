@@ -1,7 +1,7 @@
 import { FATFCountry } from './fatf-collector';
 import { OpenSanctionsEntry } from './opensanctions-collector';
 // [Audit 2026-12-07 #08 P2] 国名 → ISO2 映射统一到 ./countries。
-import { countryNameToIso2, isAssignedIso2 } from './countries';
+import { assignedCountry } from './countries';
 import logger from './logger';
 
 /**
@@ -69,107 +69,56 @@ export class AddressEnricher {
       fatfMap.set(fc.iso2.toUpperCase(), fc);
     }
 
-    const result = new Map<string, AddressJurisdiction>();
-    let boosted = 0;
-
+    // A risk association can raise the screening tier. It cannot resolve competing
+    // jurisdictions. Aggregate across holders and records before assigning a country.
+    const groups = new Map<string, { entry: OpenSanctionsEntry; codes: Set<string>; unresolved: boolean }>();
     for (const entry of ofacEntries) {
-      // Determine the primary country for this entity
-      // [Audit 2026-12-07 #08 P2] FATF 相关度现在参与选择（见 pickPrimaryCountry）。
-      const iso2 = this.pickPrimaryCountry(entry.countries, fatfMap);
-
-      let fatfLevel: 'blacklist' | 'greylist' | 'none' = 'none';
-      let boostedTier: 'CRITICAL' | 'HIGH' | 'MEDIUM' = 'MEDIUM'; // default OFAC sanctions tier
-
-      if (iso2) {
-        const fc = fatfMap.get(iso2.toUpperCase());
-        if (fc) {
-          fatfLevel = fc.listType;
-          boostedTier = fc.riskTier; // CRITICAL for blacklist, HIGH for greylist
-          boosted++;
-        }
+      const codes = new Set<string>();
+      for (const c of entry.countries ?? []) {
+        const iso = assignedCountry(c);
+        if (iso) codes.add(iso);
       }
-
-      // Emit one entry per crypto address
       for (const ca of entry.cryptoAddresses) {
-        if (!ca.address || typeof ca.address !== 'string') continue;
-        const addr = ca.address.toLowerCase().trim();
-        if (!addr) continue;
-
-        // If address already in result, keep the higher risk
-        const existing = result.get(addr);
-        const newTier = this.tierRank(boostedTier);
-        if (existing && existing.boostedTier && this.tierRank(existing.boostedTier) >= newTier) {
-          continue; // existing is equal or higher
-        }
-
-        result.set(addr, {
-          address: addr,
-          iso2,
-          source: entry.dataSource,
-          entityName: entry.name,
-          fatfLevel,
-          onlineVerified,
-          boostedTier,
-        });
+        if (typeof ca.address !== 'string') continue;
+        const address = ca.address.toLowerCase().trim();
+        if (!address) continue;
+        const group = groups.get(address) ?? { entry, codes: new Set<string>(), unresolved: false };
+        if (!codes.size || entry.unresolvedHolder) group.unresolved = true;
+        if (group.entry.dataSource !== entry.dataSource) throw new Error('Conflicting jurisdiction sources');
+        for (const code of codes) group.codes.add(code);
+        groups.set(address, group);
       }
+    }
+
+    const result = new Map<string, AddressJurisdiction>();
+    let boosted = 0, ambiguous = 0, missing = 0;
+    for (const [address, { entry, codes, unresolved }] of groups) {
+      let strongest: FATFCountry | undefined;
+      for (const code of codes) {
+        const match = fatfMap.get(code);
+        if (match && (!strongest || this.tierRank(match.riskTier) > this.tierRank(strongest.riskTier))) {
+          strongest = match;
+        }
+      }
+      if (strongest) boosted++;
+      if (codes.size > 1) ambiguous++;
+      if (codes.size < 2 && unresolved) missing++;
+      result.set(address, {
+        address,
+        iso2: !unresolved && codes.size === 1 ? [...codes][0] : undefined,
+        source: entry.dataSource,
+        entityName: entry.name,
+        fatfLevel: strongest?.listType ?? 'none',
+        onlineVerified,
+        boostedTier: strongest?.riskTier ?? 'MEDIUM',
+      });
     }
 
     logger.info('AddressEnricher: enrichment complete', {
-      inputEntries: ofacEntries.length,
-      outputAddresses: result.size,
-      fatfBoosted: boosted,
+      inputEntries: ofacEntries.length, outputAddresses: result.size,
+      fatfBoosted: boosted, ambiguous, missing,
     });
-
     return result;
-  }
-
-  /**
-   * Pick the most likely primary country from a list.
-   *
-   * [Audit 2026-12-07 #08 P2] The previous implementation returned the *first*
-   * two-letter country code it found. A sanctioned entity usually carries
-   * several countries (jurisdiction of incorporation, nationality, address),
-   * and the order in the OpenSanctions payload has nothing to do with FATF
-   * relevance — so an entity registered in a blacklisted jurisdiction but
-   * listed with another country first was never FATF-boosted.
-   *
-   * The candidates are now ranked by FATF relevance (blacklist > greylist >
-   * not listed) and the original order is used as the tie-breaker.
-   */
-  private pickPrimaryCountry(
-    countries: string[],
-    fatfMap: Map<string, FATFCountry>,
-  ): string | undefined {
-    if (!countries || countries.length === 0) return undefined;
-
-    const candidates: string[] = [];
-    for (const c of countries) {
-      const trimmed = (c || '').trim();
-      if (!trimmed) continue;
-      const iso2 = /^[A-Za-z]{2}$/.test(trimmed)
-        ? trimmed.toUpperCase()
-        : countryNameToIso2(trimmed);
-      if (isAssignedIso2(iso2)) candidates.push(iso2);
-    }
-    if (candidates.length === 0) return undefined;
-
-    const rank = (iso2: string): number => {
-      const listType = fatfMap.get(iso2)?.listType;
-      if (listType === 'blacklist') return 0;
-      if (listType === 'greylist') return 1;
-      return 2;
-    };
-
-    let best = candidates[0];
-    let bestRank = rank(best);
-    for (const iso2 of candidates) {
-      const r = rank(iso2);
-      if (r < bestRank) {
-        best = iso2;
-        bestRank = r;
-      }
-    }
-    return best;
   }
 
   /**

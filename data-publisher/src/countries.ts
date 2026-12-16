@@ -31,6 +31,12 @@ export function isAssignedIso2(code: unknown): code is string {
   return typeof code === 'string' && ASSIGNED_ISO2.has(code);
 }
 
+export function assignedCountry(value: string): string | undefined {
+  const name = value.trim();
+  const code = /^[A-Za-z]{2}$/.test(name) ? name.toUpperCase() : countryNameToIso2(name);
+  return isAssignedIso2(code) ? code : undefined;
+}
+
 /** Country name (lower-cased) → ISO 3166-1 alpha-2. */
 export const COUNTRY_NAME_TO_ISO2: Record<string, string> = {
   'north korea': 'KP',

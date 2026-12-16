@@ -132,7 +132,9 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 
 每周一 03:17 UTC，[GitHub 周核验](../.github/workflows/weekly-fatf.yml)在没有私钥的环境执行。它和本机预演均无写入权限，关闭电脑不影响云端核验。先检查当前发布周期、两类名单完整性及响应时间，再用 OpenSanctions 的 OFAC SDN 数据匹配地址。无法直接访问 FATF 索引且收到明确的 Cloudflare 验证页时，须同时核对[英国财政部通告](https://www.gov.uk/government/publications/money-laundering-advisory-notice-high-risk-third-countries--2/money-laundering-advisory-notice-high-risk-third-countries--2)与[安圭拉金融情报部门公告](https://www.fiu.gov.ai/notices/fatf-and-fsrbs-updates)。不把本地快照算作在线核验。当前版本到 2027-02-22 UTC 停止，若上游提前变更，须立即复核名单。
 
-本机 [Docker 预演](../data-publisher/docker-compose.preview.yml)保留逐条诊断。GitHub 预演只为已有 OFAC 制裁且分数 100、等级 4 的档案生成增量批次。仅添加有依据的国家或地区及 FATF 分类标签。保留来源、已有标签、分数、等级和制裁标记，跳过辖区不明的档案。不在新标签或公开工件中附带主体名称。已有标签冲突、双节点读取不一致、更新未满一小时、标签超限或费用超限均停止。不得直接用这个流程处置撤销、降级或更换辖区。
+本机 [Docker 预演](../data-publisher/docker-compose.preview.yml)与 GitHub 预演均核对 OpenSanctions 的版本、文件长度、校验和及实体总数。按地址合并全部持有人及各项国家信息。只有持有人均可解析且合并后只有一个有效辖区时，才生成国家或地区及 FATF 分类标签。多辖区和资料不全的地址保留本地风险信号，跳过写入。来源顺序或风险高低都不能证明归属。
+
+本机逐条诊断。GitHub 仅对已有 OFAC 制裁且分数 100、等级 4 的档案生成增量批次，保留来源、已有标签、分数、等级和制裁标记。不在新标签或公开工件中附带主体名称。已有标签冲突、双节点读取不一致、更新未满一小时、标签超限或费用超限均停止。不得直接用这个流程处置撤销、降级或更换辖区。
 
 下载 `weekly-preview-*` 核对取数时间、网页摘要、输入摘要、节点高度、档案数和每批调用摘要。每批最多 20 条，每轮最多 124 条、7 批。模拟按估算值上浮 20% 向上取整，每批不超过 1600 万 gas，费率不超过 0.1 Gwei，累计最高 0.01 Sepolia ETH。该报告没有广播权限。上线验收另外检查原交易的终局、事件、逐条状态和索引，重跑只读计划应得到零变更。
 
