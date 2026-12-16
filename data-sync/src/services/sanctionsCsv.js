@@ -89,12 +89,16 @@ async function collect(stream, sha256, source, extract) {
 }
 
 async function downloadSanctionsCsv(url, file, source, extract) {
-  const { sha256 } = await downloads.downloadWithResume(url, file, {
-    inactivityMs: 60000, maxDurationMs: 15 * 60 * 1000, attempts: 3, maxTextBytes: maxBytes,
-  });
+  let downloaded = false;
   try {
+    const { sha256 } = await downloads.downloadWithResume(url, file, {
+      inactivityMs: 60000, maxDurationMs: 15 * 60 * 1000, attempts: 3, maxTextBytes: maxBytes,
+      requireCompleteFile: true,
+    });
+    downloaded = true;
     return await collect(fs.createReadStream(file), sha256, source, extract);
   } catch (error) {
+    if (!downloaded && !(error instanceof downloads.DownloadIntegrityError)) throw error;
     throw new InvalidSanctionsCsv(`${source} CSV rejected: ${error.message}`, { cause: error });
   }
 }

@@ -21,6 +21,22 @@ const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
 const DEFAULT_MAX_TEXT_BYTES = 256 * 1024 * 1024;
 const LOCK_STALE_MS = 60 * 60 * 1000;
 
+class DownloadIntegrityError extends Error {}
+
+function checkCompleteFile(response, start, downloaded, headLength) {
+  const total = start + downloaded;
+  const length = response.headers['content-length'];
+  if (!downloaded || (length !== undefined && Number(length) !== downloaded) ||
+      (headLength !== undefined && Number(headLength) !== total)) {
+    throw new DownloadIntegrityError('Download length mismatch');
+  }
+  // Accept a 206 only if the response completes the requested file exactly.
+  const expectedRange = response.statusCode === 206 ? `bytes ${start}-${total - 1}/${total}` : undefined;
+  if (response.headers['content-range']?.toLowerCase() !== expectedRange) {
+    throw new DownloadIntegrityError('Incomplete or invalid Content-Range');
+  }
+}
+
 /**
  * [FIX 2026-12-09 P2-15] 判断 URL 的主机是否属于「内网 / 保留 / 被 SSRF 黑名单拦截」。
  * 先用 validateUrl 做主机名级判定（数值 IP 字面量、localhost、metadata 主机、私网段），
@@ -234,6 +250,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const lock = acquireDestinationLock(destination);
   try {
+    let headLength;
     let expectedDigest = options.expectedSha256 ? String(options.expectedSha256).toLowerCase() : null;
     if (expectedDigest && !/^[a-f0-9]{64}$/.test(expectedDigest)) throw new Error('expectedSha256 must be a SHA-256 hex digest');
 
@@ -242,18 +259,23 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         const head = await request(url, { method: 'HEAD', allowHttp, inactivityMs: options.inactivityMs, signal });
         head.resume();
         if (head.statusCode < 200 || head.statusCode >= 300) throw new Error(`HEAD failed with HTTP ${head.statusCode}`);
+        if (head.statusCode === 200) headLength = head.headers['content-length'];
         expectedDigest = digestFromHeader(head.headers.digest);
       } catch {
         signal?.throwIfAborted(); // GET Digest remains an option only within the same budget.
       }
     }
 
+    // A "latest" CSV can point to a different release between requests.
+    // Only resume if we can check the reconstructed file against a full digest.
+    const canResume = !options.requireCompleteFile || /^[a-f0-9]{64}$/.test(expectedDigest);
+    const IntegrityError = options.requireCompleteFile ? DownloadIntegrityError : Error;
     const partMeta = `${part}.json`;
     if (fs.existsSync(part)) {
       let reusable = false;
       try {
         const meta = JSON.parse(fs.readFileSync(partMeta, 'utf8'));
-        reusable = fs.statSync(part).size <= maxBytes && meta.sourceUrl === sourceUrl &&
+        reusable = canResume && fs.statSync(part).size <= maxBytes && meta.sourceUrl === sourceUrl &&
           (!expectedDigest || meta.expectedDigest === expectedDigest);
       } catch { /* legacy/invalid partial files are discarded */ }
       if (!reusable) {
@@ -284,9 +306,9 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
       }
     }
 
-    let lastError;
+    let lastError, interruptedBody;
     for (let attempt = 1; attempt <= attempts; attempt++) {
-      const offset = fs.existsSync(part) ? fs.statSync(part).size : 0;
+      const offset = canResume && fs.existsSync(part) ? fs.statSync(part).size : 0;
       // [FIX 2026-12-09 P3-6] 记录本轮响应的 Retry-After，供 catch 分支决定退避时长。
       let retryAfterHeader = null;
       try {
@@ -309,7 +331,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         const declaredLength = Number(response.headers['content-length']);
         if (Number.isFinite(declaredLength) && declaredLength >= 0 && declaredLength + (append ? offset : 0) > maxBytes) {
           discardResponse(response, signal);
-          throw new Error(limitError);
+          throw new IntegrityError(limitError);
         }
         const responseDigest = digestFromHeader(response.headers.digest);
         // [FIX 2026-12-09 P2-14] requireDigest 仍为显式 opt-in（默认值不改）。
@@ -325,7 +347,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           : Boolean(options.requireDigest);
         if (requireDigest && !responseDigest && !expectedDigest) {
           discardResponse(response, signal);
-          throw new Error(`SHA-256 Digest is required for ${path.basename(destination)}`);
+          throw new IntegrityError(`SHA-256 Digest is required for ${path.basename(destination)}`);
         }
         if (!responseDigest && !expectedDigest) {
           console.warn(
@@ -335,7 +357,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         }
         if (responseDigest && expectedDigest && responseDigest.toLowerCase() !== expectedDigest.toLowerCase()) {
           discardResponse(response, signal);
-          throw new Error(`Digest changed between HEAD and GET for ${path.basename(destination)}`);
+          throw new IntegrityError(`Digest changed between HEAD and GET for ${path.basename(destination)}`);
         }
 
         let downloaded = 0;
@@ -343,7 +365,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           transform(chunk, _encoding, callback) {
             downloaded += chunk.length;
             if (downloaded + (append ? offset : 0) > maxBytes) {
-              callback(new Error(limitError));
+              callback(new IntegrityError(limitError));
             } else {
               callback(null, chunk);
             }
@@ -351,13 +373,25 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         });
         const timer = signal ? undefined : setTimeout(() => response.destroy(new Error('Download total duration timeout')), durationMs);
         const output = fs.createWriteStream(part, { flags: append ? 'a' : 'w' });
-        await pipeline(response, limiter, output, { signal }).finally(() => clearTimeout(timer));
+        try {
+          await pipeline(response, limiter, output, { signal });
+        } catch (error) {
+          // Node aborts a short Content-Length body before the byte checks below.
+          // Allow a clean retry, but never downgrade a truncated CSV to an outage.
+          if (options.requireCompleteFile && response.complete === false) {
+            interruptedBody = new DownloadIntegrityError('Interrupted download body', { cause: error });
+          }
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
 
+        if (options.requireCompleteFile) checkCompleteFile(response, append ? offset : 0, downloaded, headLength);
         const sha256 = await sha256File(part, signal);
         signal?.throwIfAborted();
         const authoritativeDigest = responseDigest || expectedDigest;
         if (authoritativeDigest && sha256.toLowerCase() !== authoritativeDigest.toLowerCase()) {
-          throw new Error(`SHA-256 mismatch for ${path.basename(destination)}`);
+          throw new IntegrityError(`SHA-256 mismatch for ${path.basename(destination)}`);
         }
         return storeDownload(destination, {
           sourceUrl, sha256,
@@ -366,6 +400,11 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           resumed: offset > 0,
         });
       } catch (error) {
+        if (error instanceof DownloadIntegrityError) {
+          fs.rmSync(part, { force: true });
+          fs.rmSync(partMeta, { force: true });
+          throw error;
+        }
         lastError = error;
         if (fs.existsSync(part)) {
           fs.writeFileSync(partMeta, JSON.stringify({ sourceUrl, expectedDigest, updatedAt: new Date().toISOString() }));
@@ -383,7 +422,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         }
       }
     }
-    throw lastError;
+    throw interruptedBody ?? lastError;
   } catch (error) {
     signal?.throwIfAborted();
     throw error;
@@ -413,4 +452,4 @@ async function downloadTextWithResume(sourceUrl, destination, options = {}) {
   return { text: fs.readFileSync(destination, 'utf8'), metadata };
 }
 
-module.exports = { downloadWithResume, downloadTextWithResume, sha256File, digestFromHeader };
+module.exports = { downloadWithResume, downloadTextWithResume, sha256File, digestFromHeader, DownloadIntegrityError };

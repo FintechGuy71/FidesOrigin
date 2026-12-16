@@ -12,6 +12,7 @@ const { SOURCE_REGISTRY, getSource } = require('../src/provenance');
 const address = '0x' + 'a'.repeat(40);
 const rules = getSource('scamSniffer');
 const list = [address, ...Array.from({ length: 299 }, (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0'))];
+const ofacCount = getSource('ofac').expectMin;
 const raw = 'https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json';
 const api = 'https://api.github.com/repos/scamsniffer/scam-database/contents/blacklist/address.json?ref=main';
 
@@ -36,14 +37,15 @@ function isolatedService(t) {
 // Exercise the daily import through its database boundary, with external writes and chain work stubbed.
 function daily(t, service) {
   for (const source of SOURCE_REGISTRY) {
-    if (source.id === 'ofac') service[source.method] = async () => [{ address, source: 'OFAC_SDN_ADVANCED', riskScore: 100 }];
-    if (source.id === 'hmt') service[source.method] = async () => [{ address: list[1], source: 'HMT_OFSI_STATIC', riskScore: 100 }];
+    if (source.id === 'ofac') service[source.method] = async () => list.slice(0, ofacCount)
+      .map(address => ({ address, source: 'OFAC_SDN_ADVANCED', riskScore: 100, reason: 'OFAC Sanctioned' }));
+    if (source.id === 'hmt') service[source.method] = async () => [{ address: list[ofacCount], source: 'HMT_OFSI_STATIC', riskScore: 100 }];
     if (source.id === 'openSanctions') service[source.method] = async () => [];
   }
   Object.assign(service, {
     primarySourceOk: true, hmtSourceOk: true, openSanctionsOk: true, chainalysisOk: true,
     init: async () => {}, loadChainalysisCache: () => [],
-    buildMerkleTree: () => ({ count: 2 }), saveDatabase: () => {}, writeLog: () => {},
+    buildMerkleTree: entries => ({ count: entries.length }), saveDatabase: () => {}, writeLog: () => {},
     syncToChain: async () => ({ ok: true }), syncMerkleRoot: async () => ({ unchanged: true }),
     syncDelisted: async () => ({ addresses: [] }),
   });
@@ -66,8 +68,9 @@ test('live and cached sanctions both keep priority over matching phishing record
   assert.equal(result.backendDb.status, 'success');
   assert.equal(result.sourceHealth.scamSniffer, true);
   assert.equal(batches.length, 2);
-  assert.deepEqual(batches[0].map(row => row.riskScore), [100, 100]);
-  assert.deepEqual(batches[1].map(row => row.address), list.slice(2));
+  assert.deepEqual(batches[0].map(row => row.address), list.slice(0, ofacCount + 1));
+  assert.ok(batches[0].every(row => row.riskScore === 100));
+  assert.deepEqual(batches[1].map(row => row.address), list.slice(ofacCount + 1));
 });
 
 test('the same official GitHub file can supply risk data during a raw content outage', async t => {

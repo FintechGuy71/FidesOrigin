@@ -113,6 +113,14 @@ function extractHmtAddresses(records) {
   return [...seen];
 }
 
+function saveSanctionsSnapshot(file, rows) {
+  try {
+    fs.writeFileSync(file, rows.map(row => row.address).join('\n') + '\n');
+  } catch (error) {
+    console.warn(`   ⚠️ ${path.basename(file)} snapshot write failed: ${error.message}`);
+  }
+}
+
 // Load environment variables from .env file
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
@@ -436,7 +444,7 @@ class DailySyncService {
 
   // ========== 1b. 加载英国 OFSI（HMT）制裁名单 ==========
   // UKSL and legacy OFSI both include metadata before the true header.
-  async fetchHMT() {
+  async fetchHMT({ saveSnapshot = true } = {}) {
     this.hmtSourceOk = false;
     console.log('📥 Loading HMT/OFSI (UK) crypto sanctions...');
     let addresses = [];
@@ -462,14 +470,7 @@ class DailySyncService {
         });
       }
 
-      // 落盘静态后备快照（健康位已置，说明本次产出可信）
-      if (this.hmtSourceOk) {
-        try {
-          fs.writeFileSync(snapshotFile, addresses.map(a => a.address).join('\n') + '\n');
-        } catch (e) {
-          console.log(`   ⚠️ HMT snapshot write failed: ${e.message}`);
-        }
-      }
+      if (saveSnapshot) saveSanctionsSnapshot(snapshotFile, addresses);
     } catch (e) {
       if (e instanceof InvalidSanctionsCsv) throw e;
       // 端点故障 → 回退静态后备快照，避免其独有地址当天完全消失。
@@ -532,7 +533,7 @@ class DailySyncService {
    *      许可：OpenSanctions 数据为 CC-BY-NC（非商业）；本管道仅做技术聚合与
    *      链上登记，原始制裁事实源仍是各司法辖区官方名单。
    */
-  async fetchOpenSanctions() {
+  async fetchOpenSanctions({ saveSnapshot = true } = {}) {
     this.openSanctionsOk = false;
     console.log('📥 Loading OpenSanctions aggregated sanctions...');
     let addresses = [];
@@ -554,14 +555,8 @@ class DailySyncService {
       }
 
       // 成功产出才置健康位 + 落盘快照（>0 才可信，空响应=端点故障/格式变更）
-      if (addresses.length > 0) {
-        this.openSanctionsOk = true;
-        try {
-          fs.writeFileSync(snapshotFile, addresses.map(a => a.address).join('\n') + '\n');
-        } catch (e) {
-          console.log(`   ⚠️ OpenSanctions snapshot write failed: ${e.message}`);
-        }
-      }
+      this.openSanctionsOk = addresses.length > 0;
+      if (saveSnapshot && this.openSanctionsOk) saveSanctionsSnapshot(snapshotFile, addresses);
     } catch (e) {
       if (e instanceof InvalidSanctionsCsv) throw e;
       // 聚合源失败不阻断主源：OFAC/HMT 仍是事实源，OpenSanctions 只是增量补充。
@@ -666,7 +661,7 @@ class DailySyncService {
    *
    * @param {string} sourceId SOURCE_REGISTRY 中的 id
    * @param {Array} items 抓取产出
-   * @param {object} [options] { fetchOk, error } —— fetchOk=false 表示本源抓取【抛错】
+   * @param {object} [options] { fetchOk, error, dryRun, requireOnline } —— 演练只读正式基线
    * @returns {Array} 通过校验的记录（保留原字段 + 补充 tier/tags/provenance）
    */
   validateSource(sourceId, items, options) {
@@ -710,17 +705,29 @@ class DailySyncService {
 
     if (rejected.length) {
       console.log(`   ⚠️ ${rejected.length} record(s) rejected by provenance validation:`);
-      // 只打印前 3 条原因，避免日志爆炸；完整明细落 provenance 文件
+      // 只打印前 3 条原因，拒绝样本单独留档，不能覆盖跨轮次计数。
       for (const r of rejected.slice(0, 3)) {
         console.log(`      - ${r.raw && r.raw.address}: ${r.issues.join('; ')}`);
       }
       if (rejected.length > 3) console.log(`      ... and ${rejected.length - 3} more`);
+      if (!opts.dryRun && def.id) {
+        try {
+          writeJsonAtomic(path.join(CONFIG.provenanceDir, `rejected-${def.id}.json`), {
+            ...stats,
+            rejectedSamples: rejected.slice(0, 10).map(r => ({ address: r.raw?.address, issues: r.issues })),
+          });
+        } catch (error) {
+          console.error(`   ⚠️ ${sourceId} rejection report failed: ${error.message}`);
+        }
+      }
     }
     if (warnings.length) {
       console.log(`   ℹ️ ${warnings.length} validation warning(s) (non-blocking)`);
       for (const w of warnings.slice(0, 3)) console.log(`      - ${w.msg}`);
     }
 
+    const consistent = cmp.ok && accepted.length > 0 && !rejected.length && !stats.duplicates &&
+      accepted.every(row => row.sources.every(tag => def.sourceTags?.includes(tag)));
     this.lastProvenanceSummary = this.lastProvenanceSummary || {};
     this.lastProvenanceSummary[sourceId] = {
       input: stats.input,
@@ -729,43 +736,35 @@ class DailySyncService {
       duplicates: stats.duplicates,
       warnings: stats.warnings,
       previousCount: cmp.previous,
-      consistencyOk: cmp.ok,
+      consistencyOk: consistent,
     };
-    // Never replace a healthy count baseline or snapshot with a truncated feed.
-    if (isScamSniffer && (!cmp.ok || rejected.length || stats.duplicates)) {
-      this.lastProvenanceSummary[sourceId].consistencyOk = false;
-      return [];
-    }
 
-    // 落盘溯源记录（供下一轮比对 + 审计）
-    // [FIX 2026-12-08 P1] 写入结果必须被检查：返回值此前被直接丢弃 →
-    //   审计缺口在日志里毫无痕迹（跨轮次比对也随之失效）。
-    const provenanceResult = writeProvenance(sourceId, {
-      ...stats,
-      consistency: { previous: cmp.previous, warnings: cmp.warnings },
-      rejectedSamples: rejected.slice(0, 10).map((r) => ({
-        address: r.raw && r.raw.address,
-        issues: r.issues,
-      })),
-    }, CONFIG.provenanceDir);
-    if (!provenanceResult) {
-      console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：未配置 provenanceDir —— 跨轮次比对与审计不可用`);
-    } else if (provenanceResult.error) {
-      console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：${provenanceResult.error} —— 跨轮次比对与审计不可用`);
-    }
-
-    if (isScamSniffer) {
-      if (!provenanceResult || provenanceResult.error) return [];
-      try {
-        writeJsonAtomic(path.join(CONFIG.cacheDir, def.snapshot), {
-          fetchedAt: this.scamSnifferFetchedAt, addresses: accepted.map(row => row.address),
-        });
-      } catch (e) {
-        console.warn(`   ⚠️ Scam Sniffer snapshot write failed: ${e.message}`);
-        return [];
+    // A fallback may preserve sanctions coverage. Only a complete online
+    // batch can become the next comparison baseline or recovery snapshot.
+    const online = consistent && accepted.every(row => !row.provenance.degraded);
+    if (opts.requireOnline && !online) throw new Error('OFAC failed source validation before publication');
+    if (isScamSniffer && !online) return [];
+    if (online && !opts.dryRun) {
+      const saved = writeProvenance(sourceId, {
+        ...stats, consistency: { previous: cmp.previous, warnings: cmp.warnings }, rejectedSamples: [],
+      }, CONFIG.provenanceDir);
+      if (!saved || saved.error) {
+        console.error(`   ⚠️ provenance 落盘失败（${sourceId}）：${saved?.error || '未配置 provenanceDir'}`);
+        if (isScamSniffer) return [];
+      } else if (isScamSniffer) {
+        try {
+          writeJsonAtomic(path.join(CONFIG.cacheDir, def.snapshot), {
+            fetchedAt: this.scamSnifferFetchedAt, addresses: accepted.map(row => row.address),
+          });
+        } catch (e) {
+          console.warn(`   ⚠️ Scam Sniffer snapshot write failed: ${e.message}`);
+          return [];
+        }
+      } else if (def.category === 'sanction' && def.snapshot) {
+        saveSanctionsSnapshot(path.join(CONFIG.cacheDir, def.snapshot), accepted);
       }
-      this.scamSnifferOk = true;
     }
+    if (isScamSniffer) this.scamSnifferOk = true;
 
     console.log(`   🔏 ${sourceId}: ${accepted.length} validated / ${stats.input} fetched` +
       ` (rejected ${rejected.length}, dup ${stats.duplicates}, warn ${warnings.length})`);
@@ -1220,7 +1219,9 @@ class DailySyncService {
       let fetchError = null;
       try {
         if (typeof fn !== 'function') throw new Error(`method not found: ${src.method}`);
-        raw = (await (src.primary ? fn.call(this, { allowFallback: dryRun }) : fn.call(this))) || [];
+        // Standalone CSV fetches may cache their results. A scheduled sync
+        // waits for provenance and cross-run checks before saving snapshots.
+        raw = (await fn.call(this, { allowFallback: dryRun, saveSnapshot: false })) || [];
       } catch (e) {
         if (e instanceof InvalidSanctionsCsv) throw e;
         // 单源抓取异常不阻断其余源（各 fetcher 内部已多有兜底，此处为最外层防线）
@@ -1235,7 +1236,9 @@ class DailySyncService {
       }
       // 1b. 逐源可信度校验（来源标识/时间戳/字段完整性/分级一致/标签规范 + 跨轮次比对）
       //     校验不通过的条目在此被剔除并计入 provenance.rejected，不进入后续写链/入库。
-      fetched[src.id] = this.validateSource(src.id, raw, { fetchOk, error: fetchError });
+      fetched[src.id] = this.validateSource(src.id, raw, {
+        fetchOk, error: fetchError, dryRun, requireOnline: src.primary && !dryRun,
+      });
     }
 
     // [P1-1] 主源健康时昨日快照不参与合并——它就是昨天的合并结果，
