@@ -193,6 +193,7 @@ async def create_rule(
         risk_weight=rule.risk_weight,
         risk_score_impact=rule.risk_score_impact,
         priority=rule.priority,
+        is_active=rule.is_active,
         tags=[],
         created_by=_resolve_audit_principal(request, current_admin)
     )

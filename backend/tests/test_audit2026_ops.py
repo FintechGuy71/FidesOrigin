@@ -67,7 +67,7 @@ def _rule_payload(name: str) -> str:
             "description": "audit 2026-12-08 ops unit regression rule",
             "rule_type": "PATTERN",
             "category": "audit",
-            "condition": {"pattern": "0xdeadbeef"},
+            "condition": {"always_apply": True},
             "risk_weight": 0.5,
             "risk_score_impact": 10,
             "priority": 50,
@@ -169,3 +169,16 @@ async def test_state_change_with_valid_credentials_creates_rule(client: AsyncCli
     rule = result.scalar_one()
     assert rule.created_by == "audit-admin"
     assert rule.is_active is True
+
+
+async def test_signed_admin_cannot_publish_a_condition_without_an_executor(client: AsyncClient) -> None:
+    from app.core.security import create_access_token
+
+    payload = json.loads(_rule_payload("audit-unsupported"))
+    payload["condition"] = {"pattern": "0xdeadbeef"}
+    body = json.dumps(payload)
+    headers = _signed_headers("POST", RULES_PATH, body)
+    headers["Authorization"] = "Bearer " + create_access_token("audit-admin", role="admin")
+    response = await client.post(RULES_PATH, content=body, headers=headers)
+    assert response.status_code == 400, response.text
+    assert "executable" in response.json()["message"]

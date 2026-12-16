@@ -176,7 +176,9 @@ async def ensure_default_rules() -> None:
     init_db 的兜底 except 制造误导性的 seed 失败日志。
     """
     # 延迟导入 RiskRule，避免 database ↔ models 循环 import
+    from app.core.exceptions import ConflictException
     from app.models import RiskRule
+    from app.repositories.rule_repository import RuleRepository
 
     async with get_async_session_maker()() as session:
         rules = [
@@ -212,7 +214,13 @@ async def ensure_default_rules() -> None:
                 )
                 if exists.scalar_one_or_none() is not None:
                     continue  # 已存在，跳过（幂等）
+                try:
+                    await RuleRepository(session).reserve_activation()
+                except ConflictException:
+                    logger.warning("default_rule_capacity_exhausted: %s", r["name"])
+                    break
                 session.add(RiskRule(**r))
+                await session.flush()
             await session.commit()
         except IntegrityError:
             # [AUDIT FIX 2026-09-24 B14] 并发实例已抢先插入（name 唯一约束）

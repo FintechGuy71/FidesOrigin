@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.core.exceptions import RiskCalculationException
 from app.core.logging import get_logger
 from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
+from app.policy import executable_condition
 from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
@@ -96,7 +97,8 @@ class ReportedAddressStrategy(RiskRuleStrategy):
         )
         report_count = result.scalar() or 0
 
-        if report_count > 0:
+        minimum = (rule.condition or {}).get("min_reports", 1)
+        if isinstance(minimum, int) and minimum > 0 and report_count >= minimum:
             weight = float(rule.risk_weight if rule.risk_weight is not None else 1.0)
             impact = float(rule.risk_score_impact if rule.risk_score_impact is not None else 50)
             # 每增加一个举报，增加一定分数（上限 100）
@@ -460,7 +462,7 @@ class RiskEngineService:
         # 不可接受：现在仅当规则显式声明 condition.always_apply=true 时才加分，
         # 否则记警告日志并计 0 分（规则仍可见、不生效、不 500）。
         condition = rule.condition or {}
-        if not condition.get("always_apply"):
+        if not executable_condition(rule.name, condition):
             logger.warning(
                 "custom_rule_no_strategy_skipped",
                 rule_name=rule.name,
