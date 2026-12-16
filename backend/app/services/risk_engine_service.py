@@ -520,7 +520,7 @@ class RiskEngineService:
         read_only: bool = False,
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
         scope = digest([policy.version, evidence.data_version, evidence.block_hash, operation, asset, principal,
-                        evidence.registry_flag, evidence.quality])
+                        evidence.registry_flag, evidence.quality, evidence.community_listed])
         cache_key = f"{self.cache.risk_key(address, chain)}:v2:{scope}"
         score, level, factors, evaluated_at = await self._score(
             address, chain, policy, cache_key, force_refresh or operation == "transfer" or read_only,
@@ -619,7 +619,7 @@ class RiskEngineService:
     ) -> tuple[float, RiskLevel, list[RiskFactor], datetime]:
 
         # 检查缓存（非强制刷新）
-        cacheable = policy.version is not None and not any(
+        cacheable = policy.version is not None and "community_unavailable" not in evidence.reason_codes and not any(
             rule.name in {"new_address", "reported_address", "high_frequency_transactions", "large_amount_transfer"}
             for rule in policy.rules
         )
