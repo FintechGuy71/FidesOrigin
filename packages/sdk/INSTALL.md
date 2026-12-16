@@ -1,60 +1,17 @@
-# @fidesorigin/sdk 安装指南
+# 安装 @fintechguy71/fidesorigin-sdk
 
-此包发布在 **GitHub Packages** 私有 registry 上。
-
-## 1. 获取 GitHub Personal Access Token
-
-访问 [GitHub Settings → Developer settings → Personal access tokens](https://github.com/settings/tokens) 创建一个 token：
-
-- **权限要求**：勾选 `read:packages`
-- 如果还需要发布，额外勾选 `write:packages`
-
-## 2. 在消费者项目中配置 `.npmrc`
-
-在项目根目录创建或编辑 `.npmrc`：
+本包通过 GitHub Packages 分发。使用有读取权限的账号和 Node.js 22。将下面的作用域映射放入包管理器配置，并用包管理器完成 GitHub Packages 身份验证。凭据保存在本机或 CI 的安全存储中。
 
 ```ini
-@fidesorigin:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=ghp_xxxxxxxxxxxx
+@fintechguy71:registry=https://npm.pkg.github.com
 ```
 
-> ⚠️ **安全提示**：不要将 token 提交到 Git。建议使用环境变量：
-> ```ini
-> //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
-> ```
-> 然后在 CI/CD 或本地设置 `GITHUB_TOKEN` 环境变量。
+0.4.0 发布后，在已有 React 18 或 19 的项目中安装固定版本。
 
-## 3. 安装 SDK
-
-```bash
-npm install @fidesorigin/sdk
-# 或
-pnpm add @fidesorigin/sdk
-# 或
-yarn add @fidesorigin/sdk
+```sh
+pnpm add @fintechguy71/fidesorigin-sdk@0.4.0
 ```
 
-## 4. 使用示例
+服务端接入、按链筛查、批量错误和摘要复算见 [README](./README.md)。浏览器使用同源代理，API 密钥与 HMAC 密钥只保留在服务端。`@fintechguy71/fidesorigin-sdk/react` 提供 `useRiskCheck` 和 `useBatchRiskCheck`。
 
-```typescript
-import { FidesOriginClient } from '@fidesorigin/sdk';
-
-const client = new FidesOriginClient({
-  apiKey: 'your-api-key',
-});
-
-const result = await client.assessRisk({
-  address: '0x...',
-});
-```
-
-## 5. React Hook 用法
-
-```tsx
-import { useRiskAssessment } from '@fidesorigin/sdk/react';
-
-function CompliancePanel({ address }: { address: string }) {
-  const { data, loading, error } = useRiskAssessment(address);
-  // ...
-}
-```
+从仓库根目录运行 `pnpm --filter @fintechguy71/fidesorigin-sdk run check:package` 可在发布前独立安装并验证本地压缩包。

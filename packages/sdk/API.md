@@ -49,69 +49,18 @@ const client = new FidesOriginClient({
 
 ### Methods
 
-#### `checkAddress(address, options?)`
-
-Check risk for a single address.
+#### `checkAddress(address, options?)` and `checkBatchAddresses(request)`
 
 ```typescript
-checkAddress(
-  address: string, 
-  options?: RiskCheckOptions
-): Promise<AddressRisk>
+const address = '0x1111111111111111111111111111111111111111';
+const scope = { chain: 'sepolia', asset: 'native', operation: 'screen' } as const;
+const risk = await client.checkAddress(address, scope);
+const { results } = await client.checkBatchAddresses({ addresses: [address], ...scope });
 ```
 
-**Parameters:**
+The first method returns an `AddressRisk`. The second returns a `BatchRiskCheckResponse` containing one `AddressRisk` per input index. An unscoped convenience lookup defaults to Ethereum. Specify the chain with every scope. Transfer screens require an asset address or `native` and an explicit chain.
 
-| Name | Type | Description |
-|------|------|-------------|
-| `address` | `string` | Wallet or contract address |
-| `options.chain` | `Chain` | Blockchain chain (default: 'ethereum') |
-| `options.includeEntities` | `boolean` | Include entity information |
-| `options.includeStats` | `boolean` | Include transaction statistics |
-
-**Returns:** `Promise<AddressRisk>`
-
-**Example:**
-
-```typescript
-const risk = await client.checkAddress('0x742d...', {
-  chain: 'ethereum',
-  includeEntities: true,
-  includeStats: true
-});
-```
-
----
-
-#### `checkBatchAddresses(request)`
-
-Check risk for multiple addresses.
-
-```typescript
-checkBatchAddresses(
-  request: BatchRiskCheckRequest
-): Promise<BatchRiskCheckResponse>
-```
-
-**Parameters:**
-
-| Name | Type | Description |
-|------|------|-------------|
-| `request.addresses` | `string[]` | Array of addresses to check |
-| `request.chain` | `Chain` | Blockchain chain |
-| `request.detailed` | `boolean` | Include detailed information |
-
-**Returns:** `Promise<BatchRiskCheckResponse>`
-
-**Example:**
-
-```typescript
-const result = await client.checkBatchAddresses({
-  addresses: ['0x123...', '0x456...'],
-  chain: 'ethereum',
-  detailed: true
-});
-```
+The lower-level methods `checkRisk({ address, chainId, asset, operation })` and `batchCheckRisk({ addresses, chainId, asset, operation })` preserve snake_case fields. For both interfaces inspect `screening` and per-row errors. Read the [0.4 migration notes and digest verification example](./README.md) before consuming a result. A screening recommendation grants no transaction authority.
 
 ---
 
@@ -207,7 +156,7 @@ createWebSocket(options?: WebSocketOptions): FidesOriginWebSocket
 Quick one-line risk check helper.
 
 ```typescript
-import { checkAddress } from '@fidesorigin/sdk';
+import { checkAddress } from '@fintechguy71/fidesorigin-sdk';
 
 const risk = await checkAddress('0x742d...', 'YOUR_API_KEY');
 ```
@@ -234,10 +183,10 @@ if (isRisky(risk.risk.level, 'medium')) {
 
 #### `isSafe(riskLevel)`
 
-Check if risk level is 'low'.
+Use an AddressRisk from a recent query. Passing a level string alone returns false.
 
 ```typescript
-isSafe(riskLevel: RiskLevel): boolean
+isSafe(risk: AddressRisk | RiskLevel): boolean
 ```
 
 ---
@@ -267,7 +216,7 @@ getRiskLabel(riskLevel: RiskLevel): string
 ### RiskAssessor Class
 
 ```typescript
-import { RiskAssessor } from '@fidesorigin/sdk';
+import { RiskAssessor } from '@fintechguy71/fidesorigin-sdk';
 
 const assessor = new RiskAssessor(client);
 
@@ -291,7 +240,7 @@ const { safe, riskyAddresses } = await assessor.validateAllSafe(addresses);
 ### RulesManager Class
 
 ```typescript
-import { RulesManager } from '@fidesorigin/sdk';
+import { RulesManager } from '@fintechguy71/fidesorigin-sdk';
 
 const rules = new RulesManager(client);
 
@@ -315,7 +264,7 @@ await rules.enableDefaults();
 Fluent API for creating rules.
 
 ```typescript
-import { createRuleBuilder } from '@fidesorigin/sdk';
+import { createRuleBuilder } from '@fintechguy71/fidesorigin-sdk';
 
 const rule = await createRuleBuilder(client)
   .name('High Risk Sanctioned Address')
@@ -334,7 +283,7 @@ const rule = await createRuleBuilder(client)
 Pre-defined rule templates:
 
 ```typescript
-import { RuleTemplates } from '@fidesorigin/sdk';
+import { RuleTemplates } from '@fintechguy71/fidesorigin-sdk';
 
 // Block high risk addresses
 const blockHighRisk = RuleTemplates.blockHighRisk(100);
@@ -460,7 +409,7 @@ const icon = getIcon('high');    // '⚠'
 ### FidesOriginError
 
 ```typescript
-import { FidesOriginError } from '@fidesorigin/sdk';
+import { FidesOriginError } from '@fintechguy71/fidesorigin-sdk';
 
 try {
   await client.checkAddress('0xinvalid');
@@ -531,12 +480,16 @@ interface AddressRisk {
   risk: {
     score: number;      // 0-100
     level: RiskLevel;
-    confidence: number; // 0-1
+    confidence: number | null;
   };
   flags: RiskFlag[];
   entities?: Entity[];
   stats?: TransactionStats;
-  assessedAt: string;
+  assessedAt: string | null;
+  screening?: Screening;
+  index?: number;
+  errorCode?: string;
+  knownAddress?: boolean;
 }
 
 interface RiskFlag {
@@ -621,7 +574,7 @@ import {
   isRiskUpdateEvent, 
   isAlertEvent, 
   isRuleMatchEvent 
-} from '@fidesorigin/sdk';
+} from '@fintechguy71/fidesorigin-sdk';
 
 ws.on('risk.update', (message) => {
   if (isRiskUpdateEvent(message.data)) {
