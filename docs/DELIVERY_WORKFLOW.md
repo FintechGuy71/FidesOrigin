@@ -175,7 +175,7 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 
 [签名检查](../data-sync/src/sepoliaPermissions.js) 拒绝转账、授权、升级和任意调用。每笔金额为 0 ETH，须无待处理交易并通过模拟。最高费率 1 Gwei，批量交易 gas 上限 1600 万，根更新和单笔下架各 100 万。每轮按各笔最高费用累计，最多 0.05 Sepolia ETH。若部署或费用条件变化，先复核再修改。这些限制仅适用于此工作流，不能收回原账户在其他环境中的权限。
 
-签名前把操作类型、参数哈希、nonce 和最高费用写入 `logs/sepolia-submissions.jsonl`，广播返回后追加交易哈希。若只留下意图，按地址和 nonce 查明是否已广播。若已有哈希但等待超时，保留原哈希并停止后续提交。不要重跑正式同步来补验收。
+签名前把操作类型、参数哈希、nonce 和最高费用写入 `logs/sepolia-submissions.jsonl`。签名后先记录原交易哈希并确认持久化，再核对租约和广播。收到回应后记录已提交。日更在独立终局核验后才能原子激活新版本。参见[同步恢复步骤](../data-sync/README.md)。若只留下意图，按地址和 nonce 查明是否已广播。若已有哈希但等待超时，保留原哈希并停止后续提交。不要重跑正式同步来补验收。
 
 从本轮归档还原 `data-sync/logs/sepolia-submissions.jsonl` 后，在 `data-sync` 目录执行 `node scripts/verify-daily-finality.js` 可单独复查。此步骤只读两个公开节点，核对签名、区块、费用、成功事件和最终确认，输出 `logs/sepolia-finality.json`。空记录代表本轮没有提交交易。缺失日志、意图未配对或两节点不一致时，先查原始记录。
 
