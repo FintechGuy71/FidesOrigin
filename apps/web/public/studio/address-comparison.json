@@ -1,0 +1,8 @@
+{
+  "example": true,
+  "scope": "Synthetic 20-byte addresses for an exact-comparison example. Neither value represents a published SDN record or a screening result.",
+  "input": "0xA7F3000000000000000000000000000000000042",
+  "candidate": "0xA7F3000000000000000000000000000000000043",
+  "exactMatch": false,
+  "method": "https://ofac.treasury.gov/faqs/594"
+}

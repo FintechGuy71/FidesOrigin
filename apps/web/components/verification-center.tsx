@@ -1,6 +1,6 @@
 "use client";
 
-import { StudioImage } from "@/components/art/Studio";
+import { StudioImage } from "@/components/art/StudioImage";
 import HeroScreen from "@/components/HeroScreen";
 import type { Dict } from "@/i18n/dictionaries/en";
 import type { Locale } from "@/i18n/locales";

@@ -3,7 +3,7 @@
 /* 联系表单——真实收单版（本轮重写）。
    原 "Auto-generated from public/contact.html" 注释已过时：源文件 public/contact.html
    并不存在（生成器也找不到），本文件现为手维护的真实收单实现。 */
-import { StudioImage } from "@/components/art/Studio";
+import { StudioImage } from "@/components/art/StudioImage";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { useHydrationReady } from "@/lib/useHydrationReady";

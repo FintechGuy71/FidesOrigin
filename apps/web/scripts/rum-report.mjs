@@ -3,18 +3,22 @@
    This reports event samples, not a CrUX population or an uptime guarantee. */
 import fs from "node:fs";
 import path from "node:path";
-import { summarizeRum } from "./rum-report-core.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { missingCoreVitalsByPath, REQUIRED_DEVICES, summarizeRum } from "./rum-report-core.mjs";
 
+const legacyDimensions = ["event:props:metric", "event:page", "event:props:value"];
+const dimensions = [...legacyDimensions, "visit:device"];
 const args = process.argv.slice(2);
+const strict = args.includes("--strict");
 const option = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
 const input = option("--input", process.env.RUM_QUERY_RESPONSE);
 const range = option("--range", "28d");
 const minimumSamples = Number(option("--min-samples", "20"));
 if (!Number.isSafeInteger(minimumSamples) || minimumSamples < 1) throw new Error("--min-samples must be a positive integer");
-const apiKey = process.env.PLAUSIBLE_API_KEY;
+const apiKey = input ? undefined : process.env.PLAUSIBLE_API_KEY?.trim();
 if (!input && !apiKey) {
   console.log(JSON.stringify({ status: "blocked", reason: "PLAUSIBLE_API_KEY is not configured; no real p75 result was produced.", required: "A Stats API key and a configured Web Vitals custom-event goal." }, null, 2));
-  process.exit(0);
+  process.exit(strict ? 1 : 0);
 }
 let source;
 if (input) {
@@ -24,7 +28,7 @@ if (input) {
     site_id: process.env.PLAUSIBLE_SITE_ID || "fidesorigin.com",
     metrics: ["events"],
     date_range: range,
-    dimensions: ["event:props:metric", "event:page", "event:props:value"],
+    dimensions,
     filters: [["is", "event:goal", ["Web Vitals"]]],
     include: { imports: false, total_rows: true },
     pagination: { limit: 10000, offset: 0 },
@@ -50,23 +54,38 @@ if (input) {
     if (!Array.isArray(page.results)) throw new Error("Unexpected Plausible pagination response");
     source.results.push(...page.results);
   }
-  if (source.results.length !== totalRows) throw new Error("Incomplete Plausible pagination; refusing to report a partial p75");
 }
-if (!Array.isArray(source.results)) throw new Error("Plausible response must contain a results array");
+if (!Array.isArray(source?.results)) throw new Error("Plausible response must contain a results array");
+if (source.meta?.total_rows !== undefined && source.results.length !== source.meta.total_rows) {
+  throw new Error("Incomplete Plausible pagination; refusing to report a partial p75");
+}
+// Older offline exports have no device dimension. Never infer one or mix layouts.
+const declared = source.query?.dimensions;
+const legacyInput = input && (declared ?? source.results[0]?.dimensions)?.length === legacyDimensions.length;
+const layout = legacyInput ? legacyDimensions : dimensions;
+if (declared !== undefined && !isDeepStrictEqual(declared, layout)) throw new Error("Unexpected Plausible dimensions");
 const rows = source.results.map(row => {
-  if (!Array.isArray(row.dimensions) || row.dimensions.length !== 3 || !Array.isArray(row.metrics)) throw new Error("Unexpected Plausible result shape");
-  return { metric: row.dimensions[0], path: row.dimensions[1], value: row.dimensions[2], count: row.metrics[0] };
+  if (!Array.isArray(row?.dimensions) || row.dimensions.length !== layout.length ||
+      !Array.isArray(row.metrics) || row.metrics.length !== 1) {
+    throw new Error("Unexpected Plausible result shape");
+  }
+  const [metric, path, value, device] = row.dimensions;
+  return { metric, path, value, device, count: row.metrics[0] };
 });
 const metrics = summarizeRum(rows, minimumSamples);
-const insufficient = metrics.filter(row => row.rating === "insufficient_data").length;
-const poor = metrics.filter(row => row.rating === "poor").length;
+const missingCoreVitals = missingCoreVitalsByPath(metrics);
+const insufficient = metrics.length === 0 || missingCoreVitals.length > 0 || metrics.some(row => row.rating === "insufficient_data");
+const poor = metrics.some(row => row.rating === "poor");
 const report = {
-  schema: "fidesorigin-rum-p75-v1",
+  schema: "fidesorigin-rum-p75-v2",
   generatedAt: new Date().toISOString(),
   range,
   sampleDefinition: "Plausible custom-event count, weighted nearest-rank p75",
+  requiredDevices: REQUIRED_DEVICES,
+  deviceDimension: legacyInput ? null : "visit:device",
   minimumSamples,
   status: poor ? "alert" : insufficient ? "insufficient_data" : "pass",
+  missingCoreVitals,
   metrics,
 };
 if (option("--output")) {
@@ -74,4 +93,4 @@ if (option("--output")) {
   fs.writeFileSync(path.resolve(option("--output")), JSON.stringify(report, null, 2));
 }
 console.log(JSON.stringify(report, null, 2));
-if (args.includes("--strict") && report.status !== "pass") process.exit(1);
+if (strict && report.status !== "pass") process.exitCode = 1;

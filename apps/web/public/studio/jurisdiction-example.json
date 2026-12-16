@@ -1,0 +1,18 @@
+{
+  "example": true,
+  "scope": "Illustrative rule for the RET property token. A and B are fictional jurisdictions. This is not a real policy or a deployment record.",
+  "asset": "RET",
+  "allowedJurisdictions": [
+    "A"
+  ],
+  "recipient": {
+    "accredited": true,
+    "jurisdiction": "B"
+  },
+  "checks": {
+    "isAccredited": true,
+    "isJurisdictionAllowed": false
+  },
+  "transferAllowed": false,
+  "interfaceSource": "https://github.com/FintechGuy71/FidesOrigin/blob/6e0452feb169778878cb23cfc7975695877312de/apps/web/components/legacy/pages/use-cases-rwa-tokenization.en.tsx#L58-L68"
+}

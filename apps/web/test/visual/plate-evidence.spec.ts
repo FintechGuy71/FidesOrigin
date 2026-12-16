@@ -17,6 +17,104 @@ const routes = [
   ].map(slug => ["/blog/" + slug, slug]),
 ];
 
+test("studio examples connect each localized decision to its inputs and rule", async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const comparison = "/studio/address-comparison.json";
+  const eligibility = "/studio/jurisdiction-example.json";
+  const addresses = await (await request.get(comparison)).json();
+  const rule = await (await request.get(eligibility)).json();
+  expect(addresses.example).toBe(true);
+  expect(addresses.method).toBe("https://ofac.treasury.gov/faqs/594");
+  for (const value of [addresses.input, addresses.candidate]) expect(value).toMatch(/^0x[0-9a-f]{40}$/i);
+  expect(addresses.input.slice(0, -1)).toBe(addresses.candidate.slice(0, -1));
+  expect(addresses.input.toLowerCase()).not.toBe(addresses.candidate.toLowerCase());
+  expect(addresses.exactMatch).toBe(false);
+  expect(rule.example).toBe(true);
+  expect(rule.interfaceSource).toMatch(/use-cases-rwa-tokenization\.en\.tsx#L58-L68$/);
+  expect(rule.recipient.accredited).toBe(true);
+  expect(rule.allowedJurisdictions).not.toContain(rule.recipient.jurisdiction);
+  expect(rule.transferAllowed).toBe(false);
+  for (const prefix of ["", "/cn", "/tw", "/jp"]) {
+    await page.goto(prefix || "/");
+    const limit = page.locator(".origin-field a[href='#transfer-limit']");
+    await limit.focus();
+    await expect(limit).toBeFocused();
+    await limit.press("Enter");
+    const target = page.locator("#transfer-limit");
+    await expect(target).toBeInViewport();
+    await expect(target).toContainText("50 ≤ 1M");
+    await expect(target.locator('a[href$="CompliantStableCoin.sol#L286-L297"]')).toBeVisible();
+
+    await page.goto(prefix + "/blog/ofac-sanctions-screening-blockchain");
+    const plate = page.locator(".fio-plate");
+    await expect(plate.locator(`a[href="${addresses.method}"]`)).toBeVisible();
+    const link = plate.locator(`a[href="${comparison}"]`);
+    for (const value of [addresses.input, addresses.candidate]) {
+      await expect(link).toContainText(value.slice(0, 6) + "…" + value.slice(-4));
+    }
+    await page.goto(prefix + "/use-cases/rwa-tokenization");
+    await expect(plate.locator(`a[href="${rule.interfaceSource}"]`)).toBeVisible();
+    await expect(plate.locator(`a[href="${eligibility}"]`)).toBeVisible();
+  }
+});
+
+test("feed counts are dated and keep phishing separate from the sanctions tree", async ({ page, request }) => {
+  const link = "/studio/feed-snapshot.json";
+  const snapshot = await (await request.get(link)).json();
+  const proof = await (await request.get("/studio/merkle-proof.json")).json();
+  expect(snapshot.observedAt.slice(0, 10)).toBe("2026-12-16");
+  expect(snapshot.sanctions.unique).toBe(proof.treeSize);
+  expect(snapshot.sanctions.root).toBe(proof.root);
+  expect(snapshot.phishing.includedInSanctionsTree).toBe(false);
+  await page.setViewportSize({ width: 320, height: 740 });
+  for (const path of ["/", "/cn", "/tw", "/jp"]) {
+    await page.goto(path);
+    const source = page.locator(`.studio-summary a[href="${link}"]`);
+    await expect(source).toBeVisible();
+    await expect(source).toContainText("2026");
+    expect(await source.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    const notes = page.locator(".studio-key").filter({ has: source }).locator(".studio-note");
+    const { ofac, uksl, openSanctions } = snapshot.sanctions.sources;
+    const counts = [ofac, uksl, openSanctions, snapshot.phishing.scamSniffer];
+    await expect(notes).toHaveCount(4);
+    for (const [index, value] of counts.entries()) {
+      await expect(notes.nth(index).locator("small")).toContainText(String(value));
+    }
+  }
+});
+
+test("zoomed hero preserves Chinese and Japanese words at narrow widths", async ({ page }) => {
+  for (const [path, width, sample, stage] of [
+    ["/cn", 390, "示例", "链上执行"],
+    ["/tw", 390, "範例", "鏈上執行"],
+    ["/jp", 320, "例", "ポリシー"],
+  ] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(path);
+    await page.evaluate(async () => {
+      document.documentElement.style.fontSize = "200%";
+      await document.fonts.ready;
+    });
+    for (const [selector, word] of [[".origin-network", sample], [".hero-field-art > span", stage]]) {
+      const label = page.locator(selector);
+      await expect(label).toBeVisible();
+      const lines = await label.evaluate((element, text) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node && !node.textContent?.includes(text)) node = walker.nextNode();
+        if (!node) return 0;
+        const offset = node.textContent!.indexOf(text);
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + text.length);
+        return new Set(Array.from(range.getClientRects(), rect => Math.round(rect.top))).size;
+      }, word);
+      expect.soft(lines, word).toBe(1);
+    }
+  }
+});
+
 test("localized studio captions match the page language and fit narrow plates", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await page.emulateMedia({ reducedMotion: "reduce" });

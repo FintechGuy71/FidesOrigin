@@ -1,0 +1,23 @@
+{
+  "name": "Sepolia Merkle inclusion check",
+  "source": "https://github.com/FintechGuy71/FidesOrigin/actions/runs/49705840955",
+  "contract": "0x31A034efbe22eDc1a78ceb37F52BA869D869c33B",
+  "chainId": 11155111,
+  "verifiedOnUTC": "2026-12-16",
+  "verificationBlock": 12347704,
+  "treeSize": 144,
+  "leaf": "0x33c786548acff9ffcdd2239515b860bfc192bc99d2e3b6532bd6096fc1c42d2b",
+  "proof": [
+    "0x2dc2b8cdedf65d64dd574a31d590a7e06776b6b08f24d7bd98e9482ffde0b4ce",
+    "0xd27e0d814927489f5a1cf6999d301f67bc49e1ef4a1b1a3b5a6d91749b8ba2a0",
+    "0x1b6e03bab65381b4752761987afa1b575b5003096fbde8c6c9da0d53eb5fc794",
+    "0x3849cd452f38c0cd79c10fc89e64e480073bd8204da9d9da674c55c978dba1f4",
+    "0xcde826f579479105b3fd3b444d6b7b6dc1b735dbad7aa68216602f162ea6a052",
+    "0x831ac4a5f83865a64ef3e8838808c24f3cf6afc4e981ed17a753317889027174",
+    "0xdc8f9623828bdf1b17a228e12dcc2d6bd44f8875c789e2a05eec460038773066",
+    "0x2dfe2efbf16267f68103c4d9bf3610bb14c1db1447315fe66d61085dcfb4eab8"
+  ],
+  "root": "0xf69406830a9dba0566f5b86e1a8ce5e55c5dbcfa8c537509bd42399e8abc5802",
+  "algorithm": "Starting at the leaf hash, sort the current hash with each sibling as unsigned 32-byte values. Apply keccak256 to the concatenated pair. After all eight steps, compare the result with the root.",
+  "scope": "The block number identifies the verification call. The path establishes inclusion of a hash only."
+}

@@ -1,6 +1,6 @@
 'use client';
 
-import { StudioImage } from "@/components/art/Studio";
+import { StudioImage } from "@/components/art/StudioImage";
 import { useEffect, useState, useRef } from 'react';
 import { useHydrationReady } from '@/lib/useHydrationReady';
 import type { Dict } from '@/i18n/dictionaries/en';
