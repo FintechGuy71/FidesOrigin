@@ -363,7 +363,7 @@ class RiskRuleBase(BaseModel):
 class RiskRuleCreate(RiskRuleBase):
     """创建风险规则"""
 
-    pass
+    is_active: bool = Field(default=True, strict=True, description="未实现的条件仅可保存为禁用草案")
 
 
 class RiskRuleUpdate(BaseModel):

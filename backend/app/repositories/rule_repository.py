@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ConflictException, NotFoundException
 from app.core.logging import get_logger
 from app.models import RiskRule
+from app.policy import require_executable
 
 logger = get_logger(__name__)
 
@@ -56,6 +57,19 @@ class RuleRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
+    async def reserve_activation(self) -> None:
+        """Serialize admission, including concurrent writers competing for slot 50."""
+        await self.db.execute(
+            select(func.pg_advisory_xact_lock(
+                func.hashtext("fidesorigin.risk_rules"), func.hashtext(func.current_schema())
+            ))
+        )
+        active = await self.db.scalar(
+            select(func.count(RiskRule.id)).where(RiskRule.is_active.is_(True))
+        )
+        if active is not None and active >= self.MAX_ACTIVE_RULES:
+            raise ConflictException(f"At most {self.MAX_ACTIVE_RULES} rules may be active")
+
     # ==================== CRUD ====================
 
     async def get_by_id(self, rule_id: int) -> RiskRule | None:
@@ -64,6 +78,15 @@ class RuleRepository:
             select(RiskRule).where(RiskRule.id == rule_id)
         )
         return result.scalar_one_or_none()
+
+    async def _for_update(self, rule_id: int) -> RiskRule:
+        rule = await self.db.scalar(
+            select(RiskRule).where(RiskRule.id == rule_id)
+            .execution_options(populate_existing=True).with_for_update()
+        )
+        if rule is None:
+            raise NotFoundException("RiskRule", str(rule_id))
+        return rule
 
     async def get_by_name(self, name: str) -> RiskRule | None:
         """根据名称获取规则"""
@@ -83,7 +106,8 @@ class RuleRepository:
         risk_score_impact: float = 0.0,
         priority: int = 100,
         tags: list[str] | None = None,
-        created_by: str = "system"
+        created_by: str = "system",
+        is_active: bool = True,
     ) -> RiskRule:
         """创建规则"""
         # [AUDIT FIX 2026-12-08 P1] 审计主体净化（防止 API Key 明文落库）
@@ -92,6 +116,10 @@ class RuleRepository:
         existing = await self.get_by_name(name)
         if existing:
             raise ConflictException(f"Rule name already exists: {name}")
+
+        if is_active:
+            require_executable(name, condition or {}, risk_weight, risk_score_impact)
+            await self.reserve_activation()
 
         rule = RiskRule(
             name=name,
@@ -102,7 +130,7 @@ class RuleRepository:
             risk_weight=risk_weight,
             risk_score_impact=risk_score_impact,
             priority=priority,
-            is_active=True,
+            is_active=is_active,
             tags=tags or [],
             created_by=created_by
         )
@@ -133,9 +161,17 @@ class RuleRepository:
         updated_by: str = "system"
     ) -> RiskRule:
         """更新规则"""
-        rule = await self.get_by_id(rule_id)
-        if not rule:
-            raise NotFoundException("RiskRule", str(rule_id))
+        rule = await self._for_update(rule_id)
+        will_be_active = rule.is_active if is_active is None else is_active
+        if will_be_active:
+            require_executable(
+                name if name is not None else rule.name,
+                condition if condition is not None else rule.condition,
+                risk_weight if risk_weight is not None else rule.risk_weight,
+                risk_score_impact if risk_score_impact is not None else rule.risk_score_impact,
+            )
+        if is_active and not rule.is_active:
+            await self.reserve_activation()
 
         # 检查名称冲突
         if name and name != rule.name:
@@ -182,10 +218,11 @@ class RuleRepository:
 
     async def toggle(self, rule_id: int, updated_by: str = "system") -> RiskRule:
         """切换规则状态"""
-        rule = await self.get_by_id(rule_id)
-        if not rule:
-            raise NotFoundException("RiskRule", str(rule_id))
+        rule = await self._for_update(rule_id)
 
+        if not rule.is_active:
+            require_executable(rule.name, rule.condition, rule.risk_weight, rule.risk_score_impact)
+            await self.reserve_activation()
         rule.is_active = not rule.is_active
         rule.updated_by = safe_audit_principal(updated_by)
         await self.db.flush()
@@ -234,7 +271,7 @@ class RuleRepository:
         # 分页
         offset = (page - 1) * page_size
         result = await self.db.execute(
-            query.order_by(RiskRule.priority, RiskRule.name)
+            query.order_by(RiskRule.priority, RiskRule.id)
             .offset(offset)
             .limit(page_size)
         )
@@ -257,7 +294,7 @@ class RuleRepository:
         result = await self.db.execute(
             select(RiskRule)
             .where(RiskRule.is_active.is_(True))
-            .order_by(RiskRule.priority)
+            .order_by(RiskRule.priority, RiskRule.id)
             .limit(self.MAX_ACTIVE_RULES + 1)
         )
         rules = list(result.scalars().all())
