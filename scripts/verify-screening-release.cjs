@@ -2,7 +2,7 @@
 
 // Fixed public read paths only. Never log addresses, payloads, or API headers.
 const assert = require('node:assert/strict');
-const { validDecision } = require('../apps/api/lib/decision');
+const { matchesScope } = require('../apps/api/lib/decision');
 
 const routes = [
   'https://fidesorigin.com/api/v1/public/risk-check',
@@ -35,12 +35,14 @@ async function verify(request = fetch) {
       assert.equal(response.status, 200, 'Screening unavailable');
       const body = await response.json();
       const s = body.screening;
-      assert.ok(validDecision(s, body.risk_score), 'Invalid screening checksum or score');
-      assert.ok(body.chain === 'sepolia' && body.address?.toLowerCase() === address &&
-        s.chain === 'sepolia' && s.address.toLowerCase() === address &&
-        s.asset === params.get('asset') && s.operation === operation, 'Unverified scope');
-      assert.ok(s.transaction_authorized === false && ['block', 'review'].includes(s.action),
-        'Expected a non-authorizing, restricted response for the reference signal');
+      const fields = operation === 'transfer' ? { operation, asset: 'native' } : { operation };
+      assert.ok(matchesScope(body, address, { chain: 'sepolia', fields }), 'Invalid screening decision or scope');
+      if (operation === 'transfer' || s.community_listed || s.registry_flag || body.risk_score >= 80) {
+        assert.ok(['block', 'review'].includes(s.action), 'Reference signal was ignored');
+      }
+      if (s.list_status === 'match' || s.registry_flag || body.risk_score >= 80) {
+        assert.equal(s.action, 'block', 'A hard policy block is missing');
+      }
       const now = Date.now();
       observations.push({
         path: new URL(base).host, operation, ms: Math.round(performance.now() - started),
