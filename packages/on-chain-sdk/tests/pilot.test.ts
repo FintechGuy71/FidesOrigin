@@ -1,6 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { Interface, recoverAddress } from 'ethers';
+import { Interface, Wallet, id, recoverAddress } from 'ethers';
 import {
   checkPilotCall,
   PILOT_ASSET_ABI,
@@ -135,6 +136,116 @@ describe('read-only wallet constraints', () => {
       expect(checkPilotCall(call, limits, time).matches).toBe(false);
     expect(checkPilotCall(call, { ...limits, maxAmount: '99' }, now).matches).toBe(false);
     expect(checkPilotCall(call, { ...limits, validAfter: now + 1 }, now + 2).matches).toBe(false);
+  });
+});
+
+it('29: an indexer checkpoint cannot establish receipt indexing or finality', async () => {
+  // Standalone offline fixture. These synthetic identities exist only during this test.
+  const identity = () => new Wallet(randomBytes(32).toString('hex'));
+  const payer = identity();
+  const issuer = identity();
+  const witnesses = [identity(), identity()];
+  const request = buildPilotIntent(domain, {
+    ...intent,
+    from: payer.address,
+    issuer: issuer.address,
+  });
+  const permit = buildPilotPermit(domain, {
+    intentHash: request.digest,
+    fromRevision: 1,
+    toRevision: 1,
+  });
+  const release = buildPilotRelease(domain, {
+    dataVersion: 1,
+    policyVersion: 1,
+    root: id('scenario-29:root'),
+    profileUpdatedAt: intent.validAfter,
+    profileCount: 2,
+    rootIndex: 1,
+    validAfter: intent.validAfter,
+    validUntil: intent.deadline,
+    round: 1,
+  });
+  const payerSignature = await payer.signTypedData(request.domain, request.types, request.message);
+  const issuerSignature = await issuer.signTypedData(permit.domain, permit.types, permit.message);
+  const abi = new Interface(PILOT_ASSET_ABI);
+  const tx = {
+    blockNumber: 16,
+    blockHash: id('scenario-29:block'),
+    transactionHash: id('scenario-29:tx'),
+    transactionIndex: 0,
+    address: domain.verifyingContract,
+  };
+  const evidence = {
+    domain: request.domain,
+    chainId: domain.chainId,
+    intent: request.message,
+    ...permit.message,
+    release: release.message,
+    witnesses: witnesses.map((w) => w.address),
+    approvals: await Promise.all(
+      witnesses.map((w) => w.signTypedData(release.domain, release.types, release.message))
+    ),
+    payerSignature,
+    issuerSignature,
+    blockTime: intent.validAfter + 1,
+    calldata: abi.encodeFunctionData('executeTransfer', [
+      request.message,
+      payerSignature,
+      issuerSignature,
+    ]),
+    before: { payer: 100, receiver: 0, remaining: 120, used: false, hookSpent: 0 },
+    after: { payer: 0, receiver: 100, remaining: 20, used: true, hookSpent: 0 },
+    receipt: {
+      blockNumber: tx.blockNumber,
+      blockHash: tx.blockHash,
+      hash: tx.transactionHash,
+      from: intent.executor,
+      to: tx.address,
+      status: 1,
+      index: 0,
+      logs: [
+        { ...tx, index: 0, ...abi.encodeEventLog('Transfer', [payer.address, intent.to, 100]) },
+        {
+          ...tx,
+          index: 1,
+          ...abi.encodeEventLog('IntentConsumed', [
+            request.digest,
+            payer.address,
+            intent.nonce,
+            20,
+          ]),
+        },
+      ],
+    },
+  };
+
+  for (const [indexedThrough, indexing] of [
+    [undefined, 'unknown'],
+    [-1, 'unknown'],
+    [15.5, 'unknown'],
+    [15, 'lagging'],
+    [16, 'height-reached'],
+    [17, 'height-reached'],
+  ] as const) {
+    const report = verifyPilotEvidence(evidence, { indexedThrough });
+    expect(report).toMatchObject({
+      consistent: true,
+      execution: 'transferred',
+      indexing,
+      finality: 'unverified',
+      transactionAuthorized: false,
+      amount: '100',
+      remaining: '20',
+    });
+    expect(report.unverified).toContain('receipt_inclusion');
+  }
+  const invalid = { ...evidence, after: { ...evidence.after, payer: evidence.before.payer } };
+  expect(verifyPilotEvidence(invalid, { indexedThrough: 17 })).toMatchObject({
+    consistent: false,
+    execution: 'unverified',
+    indexing: 'unknown',
+    reasonCode: 'balance_mismatch',
   });
 });
 

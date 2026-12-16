@@ -51,6 +51,38 @@ const log = (address: string, index: number, name: string, args: unknown[]) => (
 });
 
 describe('transfer outcome with a successful receipt', () => {
+  it('22: a successful receipt with a false result cannot establish a payment', () => {
+    const failed = { ...input, decision: Decision.ALLOW, returned: false };
+    expect(assessTransferEffect(failed)).toBe('not-executed');
+    const movement = {
+      receipt: { ...receipt, logs: [log(asset, 0, 'Transfer', [from, to, 5n])] },
+      after: { payer: 5n, receiver: 5n, vault: 0n },
+    };
+    expect(assessTransferEffect({ ...failed, ...movement })).toBe('unverified');
+    expect(assessTransferEffect({ ...failed, ...movement, returned: true })).toBe('transferred');
+  });
+
+  it('23: HOLD with a true return and a vault event but no deposit still requires review', () => {
+    const event = log(vault, 0, 'FundsQuarantined', [
+      record,
+      from,
+      asset,
+      5n,
+      'Cooldown',
+      1700000000,
+    ]);
+    const held = { ...input, returned: true, receipt: { ...receipt, logs: [event] } };
+    expect(assessTransferEffect(held)).toBe('review-required');
+    const transfer = log(asset, 0, 'Transfer', [from, vault, 5n]);
+    expect(
+      assessTransferEffect({
+        ...held,
+        receipt: { ...receipt, logs: [transfer, { ...event, index: 1 }] },
+        after: { payer: 5n, receiver: 0n, vault: 0n },
+      })
+    ).toBe('unverified');
+  });
+
   it('does not report execution on a false return or HOLD without a deposit', () => {
     expect(assessTransferEffect({ ...input, decision: Decision.ALLOW, returned: false })).toBe(
       'not-executed'
