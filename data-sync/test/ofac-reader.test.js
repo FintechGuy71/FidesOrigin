@@ -44,3 +44,22 @@ test('malformed trailing XML is fatal even when the last address was complete', 
     await assert.rejects(readOfacAddresses(chunks(doc + feature(good) + '</root>' + suffix)));
   }
 });
+
+test('a validated document preserves distinct OFAC records and currency links without original text', async () => {
+  const { readOfacEvidence } = require('../src/services/ofacReader');
+  const body = doc + '<DistinctParty FixedRef="123"><Profile ID="42">' +
+    '<Feature ID="456" FeatureTypeID="345"><Detail>Private name ' + good + '</Detail></Feature>' +
+    '<Feature ID="457" FeatureTypeID="345"><Detail>' + good + '</Detail></Feature>' +
+    '</Profile></DistinctParty></root>';
+  const hash = createHash('sha256').update(body).digest('hex');
+  const result = await readOfacEvidence(chunks(body), hash);
+  assert.deepEqual(result.addresses, [good.toLowerCase()]);
+  assert.equal(result.sha256, hash);
+  const links = result.facts[good.toLowerCase()];
+  assert.deepEqual(links.map(link => link.feature_id), ['456', '457']);
+  assert.equal(links[0].record_id, '123');
+  assert.equal(links[0].asset, 'ETH');
+  assert.equal(links[0].effective_at, null);
+  assert.ok(!JSON.stringify(result.facts).includes('Private name'));
+  await assert.rejects(readOfacEvidence(chunks(body), '0'.repeat(64)), /digest/);
+});

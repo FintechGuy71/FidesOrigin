@@ -126,3 +126,18 @@ test('a changed on-chain removal set stops before submitting an unplanned transa
   await assert.rejects(service.syncDelisted([row(a, ofac)], false), /removal set/);
   assert.equal(sent, 0);
 });
+
+test('validated document hashes and observation times must cover each source membership', () => {
+  const entries = [row(a, ofac, open), row(b, hmt)];
+  const documents = { ofac: 'a'.repeat(64), hmt: 'b'.repeat(64), openSanctions: 'c'.repeat(64) };
+  const facts = { ofac: { [a]: [{}] }, hmt: { [b]: [{}] }, openSanctions: { [a]: [{}] } };
+  const observed = { ofac: '2026-12-16T09:57:00.000Z', hmt: observedAt, openSanctions: observedAt };
+  const release = plan(entries, { documents, facts, observed });
+  assert.equal(release.manifest.sources.ofac.observed_at, observed.ofac);
+  assert.equal(release.manifest.expires_at, '2026-12-17T11:57:00.000Z');
+  const changed = structuredClone(facts);
+  changed.ofac = { [b]: [{}] };
+  assert.throws(() => plan(entries, { documents, facts: changed, observed }), /evidence/);
+  assert.throws(() => plan(entries, { documents: {}, facts, observed }), /evidence/);
+  assert.throws(() => plan(entries, { documents, facts, observed: { ...observed, hmt: '2099-01-01' } }), /evidence/);
+});
