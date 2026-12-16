@@ -84,6 +84,37 @@ test("feed counts are dated and keep phishing separate from the sanctions tree",
   }
 });
 
+test("zoomed hero preserves Chinese and Japanese words at narrow widths", async ({ page }) => {
+  for (const [path, width, sample, stage] of [
+    ["/cn", 390, "示例", "链上执行"],
+    ["/tw", 390, "範例", "鏈上執行"],
+    ["/jp", 320, "例", "ポリシー"],
+  ] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(path);
+    await page.evaluate(async () => {
+      document.documentElement.style.fontSize = "200%";
+      await document.fonts.ready;
+    });
+    for (const [selector, word] of [[".origin-network", sample], [".hero-field-art > span", stage]]) {
+      const label = page.locator(selector);
+      await expect(label).toBeVisible();
+      const lines = await label.evaluate((element, text) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node && !node.textContent?.includes(text)) node = walker.nextNode();
+        if (!node) return 0;
+        const offset = node.textContent!.indexOf(text);
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + text.length);
+        return new Set(Array.from(range.getClientRects(), rect => Math.round(rect.top))).size;
+      }, word);
+      expect.soft(lines, word).toBe(1);
+    }
+  }
+});
+
 test("localized studio captions match the page language and fit narrow plates", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await page.emulateMedia({ reducedMotion: "reduce" });

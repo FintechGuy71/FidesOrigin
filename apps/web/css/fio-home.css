@@ -84,6 +84,7 @@
     .origin-leads-small { display: block; }
   }
   @container origin (width < 18rem) {
+    .origin-network, .hero-field-art > span { word-break: keep-all; text-wrap: balance; }
     .origin-annotation { position: static; aspect-ratio: auto; text-align: center; }
     .origin-annotation span { position: static; overflow-wrap: anywhere; display: block; }
     .origin-outcome { text-align: center; }

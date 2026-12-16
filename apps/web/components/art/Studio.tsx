@@ -182,12 +182,15 @@ const studies = {
   },
   "hong-kong-stablecoin-license": {
     anchors: [[465, 160], [96, 248]],
-    links: [null, "https://www.hkma.gov.hk/eng/key-functions/international-financial-centre/stablecoin-issuers/"],
+    links: [
+      "https://www.hkma.gov.hk/media/eng/doc/key-functions/ifc/stablecoin-issuers/Guideline_on_supervision_of_licensed_stablecoin_issuers_eng.pdf#page=5",
+      "https://www.hkma.gov.hk/eng/regulatory-resources/registers/register-of-licensed-stablecoin-issuers/",
+    ],
     notes: {
-      en: ["Reserve assets", "Hong Kong stablecoins", "HKMA · Cap. 656", "Check the licence register"],
-      cn: ["储备资产", "香港稳定币", "香港法例第 656 章", "在香港金管局登记册查核发行人牌照"],
-      tw: ["儲備資產", "香港穩定幣", "香港法例第 656 章", "在香港金管局紀錄冊查核發行人牌照"],
-      jp: ["準備資産", "香港のステーブルコイン", "香港法例第 656 章", "香港金融管理局の登録簿で発行者を照合"],
+      en: ["Reserve backing rule", "HKMA guideline § 2.2 · PDF", "Register example · FRS01", "Anchorpoint Financial Limited"],
+      cn: ["储备资产要求", "香港金管局指引第 2.2 节 · PDF", "查册示例 · FRS01", "Anchorpoint Financial Limited"],
+      tw: ["儲備資產要求", "香港金管局指引第 2.2 節 · PDF", "查冊範例 · FRS01", "Anchorpoint Financial Limited"],
+      jp: ["準備資産の要件", "香港金融管理局の指針 2.2 節 · PDF", "登録簿の照合例 · FRS01", "Anchorpoint Financial Limited"],
     },
   },
   "mica-stablecoin-compliance": {

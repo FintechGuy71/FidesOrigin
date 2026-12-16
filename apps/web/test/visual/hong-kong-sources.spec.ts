@@ -18,6 +18,23 @@ for (const { locale, path } of routes) {
   test(`Hong Kong stablecoin sources: ${locale} links are keyboard and touch accessible`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(path);
+    const rule = page.locator(`.fio-plate a[href="${sources[1]}#page=5"]`);
+    await expect(rule).toContainText("2.2");
+    const lookup = page.locator('.fio-plate a[href="https://www.hkma.gov.hk/eng/regulatory-resources/registers/register-of-licensed-stablecoin-issuers/"]');
+    await expect(lookup).toHaveCount(1);
+    await expect(lookup).toContainText("FRS01");
+    await expect(lookup).toContainText("Anchorpoint Financial Limited");
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const target of [rule, lookup]) {
+        await target.focus();
+        await expect(target).toBeFocused();
+        const rect = await target.evaluate(element => element.getBoundingClientRect().toJSON());
+        expect(rect.height).toBeGreaterThanOrEqual(44);
+        expect(rect.left).toBeGreaterThanOrEqual(0);
+        expect(rect.right).toBeLessThanOrEqual(width);
+      }
+    }
     const links = page.locator(".blog-content .source-link");
     await expect(links).toHaveCount(sources.length);
     for (const [index, href] of sources.entries()) {
