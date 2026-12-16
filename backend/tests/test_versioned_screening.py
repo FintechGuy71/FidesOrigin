@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
@@ -88,6 +89,8 @@ def rpc(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             raise httpx.ConnectError("unavailable")
         call, block = json.loads(request.content)["params"]
         state["blocks"].append(block)
+        if "0x" + call["data"][-40:] == state.get("stall"):
+            await asyncio.Event().wait()
         listed = "0x" + call["data"][-40:] in state["listed"]
         return httpx.Response(200, json={"result": "0x" + str(int(listed)).zfill(64)})
 
@@ -212,3 +215,37 @@ async def test_existing_overflow_bad_rules_and_pending_versions_freeze_screening
     assert overflow["policy_version"] is None
     assert "rules_truncated" in overflow["reason_codes"] and overflow["action"] == "review"
     assert len(rpc["blocks"]) == 5
+
+
+async def test_batch_keeps_completed_rows_and_indexes_past_a_stalled_dependency(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.controllers import addresses
+
+    data = manifest()
+    await activate(db_session, data)
+    rpc["stall"] = MISS
+    monkeypatch.setattr(addresses, "BATCH_RISK_DEADLINE_SECONDS", 1.0)
+    payload = {
+        "addresses": [HIT, MISS, REVIEW, HIT],
+        "chainId": 11155111,
+        "asset": ASSET,
+        "operation": "transfer",
+    }
+    async with asyncio.timeout(2):
+        response = await client.post("/api/v1/address/batch-check", json=payload)
+    assert response.status_code == 200, response.text
+    rows = response.json()["results"]
+    assert [item["address"] for item in rows] == payload["addresses"]
+    assert [item["index"] for item in rows] == [0, 1, 2, 3]
+    assert [item["screening"]["action"] for item in rows] == ["block", "review", "review", "block"]
+    assert rows[1]["risk_level"] == "UNKNOWN" and rows[1]["error_code"] == "timeout"
+    assert "timeout" in rows[1]["screening"]["reason_codes"]
+    assert all(row["screening"]["asset"] == ASSET for row in rows)
+    assert all(row["screening"]["transaction_authorized"] is False for row in rows)
+    assert rows[0]["screening"]["decision_id"] != rows[3]["screening"]["decision_id"]
+    assert response.json()["summary"]["unknownRisk"] == 2
+    assert len(rpc["blocks"]) == 3

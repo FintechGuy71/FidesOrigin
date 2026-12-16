@@ -3,8 +3,6 @@ FidesOrigin 地址 Controller（重构版）
 API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
 import os
-import time
-from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -30,7 +28,6 @@ from app.schemas import (
     AddressRiskResponse,
     BatchRiskCheckRequestModel,
     BatchRiskCheckResponseModel,
-    BatchRiskCheckResultItem,
     ErrorResponse,
     PaginatedResponse,
     RiskEventResponse,
@@ -55,7 +52,7 @@ router = APIRouter(prefix="/api/v1/address", tags=["地址风险"])
 # worker 约 100×10s ≈ 17 分钟。现在整个批次共享一个总时间预算：超时后剩余
 # 地址直接返回 unknown 占位（并记告警），单个请求不再长期占用 worker。
 BATCH_RISK_DEADLINE_SECONDS = float(
-    os.environ.get("BATCH_RISK_DEADLINE_SECONDS", "20")
+    os.environ.get("BATCH_RISK_DEADLINE_SECONDS", "8")
 )
 
 _CHAIN_ID_TO_NAME = {
@@ -94,73 +91,16 @@ async def batch_check_addresses(
     if chain is None:
         raise ValidationException(f"Unsupported chain ID: {chain_id}")
 
-    results: list[BatchRiskCheckResultItem] = []
-    summary = {"total": 0, "highRisk": 0, "mediumRisk": 0, "lowRisk": 0}
-    # [AUDIT FIX 2026-12-08 P1] 整个批次共享一个 deadline
-    deadline = time.monotonic() + BATCH_RISK_DEADLINE_SECONDS
-
-    for raw_address in payload.addresses:
-        address = validate_address(raw_address)
-        if time.monotonic() >= deadline:
-            # [AUDIT FIX 2026-12-08 P1] 批次超时：剩余地址降级为 unknown 占位，
-            # 不再继续等待外部 RPC。
-            logger.warning(
-                "batch_check_deadline_exceeded",
-                chain=chain,
-                deadline_seconds=BATCH_RISK_DEADLINE_SECONDS,
-            )
-            # [AUDIT FIX 2026-12-09 P2] 占位等级必须与 RiskLevel 枚举同大小写（"UNKNOWN"）。
-            # 原实现写小写 "unknown"，与成功路径的 risk_level.value（大写）不一致，
-            # 客户端按枚举 switch 时会漏掉降级条目。summary 计数本就同时兼容两种写法。
-            results.append(BatchRiskCheckResultItem(
-                address=address,
-                chain=chain,
-                risk_score=0.0,
-                risk_level="UNKNOWN",
-                risk_factors=[],
-                timestamp=datetime.now(UTC).isoformat(),
-            ))
-            summary["total"] += 1
-            summary["unknownRisk"] = summary.get("unknownRisk", 0) + 1
-            continue
-        try:
-            risk_score, risk_level, risk_factors = await engine.calculate_address_risk(
-                address, chain
-            )
-            level = risk_level.value if hasattr(risk_level, "value") else str(risk_level)
-            results.append(BatchRiskCheckResultItem(
-                address=address,
-                chain=chain,
-                risk_score=risk_score,
-                risk_level=level,
-                risk_factors=[f.model_dump() if hasattr(f, "model_dump") else dict(f) for f in (risk_factors or [])],
-                known_address=bool(risk_factors),
-                confidence=None,
-                timestamp=datetime.now(UTC).isoformat(),
-            ))
-            summary["total"] += 1
-            if level in ("high", "critical", "HIGH", "CRITICAL"):
-                summary["highRisk"] += 1
-            elif level in ("medium", "MEDIUM"):
-                summary["mediumRisk"] += 1
-            elif level in ("low", "LOW"):
-                summary["lowRisk"] += 1
-            else:
-                summary["unknownRisk"] = summary.get("unknownRisk", 0) + 1
-        except Exception as e:
-            # 单地址失败不拖垮整批：返回 unknown 占位并记日志
-            logger.warning("batch_check_address_failed", address=address, error=str(e))
-            results.append(BatchRiskCheckResultItem(
-                address=address,
-                chain=chain,
-                risk_score=0.0,
-                risk_level="UNKNOWN",
-                risk_factors=[],
-                timestamp=datetime.now(UTC).isoformat(),
-            ))
-            summary["total"] += 1
-            summary["unknownRisk"] = summary.get("unknownRisk", 0) + 1
-
+    asset = validate_asset(chain if payload.chain_id is not None else None, payload.operation, payload.asset)
+    results = await engine.screen_batch(
+        payload.addresses, chain, asset, payload.operation, _current_user, BATCH_RISK_DEADLINE_SECONDS,
+    )
+    summary = {"total": len(results), "highRisk": 0, "mediumRisk": 0, "lowRisk": 0}
+    for row in results:
+        key = {
+            "CRITICAL": "highRisk", "HIGH": "highRisk", "MEDIUM": "mediumRisk", "LOW": "lowRisk",
+        }.get(row.risk_level, "unknownRisk")
+        summary[key] = summary.get(key, 0) + 1
     return BatchRiskCheckResponseModel(results=results, summary=summary)
 
 
