@@ -133,7 +133,8 @@ test('a missing country is not evidence that an existing FATF classification end
     ...current(), tags: [...current().tags, ...black.map(tag), tag('country:IR')],
   });
   const inputs = new Map([[address(1), { ...record(1), iso2: undefined, fatfLevel: 'none' }]]);
-  expect((await p.publish(inputs))[0]).toMatchObject({ status: 'skipped', reason: 'unchanged' });
+  expect((await p.publish(inputs))[0]).toMatchObject({ status: 'skipped', reason: 'unresolved' });
+  expect(p.contract.getRiskProfile).not.toHaveBeenCalled();
   expect(p.contract.updateRiskProfile).not.toHaveBeenCalled();
 });
 
@@ -343,19 +344,33 @@ describe('keyless Sepolia read-only preview', () => {
       });
       const input = { ...record(1), iso2, fatfLevel: 'none', entityName: ' Unknown ' };
       expect((await p.publish(new Map([[input.address, input]])))[0]).toMatchObject({
-        status: 'skipped', reason: 'unchanged',
+        status: 'skipped', reason: 'unresolved',
       });
+      expect(p.contract.getRiskProfile).not.toHaveBeenCalled();
       expect(p.contract.updateRiskProfile.estimateGas).not.toHaveBeenCalled();
     }
   );
+
+  test('the scheduler stops on a verified FTM failure without falling back to unverified CSV', async () => {
+    const legacy = jest.fn().mockResolvedValue([record(1)]);
+    const publish = jest.fn();
+    const scheduler = new FATFScheduler({
+      fatfCollector: { collectOnline: async () => [] },
+      openSanctions: { collectVerifiedFTM: async () => { throw Error('FTM rejected'); }, collectCryptoAddresses: legacy },
+      publisher: { publish },
+    });
+    expect(await scheduler.runPipeline()).toMatchObject({ status: 'failed', published: 0 });
+    expect(legacy).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  });
 
   test('the scheduled preview labels a simulated fallback batch as unverified', async () => {
     const p = preview();
     const scheduler = new FATFScheduler({
       fatfCollector: { collectOnline: async () => [{ iso2: 'IR', listType: 'blacklist', riskTier: 'CRITICAL', onlineVerified: false }] },
-      openSanctions: { collectCryptoAddresses: async () => [{
+      openSanctions: { collectVerifiedFTM: async () => ({ entries: [{
         countries: ['IR'], dataSource: 'OpenSanctions-OFAC-SDN', cryptoAddresses: [{ address: address(1) }],
-      }] },
+      }] }) },
       publisher: p,
     });
     expect(await scheduler.runPipeline()).toMatchObject({ simulated: 1, published: 0, onlineVerified: false });
@@ -369,8 +384,9 @@ describe('keyless Sepolia read-only preview', () => {
     const p = preview();
     const row = { ...record(1), iso2, entityName };
     expect((await p.publish(new Map([[row.address, row]])))[0]).toMatchObject({
-      status: 'skipped', reason: 'unchanged',
+      status: 'skipped', reason: 'unresolved',
     });
+    expect(p.contract.getRiskProfile).not.toHaveBeenCalled();
     expect(p.contract.updateRiskProfile.estimateGas).not.toHaveBeenCalled();
   });
 
@@ -699,7 +715,7 @@ async function run(statuses, rewrite = rows => rows) {
   const rows = statuses.map((status, i) => ({ address: address(i + 1), status }));
   const scheduler = new FATFScheduler({
     fatfCollector: { collectOnline: async () => [] },
-    openSanctions: { collectCryptoAddresses: async () => [record(1)] },
+    openSanctions: { collectVerifiedFTM: async () => ({ entries: [record(1)] }) },
     enricher: { enrich: () => new Map(rows.map((r, i) => [r.address, record(i + 1)])) },
     publisher: { publish: async () => rewrite(rows) },
   });

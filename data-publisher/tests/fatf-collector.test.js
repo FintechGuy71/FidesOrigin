@@ -100,6 +100,43 @@ test('enrichment carries the verification result even for a country outside the 
   }
 });
 
+test.each([
+  [['NL','GB'], 'none', 'MEDIUM'],
+  [['EE','RU'], 'none', 'MEDIUM'],
+  [['IR','AE'], 'blacklist', 'CRITICAL'],
+  [['KP','LA'], 'blacklist', 'CRITICAL'],
+  [['KE','IQ'], 'greylist', 'HIGH'],
+])('multiple countries %j keep the strongest risk signal without assigning a country', (countries, level, tier) => {
+  const row = list => ({ countries: list, dataSource: 'OpenSanctions-OFAC-SDN',
+    cryptoAddresses: [{ address: '0x' + 'ab'.repeat(20) }] });
+  const lists = new FATFCollector().collect();
+  for (const order of [countries, [...countries].reverse()]) {
+    for (const entries of [[row(order)], order.map(c => row([c]))]) {
+      const [entry] = new AddressEnricher().enrich(entries, lists).values();
+      expect(entry).toMatchObject({ iso2: undefined, fatfLevel: level, boostedTier: tier });
+    }
+  }
+});
+
+test('an unresolved holder stays unresolved even if a separate record supplies a country', () => {
+  const alias = { countries: ['IR'], dataSource: 'OpenSanctions-OFAC-SDN',
+    cryptoAddresses: [{ address: '0x' + 'ab'.repeat(20) }] };
+  for (const second of [{ ...alias, unresolvedHolder: true }, { ...alias, countries: [] }]) {
+    for (const rows of [[alias, second], [second, alias]]) {
+      const [entry] = new AddressEnricher().enrich(rows, new FATFCollector().collect()).values();
+      expect(entry).toMatchObject({ iso2: undefined, fatfLevel: 'blacklist', boostedTier: 'CRITICAL' });
+    }
+  }
+});
+
+test('duplicate country aliases do not introduce an ambiguity', () => {
+  const [entry] = new AddressEnricher().enrich([{
+    countries: ['IR', 'ir', 'Iran'], dataSource: 'OpenSanctions-OFAC-SDN',
+    cryptoAddresses: [{ address: '0x' + 'ab'.repeat(20) }],
+  }], new FATFCollector().collect()).values();
+  expect(entry).toMatchObject({ iso2: 'IR', fatfLevel: 'blacklist' });
+});
+
 test('country selection drops unknown and reserved codes without hiding a valid unlisted country', () => {
   const entries = [['zz', 'XX'], ['ZZ', 'US'], ['EU', 'IR']].map((countries, i) => ({
     countries, dataSource: 'OpenSanctions-OFAC-SDN', cryptoAddresses: [{ address: '0x' + String(i + 1).repeat(40) }],

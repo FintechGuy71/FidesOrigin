@@ -24,7 +24,7 @@ const { config } = require('../dist/src/config');
 
 const stubs = () => ({
   fatfCollector: { collectOnline: jest.fn() },
-  openSanctions: { collectCryptoAddresses: jest.fn() },
+  openSanctions: { collectVerifiedFTM: jest.fn() },
   enricher: { enrich: jest.fn() },
 });
 

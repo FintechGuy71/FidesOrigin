@@ -169,7 +169,7 @@ export class FATFScheduler {
 
       // ─── Step 2: OpenSanctions OFAC SDN crypto entries ───
       logger.info('[2/4] Collecting OFAC SDN crypto addresses from OpenSanctions...');
-      const ofacEntries = await this.openSanctions.collectCryptoAddresses();
+      const { entries: ofacEntries } = await this.openSanctions.collectVerifiedFTM();
       logger.info(`[2/4] OpenSanctions: ${ofacEntries.length} crypto-related entries`);
 
       if (ofacEntries.length === 0) {

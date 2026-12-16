@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { normalizeAddress } from './address-utils';
+import { assignedCountry } from './countries';
 import logger from './logger';
 // [Audit 2026-12-07 #08 P3] 上游抓取走 SSRF 守卫（响应体上限 + 逐跳重定向复检）。
 import { safeAxiosGetRaw } from './safe-http';
@@ -16,6 +17,8 @@ export interface OpenSanctionsEntry {
   type: string;
   /** Associated countries (ISO2 or full names). */
   countries: string[];
+  /** At least one holder has no usable jurisdiction. Other countries remain risk evidence. */
+  unresolvedHolder?: boolean;
   /** Crypto addresses linked to this entity. */
   cryptoAddresses: { currency: string; address: string }[];
   /** Sanctions programs (e.g. ["SDNTO", "IRAN"]). */
@@ -268,7 +271,8 @@ export class OpenSanctionsCollector {
     // CryptoWallet 实体（properties.publicKey + currency + holder）。先流式收集钱包与 holder，
     // 流结束后再统一解析成 entry（holder 提供名称 / 国家 / 制裁项目）。
     const holders = new Map<string, { name: string; type: string; countries: string[]; programs: string[] }>();
-    const wallets: { id: string; address: string; holder?: string }[] = [];
+    const wallets: { id: string; address: string; holderIds: string[] }[] = [];
+    const seenIds = new Set<string>();
     let count = 0;
     for await (const line of lines) {
       const trimmed = line.trim();
@@ -280,14 +284,25 @@ export class OpenSanctionsCollector {
             typeof entity.properties !== 'object' || Array.isArray(entity.properties))) {
           throw new Error('Invalid FTM entity');
         }
+        if (expectedCount !== undefined) {
+          if (seenIds.has(entity.id)) throw new Error('Duplicate FTM entity');
+          seenIds.add(entity.id);
+        }
         if (entity && typeof entity === 'object') {
           const entProps = entity.properties ?? {};
           if (entity.schema === 'CryptoWallet') {
-            const rawAddr = String((entProps.publicKey ?? [])[0] ?? entity.caption ?? '');
-            const normAddr = normalizeAddress(rawAddr);
-            if (normAddr) {
-              wallets.push({ id: entity.id ?? '', address: normAddr, holder: (entProps.holder ?? [])[0] });
+            const keys = entProps.publicKey ?? [];
+            const holderIds = entProps.holder ?? [];
+            if (!Array.isArray(keys) || !Array.isArray(holderIds) ||
+                [...keys, ...holderIds].some(v => typeof v !== 'string' || !v.trim())) {
+              throw new Error('Invalid wallet references');
             }
+            const unique = new Set<string>();
+            for (const key of keys.length ? keys : [entity.caption ?? '']) {
+              const addr = normalizeAddress(key);
+              if (addr) unique.add(addr);
+            }
+            for (const address of unique) wallets.push({ id: entity.id ?? '', address, holderIds });
           } else if (
             typeof entity.id === 'string' &&
             (entity.schema === 'Person' ||
@@ -325,14 +340,16 @@ export class OpenSanctionsCollector {
     if (expectedCount !== undefined && count !== expectedCount) throw new Error('FTM entity count mismatch');
 
     for (const w of wallets) {
-      const h = w.holder ? holders.get(w.holder) : undefined;
+      const linked = [...new Set(w.holderIds)].map(id => holders.get(id));
+      const h = linked.length === 1 ? linked[0] : undefined;
       results.push({
         id: w.id,
         name: h?.name ?? 'Unknown',
         type: h?.type ?? 'CryptoWallet',
-        countries: h?.countries ?? [],
+        countries: [...new Set(linked.flatMap(holder => holder?.countries ?? []))],
+        unresolvedHolder: linked.length === 0 || linked.some(holder => !holder?.countries.some(assignedCountry)),
         cryptoAddresses: [{ currency: this.guessCurrency(w.address), address: w.address }],
-        sanctionsPrograms: h?.programs ?? [],
+        sanctionsPrograms: [...new Set(linked.flatMap(holder => holder?.programs ?? []))],
         dataSource: 'OpenSanctions-OFAC-SDN',
       });
     }
@@ -485,19 +502,12 @@ export class OpenSanctionsCollector {
     const props = ent.properties ?? {};
     const countries: string[] = [];
 
-    const countryProp = props.country ?? props.countries ?? props.nationality;
-    if (Array.isArray(countryProp)) {
-      for (const c of countryProp) {
-        const val = typeof c === 'string' ? c : c?.value ?? c?.code ?? '';
-        if (val) countries.push(val.trim());
+    for (const field of [props.country, props.countries, props.nationality, ent.contextCountry, ent.country]) {
+      for (const c of Array.isArray(field) ? field : [field]) {
+        const val = typeof c === 'string' ? c : c?.value ?? c?.code;
+        if (typeof val === 'string' && val.trim()) countries.push(val.trim());
       }
-    } else if (typeof countryProp === 'string' && countryProp) {
-      countries.push(countryProp.trim());
     }
-
-    // Also check context country
-    if (ent.contextCountry) countries.push(ent.contextCountry);
-    if (ent.country) countries.push(ent.country);
 
     return [...new Set(countries)];
   }

@@ -115,7 +115,7 @@ export interface FATFPublishResult {
   finalityVerified?: false;
   /** A skip never represents a transaction. */
   status: 'success' | 'failed' | 'dry-run' | 'skipped';
-  reason?: 'unchanged' | 'ineligible' | 'rate-limited';
+  reason?: 'unchanged' | 'ineligible' | 'rate-limited' | 'unresolved';
   preview?: {
     onlineVerified: boolean;
     riskScore: number;
@@ -328,6 +328,12 @@ export class FATFPublisher {
       // Only publish Ethereum addresses (0x + 40 hex)
       if (!address.match(/^0x[0-9a-fA-F]{40}$/)) {
         logger.debug('FATFPublisher: skipping non-Ethereum address', { address, index: i });
+        continue;
+      }
+
+      if (!isAssignedIso2(jur.iso2)) {
+        results.push({ address, tier: jur.boostedTier ?? 'MEDIUM', txHash: '', status: 'skipped',
+          reason: 'unresolved' });
         continue;
       }
 

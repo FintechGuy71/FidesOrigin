@@ -21,7 +21,8 @@ async function main(): Promise<void> {
       if (address === ZeroAddress || row.source !== 'OpenSanctions-OFAC-SDN' || !row.onlineVerified ||
           !row.fatfLevel) throw new Error('Invalid OFAC jurisdiction');
       // Exclude names and other identifying metadata from both calldata and audit artifacts.
-      return { address, iso2: row.iso2 ?? null, level: row.fatfLevel };
+      // Preserve ambiguous risk signals locally. A null country is never actionable.
+      return { address, iso2: row.iso2 ?? null, level: row.iso2 ? row.fatfLevel : 'none' };
     });
   if (!rows.some(row => row.iso2) || rows.length !== new Set(rows.map(row => row.address)).size) {
     throw new Error('Empty, unresolved or duplicate OFAC input');

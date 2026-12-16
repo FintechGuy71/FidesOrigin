@@ -20,6 +20,48 @@ const wire = Buffer.from([
 const now = new Date('2026-12-16T05:40:00Z');
 const digest = (body, algorithm) => createHash(algorithm).update(body).digest('hex');
 const strict = () => new OpenSanctionsCollector({ timeout: 180000 }).collectVerifiedFTM();
+test('all holder country fields contribute and missing references cannot erase known risk', async () => {
+  const rows = [
+    { id: 'w', schema: 'CryptoWallet', properties: { publicKey: [address], holder: ['a', 'b'] } },
+    { id: 'a', schema: 'Person', properties: { country: ['nl'], countries: ['be'], nationality: ['ir'] } },
+  ];
+  serve({ body: Buffer.from(rows.map(r => JSON.stringify(r)).join('\n') + '\n') });
+  const { entries } = await strict();
+  expect(entries[0].countries.sort()).toEqual(['be', 'ir', 'nl']);
+  expect(entries[0].unresolvedHolder).toBe(true);
+});
+
+test.each(['ZZ', ''])('a holder without usable codes cannot borrow another holder jurisdiction (%s)', async code => {
+  const rows = [
+    { id: 'w', schema: 'CryptoWallet', properties: { publicKey: [address], holder: ['a', 'b'] } },
+    { id: 'a', schema: 'Person', properties: { country: ['ir'] } },
+    { id: 'b', schema: 'Person', properties: { country: code ? [code] : [] } },
+  ];
+  serve({ body: Buffer.from(rows.map(r => JSON.stringify(r)).join('\n') + '\n'), meta: { entity_count: 3 } });
+  const { entries } = await strict();
+  expect(entries[0].countries).toContain('ir');
+  expect(entries[0].unresolvedHolder).toBe(true);
+});
+
+test('duplicate FTM IDs never overwrite an earlier country', async () => {
+  const body = Buffer.concat([wire, Buffer.from(JSON.stringify({
+    id: 'p1', schema: 'Person', properties: { country: ['nl'] },
+  }) + '\n')]);
+  serve({ body, meta: { entity_count: 3 } });
+  await expect(strict()).rejects.toThrow(/duplicate|malformed/i);
+});
+test('join every holder and EVM key independently of the FTM input order', async () => {
+  const other = '0x' + 'cd'.repeat(20);
+  const rows = [
+    { id: 'w', schema: 'CryptoWallet', properties: { publicKey: [address, other], holder: ['a', 'b'] } },
+    { id: 'b', schema: 'Person', properties: { country: ['ir'] } },
+    { id: 'a', schema: 'Person', properties: { country: ['nl'] } },
+  ];
+  serve({ body: Buffer.from(rows.map(r => JSON.stringify(r)).join('\n') + '\n'), meta: { entity_count: 3 } });
+  const { entries } = await strict();
+  expect(entries.map(e => e.cryptoAddresses[0].address).sort()).toEqual([address, other]);
+  for (const entry of entries) expect([...entry.countries].sort()).toEqual(['ir', 'nl']);
+});
 function serve({ body = wire, delivered = body, file = {}, meta = {}, redirect = indexUrl, status = 200 } = {}) {
   const resource = { name: 'entities.ftm.json', url, checksum: digest(body, 'sha1'), size: body.length, ...file };
   const index = {
