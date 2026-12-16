@@ -43,7 +43,7 @@ export default function Features({ d, lang }: { d: Dict["home"]["features"]; lan
                   ))}
                 </ul>
                 {feature.evidence && (
-                  <dl className="capability-source">
+                  <dl className="capability-source" id="risk-receipts">
                     <dt>{d.f3Source} <time dateTime="2026-12-12">2026-12-12</time></dt>
                     <dd>
                       {receipts.map(({ tx, block }) => (

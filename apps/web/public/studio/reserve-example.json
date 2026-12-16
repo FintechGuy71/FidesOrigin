@@ -1,0 +1,20 @@
+{
+  "type": "sample-reserve-statement",
+  "example": true,
+  "source": "Demo A",
+  "asOf": "2026-12-10",
+  "asset": "EUR cash",
+  "scope": "Illustrative EUR amounts and date for a policy example. No actual balance, institution, signature or assurance is represented.",
+  "fields": {
+    "issuer": null,
+    "balance": null,
+    "signature": null
+  },
+  "exampleCalculation": {
+    "unit": "EUR",
+    "cashReserve": 105,
+    "outstandingTokenValue": 100,
+    "coveragePercent": 105,
+    "formula": "cashReserve / outstandingTokenValue × 100"
+  }
+}

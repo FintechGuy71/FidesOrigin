@@ -1,6 +1,6 @@
 /* Studio photography shares its background with the physical sweep in Blender. */
 @layer refinement {
-  .page-study .studio-image, .fio-art-hero .studio-frame, .article-cover .studio-frame {
+  .page-study .studio-image {
     mask-image: linear-gradient(transparent, black 6%, black 90%, transparent);
   }
   .page-study, .fio-art-hero .studio-image, .article-cover .studio-image {
@@ -50,23 +50,113 @@
   .art-picture, .fio-plate, .blog-card > div { min-width: 0; }
   .fio-plate, .segment-emblem, .studio-image { width: 100%; background: var(--studio); }
   .fio-plate { container-type: inline-size; }
-  .studio-frame { overflow: hidden; }
-  /* The upright roll has wider margins than the other two use-case renders. */
-  .studio-roll { transform: scale(1.2); }
+  .studio-frame { position: relative; overflow: hidden; }
   .studio-image { display: block; height: auto; aspect-ratio: 4/3; object-fit: contain; }
   .blog-card > svg { width: 1.4rem; height: 1.4rem; }
   .studio-key {
-    display: block;
-    width: 91%;
-    height: 2.65em;
-    margin-inline: auto;
-    font: 500 .875rem/1 var(--font-mono);
-    font-size: clamp(.625rem,3.8cqi,.95rem);
-    color: #505550;
+    --studio-carbon: #273336;
+    --studio-vermillion: #dc471e;
+    --studio-chrome: #939da2;
+    --studio-copper: #b96531;
+    --studio-nickel: #889399;
+    --studio-iron: #425156;
+    --studio-brass: #a47c45;
+    padding-block: clamp(.85rem, 3.5cqi, 1.35rem);
+    color: var(--on-paper);
   }
-  .studio-key text { fill: currentColor; font: inherit; }
-  .studio-key line { stroke: #b4b5ac; stroke-width: 2px; }
-  .fio-page-hero .studio-key, .article-cover .studio-key { width: 100%; }
+  .studio-note {
+    display: block;
+    position: relative; z-index: var(--z-content);
+    color: var(--on-paper);
+    overflow-wrap: anywhere;
+    margin-inline: 5%;
+    font: 600 clamp(.875rem, 3cqi, 1.05rem)/1.3 var(--font-sans);
+    letter-spacing: -.01em;
+  }
+  .studio-summary {
+    margin: 0 5% 1rem;
+    padding-bottom: .75rem;
+    border-bottom: 1px solid #c6c5c1;
+    font: 490 clamp(.875rem, 2.6cqi, .965rem)/1.4 var(--font-sans);
+    text-wrap: balance;
+    text-align: center;
+  }
+  .studio-note strong { display: none; }
+  .studio-note small { display: block; color: #474c48; font: 460 .875rem/1.4 var(--font-sans); }
+  a.studio-note { min-height: 44px; text-decoration: none; }
+  a.studio-note span { color: #893715; text-decoration: underline; text-decoration-color: #b18472; text-underline-offset: .2em; }
+  a.studio-note i { display: inline-block; margin-inline-start: .2em; font-style: normal; text-decoration: none; }
+  a.studio-note:is(:hover,:focus-visible) span { text-decoration-color: currentColor; }
+  .studio-note svg { display: block; width: 100%; height: 1.4em; overflow: visible; }
+  .studio-note text { fill: currentColor; font: inherit; }
+  .studio-note span {
+    display: block;
+    margin-top: .12rem;
+    color: #474c48;
+    font: 440 clamp(.875rem, 2.6cqi, .965rem)/1.4 var(--font-sans);
+    letter-spacing: -.012em;
+    font-variant-numeric: tabular-nums;
+    text-wrap: balance;
+  }
+  .studio-pair { display: flex; justify-content: space-between; gap: .5rem; padding-inline: 5%; }
+  .studio-pair .studio-note { flex: 1; min-width: 0; margin-inline: 0; }
+  .studio-end { text-align: right; }
+  .studio-history {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 .75rem;
+    justify-content: space-between;
+    border-top: 1px solid #c6c5c1;
+    margin-inline: 5%;
+    padding-block: .35rem;
+    font: 500 .875rem/1.4 var(--font-sans);
+    color: #474c48;
+  }
+  .studio-history b { flex-basis: 100%; padding-top: .5rem; color: var(--on-paper); font-weight: 620; }
+  .studio-history a {
+    display: flex;
+    align-items: center;
+    gap: .4em;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+  }
+  .studio-history a:is(:hover,:focus-visible) { color: var(--accent-paper); }
+  .studio-history svg { display: block; width: 14em; height: 1.4em; overflow: visible; fill: currentColor; }
+  .studio-history a + a svg { width: 6.9em; }
+  .studio-history i { font-style: normal; color: var(--accent-paper); }
+  .studio-history strong { display: none; }
+  @container (width < 20rem) {
+    .studio-history a { width: 100%; }
+    .studio-history i { margin-inline-start: auto; }
+  }
+  @container (width < 16rem) {
+    .studio-history a { flex-wrap: wrap; }
+    .studio-history strong { display: block; }
+    .studio-history svg { display: none; }
+  }
+  .studio-key .studio-frame { margin-block: calc(.5rem - 4.667cqi); }
+  .studio-key .studio-frame > :first-child {
+    mask-image: linear-gradient(transparent, black 5%, black 90%, transparent);
+  }
+  .studio-leaders {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: #646965;
+    pointer-events: none;
+  }
+  .studio-leaders :is(path, circle) { vector-effect: non-scaling-stroke; }
+  .studio-leaders .studio-halo { stroke: var(--studio); stroke-width: 3px; opacity: .8; }
+  .studio-leaders circle { stroke: #fff; stroke-width: 2px; }
+  @container (width < 16rem) {
+    .studio-pair { display: grid; grid-template-columns: minmax(0,1fr); }
+    .studio-note svg { display: none; }
+    .studio-note strong { display: block; }
+    .studio-summary { overflow-wrap: anywhere; }
+  }
+
   .fio-art-hero .editorial-hero-art, .scenario-figure .scenario-art, .blog-card .blog-thumb {
     display: block; height: auto; width: 100%; max-height: none; overflow: hidden;
     border: 0; border-radius: 0; aspect-ratio: auto; background: var(--studio);
@@ -100,6 +190,8 @@
   .docs-content .docs-version { vertical-align: middle; font: 500 .75rem/1.6 var(--font-sans); }
   @media (prefers-reduced-motion: no-preference) {
     @supports (animation-timeline: view()) {
+      /* Keep captions and source links at full contrast throughout the reveal. */
+      .capability-visual { --studio-start-opacity: 1; }
       .capability-visual, .segment-emblem, .workflow-ledger > .studio-image {
         animation: fio-studio-reveal linear both;
         animation-timeline: view();
@@ -108,7 +200,7 @@
     }
   }
   @keyframes fio-studio-reveal {
-    from { opacity: .72; transform: translateY(1.4rem); }
+    from { opacity: var(--studio-start-opacity, .72); transform: translateY(1.4rem); }
     to { opacity: 1; transform: translateY(0); }
   }
   @media (min-width: 42rem) {

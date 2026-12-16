@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { SEPOLIA_CHAIN_ID } from "@/lib/deployment";
 import { HeroFieldArt } from "@/components/art/HeroFieldArt";
 import type { Locale } from "@/i18n/locales";
 
@@ -10,9 +11,16 @@ const controls = {
   tw: ["播放拆解", "暫停", "繼續", "重播", "動畫暫時無法播放"],
   jp: ["分解を見る", "一時停止", "再開", "もう一度", "動画を再生できません"],
 };
+const example = { en: "Example", cn: "示例", tw: "範例", jp: "例" };
+const allowed = {
+  en: ["Tokens", "Pass"],
+  cn: ["代币数量", "已放行"],
+  tw: ["代幣數量", "已放行"],
+  jp: ["トークン", "許可"],
+};
 const poster = "/studio/engine.avif";
 const sizes = "/studio/engine-840.avif 840w, " + poster + " 1344w";
-const slot = "(max-width: 800px) 100vw, (max-width: 1560px) 58vw, 920px";
+const slot = "(max-width: 800px) 100vw, (max-width: 1560px) 60vw, 920px";
 
 // Start the static first frame as soon as its image arrives, independently of
 // React hydration. Only the animation controller needs the application bundle.
@@ -116,8 +124,28 @@ export default function OriginField({ lang }: { lang: Locale }) {
     film.play().catch((reason) => { if (reason.name !== "AbortError") setState("error"); });
   };
 
+  const moving = state === "playing" || state === "paused";
   return (
     <div className="origin-field">
+      <div className="origin-annotation">
+        <span className="origin-network">Sepolia · {SEPOLIA_CHAIN_ID} · {example[lang]}</span>
+        {!moving && <span className="origin-outcome">{allowed[lang][0]}<br />50 ≤ 1M <b>{allowed[lang][1]}</b></span>}
+        <svg viewBox="0 0 838 658" aria-hidden="true" visibility={moving ? "hidden" : "visible"}>
+          <path d="M101 76V103H175L248 176" />
+          <circle cx="248" cy="176" r="6" />
+          <path d="M711 300L769 358V414" />
+          <circle cx="711" cy="300" r="6" />
+          <g className="origin-leads">
+            <path d="M304 533L268 569H183V601 M435 506L355 586V601 M592 434L528 498V601" />
+          </g>
+          <g className="origin-leads-small">
+            <path d="M304 533L264 573H161V601 M435 506L419 522V601 M592 434V527L667 602" />
+          </g>
+          <circle cx="304" cy="533" r="6" />
+          <circle cx="435" cy="506" r="6" />
+          <circle cx="592" cy="434" r="6" />
+        </svg>
+      </div>
       <div className="origin-stage">
         <canvas ref={ref} className="origin-field-canvas" width="1344" height="1056" aria-hidden="true">
           {/* eslint-disable-next-line @next/next/no-img-element */}
