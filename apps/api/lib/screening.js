@@ -1,3 +1,4 @@
+const { validDecision } = require('./decision');
 const { isValidEthereumAddress, isValidChainId, resolveChain } = require('../api/_lib/utils');
 
 // Default Sepolia applies only to the legacy lookup. A transfer must never
@@ -49,6 +50,7 @@ function matchesScope(data, address, context) {
       (data.chain !== undefined && data.chain !== context.chain)) return false;
   const s = data.screening;
   if (s === undefined) return Object.keys(context.fields).length === 0;
+  if (!validDecision(s, data.risk_score)) return false;
   return data.chain === context.chain && s?.chain === context.chain &&
     (s.address === undefined || (typeof s.address === 'string' && s.address.toLowerCase() === address.toLowerCase())) &&
     s.operation === (context.fields.operation ?? 'screen') &&

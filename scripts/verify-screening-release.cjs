@@ -1,0 +1,75 @@
+'use strict';
+
+// Fixed public read paths only. Never log addresses, payloads, or API headers.
+const assert = require('node:assert/strict');
+const { validDecision } = require('../apps/api/lib/decision');
+
+const routes = [
+  'https://fidesorigin.com/api/v1/public/risk-check',
+  'https://fidesorigin-api.vercel.app/v1/public/risk-check',
+];
+const address = '0x101ce0cedd142f199c9ef61739ae59b6611a0fc0';
+
+async function verify(request = fetch) {
+  const observations = [];
+  const get = async url => request(url, {
+    redirect: 'error', signal: AbortSignal.timeout(65000),
+    headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+  });
+  for (const [endpoint, status] of [['health', 'healthy'], ['ready', 'ready']]) {
+    const response = await get('https://fidesorigin-backend.onrender.com/' + endpoint);
+    assert.equal(response.status, 200, 'Backend health request failed');
+    assert.equal((await response.json()).status, status, 'Backend not ready');
+  }
+  for (const base of routes) {
+    const params = new URLSearchParams({ address, chainId: '11155111', operation: 'transfer' });
+    const missing = await get(base + '?' + params);
+    assert.ok(missing.status === 400 && (await missing.json()).code === 'MISSING_CONTEXT',
+      'Gateway accepts unscoped transfer screening');
+    for (const operation of ['transfer', 'screen']) {
+      const started = performance.now();
+      params.set('operation', operation);
+      if (operation === 'transfer') params.set('asset', 'native');
+      else params.delete('asset');
+      const response = await get(base + '?' + params);
+      assert.equal(response.status, 200, 'Screening unavailable');
+      const body = await response.json();
+      const s = body.screening;
+      assert.ok(validDecision(s, body.risk_score), 'Invalid screening checksum or score');
+      assert.ok(body.chain === 'sepolia' && body.address?.toLowerCase() === address &&
+        s.chain === 'sepolia' && s.address.toLowerCase() === address &&
+        s.asset === params.get('asset') && s.operation === operation, 'Unverified scope');
+      assert.ok(s.transaction_authorized === false && ['block', 'review'].includes(s.action),
+        'Expected a non-authorizing, restricted response for the reference signal');
+      const now = Date.now();
+      observations.push({
+        path: new URL(base).host, operation, ms: Math.round(performance.now() - started),
+        quality: s.quality, list: s.list_status, action: s.action,
+        snapshot: s.data_version, policy: s.policy_version, block: s.block_number, blockHash: s.block_hash,
+        root: s.root,
+        current: s.quality === 'valid' && !s.degraded && !!s.data_version && !!s.policy_version &&
+          Number.isSafeInteger(s.block_number) && s.block_number > 0 &&
+          [s.block_hash, s.root].every(value => /^0x[0-9a-f]{64}$/i.test(value) && !/^0x0+$/i.test(value)) &&
+          ['ofac', 'hmt', 'openSanctions'].every(source => s.covered_sources?.includes(source)) &&
+          Date.parse(s.evidence_at) <= now && now < Date.parse(s.expires_at),
+      });
+    }
+  }
+  const same = key => new Set(observations.map(row => row[key])).size === 1;
+  return {
+    protocolReady: true,
+    releaseReady: observations.every(row => row.current) && ['snapshot', 'policy', 'block', 'blockHash', 'root'].every(same),
+    observations,
+  };
+}
+
+module.exports = { verify };
+if (require.main === module) {
+  verify().then(report => {
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.releaseReady && !process.argv.includes('--protocol-only')) process.exitCode = 2;
+  }).catch(error => {
+    console.error(error instanceof assert.AssertionError ? error.message : 'Public endpoint unavailable');
+    process.exitCode = 1;
+  });
+}

@@ -49,6 +49,10 @@ jobs:
           GLOBALPING_API_KEY: ${{ secrets.GLOBALPING_API_KEY }}
           MONITOR_ALERT_WEBHOOK: ${{ secrets.MONITOR_ALERT_WEBHOOK }}
         run: node scripts/verify-production-health.mjs
+      - name: Verify read-only decision scope and checksums on both production paths
+        # Deployment can precede the first finalized daily snapshot.
+        # The report keeps releaseReady separate from protocolReady.
+        run: node scripts/verify-screening-release.cjs --protocol-only
       - name: Verify production UI and live public query
         working-directory: apps/web
         env:
