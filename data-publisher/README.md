@@ -236,7 +236,11 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 
 只读预演默认每笔上限 1000000 gas，最高费率 0.1 Gwei，最高优先费 0.01 Gwei，单轮累计上限 0.05 Sepolia ETH。日志记录预计 gas、含 20% 余量的上限和最高费用。调整 `FIDES_PREVIEW_GAS_LIMIT` 只影响预演。专用实发保留每笔 300000 gas 和最高费率 1 Gwei 的默认上限，预演成功仍需单独核对实发预算及授权。
 
-#### Sepolia 周任务专用模式
+#### GitHub 周任务与本地专用模式
+
+当前由 [GitHub Actions](../.github/workflows/weekly-fatf.yml) 执行 Sepolia 每周增量，费用与权限见[交付流程](../docs/DELIVERY_WORKFLOW.md#fatf-周核验与自动实发)。这里的采集程序只读，实发由 `data-sync` 在通过定时事件和增量核验后单独执行。请保留本地预演，避免同时开启下方容器的写入开关。
+
+#### 本地 Sepolia 专用容器
 
 只在一台主机运行一个实例。按顺序叠加 `docker-compose.yml`、`docker-compose.bringup.yml` 和 `docker-compose.verified.yml`，通过 `FIDES_PUBLISHER_IMAGE` 指定本地已核验镜像，启动时使用 `--no-build`。此组合沿用 bring-up 的开发密钥挂载，只适用于 Sepolia。默认每周一 03:17 UTC 排程，启动时不补跑。该组合未开启 `FATF_READ_ONLY`，任一干运行开关为真时只演练输入，不做链上读取、签名或广播。两个独立的覆盖变量 `FIDES_PUBLISHER_DRY_RUN` 和 `FIDES_FATF_DRY_RUN` 必须都显式为 `false` 才允许写入。
 

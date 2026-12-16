@@ -10,10 +10,11 @@ const TREASURY_PATH = '/government/publications/money-laundering-advisory-notice
   + '/money-laundering-advisory-notice-high-risk-third-countries--2';
 const TREASURY = 'https://www.gov.uk/api/content' + TREASURY_PATH;
 const FIU = 'https://www.fiu.gov.ai/notices/fatf-and-fsrbs-updates';
+const CALENDAR = 'https://www.fatf-gafi.org/en/calendars/events.html';
 const STATEMENTS = 'https://www.fatf-gafi.org/content/fatf-gafi/en/publications/High-risk-and-other-monitored-jurisdictions/';
 // Stop before the next plenary begins, even if two sites still serve this issue.
 // https://www.fatf-gafi.org/en/calendars/events.html
-const VALID_UNTIL = '2027-02-22T00:00:00.000Z';
+export const VALID_UNTIL = '2027-02-22T00:00:00.000Z';
 
 interface DocumentEvidence {
   url: string;
@@ -29,6 +30,15 @@ export interface FATFVerification {
   documents: DocumentEvidence[];
 }
 
+export interface WeeklyVerification extends Omit<FATFVerification, 'source'> {
+  source: 'fatf-index+hm-treasury+anguilla-fiu';
+  issue: {
+    blacklist: string[];
+    greylist: string[];
+    statements: { blacklist: string; greylist: string };
+  };
+}
+
 /**
  * FATF country-level risk data.
  * A country on the FATF blacklist (Call for Action) or greylist (Increased Monitoring).
@@ -41,7 +51,7 @@ export interface FATFCountry {
   listType: 'blacklist' | 'greylist';
   /** Both sections and the publication dates matched in this collection. */
   onlineVerified?: boolean;
-  verification?: FATFVerification;
+  verification?: FATFVerification | WeeklyVerification;
 }
 
 /**
@@ -83,9 +93,18 @@ const FATF_GREYLIST: FATFCountry[] = [
 
 // Both statements were issued on this date. Do not derive it from the clock.
 export const SNAPSHOT_AS_OF = '2026-10-30';
-const PUBLICATION_DATE = new Date(SNAPSHOT_AS_OF).toLocaleDateString('en-GB', {
-  day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
-}).toLowerCase();
+export function publication(asOf: string) {
+  const label = new Date(asOf).toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+  const period = label.slice(label.indexOf(' ') + 1);
+  const slug = period.toLowerCase().replace(' ', '-');
+  return { date: label.toLowerCase(), period, statements: {
+    blacklist: `${STATEMENTS}call-for-action-${slug}.html`,
+    greylist: `${STATEMENTS}increased-monitoring-${slug}.html`,
+  } };
+}
+const PUBLICATION_DATE = publication(SNAPSHOT_AS_OF).date;
 
 /** Strip HTML tags and collapse whitespace. */
 export function stripHtml(html: string): string {
@@ -134,7 +153,7 @@ export function extractStructuralJurisdictions(html: string): string[] {
   return found;
 }
 
-function visibleArticle(html: string): string {
+export function visibleArticle(html: string): string {
   return String(html || '')
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(script|style|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
@@ -168,7 +187,7 @@ export function verifyList(
   return compareEntries(label, entries.filter(entry => entry !== statement), expected);
 }
 
-function listEntries(html: string): string[] {
+export function listEntries(html: string): string[] {
   const items = [...html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)];
   if (items.length !== (html.match(/<li\b/gi) ?? []).length) return [];
   return items.map(match => stripHtml(match[1]).trim());
@@ -194,40 +213,55 @@ function ensureMatch(problems: string[]) {
 
 // HM Treasury's current advisory contains a third list for financial
 // sanctions. Only the first list under each FATF heading is in scope.
-function checkTreasury(data: string): void {
+export function checkTreasury(data: string, asOf = SNAPSHOT_AS_OF,
+  blacklist = FATF_BLACKLIST, greylist = FATF_GREYLIST): void {
+  const { date, period } = publication(asOf);
   const notice = JSON.parse(data);
   const updated = Date.parse(notice?.public_updated_at);
+  const utcTimestamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/;
   if (notice?.content_id !== '3994501d-ff5d-4d22-925d-34f36dd33f41' ||
       notice.base_path !== TREASURY_PATH || notice.document_type !== 'html_publication' ||
-      !(updated >= Date.parse(SNAPSHOT_AS_OF) && updated <= Date.now()) ||
+      !(updated >= Date.parse(asOf) && updated <= Date.now()) ||
+      (asOf !== SNAPSHOT_AS_OF && (!utcTimestamp.test(notice.public_updated_at) ||
+        new Date(updated).toISOString().slice(0, 19) !== notice.public_updated_at.slice(0, 19))) ||
       typeof notice.details?.body !== 'string' ||
-      notice.title !== 'Money Laundering Advisory Notice: October 2026') {
+      notice.title !== 'Money Laundering Advisory Notice: ' + period) {
     throw new Error('HM Treasury: unexpected notice');
   }
   const sections = visibleArticle(notice.details.body).split('<h2 id="fatf-public-statement">');
   const section = sections[1]?.split('<h2')[0];
-  const introduction = `fatf public statement on ${PUBLICATION_DATE}, the fatf published the most recent update to its lists`;
+  const introduction = `fatf public statement on ${date}, the fatf published the most recent update to its lists`;
   if (sections.length !== 2 || !stripHtml(section).trim().startsWith(introduction)) {
     throw new Error('HM Treasury: missing or different FATF statement date');
   }
   const [lists] = section.split('<p>The following are also subject to financial sanctions measures');
   const groups = [...lists.matchAll(/<h4\b[^>]*>(.*?)<\/h4>\s*<ul>([\s\S]*?)<\/ul>/gi)];
   if (groups.length !== 2 || lists.match(/<ul\b/gi)?.length !== 2 ||
+      (asOf !== SNAPSHOT_AS_OF && lists.match(/<h[1-6]\b/gi)?.length !== 2) ||
       stripHtml(groups[0][1]) !== 'jurisdictions under increased monitoring' ||
       stripHtml(groups[1][1]) !== 'high-risk jurisdictions subject to a call for action') {
     throw new Error('HM Treasury: unexpected FATF list headings');
   }
   ensureMatch([
-    ...compareEntries('HM Treasury greylist', listEntries(groups[0][2]), FATF_GREYLIST),
-    ...compareEntries('HM Treasury blacklist', listEntries(groups[1][2]), FATF_BLACKLIST),
+    ...compareEntries('HM Treasury greylist', listEntries(groups[0][2]), greylist),
+    ...compareEntries('HM Treasury blacklist', listEntries(groups[1][2]), blacklist),
   ]);
 }
 
-function statementLink(body: string, slug: string, title: string): boolean {
-  const links = [...body.matchAll(/<a\b[^>]*\bhref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)]
-    .filter(m => m[1].startsWith(STATEMENTS));
-  return links.length === 1 && links[0][1] === `${STATEMENTS}${slug}-october-2026.html` &&
-    stripHtml(links[0][2]).trim() === `${title} - ${PUBLICATION_DATE}`;
+export function statementLink(body: string, url: string, title: string, date: string, index = false): boolean {
+  const links = [...body.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)]
+    .filter(([, attrs, label]) => attrs.includes('/High-risk-and-other-monitored-jurisdictions/') ||
+      stripHtml(label).trim().startsWith(title));
+  if (links.length !== 1 || stripHtml(links[0][2]).trim() !== title + ' - ' + date) return false;
+  // Only a single real href is evidence, never a data attribute or a second destination.
+  const attrs = links[0][1];
+  const attribute = /\s+([\w:-]+)\s*=\s*("[^"]*"|'[^']*')/g;
+  const href = [...attrs.matchAll(attribute)].filter(match => match[1].toLowerCase() === 'href');
+  if (attrs.replace(attribute, '').trim() || href.length !== 1) return false;
+  const destination = href[0][2].slice(1, -1);
+  if (!index) return destination === url;
+  const short = url.replace('/content/fatf-gafi', '');
+  return [url, short, new URL(url).pathname, new URL(short).pathname].includes(destination);
 }
 
 function fiuHeadings(body: string): string[] {
@@ -241,34 +275,75 @@ function fiuHeadings(body: string): string[] {
   return labels;
 }
 
+const REMOVED = 'jurisdictions no longer subject to increased monitoring by the fatf';
+
+// A later issue without any removals may omit the empty section entirely.
+// Keep every heading for comparison with the two other lists and reject
+// unparsed material, removal prose or a missing end-of-statement link.
+function checkMonitoringBody(body: string, headings: string[], date: string): void {
+  const paragraph = /<(p|h[3-6]|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  const end = 'jurisdictions under increased monitoring - ' + date;
+  const text = stripHtml(body.replace(/<\/?span\b[^>]*>/gi, '')).trim();
+  const prose = headings.includes(REMOVED) ? text.replace(REMOVED, '') : text;
+  if (!text.endsWith(end) || stripHtml(body.replace(paragraph, '')).trim() ||
+      /\b(no longer|remov\w*|de[- ]?list\w*|withdraw\w*|exits?|exited|dropped|taken off)\b/i.test(prose)) {
+    throw new Error('Anguilla FIU: ambiguous monitoring statement');
+  }
+  for (const [, , content] of body.matchAll(paragraph)) {
+    const label = stripHtml(content).trim();
+    if (label && !headings.includes(label) && label !== end && !/[.!?:]$/.test(label)) {
+      throw new Error('Anguilla FIU: unknown monitoring heading');
+    }
+  }
+}
+
 // Anguilla FIU republishes the two complete statements above older editions.
 // The current issue uses bold paragraph headings plus an h3 for DPRK. The
 // first heading splits "Jurisdictions" across adjacent inline span elements.
-function checkFIU(html: string): void {
+export function fiuSections(html: string, asOf: string) {
+  const { date, statements } = publication(asOf);
   const [grey, black, countermeasures, enhanced] = visibleArticle(html)
     .split(/<h2\b[^>]*>/i, 5).slice(1).map(section => {
       const [heading, body] = section.split(/<\/h2>/i);
       const title = stripHtml(heading.replace(/<\/?span\b[^>]*>/gi, '')).trim();
       return { title, body };
     });
-  if (grey?.title !== `fatf public statements - jurisdictions under increased monitoring - ${PUBLICATION_DATE}` ||
-      black?.title !== `fatf public statements on high-risk jurisdictions - ${PUBLICATION_DATE}` ||
+  if (grey?.title !== `fatf public statements - jurisdictions under increased monitoring - ${date}` ||
+      black?.title !== `fatf public statements on high-risk jurisdictions - ${date}` ||
       !countermeasures?.title.endsWith('apply countermeasures') ||
       !enhanced?.title.includes('apply enhanced due diligence measures') ||
-      !statementLink(grey.body, 'increased-monitoring', 'jurisdictions under increased monitoring') ||
-      !statementLink(enhanced.body, 'call-for-action', 'high-risk jurisdictions subject to a call for action')) {
+      !statementLink(grey.body, statements.greylist, 'jurisdictions under increased monitoring', date) ||
+      !statementLink(enhanced.body, statements.blacklist, 'high-risk jurisdictions subject to a call for action', date)) {
     throw new Error('Anguilla FIU: missing or different current FATF statements');
   }
   const monitored = fiuHeadings(grey.body);
-  const removed = monitored.indexOf('jurisdictions no longer subject to increased monitoring by the fatf');
-  if (monitored[0] !== 'jurisdictions under increased monitoring' || removed < 1 || fiuHeadings(black.body).length ||
-      monitored.slice(removed + 1).some(name => fatfSnapshot().some(row => row.iso2 === lookupIso2(name)))) {
+  const removed = monitored.indexOf(REMOVED);
+  if (asOf !== SNAPSHOT_AS_OF) {
+    const call = ' subject to a fatf call on its members and other jurisdictions to apply ';
+    if (countermeasures.title !== 'jurisdictions' + call + 'countermeasures' ||
+        enhanced.title !== 'jurisdiction' + call + 'enhanced due diligence measures proportionate to the risks arising from the jurisdiction') {
+      throw new Error('Anguilla FIU: unknown high-risk statement sections');
+    }
+    checkMonitoringBody(grey.body, monitored, date);
+  }
+  if (monitored[0] !== 'jurisdictions under increased monitoring' ||
+      (removed < 1 && asOf === SNAPSHOT_AS_OF) || fiuHeadings(black.body).length) {
+    throw new Error('Anguilla FIU: unexpected jurisdiction sections');
+  }
+  return { greylist: monitored.slice(1, removed < 0 ? undefined : removed),
+    removed: removed < 0 ? [] : monitored.slice(removed + 1),
+    countermeasures: fiuHeadings(countermeasures.body), enhanced: fiuHeadings(enhanced.body) };
+}
+
+function checkFIU(html: string): void {
+  const sections = fiuSections(html, SNAPSHOT_AS_OF);
+  if (sections.removed.some(name => fatfSnapshot().some(row => row.iso2 === lookupIso2(name)))) {
     throw new Error('Anguilla FIU: unexpected jurisdiction sections');
   }
   ensureMatch([
-    ...compareEntries('Anguilla FIU greylist', monitored.slice(1, removed), FATF_GREYLIST),
-    ...compareEntries('Anguilla FIU countermeasures', fiuHeadings(countermeasures.body), FATF_BLACKLIST.slice(0, 2)),
-    ...compareEntries('Anguilla FIU enhanced diligence', fiuHeadings(enhanced.body), FATF_BLACKLIST.slice(2)),
+    ...compareEntries('Anguilla FIU greylist', sections.greylist, FATF_GREYLIST),
+    ...compareEntries('Anguilla FIU countermeasures', sections.countermeasures, FATF_BLACKLIST.slice(0, 2)),
+    ...compareEntries('Anguilla FIU enhanced diligence', sections.enhanced, FATF_BLACKLIST.slice(2)),
   ]);
 }
 
@@ -278,7 +353,7 @@ async function fetchDocument(url: string) {
     headers: { 'Cache-Control': 'no-cache' },
   });
   const expectedType = url === TREASURY ? 'application/json' : 'text/html';
-  if (status !== 200 || typeof data !== 'string' ||
+  if (status !== 200 || headers['cf-mitigated'] === 'challenge' || typeof data !== 'string' ||
       headers['content-type']?.split(';')[0].trim().toLowerCase() !== expectedType) {
     throw new Error(`Invalid FATF response from ${new URL(url).hostname}`);
   }
@@ -294,6 +369,16 @@ async function fetchDocument(url: string) {
     url, date: headers.date, sha256: createHash('sha256').update(data).digest('hex'),
   };
   return { data, evidence };
+}
+
+// Keep the transport private. A later edition has exactly one fixed primary
+// index and both republications. Any failure, including a challenge, stops it.
+export async function weeklyDocuments(includeCalendar: boolean) {
+  const index = await fetchDocument(INDEX);
+  const [treasury, fiu, calendar] = await Promise.all([
+    fetchDocument(TREASURY), fetchDocument(FIU), includeCalendar ? fetchDocument(CALENDAR) : undefined,
+  ]);
+  return { index, treasury, fiu, calendar };
 }
 
 function checkReviewWindow(): string {

@@ -12,8 +12,14 @@ on:
       - 'data-publisher/scripts/weekly-input.ts'
       - 'data-sync/package*.json'
       - 'data-sync/src/sepolia*.js'
-      - 'data-sync/src/weeklyFatf.js'
-      - 'data-sync/scripts/weekly-fatf.js'
+      - 'data-publisher/tests/weekly-issue.test.js'
+      - 'data-sync/src/weekly*.js'
+      - 'data-sync/src/services/chainWriteLock.js'
+      - 'data-sync/scripts/weekly-*.js'
+      - 'data-sync/scripts/verify-daily-finality.js'
+      - 'data-sync/test/weekly-*.test.js'
+      - 'scripts/verify-sepolia-batch.cjs'
+      - 'scripts/lib/deps.js'
   pull_request:
     paths:
       - '.github/workflows/weekly-fatf.yml'
@@ -22,18 +28,40 @@ on:
       - 'data-sync/package*.json'
       - 'data-sync/src/sepolia*.js'
       - 'data-publisher/scripts/weekly-input.ts'
-      - 'data-sync/src/weeklyFatf.js'
-      - 'data-sync/scripts/weekly-fatf.js'
-      - 'data-sync/test/weekly-fatf.test.js'
+      - 'data-publisher/tests/weekly-issue.test.js'
+      - 'data-sync/src/weekly*.js'
+      - 'data-sync/src/services/chainWriteLock.js'
+      - 'data-sync/scripts/weekly-*.js'
+      - 'data-sync/scripts/verify-daily-finality.js'
+      - 'data-sync/test/weekly-*.test.js'
+      - 'scripts/verify-sepolia-batch.cjs'
+      - 'scripts/lib/deps.js'
 
 permissions:
   contents: read
+  actions: read
+
+# Use the daily writer's queue only for scheduled runs. Never cancel an active writer.
+concurrency:
+  group: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && 'fidesorigin-daily-sanctions-sync' || github.run_id }}
+  cancel-in-progress: false
+  queue: max
 
 jobs:
   preview:
     if: github.repository == 'FintechGuy71/FidesOrigin'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 70
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,13 +75,14 @@ jobs:
           cd data-publisher
           npm ci --ignore-scripts --no-audit
           node node_modules/typescript/bin/tsc
-          node node_modules/jest/bin/jest.js --runInBand --runTestsByPath tests/fatf-collector.test.js
+          node node_modules/jest/bin/jest.js --runInBand --runTestsByPath tests/fatf-collector.test.js tests/weekly-issue.test.js
           cd ../data-sync
           npm ci --ignore-scripts --no-audit --omit=dev
-          node --test test/weekly-fatf.test.js
+          NODE_PATH="$PWD/node_modules" node --test "test/weekly-*.test.js" test/sepolia-read.test.js test/daily-finality.test.js ../scripts/verify-sepolia-batch.test.cjs
       - name: Verify current jurisdictions and OFAC at source
+        timeout-minutes: 5
         working-directory: data-publisher
-        env:
+        env: &collector
           NODE_ENV: production
           PUBLISHER_FATF_ONLY: 'true'
           FATF_ENABLED: 'true'
@@ -65,12 +94,80 @@ jobs:
           FATF_RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
         run: node dist/scripts/weekly-input.js "$RUNNER_TEMP/weekly-input.json"
       - name: Compare two independent Sepolia readers and simulate changes
+        id: preview
+        timeout-minutes: 6
         working-directory: data-sync
-        run: node scripts/weekly-fatf.js "$RUNNER_TEMP/weekly-input.json"
+        run: node scripts/weekly-fatf.js "$RUNNER_TEMP/weekly-input.json" "$RUNNER_TEMP/weekly-before.json"
       - name: Archive counts, input commitment, approval digest and gas ceilings
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: weekly-preview-${{ github.run_number }}
           path: data-sync/logs/weekly-preview.json
           retention-days: 30
+          if-no-files-found: error
+      - name: Collect a second independent copy before any signing
+        if: >-
+          github.repository == 'FintechGuy71/FidesOrigin' &&
+          github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
+          github.event.schedule == '17 3 * * 1' && github.run_attempt == '1' &&
+          steps.preview.outputs.changed > 0
+        timeout-minutes: 5
+        working-directory: data-publisher
+        env: *collector
+        run: node dist/scripts/weekly-input.js "$RUNNER_TEMP/weekly-second.json"
+      - name: Verify the unique scheduled run, budget and expected Sepolia state
+        id: approve
+        if: >-
+          github.repository == 'FintechGuy71/FidesOrigin' &&
+          github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
+          github.event.schedule == '17 3 * * 1' && github.run_attempt == '1' &&
+          steps.preview.outputs.changed > 0
+        timeout-minutes: 3
+        working-directory: data-sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEEKLY_CRON: ${{ github.event.schedule }}
+        run: node scripts/weekly-approve.js
+      - name: Sign and submit only approved incremental RiskRegistry calls
+        id: publish
+        if: >-
+          github.repository == 'FintechGuy71/FidesOrigin' &&
+          github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
+          github.event.schedule == '17 3 * * 1' && github.run_attempt == '1' &&
+          steps.preview.outputs.changed > 0 &&
+          steps.approve.outputs.commitment != ''
+        timeout-minutes: 16
+        working-directory: data-sync
+        env:
+          WEEKLY_CRON: ${{ github.event.schedule }}
+          WEEKLY_PERMIT_HASH: ${{ steps.approve.outputs.commitment }}
+          REDIS_URL: redis://127.0.0.1:6379
+          CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
+          CHAIN_WRITE_REDIS_URL: ${{ secrets.CHAIN_WRITE_REDIS_URL }}
+          SEPOLIA_SIGNER: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+        run: node scripts/weekly-publish.js
+      - name: Preserve submission evidence before awaiting finality
+        if: always() && github.event_name == 'schedule' && steps.publish.outcome != 'skipped' && hashFiles('data-sync/logs/weekly-approval.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: weekly-submission-${{ github.run_id }}
+          path: |
+            data-sync/logs/weekly-approval.json
+            data-sync/logs/weekly-intent.jsonl
+            data-sync/logs/weekly-signed.jsonl
+            data-sync/logs/weekly-mined.jsonl
+          retention-days: 90
+          if-no-files-found: error
+      - name: Reconcile original hashes, finality, all profiles and index
+        if: always() && github.event_name == 'schedule' && (steps.publish.outcome == 'success' || hashFiles('data-sync/logs/weekly-signed.jsonl') != '')
+        timeout-minutes: 33
+        working-directory: data-sync
+        run: node scripts/weekly-finality.js
+      - name: Keep the read-only reconciliation even for an incomplete submission
+        if: always() && github.event_name == 'schedule' && (steps.publish.outcome == 'success' || hashFiles('data-sync/logs/weekly-signed.jsonl') != '')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: weekly-finality-${{ github.run_id }}
+          path: data-sync/logs/weekly-finality.json
+          retention-days: 90
           if-no-files-found: error

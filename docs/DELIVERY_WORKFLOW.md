@@ -112,7 +112,7 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 
 ## 6. 同步、数据库与数据发布器
 
-1. **确定唯一执行者。** 先核对 GitHub Actions、常驻进程、Kubernetes CronJob 的实际启用情况、网络和锁域。GitHub 的同组互斥只覆盖该工作流。多个实例各自使用本地 Redis 时，不能据此认定跨平台互斥。
+1. **确定唯一执行者。** 先核对 GitHub Actions、常驻进程、Kubernetes CronJob 的实际启用情况、网络和锁域。每日同步与定时周任务共用 GitHub 仓库内的并发组。多个实例各自使用本地 Redis 时，不能据此认定跨平台互斥。
 2. **演练。** 在隔离的 `data-sync` 环境用 `node scripts/daily-sync.js --dry-run` 验证抓取、合并、建树和链上差异。手工工作流的 `dry_run` 默认为布尔值 `true`。演练不接收签名或后台写库凭据，且与正式运行分开保存缓存。取消勾选会真实写库和写链。
 3. **自然运行。** 查 `main`、`event=schedule`、首次尝试、实际运行时间、提交是否包含修复。逐项核对测试、实发前依赖检查、同步、最终确认和日志上传。预检使用真实写入角色检查数据库权限和公开样本，随后还须核对实际入库结果。手工成功、重跑成功和计划时间分别列出。工作流延迟时按运行 ID 去重。
 4. **业务核对。** 在当次归档 `logs/sync-*.json` 中核对 `dryRun`、各来源健康位、输入与去重数、下架、`backendDb`、`chainDiff` 和 `runtimeVerification`。入库计数是成功批次的输入条数。另查样本更新时间和风险分，注明抽样范围。附加来源缺缓存时标记覆盖缺口。
@@ -121,26 +121,31 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 
 ### 每日同步与周任务交接
 
-默认只让每日工作流持有实发权限。本地周任务使用[独立演练配置](../data-publisher/docker-compose.preview.yml)，启动前设置 `COMPOSE_DISABLE_ENV_FILE=1` 并指定已核验的本地镜像。检查 `/health` 的 `mode=fatf-only`、`dryRun=true`、`readOnly=true` 和本机端口绑定。每周一 03:17 UTC 执行。切换前核对消息积压、待确认记录、旧容器、登录自启和失败重试。旧进程和旧镜像可能带有签名能力，恢复服务时先重查其执行范围。
+每日同步与 FATF 增量由 GitHub Actions 串行实发。本地周任务使用[独立演练配置](../data-publisher/docker-compose.preview.yml)，启动前设置 `COMPOSE_DISABLE_ENV_FILE=1` 并指定已核验的本地镜像。检查 `/health` 的 `mode=fatf-only`、`dryRun=true`、`readOnly=true` 和本机端口绑定。切换前核对消息积压、待确认记录、旧容器、登录自启和失败重试，避免开启第二个发布端。
 
 1. 先核对来源时间和覆盖。静态名单只作降级证据。[Chainalysis 缓存](../data-sync/CHAINALYSIS_API_GUIDE.md)须有原始时间、完整批次和本轮非降级来源交叉确认。记录筛查数、阳性数和命中数。缺失、过期和零匹配分别记录，不能推断地址安全。
-2. 按地址检查周任务合并前后的制裁状态、评分、等级和来源。连续验证每日、周、再每日的结果，保留有效周标签并检查撤销路径。逐笔核对原有 300,000 gas 上限、1 Gwei 费率和单轮预算。单独扩大演练参数得到的结果仅供定位超限原因。
+2. 按地址检查周任务合并前后的制裁状态、评分、等级和来源。连续验证每日、周、再每日的结果，保留有效周标签并检查撤销路径。容器内逐条调用的费用配置仅适用于本地程序。云端批次遵守下节的周预算。
 3. 若另行批准启用第二个写入者，先在 GitHub 设置 `CHAIN_WRITE_REDIS_REQUIRED=true` 和受保护的 `CHAIN_WRITE_REDIS_URL`，并按[周任务说明](../data-publisher/README.md)配置同一 Redis 实例、逻辑库和键。只在隔离环境做双向抢锁、续期、失锁与释放测试。生产任一侧无法验证共享锁时停写。每日演练不占共享锁。
 4. 记录实发意图、哈希和逐笔回执。失锁或回执不明时先对账，禁止重新派发原批。周任务的单笔回执与最终确认分开报告，在两个节点的 finalized 区块覆盖原交易后再核对规范区块、事件和档案。
 
-### FATF 周核验
+### FATF 周核验与自动实发
 
-每周一 03:17 UTC，[GitHub 周核验](../.github/workflows/weekly-fatf.yml)在没有私钥的环境执行。它和本机预演均无写入权限，关闭电脑不影响云端核验。先检查当前发布周期、两类名单完整性及响应时间，再用 OpenSanctions 的 OFAC SDN 数据匹配地址。无法直接访问 FATF 索引且收到明确的 Cloudflare 验证页时，须同时核对[英国财政部通告](https://www.gov.uk/government/publications/money-laundering-advisory-notice-high-risk-third-countries--2/money-laundering-advisory-notice-high-risk-third-countries--2)与[安圭拉金融情报部门公告](https://www.fiu.gov.ai/notices/fatf-and-fsrbs-updates)。不把本地快照算作在线核验。当前版本到 2027-02-22 UTC 停止，若上游提前变更，须立即复核名单。
+[GitHub 周任务](../.github/workflows/weekly-fatf.yml)每周一 03:17 UTC（北京时间 11:17）自动执行，首个可签名周期始于 2026-12-21，无需本机在线或逐笔确认。只有原仓库所有者的定时事件、当前 `main`、本周唯一的一次定时运行及首次尝试可签名。延迟投递仍计入同一 UTC 周。推送、PR、手动触发和重跑只做核验。GitHub 可能延迟或停用[定时任务](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)，缺少运行记录时不能据此认定当周增量为零。
+
+先在线核验 FATF 两类名单、日期和响应时间。2026-10-30 版遇到明确的 Cloudflare 验证页时，须同时核对[英国财政部通告](https://www.gov.uk/government/publications/money-laundering-advisory-notice-high-risk-third-countries--2/money-laundering-advisory-notice-high-risk-third-countries--2)与[安圭拉金融情报部门公告](https://www.fiu.gov.ai/notices/fatf-and-fsrbs-updates)，并与已核准的官方名单匹配。此版于 2027-02-22 00:00 UTC 停用。换版必须直接取得 FATF 两份声明的官方索引、日期和链接，并与两政府来源一致。每期到下一次全会开始即停用。从 2028-10-23 起还须在线核对[官方日历](https://www.fatf-gafi.org/en/calendars/events.html)的当期和下期全会。来源不全、名单撤销、改类或日期冲突均停止，禁止沿用过期数据。
 
 本机 [Docker 预演](../data-publisher/docker-compose.preview.yml)与 GitHub 预演均核对 OpenSanctions 的版本、文件长度、校验和及实体总数。按地址合并全部持有人及各项国家信息。只有持有人均可解析且合并后只有一个有效辖区时，才生成国家或地区及 FATF 分类标签。多辖区和资料不全的地址保留本地风险信号，跳过写入。来源顺序或风险高低都不能证明归属。
 
 本机逐条诊断。GitHub 仅对已有 OFAC 制裁且分数 100、等级 4 的档案生成增量批次，保留来源、已有标签、分数、等级和制裁标记。不在新标签或公开工件中附带主体名称。已有标签冲突、双节点读取不一致、更新未满一小时、标签超限或费用超限均停止。不得直接用这个流程处置撤销、降级或更换辖区。
 
-下载 `weekly-preview-*` 核对取数时间、网页摘要、输入摘要、节点高度、档案数和每批调用摘要。每批最多 20 条，每轮最多 124 条、7 批。模拟按估算值上浮 20% 向上取整，每批不超过 1600 万 gas，费率不超过 0.1 Gwei，累计最高 0.01 Sepolia ETH。该报告没有广播权限。上线验收另外检查原交易的终局、事件、逐条状态和索引，重跑只读计划应得到零变更。
+1. 下载 `weekly-preview-*` 核对取数时间、网页摘要、输入摘要、节点高度、档案数和每批调用摘要。零增量直接结束。只读模拟可覆盖 124 条、7 批、0.01 测试 ETH。该报告没有广播权限。
+2. 有增量时重新采集，核对整份导出、辖区、分类及全部档案，重建每笔调用。任一限制超出时整轮拒签，不截取前几批。实发只允许 Sepolia（11155111）的 `0x5F6Ae278e7a62E64F9F467a91B693f372b84a374` 对下方 RiskRegistry 调用 `batchUpdateRiskProfiles`。每笔 0 ETH、最多 20 条。每周最多 77 条、4 笔、合计最高 **0.003 Sepolia ETH**。估算上浮 20% 向上取整，每笔最多 1600 万 gas，最高费率 0.1 Gwei，最高优先费 0.01 Gwei。
+3. 仅签名步骤接收已有仓库签名凭据。每笔先核实锁、代理实现、角色、余额、nonce 及双节点同块模拟前后档案。先记意图和签名哈希，再广播一次。每笔回执核实后才继续。丢锁、应答不明或状态变化立即停发，只按原哈希对账。禁止补发或自动重放。
+4. `weekly-submission-*` 保存审批摘要和逐笔记录。`weekly-finality-*` 保存独立验收，要求两个节点确认交易终局、签名、费用、事件、规范区块和全部档案，逐笔匹配子图索引。只有 `complete=true`、`remaining=0`、已索引条数等于变更数且工作流成功才算实发通过。失败时保留已确认部分，核对原哈希及未完成数。工件排除原始签名交易、凭据、姓名及完整地址清单。
 
 #### 2026-12-16 的 Sepolia 单次补充
 
-[本次执行](https://github.com/FintechGuy71/FidesOrigin/actions/runs/49825477916)使用 [FATF 公告索引](https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html)的 2026-10-30 版与 OpenSanctions 的 OFAC SDN 导出 `20261216141856-ntk`。四笔均由同一地址向 [RiskRegistry](https://sepolia.etherscan.io/address/0x953f985f38f94d6159c0600d1f15D543895cE896) 调用 `batchUpdateRiskProfiles`，转账金额均为 0 ETH。一次性入口已移除，日同步权限和每周只读核验保持原样。
+[本次执行](https://github.com/FintechGuy71/FidesOrigin/actions/runs/49825477916)使用 [FATF 公告索引](https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html)的 2026-10-30 版与 OpenSanctions 的 OFAC SDN 导出 `20261216141856-ntk`。四笔均由同一地址向 [RiskRegistry](https://sepolia.etherscan.io/address/0x953f985f38f94d6159c0600d1f15D543895cE896) 调用 `batchUpdateRiskProfiles`，转账金额均为 0 ETH。一次性入口已移除，该周额度已使用。
 
 | Nonce | Sepolia 区块及回执 | 更新档案 | Gas 用量 | 网络费（wei） |
 |---|---|---|---|---|
