@@ -4,8 +4,10 @@
 
 ```sh
 pnpm --dir scripts/credential-pilot --ignore-workspace install --frozen-lockfile --ignore-scripts
-node --test scripts/credential-pilot/credential.test.mjs
+node --test --test-concurrency=2 scripts/credential-pilot/*.test.mjs
 ```
+
+[离线签发和双人委托联测](../../docs/credential-pilot-rehearsal.md) 涵盖监控回执、断源停签、跨租户重放和撤回。外层联测读取已构建的候选 SDK。目录内的测试可单独运行。
 
 ## 信任边界
 
