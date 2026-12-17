@@ -1,11 +1,92 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { rehearse, scenario } from './rehearse-credential-pilot.mjs';
 import { instant, release, responseFor } from './credential-pilot/synthetic-health.mjs';
 import { authority } from './credential-pilot/credential.mjs';
 
 const allowed = { eligible: true, transactionAuthorized: false };
 const denied = { eligible: false, transactionAuthorized: false };
+
+test('separate SQLite connections race one grant, then a cold reopen retains claims and withdrawals', async () => {
+  const demo = await scenario({ temporaryFile: true });
+  let directory;
+  try {
+    const peer = demo.connect();
+    const file = peer.prepare('PRAGMA database_list').get().file;
+    assert.ok(file && existsSync(file));
+    directory = dirname(file);
+    const call = demo.call();
+    // Force both handles past proof verification before either can reserve.
+    let reads = 0;
+    let ready;
+    const barrier = new Promise(resolve => { ready = resolve; });
+    const read = async request => {
+      if (++reads === 2) ready();
+      await barrier;
+      return responseFor(request);
+    };
+    const left = demo.wallet({ read });
+    const right = demo.wallet({ db: peer, read });
+    const proofs = await demo.present(left.open(call));
+    const checks = await Promise.all([left.check(call, proofs), right.check(call, proofs)]);
+    assert.equal(reads, 2);
+    assert.equal(checks.filter(item => item.eligible).length, 1);
+    assert.ok(checks.every(item => item.transactionAuthorized === false));
+    assert.equal(peer.prepare('SELECT count(*) AS n FROM challenge').get().n, 0);
+    const later = demo.call({ nonce: '4' });
+    const pending = await demo.present(right.open(later));
+    const tables = peer.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all();
+    const allowedTables = [
+      'challenge', 'issuance_claim', 'pilot_closed', 'pilot_pending', 'qualification', 'retired',
+    ];
+    assert.deepEqual(tables.map(item => item.name), allowedTables);
+    for (const name of allowedTables) {
+      for (const row of peer.prepare('SELECT * FROM ' + name).all()) {
+        for (const [key, value] of Object.entries(row)) {
+          if (key === 'status') assert.equal(value, 'active');
+          else if (['revision', 'issued', 'expires', 'checked'].includes(key)) assert.ok(Number.isSafeInteger(value));
+          else {
+            assert.ok(['nonce', 'account', 'target', 'handle', 'pair', 'slot'].includes(key));
+            assert.ok(typeof value === 'string' && /^[0-9a-f]{64}$/.test(value));
+          }
+        }
+      }
+    }
+    demo.restart();
+    assert.throws(() => peer.prepare('SELECT 1'));
+    assert.deepEqual(await demo.wallet().check(call, proofs), denied);
+    assert.equal(demo.wallet().open(demo.call({ amount: '99' })), null);
+    assert.equal(await demo.retryGrant(), false);
+    assert.deepEqual(await demo.wallet().check(later, pending), allowed);
+    const fresh = demo.call({ nonce: '5' });
+    const awaiting = await demo.present(demo.wallet().open(fresh));
+    demo.withdraw();
+    demo.restart();
+    assert.equal(demo.connect().prepare('SELECT count(*) AS n FROM retired').get().n, 1);
+    assert.deepEqual(await demo.wallet().check(fresh, awaiting), denied);
+    demo.wallet().revoke();
+    demo.restart();
+    assert.equal(demo.wallet().open(fresh), null);
+  } finally {
+    demo.close();
+  }
+  assert.equal(existsSync(directory), false);
+  assert.throws(() => demo.connect());
+  assert.throws(() => demo.restart());
+  assert.equal(existsSync(directory), false);
+});
+
+test('explicit temporary-file mode reopens the local database after each terminal event', async () => {
+  const verdict = await rehearse({ temporaryFile: true });
+  assert.equal(verdict.coldReopen, true);
+  assert.equal(verdict.transactionAuthorized, false);
+  assert.equal(verdict.eligible.current, true);
+  assert.equal(verdict.eligible.replay, false);
+  assert.equal(verdict.eligible.withdrawnRecipient, false);
+  assert.equal(verdict.eligible.withdrawnDelegation, false);
+});
 
 test('rehearsal exposes only fixed case names and advisory outcomes', async () => {
   assert.deepEqual(await rehearse(), {
