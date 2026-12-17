@@ -56,7 +56,7 @@ async function verify(request = fetch) {
         cache: response.headers.get('x-vercel-cache'),
         quality: s.quality, list: s.list_status, action: s.action,
         snapshot: s.data_version, policy: s.policy_version, block: s.block_number, blockHash: s.block_hash,
-        root: s.root,
+        root: s.root, evidenceMs: Date.parse(s.evidence_at), expiryMs: Date.parse(s.expires_at),
         current: s.quality === 'valid' && s.list_status !== 'unknown' && s.degraded === false &&
           typeof s.registry_flag === 'boolean' && typeof s.community_listed === 'boolean' && !!s.data_version && !!s.policy_version &&
           Number.isSafeInteger(s.block_number) && s.block_number > 0 &&
@@ -67,9 +67,11 @@ async function verify(request = fetch) {
     }
   }
   const same = key => new Set(observations.map(row => row[key])).size === 1;
+  const finished = Date.now();
   return {
     protocolReady: true,
-    releaseReady: consistent && observations.every(row => row.current) && ['snapshot', 'policy', 'block', 'blockHash', 'root'].every(same),
+    releaseReady: consistent && observations.every(row => row.current && row.expiryMs > finished) &&
+      ['snapshot', 'policy', 'block', 'blockHash', 'root', 'evidenceMs', 'expiryMs'].every(same),
     observations,
   };
 }

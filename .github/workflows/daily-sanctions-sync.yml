@@ -43,6 +43,7 @@ permissions:
 concurrency:
   group: fidesorigin-daily-sanctions-sync
   cancel-in-progress: false
+  queue: max
 
 jobs:
   sync:
@@ -52,8 +53,11 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.run_attempt == '1' || inputs.dry_run == true)
     runs-on: ubuntu-latest
-    # 预检 3 分钟、同步 27 分钟、终局 30 分钟、发布 8 分钟，另留 15 分钟安装、测试和上传。
-    timeout-minutes: 83
+    env:
+      DAILY_CRON: ${{ github.event.schedule || '' }}
+      MANUAL_LIVE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'false' }}
+    # 认领及记录 3 分钟、预检 3 分钟、同步 27 分钟、终局 30 分钟、发布 8 分钟，另留 15 分钟安装、测试和上传。
+    timeout-minutes: 86
     # 真实写入必须持锁，演练不连接 Redis。服务容器仅供本次作业使用。
     # 跨平台写入须配置共享 Redis 并启用 CHAIN_WRITE_REDIS_REQUIRED，禁止回退至本地实例。
     services:
@@ -92,6 +96,15 @@ jobs:
           cd data-sync && npm ci
           npx prisma generate
 
+      - name: Reserve one daily attempt
+        id: claim
+        if: github.event_name == 'schedule' || github.event.inputs.dry_run == 'false'
+        timeout-minutes: 1
+        working-directory: data-sync
+        env:
+          BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
+        run: node scripts/daily-attempt.js reserve
+
       # [FIX] 持久化 data-sync/cache —— 此前该目录被 .gitignore 排除，CI 每次全新
       # checkout 都是空目录，导致三个机制在生产实际失效：
       #   1. 静态快照后备（hmt/open-sanctions/scam-sniffer/ofac-eth-source.txt）：
@@ -102,6 +115,7 @@ jobs:
       # key 用 run_id 保证每轮写入新缓存（actions/cache 的 key 不可覆盖），
       # 演练可以读取正式基线，保存时使用另一前缀，避免覆盖后续正式同步的基线。
       - name: Restore/Save data-sync cache
+        if: steps.claim.outputs.admitted == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 [pin]
         with:
           path: |
@@ -120,6 +134,7 @@ jobs:
       # [P3] 测试门禁：解析/抓取逻辑回归测试不过就不写链
       # （防 CSV 表头偏移、空行语义错位这类"静默丢数据"回归直接污染生产）
       - name: Run data-sync tests
+        if: steps.claim.outputs.admitted == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         working-directory: data-sync
         # [AUDIT 2026-12-09 P1] 测试步此前未导出 DATABASE_URL，Prisma 客户端无法定位库。
         env:
@@ -127,7 +142,7 @@ jobs:
         run: npm test
 
       - name: Check live dependencies
-        if: github.event_name == 'schedule' || github.event.inputs.dry_run == 'false'
+        if: steps.claim.outputs.admitted == 'true' && (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false')
         timeout-minutes: 3
         working-directory: data-sync
         env:
@@ -136,9 +151,11 @@ jobs:
 
       - name: Run daily sync
         id: daily
+        if: steps.claim.outputs.admitted == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         timeout-minutes: 27
         working-directory: data-sync
         env:
+          CHAINALYSIS_CACHE_SHA256: ${{ vars.CHAINALYSIS_CACHE_SHA256 }}
           # Only this live step receives the existing signer.
           BACKEND_SYNC_REQUIRED: 'true'
           CHAIN_ID: '11155111'
@@ -166,7 +183,7 @@ jobs:
       - name: Verify Sepolia finality
         id: finality
         if: >-
-          ${{ !cancelled() && steps.daily.outcome != 'skipped' &&
+          ${{ !cancelled() && steps.claim.outputs.admitted == 'true' && steps.daily.outcome != 'skipped' &&
           (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') }}
         timeout-minutes: 30
         working-directory: data-sync
@@ -176,6 +193,7 @@ jobs:
         run: node scripts/verify-daily-finality.js
 
       - name: Activate the finalized daily release
+        id: activate
         if: >-
           ${{ success() && steps.daily.outcome == 'success' && steps.finality.outcome == 'success' &&
           (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') }}
@@ -190,6 +208,15 @@ jobs:
           RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
           MERKLE_REGISTRY_ADDRESS: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B'
         run: node scripts/publish-daily.js
+
+      - name: Record daily attempt outcome
+        if: always() && steps.claim.outputs.admitted == 'true'
+        timeout-minutes: 2
+        working-directory: data-sync
+        env:
+          BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
+          PUBLICATION_VERIFIED: ${{ steps.daily.outcome == 'success' && steps.finality.outcome == 'success' && steps.activate.outcome == 'success' }}
+        run: node scripts/daily-attempt.js finish
 
       - name: Upload sync logs
         if: always()

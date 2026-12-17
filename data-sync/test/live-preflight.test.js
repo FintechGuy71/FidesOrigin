@@ -85,7 +85,7 @@ test('the live job reserves 15 minutes for setup, tests and archive upload', () 
   const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
   const job = Number(workflow.match(/^    timeout-minutes: (\d+)/m)[1]);
   const steps = [...workflow.matchAll(/^        timeout-minutes: (\d+)/gm)].map(match => Number(match[1]));
-  assert.deepEqual(steps, [3, 27, 30, 8]);
+  assert.deepEqual(steps, [1, 3, 27, 30, 8, 2]);
   assert.equal(job - steps.reduce((sum, limit) => sum + limit, 0), 15);
 });
 

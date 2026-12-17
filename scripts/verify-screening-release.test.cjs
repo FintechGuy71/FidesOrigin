@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { verify } = require('./verify-screening-release.cjs');
 
-function mock({ legacy, stale, tampered, noVersion, mismatched, authorized, removed, wrongTransfer, conflictingAdvice, reviewOnly, down } = {}) {
+function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, authorized, removed, wrongTransfer, conflictingAdvice, reviewOnly, down } = {}) {
+  const now = Date.now();
   return async raw => {
     if (down) throw Error('literal request URL ' + raw);
     const url = new URL(raw);
@@ -13,14 +14,13 @@ function mock({ legacy, stale, tampered, noVersion, mismatched, authorized, remo
     if (q.get('operation') === 'transfer' && !q.has('asset')) {
       return Response.json({ code: 'MISSING_CONTEXT' }, { status: 400 });
     }
-    const now = Date.now();
     const s = {
       action: 'review', address: q.get('address'), asset: q.get('asset'), chain: 'sepolia',
       block_hash: '0x' + '1'.repeat(64), block_number: 12345,
       community_listed: false, registry_flag: false, covered_sources: ['ofac', 'hmt', 'openSanctions'],
       data_version: noVersion ? null : (mismatched && url.hostname.startsWith('fidesorigin-api') ? 'v2' : 'v1'),
       degraded: Boolean(noVersion),
-      evidence_at: new Date(now - 2000).toISOString(),
+      evidence_at: new Date(now - (mixedClock && url.hostname.startsWith('fidesorigin-api') ? 3000 : 2000)).toISOString(),
       expires_at: new Date(now + (stale ? -1000 : 60000)).toISOString(),
       list_status: (noVersion || reviewOnly) ? 'unknown' : 'no_match', operation: q.get('operation'),
       policy_version: 'p1', quality: noVersion ? 'unavailable' : 'valid',
@@ -49,7 +49,7 @@ function mock({ legacy, stale, tampered, noVersion, mismatched, authorized, remo
 test('code deployment and usable release are reported separately', async () => {
   const observed = await verify(mock());
   assert.equal(observed.releaseReady, true);
-  for (const flag of ['noVersion', 'stale', 'mismatched', 'reviewOnly', 'conflictingAdvice']) {
+  for (const flag of ['noVersion', 'stale', 'mismatched', 'reviewOnly', 'conflictingAdvice', 'mixedClock']) {
     const partial = await verify(mock({[flag]: true}));
     assert.equal(partial.protocolReady, true);
     assert.equal(partial.releaseReady, false);
@@ -67,7 +67,29 @@ test('a legitimately delisted fixture stays usable while transfers remain restri
   await assert.rejects(verify(mock({ wrongTransfer: true })));
 });
 
-const { sample, summarize } = require('./screening-observations.cjs');
+const { sample, summarize, releaseWindow } = require('./screening-observations.cjs');
+
+test('a still-valid prior snapshot cannot conceal an overdue refresh', () => {
+  const observed = Date.parse('2026-12-16T07:50:00Z');
+  const expires = Date.parse('2026-12-17T09:50:00Z');
+  const status = t => releaseWindow(observed, expires, Date.parse('2026-12-17T' + t + 'Z'));
+  assert.equal(status('07:16:59').state, 'current');
+  assert.equal(status('07:17:00').state, 'awaiting');
+  assert.equal(status('07:47:00').state, 'late');
+  assert.equal(status('08:17:00').secondsRemaining, 5580);
+  assert.equal(status('09:50:00').state, 'expired');
+  assert.equal(releaseWindow(NaN, expires, expires).state, 'unknown');
+  assert.equal(releaseWindow(expires, expires, observed).state, 'unknown');
+});
+
+test('public observations flag expiry and report missing historical coverage separately', async () => {
+  const s = await sample(mock());
+  assert.ok(s.window.secondsRemaining > 0 && s.window.secondsRemaining < 120);
+  const legacy = { ...s, id: 'from-earlier-revision' };
+  delete legacy.window;
+  assert.equal(summarize([s,legacy]).expiryWarnings, 1);
+  assert.equal(summarize([s,legacy]).windowUnknown, 1);
+});
 
 test('observations keep failures in the denominator without retaining bodies, addresses or errors', async () => {
   const data = [];
