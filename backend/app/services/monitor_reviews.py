@@ -289,6 +289,10 @@ class MonitorReviews:
             or current.policy_version != previous.policy_version
             or current.data_version != previous.data_version
             or await self._active_outbox(command.chain) != previous.data_version
+            # The registry read and final outbox check can span either deadline.
+            or not self._fresh(previous.credential_checked_at, previous.credential_valid_until)
+            or not current.expires_at
+            or datetime.now(UTC) >= current.expires_at
         ):
             raise ConflictException("Screening changed. A new observation is required for review")
 

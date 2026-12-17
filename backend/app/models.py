@@ -4,14 +4,16 @@ FidesOrigin SQLAlchemy ORM 模型
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -173,6 +175,28 @@ class Address(Base):
     @extra_metadata.setter
     def extra_metadata(self, value: dict[str, object] | None) -> None:
         self.meta_info = value
+
+
+class DailySyncAttempt(Base):
+    """Status of each collection attempt, including failures before publication."""
+
+    __tablename__ = "daily_sync_attempts"
+
+    chain: Mapped[str] = mapped_column(String(50), primary_key=True)
+    run_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    schedule_day: Mapped[date | None] = mapped_column(Date)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[Literal["started", "published", "failed"]] = mapped_column(Text)
+    version: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        UniqueConstraint("chain", "schedule_day", name="uq_daily_attempt_schedule"),
+        CheckConstraint(
+            "status IN ('started', 'published', 'failed')", name="ck_daily_attempt_status"
+        ),
+        Index("ix_daily_attempt_started", "chain", "started_at"),
+    )
 
 
 class DailySyncRelease(Base):
