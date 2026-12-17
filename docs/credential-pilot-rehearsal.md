@@ -1,0 +1,45 @@
+# 离线签发与委托校验演练
+
+这套工具检验一个具体问题。当名单数据中断、租户不匹配或参与方撤回授权时，持有旧凭证的一方还能通过本地委托检查吗？
+
+执行期间仅使用合成测试数据、内存 SQLite、进程内生成的 BBS 和 Ed25519 密钥。命令不读取环境配置、真实证书、个人资料或远端接口。用于链上交易的两段签名均为空字节。所有校验结果都保留 `transactionAuthorized: false`。
+
+## 复现
+
+从仓库根目录运行。使用项目的 Node 22.14+ 和 pnpm 11.6.0。以下安装命令要求本地已有依赖缓存。目录内的测试可以独立运行。
+
+```sh
+pnpm --dir scripts/credential-pilot --ignore-workspace install --offline --frozen-lockfile --ignore-scripts
+node --test --test-concurrency=2 scripts/credential-pilot/*.test.mjs
+```
+
+联合演练从候选版 `@fintechguy71/on-chain-sdk` 的构建产物加载公开接口和 ABI。工作区依赖就绪后，若缺少 `packages/on-chain-sdk/dist/index.mjs`，先在独立构建环境执行 `pnpm --dir packages/on-chain-sdk build`。演练本身不编译、发布或修改候选包。
+
+```sh
+node scripts/rehearse-credential-pilot.mjs
+node --test --test-concurrency=2 scripts/credential-pilot/*.test.mjs scripts/verify-credential-pilot.test.mjs
+```
+
+第一条命令只打印固定场景名和布尔值。仅 `current` 允许本地资格检查通过，`replay`、`wrongTenant`、`sourceStopped`、`disconnected`、`withdrawnRecipient` 和 `withdrawnDelegation` 均应为假。任一结果偏离预期时进程返回失败。第二条命令还会验证并发、拒绝跨会话拼接、两名独立持有者、两个都具备资格的租户、时限边界和检查期间撤回。
+
+## 签发前怎样停签
+
+1. 受信操作方通过 `grant()` 确定租户、验证方、钱包、产品、持有公钥和授权修订号，状态必须为 `active`，最近核对时间距当前不足 300 秒。`issuer.mjs` 中的 `issueForGrant` 是本演练的签发入口。`credential.mjs` 中的 `issue` 仅提供底层 BBS 签发，直接调用会跳过这些业务检查。
+2. `issuance.mjs` 为每次检查生成带随机数且绑定范围的 `challenge_digest`，并把 `chain`、`data_version`、`policy_version`、`expires_at` 和该摘要交给受信的 `read(request, signal)`。合成适配器复现 `POST /api/v1/monitor/issuance-check` 的 HTTP 200 响应。测试保留了一份由 FastAPI 输出的合成回执，逐字段验证 Python 摘要与 UTC 微秒精度。
+3. 只有 `issuance-check.v1` 的当前版回执可进入后续检查。最新一轮需发布成功且来源完整。区块哈希、根、策略和数据版本必须与独立预设相同。截止不能超过数据有效期或下一次 UTC 07:17 同步时间。缺字段、错误状态、旧挑战、超出五秒、断连或响应无法识别都会停止本次签发。一小时凭证无法完整落在窗口内时同样停签。
+4. 每个受信签发方和产品范围内，SQLite 在调用 BBS 前抢占一次递增修订号。并发重试只有一次能进入签发。抢占后中断需重新批准更高修订。签发前后再次比对授权和密钥，失效时不交付凭证。
+
+回执的 SHA-256 只能校验内容一致性。任何人都能重算该摘要。`matchesTranscript` 供离线复核历史样本使用。真实接入仍需独立认证监控服务、限制读权限、保证时钟可靠，并确保调用方无法提供或替换适配器响应。
+
+## 双方证明怎样消费
+
+- `verify-credential-pilot.mjs` 由受信钱包固定租户、验证方、BBS 公钥、活动数据快照与委托限制。后端的两个版本摘要和合约的两个整数版本分别配置，真实部署还需核验它们的对应关系。
+- `delegatedWallet.open` 只接受 SDK `checkPilotCall` 核准的单次 Sepolia 直接调用。用 `buildPilotIntent` 重建 EIP-712 摘要，分别向付款人和收款人发出 60 秒挑战。两份派生证明需来自同一对挑战，并各自通过持有公钥签名和 BBS 校验。
+- `check` 在消费前重新取得当前数据回执。SQLite 写事务内重查两端资格、修订号、时限、委托和调用内容，一次性消费两份挑战、配对记录和本地付款 nonce。任一条件失败会回滚。断源恢复后，尚未过期的挑战仍须重新获取全新回执。
+- 本地 nonce 按链、资产和付款人隔离，跨租户共享防重放状态。`revoke()` 永久关闭本租户、验证方、资产、付款人与执行方的委托。`Verifier.update` 单独处理资格暂停、撤销和换钥。已撤销的凭证句柄不能再次激活。
+
+## 尚未验证的边界
+
+测试中的校验器共享同一内存数据库，重建校验器保留该连接。进程退出后所有状态丢失。真实服务仍需持久化共享状态、跨实例一致性、故障恢复、身份与钱包控制权核验、撤回传播和隐私审查。BBS 隐藏本地主体标识，持有公钥与句柄在同一验证域内仍可关联，详见[资格证明说明](../scripts/credential-pilot/README.md)。
+
+这次演练没有连接外部签发机构或区块链，也没有验证真实交易签名。最终执行仍由 PilotAsset 在交易内检查签名、资格修订、授权版本、期限、nonce、余额和限额。离线资格检查通过不能证明交易已授权、执行或结算。
