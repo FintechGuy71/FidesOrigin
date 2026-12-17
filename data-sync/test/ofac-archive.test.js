@@ -46,6 +46,55 @@ function downloader(t, responses) {
   return { file, requests, run };
 }
 
+test('the daily OFAC download permits only the matching government publication object and hides its query', async t => {
+  const { DailySyncService } = require('../scripts/daily-sync');
+  t.mock.method(require('node:dns').promises, 'lookup', async () => [{ address: '1.1.1.1', family: 4 }]);
+  const id = '11111111-2222-3333-4444-555555555555';
+  const host = 'https://wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com';
+  const object = host + '/Published/' + id + '/2026-12-15/' + id + '/SDN_ADVANCED.XML?private=hidden';
+  const issue = '<DateOfIssue CalendarTypeID="1"><Year>2026</Year><Month>12</Month><Day>16</Day></DateOfIssue>';
+  const content = xml.replace('<Sanctions>', '<Sanctions>' + issue);
+  const published = 'sha-256' + createHash('sha256').update(content).digest('hex');
+  let target = object;
+  const { file, requests } = downloader(t, (method, url) => {
+    if (method === 'HEAD') return { headers: { digest: published, 'last-modified': 'Wed, 16 Dec 2026 14:06:08 GMT' } };
+    if (url === archive) return { status: 503 };
+    if (url === official) return { status: 302, headers: { location: target } };
+    return { body: Buffer.from(content), headers: { 'last-modified': 'Wed, 16 Dec 2026 14:06:13 GMT' } };
+  });
+  const join = path.join;
+  t.mock.method(path, 'join', (...parts) => parts.at(-1) === 'ofac-sdn-advanced.xml' ? file : join(...parts));
+  const service = new DailySyncService();
+  const read = () => service.fetchOFAC({ allowFallback: false });
+  assert.equal((await read()).length, 1);
+  assert.equal(service.sourceIntegrity.ofac.issued_on, '2026-12-16');
+  assert.equal(service.sourceIntegrity.ofac.modified_at, '2026-12-16T14:06:08.000Z');
+  assert.doesNotMatch(fs.readFileSync(file + '.meta.json', 'utf8'), /hidden/);
+  for (target of [object.replace('https:', 'http:'), object.replace(host, 'https://public.example.test'),
+    object.replace('XML', 'ZIP'), object.replace('/Published/', '/Other/')]) {
+    requests.length = 0;
+    await assert.rejects(read, /redirect/);
+    assert.equal(requests.length, 3);
+    assert.equal(service.primarySourceOk, false);
+  }
+});
+
+test('the official ZIP can follow the public publication bucket redirect', async t => {
+  t.mock.method(require('node:dns').promises, 'lookup', async () => [{ address: '1.1.1.1', family: 4 }]);
+  const id = '11111111-2222-3333-4444-555555555555';
+  const host = 'https://wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com';
+  const object = host + '/Published/' + id + '/2026-12-15/' + id + '/SDN_ADVANCED.ZIP?private=hidden';
+  const { run } = downloader(t, (method, url) => {
+    if (method === 'HEAD') return { headers: { digest } };
+    if (url === archive) return { status: 302, headers: { location: object } };
+    return url === object ? { body: zipped } : { status: 503 };
+  });
+  const { text, metadata } = await run({ allowRedirect: require('../src/services/ofacArchive').allowPublicationRedirect });
+  assert.equal(text, xml);
+  assert.equal(metadata.archiveUrl, archive);
+  assert.doesNotMatch(JSON.stringify(metadata), /hidden/);
+});
+
 test('the official compressed XML must match the digest of the uncompressed OFAC feed', async t => {
   const { file, requests, run } = downloader(t, (method, url) => {
     if (method === 'HEAD') return { headers: { digest } };

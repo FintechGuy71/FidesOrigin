@@ -19,11 +19,47 @@ const daily = {
 };
 
 function cacheFile(t) {
+  t.mock.property(process, 'env', { ...process.env, GITHUB_ACTIONS: 'false', CHAINALYSIS_CACHE_SHA256: '' });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chainalysis-test-'));
   const file = path.join(dir, 'snapshot.json');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return file;
 }
+
+test('Actions accepts only the independently pinned original cache and never exposes its contents', t => {
+  const file = cacheFile(t);
+  const service = new DailySyncService();
+  const raw = JSON.stringify(snapshot());
+  process.env.GITHUB_ACTIONS = 'true';
+  const read = () => service.loadChainalysisCache([[daily]], file);
+  assert.deepEqual(read(), []);
+  assert.equal(service.chainalysisCache.status, 'missing');
+  fs.writeFileSync(file, raw);
+  assert.deepEqual(read(), []);
+  assert.equal(service.chainalysisCache.status, 'unverified');
+  process.env.CHAINALYSIS_CACHE_SHA256 = createHash('sha256').update(raw).digest('hex');
+  assert.deepEqual(read().map(r => r.address), [address]);
+  assert.equal(service.chainalysisCache.digestVerified, true);
+  assert.deepEqual(Object.keys(service.chainalysisCache).sort(),
+    ['digestVerified', 'fetchedAt', 'matched', 'positive', 'screened', 'status']);
+  fs.writeFileSync(file, raw + '\n');
+  assert.deepEqual(read(), []);
+  assert.equal(service.chainalysisCache.status, 'digest-mismatch');
+  assert.equal(service.chainalysisOk, false);
+});
+
+test('duplicate cache keys cannot turn a partial batch into a positive result', t => {
+  const file = cacheFile(t);
+  const service = new DailySyncService();
+  for (const raw of [
+    JSON.stringify(snapshot()).replace('"complete":true', '"complete":false,"complete":true'),
+    JSON.stringify(snapshot()).replace('"isSanctioned":true', '"isSanctio\\u006eed":false,"isSanctioned":true'),
+  ]) {
+    fs.writeFileSync(file, raw);
+    assert.deepEqual(service.loadChainalysisCache([[daily]], file), []);
+    assert.equal(service.chainalysisOk, false);
+  }
+});
 
 function snapshot(overrides) {
   return {
@@ -130,8 +166,9 @@ test('a positive without a live, independently confirmed sanction cannot establi
 test('a successful primary OFAC collection excludes addresses found only in old local snapshots', async t => {
   const downloader = require('../src/services/resilientDownload');
   const service = new DailySyncService();
-  const text = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
-    + '<Feature FeatureTypeID="345">' + address + '</Feature></root>';
+  const text = '<Sanctions><DateOfIssue CalendarTypeID="1"><Year>2025</Year><Month>9</Month><Day>7</Day></DateOfIssue>'
+    + '<FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+    + '<Feature FeatureTypeID="345">' + address + '</Feature></Sanctions>';
   t.mock.method(downloader, 'downloadWithResume', async () => ({
     sha256: require('node:crypto').createHash('sha256').update(text).digest('hex'), digestVerified: true, resumed: false,
   }));
@@ -182,8 +219,8 @@ test('the static OFAC import cannot impersonate an online source or relabel vend
 
 test('a downloaded OFAC XML with a mismatched or missing digest cannot become its own fallback', async t => {
   const service = new DailySyncService();
-  const xml = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
-    + `<Feature FeatureTypeID="345">${address}</Feature></root>`;
+  const xml = '<Sanctions><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
+    + `<Feature FeatureTypeID="345">${address}</Feature></Sanctions>`;
   const metadata = { sha256: '0'.repeat(64), digestVerified: true, resumed: false };
   t.mock.method(require('../src/services/resilientDownload'), 'downloadWithResume', async () => metadata);
   t.mock.method(fs, 'existsSync', name => path.basename(name) === 'ofac-sdn-advanced.xml');
