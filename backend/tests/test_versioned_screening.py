@@ -992,6 +992,38 @@ def transition(command: ReviewCommand, action: str, previous_id: object) -> Revi
     )
 
 
+@pytest.mark.usefixtures("client")
+async def test_review_cannot_advance_if_credential_expires_during_registry_read(
+    db_session: AsyncSession,
+    rpc: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+
+    from app.services import monitor_reviews
+
+    data = manifest()
+    await activate(db_session, data)
+    db_session.add(DailySyncOutbox(chain="sepolia", version=checksum(data)))
+    await db_session.commit()
+    service = MonitorReviews(
+        get_container().get_risk_engine(db_session), tenant_id=31, operator="reviewer"
+    )
+    command = observation_command()
+    first = await service.record(command)
+    await db_session.commit()
+    rpc.update(entered=asyncio.Event(), resume=asyncio.Event())
+    review = asyncio.create_task(service.record(transition(command, "review", first.event_id)))
+    await asyncio.wait_for(rpc["entered"].wait(), 2)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = first.credential_valid_until
+    monkeypatch.setattr(monitor_reviews, "datetime", clock)
+    rpc["resume"].set()
+    with pytest.raises(ConflictException):
+        await review
+    assert [item.event_id for item in await service.history(command)] == [first.event_id]
+
+
 async def test_review_appeal_and_correction_require_fresh_current_evidence(
     client: httpx.AsyncClient,
     db_session: AsyncSession,

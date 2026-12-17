@@ -7,14 +7,22 @@ import secrets
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.controllers.request_types import WebSocketConnection
+from app.controllers.request_types import HTTPRequest, WebSocketConnection
 from app.core.di import get_container, get_db, get_ws_manager
 from app.core.logging import get_logger
 from app.core.security import get_current_user, oauth2_scheme
 from app.schemas import MonitorScope, MonitorStreamMessage, MonitorSubscription
+from app.services.evidence_health import (
+    EvidenceHealth,
+    IssuanceCheck,
+    IssuanceReceipt,
+    check_issuance,
+    evidence_health,
+)
 from app.services.websocket_manager import WebSocketManager
 from app.validators import validate_address
 
@@ -28,6 +36,73 @@ _MAX_AUTH_MESSAGE_CHARS = 16_384
 _MAX_WS_MESSAGE_CHARS = 65_536
 _pending_auth_count = 0
 _pending_auth_lock = asyncio.Lock()
+
+
+def _evidence_response(receipt: EvidenceHealth | IssuanceReceipt) -> JSONResponse:
+    return JSONResponse(
+        receipt.model_dump(mode="json"),
+        status_code=200 if receipt.status == "current" else 503,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get(
+    "/evidence-health",
+    response_model=EvidenceHealth,
+    responses={503: {"model": EvidenceHealth}},
+    summary="核对已发布证据的完整性与时效",
+)
+async def get_evidence_health(
+    chain: str = Query(),
+    _current_user: str = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> JSONResponse:
+    if chain != "sepolia":
+        return JSONResponse(
+            {"error": "unsupported_chain"}, status_code=422, headers={"Cache-Control": "no-store"}
+        )
+    return _evidence_response(await evidence_health(db))
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate field")
+    return fields
+
+
+@router.post(
+    "/issuance-check",
+    response_model=IssuanceReceipt,
+    summary="签发前检查数据与策略，不签发许可",
+    responses={503: {"model": IssuanceReceipt}},
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": IssuanceCheck.model_json_schema()}},
+        }
+    },
+)
+async def get_issuance_check(
+    request: HTTPRequest,
+    _current_user: str = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> JSONResponse:
+    try:
+        raw = await request.body()
+        if len(raw) > 2048:
+            raise ValueError("Oversized request")
+        check = IssuanceCheck.model_validate(
+            json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+        )
+    except (ValueError, RecursionError):
+        # Do not echo arbitrary request fields into validation errors.
+        return JSONResponse(
+            {"error": "invalid_issuance_check"},
+            status_code=422,
+            headers={"Cache-Control": "no-store"},
+        )
+    return _evidence_response(await check_issuance(db, check))
 
 
 def _get_allowed_ws_origins() -> set[str]:

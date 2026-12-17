@@ -2,6 +2,7 @@
 
 const { ethers } = require('ethers');
 const { SAFE_ADDRESSES } = require('./safe-constants.cjs');
+const { reviewDependencies } = require('./governance-dependencies.cjs');
 const { readProxies, readDiamond, readControls } = require('./governance-upgrades.cjs');
 const {
   address,
@@ -317,6 +318,7 @@ async function auditGovernance({ send, deployment, policy = {} }) {
   await readControls(reader, deployment, report, check);
   checkSeparation(report, current, check);
   checkPins(report, policy, check);
+  report.dependencyReview = reviewDependencies(report, check);
   await reader.confirm();
   report.status = report.checks.every((item) => item.status === 'pass') ? 'pass' : 'blocked';
   return report;

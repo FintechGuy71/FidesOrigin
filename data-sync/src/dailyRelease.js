@@ -5,6 +5,7 @@ const { ZeroAddress } = require('ethers');
 const { normalizeTarget, tagToBytes32, fingerprint } = require('./chainProfileSync');
 const { TAG_BY_STRING } = require('./riskGrading');
 const { buildMerkleTree } = require('./merkleBuilder');
+const { publicIntegrity, publicationCurrent } = require('./services/sourceIntegrity');
 const evidenceWindow = 26 * 3600000;
 
 const sources = {
@@ -118,6 +119,12 @@ function planDailyRelease(input) {
       oldest = Math.min(oldest, Date.parse(observed));
     }
     const prior = previous?.manifest;
+    const priorProof = prior?.sources?.[id]?.integrity;
+    const proof = publicIntegrity(id, input.sourceIntegrity?.[id]);
+    if (input.sourceIntegrity || priorProof) {
+      insist(proof && proof.observed_at === observed && proof.document_sha256 === documents[id] &&
+        publicationCurrent(id, proof, priorProof), 'inconsistent or older publication: ' + id);
+    }
     const last = prior ? Object.keys(prior.members).filter(a => prior.members[a].sources.includes(id)) : [];
     if (prior && id === 'openSanctions') last.push(...prior.review_candidates);
     // Runner caches are best-effort. A cold or lost cache cannot erase the
@@ -127,6 +134,7 @@ function planDailyRelease(input) {
     sourceEvidence[id] = {
       authority: source.authority, count: current.length, digest: digest(current), healthy: true,
       document_sha256: documents[id] ?? null, observed_at: observed,
+      ...(proof ? { integrity: proof } : {}),
       added: current.filter(a => !before.has(a)), withdrawn: last.filter(a => !after.has(a)).sort(),
     };
   }
@@ -229,6 +237,7 @@ function publicEvidence({ version, manifest: m }, status) {
     },
     sources: Object.fromEntries(Object.entries(m.sources).map(([id, s]) => [id, {
       digest: s.digest, document_sha256: s.document_sha256, count: s.count, observed_at: s.observed_at,
+      ...(s.integrity ? { integrity: publicIntegrity(id, s.integrity) } : {}),
       added: s.added.length, withdrawn: s.withdrawn.length, healthy: s.healthy,
     }])),
     changed: m.changed.length, removed: m.removed.length, repaired: m.repair.length,

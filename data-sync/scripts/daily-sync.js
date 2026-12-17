@@ -12,6 +12,7 @@ const { syncProfilesToChain } = require('../src/chainProfileSync');
 const { checkContracts, checkSources, createDailyRunner } = require('../src/sepoliaPermissions');
 const { tagsForEntry } = require('../src/riskGrading');
 const { partitionListings, digest } = require('../src/dailyRelease');
+const { publicIntegrity } = require('../src/services/sourceIntegrity');
 const { corroborate, withoutChainalysis } = require('../src/chainalysisCache');
 const {
   SOURCE_REGISTRY,
@@ -49,7 +50,7 @@ const EVM_ADDRESS_SINGLE_RE = /0x[a-fA-F0-9]{40}(?![0-9a-fA-F])|0x[a-fA-F0-9]{40
  * 原实现对 ~200MB 全文正则，任何 40 位 hex（参考编号/哈希）都会被当作制裁地址写链。
  */
 const { extractEvmAddresses, readOfacAddresses, readOfacEvidence } = require('../src/services/ofacReader');
-const { downloadSanctionsCsv, InvalidSanctionsCsv } = require('../src/services/sanctionsCsv');
+const { downloadSanctionsCsv, InvalidSanctionsCsv, ukList, openList } = require('../src/services/sanctionsCsv');
 
 /**
  * 从 OpenSanctions targets.simple.csv 提取 EVM 地址，日常同步逐条传入完整 CSV 记录。
@@ -217,6 +218,7 @@ class DailySyncService {
     // 故无需纳入 SECONDARY_SOURCES 保留集；健康位控制独立风险批次入库。
     this.scamSnifferOk = false;
     this.documents = {};
+    this.sourceIntegrity = {};
     this.sourceFacts = {};
     
     // 确保目录存在
@@ -322,13 +324,15 @@ class DailySyncService {
   async fetchOFAC({ allowFallback = true } = {}) {
     console.log('📥 Loading OFAC crypto sanctions...');
     this.primarySourceOk = false;
+    delete this.documents.ofac;
+    delete this.sourceFacts.ofac;
+    delete this.sourceIntegrity.ofac;
     let addresses = [];
 
     // 0. 主源：OFAC 官方 SDN_ADVANCED.XML（每日更新，Feature/VersionDetail 内含链上地址）
-    const advUrl = process.env.OFAC_ADVANCED_URL
-      || 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
+    const { maxXmlBytes, xmlUrl, allowPublicationRedirect } = require('../src/services/ofacArchive');
+    const advUrl = process.env.OFAC_ADVANCED_URL || xmlUrl;
     const rawCache = path.join(CONFIG.cacheDir, 'ofac-sdn-advanced.xml');
-    const { maxXmlBytes } = require('../src/services/ofacArchive');
     const parsePrimary = (unique, sourceLabel, source = 'OFAC_SDN_ADVANCED') => {
       if (unique.length === 0) {
         throw new Error('SDN_ADVANCED structured parse yielded 0 EVM addresses (OFAC format changed?)');
@@ -348,21 +352,28 @@ class DailySyncService {
         sharedDeadline: true,
         maxTextBytes: maxXmlBytes,
         attempts: 3,
-        requireDigest: true,
+        requireDigest: true, requireCompleteFile: true, allowRedirect: allowPublicationRedirect,
       });
       downloaded = true;
       if (metadata?.digestVerified !== true || !/^[0-9a-f]{64}$/.test(metadata.sha256)) {
         throw new Error('Missing verified OFAC XML digest');
       }
-      const { addresses: rows, facts } = await readOfacEvidence(fs.createReadStream(rawCache), metadata.sha256);
+      const { addresses: rows, facts, issuedOn } = await readOfacEvidence(fs.createReadStream(rawCache), metadata.sha256,
+        { requirePublication: advUrl === xmlUrl });
       parsePrimary(rows, `official, sha256=${metadata.sha256.slice(0, 12)}…, resumed=${metadata.resumed}`);
       this.documents.ofac = metadata.sha256;
+      this.sourceIntegrity.ofac = {
+        endpoint: advUrl === xmlUrl ? 'publisher' : 'mirror',
+        document_sha256: metadata.sha256, http_sha256_verified: true, bytes: metadata.size,
+        observed_at: metadata.fetchedAt ?? new Date(Date.now()).toISOString(),
+        modified_at: metadata.lastModified ?? null, issued_on: issuedOn ?? null,
+      };
       this.sourceFacts.ofac = facts;
     } catch (e) {
       // Once the download replaced rawCache, retrying it without its digest would
       // trust the exact file that just failed integrity or structural validation.
       if (downloaded || !allowFallback) throw e;
-      console.log(`   ⚠️ SDN_ADVANCED fetch failed: ${e.message} — checking fresh raw cache`);
+      console.log('   ⚠️ SDN_ADVANCED fetch failed. Checking fresh raw cache.');
       let recovered = false;
       if (fs.existsSync(rawCache)) {
         const { size, mtimeMs } = fs.statSync(rawCache);
@@ -373,8 +384,8 @@ class DailySyncService {
             parsePrimary(await readOfacAddresses(fs.createReadStream(rawCache)),
               `fresh raw cache, age=${Math.round(ageMs / 60000)}m`, 'OFAC_SDN_ADVANCED_STATIC');
             recovered = true;
-          } catch (cacheError) {
-            console.log(`   ⚠️ Raw cache parse failed: ${cacheError.message}`);
+          } catch {
+            console.log('   ⚠️ Raw cache parse failed');
           }
         }
       }
@@ -450,6 +461,9 @@ class DailySyncService {
   // UKSL and legacy OFSI both include metadata before the true header.
   async fetchHMT({ saveSnapshot = true } = {}) {
     this.hmtSourceOk = false;
+    delete this.documents.hmt;
+    delete this.sourceFacts.hmt;
+    delete this.sourceIntegrity.hmt;
     console.log('📥 Loading HMT/OFSI (UK) crypto sanctions...');
     let addresses = [];
     // 静态后备快照路径：与 OFAC 的 ofac-eth-source.txt 同模式。
@@ -457,14 +471,14 @@ class DailySyncService {
     const snapshotFile = path.join(CONFIG.cacheDir, 'hmt-eth-source.txt');
 
     // 2026-01-28 起 UK Sanctions List (UKSL) 取代已停止更新的 OFSI ConList。
-    const url = process.env.HMT_URL
-      || 'https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.csv';
+    const url = process.env.HMT_URL || ukList;
     try {
-      const { addresses: unique, records, headerLine, facts, sha256 } = await downloadSanctionsCsv(
+      const { addresses: unique, records, headerLine, facts, sha256, integrity } = await downloadSanctionsCsv(
         url, path.join(CONFIG.cacheDir, 'uk-sanctions-list.csv'), 'hmt', extractHmtAddresses
       );
       console.log(`   📄 HMT records: ${records} (header line ${headerLine})`);
       this.documents.hmt = sha256;
+      this.sourceIntegrity.hmt = integrity;
       this.sourceFacts.hmt = facts;
       this.hmtSourceOk = true;
       for (const addr of unique) {
@@ -480,10 +494,8 @@ class DailySyncService {
     } catch (e) {
       if (e instanceof InvalidSanctionsCsv) throw e;
       // 端点故障 → 回退静态后备快照，避免其独有地址当天完全消失。
-      // [Q13 FIX] 快照无时间戳语义上的"新鲜度"保证 —— 陈旧快照若照常置健康位，
-      // 会放行下架 diff、掩盖"OFSI 今天真删了某地址"。故加年龄上限：超龄快照
-      // 仍可用作兜底名单（保住筛查覆盖），但**不置健康位**，下架当日停摆并告警。
-      console.log(`   ⚠️ HMT/OFSI fetch failed: ${e.message} — falling back to static snapshot`);
+      // 文件修改时间不能证明发布时效。任何静态快照都不置健康位。
+      console.log('   ⚠️ UKSL download unavailable. Static snapshot is degraded.');
       try {
         if (fs.existsSync(snapshotFile)) {
           const lines = fs.readFileSync(snapshotFile, 'utf8').split('\n')
@@ -498,23 +510,11 @@ class DailySyncService {
               reason: 'UK OFSI Sanctioned (static snapshot)',
             });
           }
-          if (lines.length > 0) {
-            const ageMs = Date.now() - fs.statSync(snapshotFile).mtimeMs;
-            const SNAPSHOT_MAX_AGE_MS = 48 * 60 * 60 * 1000; // 48h
-            if (ageMs <= SNAPSHOT_MAX_AGE_MS) {
-              this.hmtSourceOk = true;
-            } else {
-              console.log(
-                `   ⚠️ HMT snapshot is stale (${Math.round(ageMs / 3600000)}h > 48h)` +
-                ` — using as fallback list but NOT marking source healthy, delisting paused`
-              );
-            }
-          }
         } else {
           console.log('   ⚠️ No HMT snapshot available');
         }
-      } catch (e2) {
-        console.log(`   ⚠️ HMT snapshot load failed: ${e2.message}`);
+      } catch {
+        console.log('   ⚠️ HMT snapshot load failed');
       }
     }
     console.log(`   ✅ HMT/OFSI: ${addresses.length} addresses`);
@@ -541,17 +541,20 @@ class DailySyncService {
    */
   async fetchOpenSanctions({ saveSnapshot = true } = {}) {
     this.openSanctionsOk = false;
+    delete this.documents.openSanctions;
+    delete this.sourceFacts.openSanctions;
+    delete this.sourceIntegrity.openSanctions;
     console.log('📥 Loading OpenSanctions aggregated sanctions...');
     let addresses = [];
     // 静态后备快照路径：与 HMT 的 hmt-eth-source.txt 同模式，供端点故障时兜底。
     const snapshotFile = path.join(CONFIG.cacheDir, 'open-sanctions-source.txt');
-    const url = process.env.OPEN_SANCTIONS_URL
-      || 'https://data.opensanctions.org/datasets/latest/sanctions/targets.simple.csv';
+    const url = process.env.OPEN_SANCTIONS_URL || openList;
     try {
-      const { addresses: unique, facts, sha256 } = await downloadSanctionsCsv(
+      const { addresses: unique, facts, sha256, integrity } = await downloadSanctionsCsv(
         url, path.join(CONFIG.cacheDir, 'open-sanctions-targets.csv'), 'openSanctions', extractOpenSanctionsAddresses
       );
       this.documents.openSanctions = sha256;
+      this.sourceIntegrity.openSanctions = integrity;
       this.sourceFacts.openSanctions = facts;
       for (const addr of unique) {
         addresses.push({
@@ -569,7 +572,7 @@ class DailySyncService {
       if (e instanceof InvalidSanctionsCsv) throw e;
       // 聚合源失败不阻断主源：OFAC/HMT 仍是事实源，OpenSanctions 只是增量补充。
       // 回退静态快照，保住其独有地址当天的筛查覆盖（不置健康位 → 下架保护介入）。
-      console.log(`   ⚠️ OpenSanctions fetch failed: ${e.message} — falling back to static snapshot`);
+      console.log('   ⚠️ OpenSanctions download unavailable. Static snapshot is degraded.');
       try {
         if (fs.existsSync(snapshotFile)) {
           const lines = fs.readFileSync(snapshotFile, 'utf8').split('\n')
@@ -584,20 +587,11 @@ class DailySyncService {
               reason: 'OpenSanctions aggregated sanction (static snapshot)',
             });
           }
-          // 快照年龄门槛（与 HMT/PR #54 一致的 48h）：新鲜才置健康位
-          const ageMs = Date.now() - fs.statSync(snapshotFile).mtimeMs;
-          if (lines.length > 0 && ageMs <= 48 * 60 * 60 * 1000) {
-            this.openSanctionsOk = true;
-          } else if (lines.length > 0) {
-            console.log(
-              `   ⚠️ OpenSanctions snapshot is stale (${Math.round(ageMs / 3600000)}h > 48h) — not marking healthy`
-            );
-          }
         } else {
           console.log('   ⚠️ No OpenSanctions snapshot available');
         }
-      } catch (e2) {
-        console.log(`   ⚠️ OpenSanctions snapshot load failed: ${e2.message}`);
+      } catch {
+        console.log('   ⚠️ OpenSanctions snapshot load failed');
       }
     }
     console.log(`   ✅ OpenSanctions: ${addresses.length} addresses`);
@@ -679,7 +673,7 @@ class DailySyncService {
     //   下一轮 previous=0 → 跌落检测被永久禁用；下架 diff 也会误判成大面积下架。
     const opts = options || {};
     const def = getSource(sourceId) || {};
-    const fetchedAt = new Date().toISOString();
+    const fetchedAt = this.sourceIntegrity[sourceId]?.observed_at ?? new Date().toISOString();
     const isScamSniffer = sourceId === 'scamSniffer';
     if (isScamSniffer) this.scamSnifferOk = false;
     const fetchOk = opts.fetchOk !== false &&
@@ -705,19 +699,17 @@ class DailySyncService {
     const { accepted, rejected, warnings, stats } = validateBatch(items, { sourceId, fetchedAt });
 
     // 跨轮次一致性比对：产出骤降可能意味着源故障或解析器退化
+    const integrity = publicIntegrity(sourceId, this.sourceIntegrity[sourceId]);
     const cmp = compareWithPrevious(sourceId, accepted.length, {
+      integrity,
       snapshotDir: CONFIG.provenanceDir,
       expectMin: def.expectMin || 0,
     });
     for (const w of cmp.warnings) console.log(`   ⚠️ ${w}`);
 
     if (rejected.length) {
-      console.log(`   ⚠️ ${rejected.length} record(s) rejected by provenance validation:`);
-      // 只打印前 3 条原因，拒绝样本单独留档，不能覆盖跨轮次计数。
-      for (const r of rejected.slice(0, 3)) {
-        console.log(`      - ${r.raw && r.raw.address}: ${r.issues.join('; ')}`);
-      }
-      if (rejected.length > 3) console.log(`      ... and ${rejected.length - 3} more`);
+      console.log(`   ⚠️ ${rejected.length} record(s) rejected by provenance validation`);
+      // 拒绝样本只写本地审计文件，不能覆盖跨轮次计数。
       if (!opts.dryRun && def.id) {
         try {
           writeJsonAtomic(path.join(CONFIG.provenanceDir, `rejected-${def.id}.json`), {
@@ -731,7 +723,6 @@ class DailySyncService {
     }
     if (warnings.length) {
       console.log(`   ℹ️ ${warnings.length} validation warning(s) (non-blocking)`);
-      for (const w of warnings.slice(0, 3)) console.log(`      - ${w.msg}`);
     }
 
     const consistent = cmp.ok && accepted.length > 0 && !rejected.length && !stats.duplicates &&
@@ -754,9 +745,15 @@ class DailySyncService {
     if (opts.requireOnline && !online) {
       throw new Error(`${sourceId === 'ofac' ? 'OFAC' : sourceId} failed source validation before publication`);
     }
+    if (!online) {
+      if (sourceId === 'ofac') this.primarySourceOk = false;
+      if (sourceId === 'hmt') this.hmtSourceOk = false;
+      if (sourceId === 'openSanctions') this.openSanctionsOk = false;
+    }
     if (isScamSniffer && !online) return [];
     if (online && !opts.dryRun) {
       const saved = writeProvenance(sourceId, {
+        ...(integrity ? { integrity } : {}),
         ...stats, consistency: { previous: cmp.previous, warnings: cmp.warnings }, rejectedSamples: [],
       }, CONFIG.provenanceDir);
       if (!saved || saved.error) {
@@ -849,7 +846,10 @@ class DailySyncService {
 
   // ========== 3. 加载 Chainalysis 缓存 ==========
   loadChainalysisCache(sanctionSources = [], file) {
-    const { matches, summary } = corroborate(sanctionSources, file);
+    const { matches, summary } = corroborate(sanctionSources, file, {
+      expectedSha256: process.env.CHAINALYSIS_CACHE_SHA256,
+      requireDigest: process.env.GITHUB_ACTIONS === 'true',
+    });
     this.chainalysisCache = summary;
     this.chainalysisOk = matches.length > 0;
     if (this.chainalysisOk) {
@@ -1214,6 +1214,7 @@ class DailySyncService {
       writeJsonAtomic(path.join(CONFIG.logDir, 'daily-preview.json'), {
         status: 'preview', dryRun: true, timestamp: summary.timestamp,
         stats: (report || summary).stats, sourceHealth: (report || summary).sourceHealth, merkle: summary.merkle,
+        sourceIntegrity: (report || require('../src/dailyEvidence').syncReport(summary)).sourceIntegrity,
         review_candidates: summary.reviewCandidates,
         candidates: summary.chainDiff.candidateCount, readErrors: summary.chainDiff.readErrors,
       });
@@ -1239,6 +1240,7 @@ class DailySyncService {
     this.chainWriteLock = undefined;
     this.publication = undefined;
     this.documents = {};
+    this.sourceIntegrity = {};
     this.sourceFacts = {};
     
     await this.init(dryRun);
@@ -1262,8 +1264,8 @@ class DailySyncService {
         if (e instanceof InvalidSanctionsCsv) throw e;
         // 单源抓取异常不阻断其余源（各 fetcher 内部已多有兜底，此处为最外层防线）
         fetchOk = false;
-        fetchError = e.message;
-        console.error(`   ❌ ${src.id} fetch threw: ${e.message}`);
+        fetchError = 'Source fetch failed';
+        console.error(`   ❌ ${src.id} fetch failed`);
       }
       // Cached sanctions can support a preview, never a live baseline, root or write.
       if (!dryRun && src.primary && (!fetchOk || this.primarySourceOk !== true ||
@@ -1356,7 +1358,7 @@ class DailySyncService {
                 ofac: this.primarySourceOk, hmt: this.hmtSourceOk, openSanctions: this.openSanctionsOk,
                 scamSniffer: this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk,
               },
-              documents: this.documents, facts: this.sourceFacts,
+              documents: this.documents, facts: this.sourceFacts, sourceIntegrity: this.sourceIntegrity,
             });
             this.scamSnifferOk = this.publication.release.manifest.community.healthy;
             if (!this.scamSnifferOk) {
@@ -1466,6 +1468,7 @@ class DailySyncService {
         unique: merged.length,
       },
       sources: perSourceStats,
+      sourceIntegrity: this.sourceIntegrity,
       chainalysisCache: this.chainalysisCache,
       merkle: {
         root: tree.root,

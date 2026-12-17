@@ -35,6 +35,10 @@ class _Source(BaseModel):
     healthy: StrictBool
     count: StrictInt
     digest: str
+    # Optional on older screening releases. The issuer gate checks these separately.
+    observed_at: object = None
+    document_sha256: object = None
+    integrity: object = None
 
 
 class _Member(BaseModel):
@@ -90,6 +94,7 @@ class _Manifest(BaseModel):
     pending_removals: list[_Address]
     removed: list[_Address]
     review_candidates: list[_Address]
+    run_id: object = None
 
     def validate_scope(self) -> None:
         interval = self.expires_at - self.evidence_at
@@ -125,6 +130,8 @@ class DailyEvidence:
     community: frozenset[str] | None = None
     revision: tuple[str, str, bool] | None = None
     confirmed: ConfirmedRegistry | None = None
+    activated_at: datetime | None = None
+    community_observed_at: object = None
 
     @staticmethod
     def _preparing(chain: str) -> Exists:
@@ -240,7 +247,16 @@ class DailyEvidence:
                 manifest.evidence_at,
                 manifest.expires_at,
             )
-        return cls(evidence, manifest, community, revision, confirmed)
+        metadata = release.manifest.get("community")
+        return cls(
+            evidence,
+            manifest,
+            community,
+            revision,
+            confirmed,
+            release.activated_at,
+            metadata.get("observed_at") if isinstance(metadata, dict) else None,
+        )
 
     async def for_address(
         self,

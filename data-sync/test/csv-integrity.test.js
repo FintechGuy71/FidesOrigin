@@ -16,6 +16,32 @@ const header = 'Name 1,Other Information\n';
 const row = c => 'name,' + wallet(c) + '\n';
 const current = header + row('a') + row('b') + row('c');
 
+test('a changed ETag during a same-length transfer is refused and an ETag never verifies SHA-256', async t => {
+  let tag = '"new"';
+  const { file, read } = await fixture(t, (req, res) => {
+    res.setHeader('ETag', req.method === 'HEAD' ? '"old"' : tag);
+    res.end(current);
+  });
+  fs.writeFileSync(file, 'verified');
+  await assert.rejects(read, InvalidSanctionsCsv);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'verified');
+  tag = '"old"';
+  const { integrity } = await read();
+  assert.equal(integrity.etag_matched, true);
+  assert.equal(integrity.http_sha256_verified, false);
+});
+
+test('a sanctions CSV cannot follow a redirect to a replacement host', async t => {
+  t.mock.method(require('node:dns').promises, 'lookup', async () => [{ address: '1.1.1.1', family: 4 }]);
+  let requests = 0;
+  const { read } = await fixture(t, (req, res) => {
+    if (++requests === 1) return res.writeHead(307, { Location: 'https://other.example.test/new.csv' }).end();
+    res.end(current);
+  });
+  await assert.rejects(read, InvalidSanctionsCsv);
+  assert.equal(requests, 1);
+});
+
 async function fixture(t, respond) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fo-csv-integrity-'));
   const file = path.join(dir, 'latest.csv');
@@ -26,11 +52,40 @@ async function fixture(t, respond) {
     fs.rmSync(dir, { recursive: true, force: true });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.mock.method(https, 'request', (_, options, cb) =>
-    http.request('http://127.0.0.1:' + server.address().port, options, cb));
+  t.mock.method(https, 'request', (target, options, cb) =>
+    http.request('http://127.0.0.1:' + server.address().port + target.pathname, options, cb));
   const read = () => downloadSanctionsCsv(url, file, 'hmt', rows => rows.map(r => r['Other Information']));
   return { file, read };
 }
+
+test('OpenSanctions follows only an index redirect matching the actual export', async t => {
+  const origin = 'https://data.opensanctions.org';
+  const version = new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, '') + '-abc';
+  const path = '/artifacts/sanctions/' + version + '/';
+  const body = 'id,name,schema\nrow,' + wallet('c') + ',CryptoWallet\n';
+  const index = JSON.stringify({
+    version, name: 'sanctions', result: 'success', disabled: false, last_export: new Date().toISOString(),
+    index_url: origin + path + 'index.json', resources: [{
+      url: origin + path + 'targets.simple.csv', name: 'targets.simple.csv', size: body.length,
+      checksum: createHash('sha1').update(body).digest('hex'),
+    }],
+  });
+  let redirect = origin + path + 'index.json';
+  t.mock.method(require('node:dns').promises, 'lookup', async () => [{ address: '1.1.1.1', family: 4 }]);
+  const { file } = await fixture(t, (req, res) => {
+    if (req.url === '/datasets/latest/sanctions/index.json') {
+      return res.writeHead(307, { Location: redirect }).end();
+    }
+    res.end(req.url.endsWith('/index.json') ? index : body);
+  });
+  const read = () => downloadSanctionsCsv(origin + '/datasets/latest/sanctions/targets.simple.csv',
+    file, 'openSanctions', () => [wallet('c')]);
+  assert.equal((await read()).integrity.version, version);
+  redirect = redirect.replace('-abc', '-xyz');
+  await assert.rejects(read, InvalidSanctionsCsv);
+  redirect = redirect.replace('data.opensanctions.org', 'untrusted.example.test');
+  await assert.rejects(read, InvalidSanctionsCsv);
+});
 
 test('a previous CSV prefix without a trusted digest cannot replace the first wallet of a new release', async t => {
   const prefix = header + row('d');

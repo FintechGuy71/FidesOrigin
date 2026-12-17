@@ -2,7 +2,7 @@
 
 ## 发布与兼容
 
-启动时沿用 `init_db` 的建表锁和 SQLAlchemy `create_all`。Alembic 009 增加日更版本表和 outbox，010 增加复核日志。两次升级都能兼容已经自动建好的对应表。对使用迁移管理的数据库，先核对环境、备份、当前修订和建表权限，再按现有流程升级到 010。应用启动不执行降级。已有记录时降级脚本会拒绝删表，回滚应用可保留新表和日志。
+启动时沿用 `init_db` 的建表锁和 SQLAlchemy `create_all`。Alembic 009 增加日更版本表和 outbox，010 增加复核日志，011 增加采集尝试表 `daily_sync_attempts`。这些升级兼容已经自动建好的对应表。对使用迁移管理的数据库，先核对环境、备份、当前修订和建表权限，再按现有流程升级到 011。应用启动不执行降级。已有记录时降级脚本会拒绝删表，回滚应用可保留新表和日志。
 
 旧库没有版本表、没有已激活版本、链未覆盖、处于日更中、来源不完整、证据过期、同一区块的链上读取失败或证据冲突时，名单结果为 `unknown`。保留历史风险分及其兼容字段。单次请求中的 `screening` 对象给出本次实际证据及结论。生产启用明确结果需要已确认的 Sepolia 日更版本、完整来源、有效策略，以及能按区块哈希读取注册表并校验规范链的 RPC。不可用时查看 `reason_codes`，不能用零分推定通过。
 
@@ -35,6 +35,96 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 只读筛查兼容存量 `sanctioned_list` 的精确条件 `{"source":"OFAC SDN"}`，保留原条件参与策略摘要。只有在同一有效版本覆盖 OFAC、该地址命中 `ofac` 且注册表确认标记时，才计入这条规则的 ID。其他注册表风险标记、链上不可用时的数据库风险标签分别列为 `registry_risk_signal` 和 `database_risk_signal`。两者保留风险评分和对应的阻断或复核要求，不证明 OFAC 列名，也不计为规则命中。缺少 OFAC 覆盖时不能以未命中放行。该兼容逻辑不会改写已有规则或扩大新规则允许的条件。
 
 创建停用草稿走管理员认证的 `POST /api/v1/rules/drafts`，必须显式传 `is_active=false`。旧部署未提供该端点时应停止，禁止自动改投旧创建端点。
+
+## 日更健康和签发前检查
+
+这两个内部接口只读检查已记录的数据。值班人员用 GET 观察日更，签发服务用 POST 核对本次请求。两者都不接受持有人、钱包或租户标识，不返回名单成员或租户复核记录。`/ready` 继续仅反映现有服务就绪条件，不能用于判断签发条件。
+
+### 谁可以调用
+
+两条路径都沿用 `get_current_user`。由可信服务在请求头发送有效的 `Authorization: Bearer <JWT>` 或 `X-API-Key`，只选一种。启用 `HMAC_ENABLED` 时，POST 还需提供 `X-Request-Timestamp` 和 `X-Request-Signature`。沿用现有签名器，签名覆盖实际方法、路径和查询串、Unix 秒级时间戳以及原始 UTF-8 请求体。已有中间件检查时间差不超过 300 秒。
+
+新接入应为每次请求生成独立的 `X-Request-Nonce`，并将它纳入签名。中间件为了兼容旧客户端仍接受不带 nonce 的旧签名格式，只有传入 nonce 才执行该项去重。HTTP 请求的 nonce 与下文的业务挑战用途不同。不得把后台共享签名密钥分发给浏览器、持有人或外部客户。
+
+### 011 上线与手动发布
+
+`daily_sync_attempts` 以 `(chain, run_id)` 为主键，`started_at` 记录采集开始，`finished_at` 记录结束，`version` 关联本次发布。自然任务用 UTC 日期填写 `schedule_day`，每链每天唯一。手动任务留空。011 不从旧活动版反推采集成功，也不会为过去的计划任务补记录。
+
+判断时同时检查最近应完成的自然任务与按 `started_at` 排序的最新尝试。两者可以是不同的运行。下表假设其他证据、版本和策略均有效。
+
+| 检查时刻或状态 | 对新增签发的影响 |
+| --- | --- |
+| 初次建表后只有手动发布成功 | 拒发。缺少应完成的自然任务，返回 `daily_release_overdue` |
+| 当日 07:17 UTC 之前 | 必须已有前一 UTC 日的成功自然任务。若另有更新的手动任务，其状态也必须为 `published`，版本和运行号须对应当前活动清单 |
+| 到达当日 07:17 UTC 的瞬间 | 切换到当日自然任务。此时即使刚完成手动发布、旧清单仍有余量，也要等当日自然任务成功 |
+| 当日自然任务失败，随后手动发布成功 | 仍拒发。手动发布无法代替当日的成功自然记录 |
+| 当日自然任务已成功，随后手动发布成功 | 可以继续核对最新手动版。之后若又有尝试开始或失败，立即停止新增签发 |
+
+### 回执字段
+
+两类正常回执都返回 `Cache-Control: no-store`。检查通过时为 HTTP 200 和 `status=current`，证据或请求条件不满足时为 HTTP 503 和 `status=stop`。即使数据源完整，策略或请求时限也可能使结果为 `stop`。下列字段在两种回执中都存在，无法确认的版本、链上承诺、尝试和证据时间可为 null。
+
+| 字段 | 核对方法 |
+| --- | --- |
+| `schema_version`、`chain`、`status` | GET 使用 `evidence-health.v1`，POST 使用 `issuance-check.v1`，当前只支持 `sepolia` |
+| `checked_at`、`next_sync_at` | 服务端完成数据库核对时的 UTC 时间及其之后第一次 07:17 UTC |
+| `evidence_at`、`expires_at` | 当前清单的证据时间及到期时间，须满足 `evidence_at ≤ checked_at < expires_at` |
+| `data_version`、`policy_version`、`root`、`block_hash` | 分别核对清单版本、策略版本、名单树根和活动区块哈希。签发方应从可信的原始决策固定这四个值 |
+| `attempt_id`、`attempt_status`、`attempt_finished_at` | 最近尝试的运行号摘要、状态和完成时间。只有 `published` 才满足条件，`started`、`failed` 或缺失都应停止 |
+| `source_complete`、`reason_codes` | 同时要求布尔值 true 和空数组。不能用单个来源的 `recorded` 推断整体通过 |
+| `transaction_authorized`、`receipt_digest` | 前者恒为 false，后者用于复算回执内容，不证明签发人身份 |
+
+### 观察日更
+
+用 `GET /api/v1/monitor/evidence-health?chain=sepolia` 检查最近一次**持久化**的采集、发布和策略证据。`attempt_id` 为运行号原始 UTF-8 字节的 SHA-256，供对账使用。运行号本身不随响应返回。GET 回执在公共字段外增加以下四项，共 22 个字段。
+
+| 观测字段 | 含义 |
+| --- | --- |
+| `evidence_age_seconds` | 检查时间减清单证据时间，无法核实时为 null |
+| `publication_delay_seconds` | 同版激活时间减证据时间，无法核实时为 null |
+| `source_status` | 记录可用时分列 `ofac`、`hmt`、`openSanctions` 和 `community`，无法核对清单时可为空对象 |
+| `alert_level` | 可用时为 `normal`，距数据到期或下次自然任务不足或等于 1 小时时为 `warning`，未通过检查时为 `critical` |
+
+检查按请求运行。告警或临期时写入 `daily_evidence_alert`，只含级别和固定原因码。值班系统需另行轮询和配置通知。应将超时、非成功响应、没有数据或连续收不到检查结果视为不可用。该接口不会主动联系来源网站或重新执行链上查询。
+
+### 暂停条件
+
+- 每日 07:17 UTC 起要求当天自然任务已发布。此时点前检查前一天的自然任务。计划任务迟到时返回 `daily_release_overdue`，即使旧数据尚未到期也要停签。变更日程时须同时更新工作流和后端的判定。
+- 新尝试在采集前登记，完成时间和版本在本轮发布后写入。缺表或无记录为 `attempt_unavailable`，最新开始时间并列为 `attempt_ambiguous`，仍在采集或失败为 `attempt_started` 或 `attempt_failed`，时间、运行号或版本矛盾为 `attempt_mismatch`。
+- 写入尝试和发布时均使用 `pg_advisory_xact_lock(hashtext('fidesorigin.daily.release'),hashtext(chain))`。检查在共享事务锁内复核活动行、尝试、同版 outbox 和可执行策略，不在锁内等待外部服务。并发切换冲突返回 `publication_busy`。恢复时先核查日更记录，不补造或回填虚假的成功状态。
+- 拒绝未决发布或撤销、证据过期、来源不完整、策略缺失或截断。对四路来源分别要求 `started_at ≤ observed_at ≤ evidence_at ≤ activated_at ≤ finished_at ≤ checked_at`，数据到期不超过各自观察时点后 26 小时。时间比较没有额外容差。采集机与数据库时钟不一致时先校时。
+- 三路名单的 `document_sha256` 是采集器对下载字节计算的摘要。后端检查其形态、清单版本以及成员摘要，并核对可选的 `integrity` 记录与同源摘要和观察时间是否一致。原始字节与发布方校验值的比对由采集器负责。后端不持有原文，无法仅凭本地摘要证明来源签名、原文真实性或持续在线。社区数据另查成员、摘要、健康和时效。
+
+### 外部签发方的调用边界
+
+每次拟签发时通过可信服务重新提交 `POST /api/v1/monitor/issuance-check`。JSON 请求只接受以下五个字段。示例使用离线合成值，仅用于说明格式，不可重放。
+
+```json
+{
+  "chain": "sepolia",
+  "data_version": "8dc84250324d0e989ddcc7bd7952ff92725ce42c75abc63b3283df4991c81b80",
+  "policy_version": "c89731f03ff91df0b6b01caf2c4c2d6c3e07434e685ea081ef8facf39032b18e",
+  "challenge_digest": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "expires_at": "2026-12-18T07:17:00.000Z"
+}
+```
+
+三个摘要均为非零的 64 位小写十六进制。请求体上限 2048 字节，禁止重复字段。请求的 `expires_at` 使用带 `Z` 或 `+00:00` 的 UTC 时间，精确到秒或最多六位小数。POST 回执在公共字段外只增加 `challenge_digest` 和 `requested_expires_at`，分别回显挑战摘要与申请的到期时刻。回执自身的 `expires_at` 仍指数据到期时间。
+
+1. 由调用方生成带随机数的一次性挑战，绑定租户、用途及完整意图。只提交挑战摘要。数据和策略版本应来自要核对的原始决策，不能在收到不匹配错误后直接替换成新版本。
+2. 只接受可信连接上收到的 HTTP 200、`schema_version=issuance-check.v1`、`status=current`、`source_complete=true`、`attempt_status=published`、空原因列表且 `transaction_authorized=false` 的全字段回执。复核挑战、两个版本、链、根和区块，并确认 `checked_at < requested_expires_at ≤ min(expires_at, next_sync_at)`，其中 `requested_expires_at` 必须等于请求的到期时刻。签发方还要按自己的更短时限检查当前时间，原子记录挑战消费，拒绝重用。
+3. 两种回执都按 `screening.v1` 的 JSON 规则复算 SHA-256，仅排除 `receipt_digest` 字段。用收到的时间字符串原样计算，保留微秒及 null。任何校验失败、过期、超时、旧部署 404、拒绝访问或 HTTP 503 / `status=stop` 都必须停止新增许可。不得缓存先前通过的回执。
+
+回执只核对检查时刻的已记录证据。它没有签名，没有独立的持有人身份或交易授权效力，也不会撤销在途许可。外部签发方仍须独立处理身份、逐址筛查、业务审批、版本切换与执行时校验。提供接口不代表外部签发方已接入。
+
+### 离线试点与异常处理
+
+仓库中的 `scripts/credential-pilot/issuance.mjs` 通过受信适配器接收 POST 的结果。它不负责部署网络连接或获取后台凭据。`checkIssuance` 每次生成 32 字节新随机数，将小写十六进制表示记为 `randomHex`。对 `JSON.stringify(["issuance-check.v1", scopeDigest, randomHex])` 的 UTF-8 字节计算 SHA-256 即得挑战摘要。服务端将收到的挑战摘要纳入回执摘要，不保存或消费该挑战。`matchesTranscript` 只用于离线核对已有报文。业务挑战、HTTP nonce 和持有人出示凭证时的挑战应分开管理。
+
+- 试点只接受 POST 的 20 个精确字段，不接受 GET 回执或未协商的字段扩展。根和区块哈希需为 `0x` 加 64 位非零值的小写十六进制。请求到期时间使用毫秒对齐的 `Z` 格式。后端可返回六位小数，试点按微秒比较时刻，摘要复算时保留原字符串。
+- 在线检查函数的本地耗时须小于配置上限，最长 5 秒。服务端 `checked_at` 必须落在本次发送与接收的本地毫秒时间范围内。接收时重新计算下一次 07:17 UTC，不能接受跨越计划时点的旧回执。试点的一小时资格签发如果超过数据或计划截止时间，本次会失败。后端不会自行缩短申请期限。
+- 旧服务缺少新路由会返回 404 或 405，旧数据库没有尝试表会停止签发检查，旧清单缺少观察时点或文档摘要也会停止。普通筛查仍按原协议处理。不要在检查失败后改用 `/ready`、GET 健康状态、历史成功回执或地址的零分作为放行依据。
+- 参数错误或字段重复时可收到 422，身份、签名或防重放失败可收到 401 或 403。限流、超时、服务故障和连接中断也应拒发。异常响应未必含回执。遇到 `data_version_mismatch`、`policy_version_mismatch` 或 `invalid_issuance_window` 时重新完成受影响的业务核查，再发起新的挑战。
 
 ## 内部复核命令
 

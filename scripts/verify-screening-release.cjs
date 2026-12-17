@@ -56,7 +56,7 @@ async function verify(request = fetch) {
         cache: response.headers.get('x-vercel-cache'),
         quality: s.quality, list: s.list_status, action: s.action,
         snapshot: s.data_version, policy: s.policy_version, block: s.block_number, blockHash: s.block_hash,
-        root: s.root,
+        root: s.root, evidenceMs: Date.parse(s.evidence_at), expiryMs: Date.parse(s.expires_at),
         current: s.quality === 'valid' && s.list_status !== 'unknown' && s.degraded === false &&
           typeof s.registry_flag === 'boolean' && typeof s.community_listed === 'boolean' && !!s.data_version && !!s.policy_version &&
           Number.isSafeInteger(s.block_number) && s.block_number > 0 &&
@@ -67,9 +67,16 @@ async function verify(request = fetch) {
     }
   }
   const same = key => new Set(observations.map(row => row[key])).size === 1;
+  const finished = Date.now();
+  const shared = consistent &&
+    ['snapshot', 'policy', 'block', 'blockHash', 'root', 'evidenceMs', 'expiryMs'].every(same);
+  const first = observations[0];
   return {
     protocolReady: true,
-    releaseReady: consistent && observations.every(row => row.current) && ['snapshot', 'policy', 'block', 'blockHash', 'root'].every(same),
+    releaseReady: shared && observations.every(row => row.current && row.expiryMs > finished),
+    // An expired snapshot can still be identified when the decision is degraded.
+    releaseExpired: shared && typeof first.snapshot === 'string' && first.snapshot.length > 0 &&
+      first.evidenceMs < first.expiryMs && first.expiryMs <= finished,
     observations,
   };
 }

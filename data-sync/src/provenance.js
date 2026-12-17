@@ -18,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ethers } = require('ethers');
+const { publicationCurrent } = require('./services/sourceIntegrity');
 const {
   TAG_BY_STRING,
   SOURCE_AUTHORITY,
@@ -372,6 +373,9 @@ function compareWithPrevious(sourceId, currentCount, opts = {}) {
     try {
       if (fs.existsSync(histFile)) {
         const hist = JSON.parse(fs.readFileSync(histFile, 'utf8'));
+        if (opts.integrity && !publicationCurrent(sourceId, opts.integrity, hist.integrity)) {
+          warnings.push(`${sourceId} inconsistent or older publication`);
+        }
         // 基线优先取 accepted（本轮实际入库的有效条数），兼容旧记录的 count 字段。
         // [FIX] 原实现只读 hist.count，而 writeProvenance 落盘的是 validateBatch 的
         // stats（含 input/accepted，无 count）→ previous 恒为 null，跨轮次比对形同虚设。

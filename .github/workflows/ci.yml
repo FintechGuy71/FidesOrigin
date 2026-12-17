@@ -180,4 +180,7 @@ jobs:
         with:
           node-version: '22'
       - run: pnpm --dir scripts/credential-pilot --ignore-workspace install --frozen-lockfile --ignore-scripts
-      - run: node --test scripts/credential-pilot/credential.test.mjs
+      - run: node --test --test-concurrency=2 scripts/credential-pilot/*.test.mjs
+      - run: pnpm --filter @fintechguy71/on-chain-sdk... install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
+      - run: pnpm --filter @fintechguy71/on-chain-sdk run build
+      - run: node --test scripts/verify-credential-pilot.test.mjs

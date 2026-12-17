@@ -3,11 +3,11 @@ import { EVIDENCE_VERSION, RELEASE_URL } from '../../lib/verification-release.mj
 import deployment from '../../../../packages/config/deployments.json';
 import sdk from '../../../../packages/sdk/package.json';
 
-for (const [prefix, internal, offChain] of [
-  ['', 'internal', 'off-chain'],
-  ['/cn', '内部', '链下'],
-  ['/tw', '內部', '鏈下'],
-  ['/jp', '社内', 'オフチェーン'],
+for (const [prefix, internal, offChain, candidate] of [
+  ['', 'internal', 'off-chain', 'Release candidate'],
+  ['/cn', '内部', '链下', '候选版'],
+  ['/tw', '內部', '鏈下', '候選版'],
+  ['/jp', '社内', 'オフチェーン', 'リリース候補版'],
 ]) {
   test(`legal disclosures identify the software and data flows in ${prefix || 'English'}`, async ({
     page,
@@ -49,7 +49,9 @@ for (const [prefix, internal, offChain] of [
     const versions = page.locator('.cl-hero');
     await expect(versions.locator(`a[href="${RELEASE_URL}"]`)).toContainText(EVIDENCE_VERSION);
     await expect(versions).toContainText(`Sepolia v${deployment.version}`);
-    await expect(versions).toContainText(`REST SDK v${sdk.version}`);
+    await expect(versions.locator('a[href$="/sdk/package.json"]')).toContainText(
+      `REST SDK v${sdk.version} · ${candidate}`
+    );
     const entries = page.locator('.timeline-item');
     await expect(entries.filter({ hasText: 'v3.1.0' })).toContainText('449');
     await expect(entries.filter({ hasText: 'v3.3.4' })).toContainText('450');
