@@ -29,6 +29,11 @@ function scope(v) {
   return fields.map(k => v[k]);
 }
 
+export function productDigest(product) {
+  requireValid(exact(product, fields));
+  return digest(scope(product));
+}
+
 function targetDigest(target) {
   requireValid(exact(target, [...fields, 'policy', 'data', 'intent']) &&
     id(target.policy) && id(target.data) && typeof target.intent === 'string' &&
@@ -88,6 +93,9 @@ export class Verifier {
         status TEXT NOT NULL, checked INTEGER NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS retired(handle TEXT PRIMARY KEY) STRICT;
+      CREATE TABLE IF NOT EXISTS issuance_claim(
+        account TEXT PRIMARY KEY, revision INTEGER NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS challenge(
         nonce TEXT PRIMARY KEY, account TEXT NOT NULL, target TEXT NOT NULL,
         revision INTEGER NOT NULL, issued INTEGER NOT NULL, expires INTEGER NOT NULL
@@ -97,6 +105,23 @@ export class Verifier {
 
   #account(v) {
     return digest([hex(this.#issuer), ...scope(v)]);
+  }
+
+  // Reserve the operator's revision before calling the BBS signer. A crash burns
+  // the revision, so retries need a newly approved revision, never a second card.
+  reserveIssuance(product, revision, checked) {
+    const account = this.#account(product);
+    const now = this.#now();
+    requireValid(exact(product, fields) && Number.isSafeInteger(revision) && revision > 0 &&
+      validTime(now) && validTime(checked) && checked <= now && checked > now - 300);
+    return this.#db.prepare(`
+      INSERT INTO issuance_claim(account, revision)
+        SELECT ?, ? WHERE NOT EXISTS (
+          SELECT 1 FROM qualification WHERE account=? AND (revision>=? OR checked>?)
+        )
+      ON CONFLICT(account) DO UPDATE SET revision=excluded.revision
+        WHERE excluded.revision>issuance_claim.revision
+    `).run(account, revision, account, revision, checked).changes === 1;
   }
 
   // Monotonic status updates and key replacement invalidate outstanding proofs.
