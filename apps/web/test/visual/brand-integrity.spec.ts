@@ -1,7 +1,8 @@
+import publicStats from "./stats-sample";
 import { test, expect } from "@playwright/test";
 
 test("shared chrome always renders the original designer logo asset", async ({ page }) => {
-  await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_addresses_total: 5348, risk_addresses_high: 132, generated_at: "2026-11-28T10:00:00+00:00" }) }));
+  await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(publicStats) }));
   await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ onchain_profiles_total: 0 }) }));
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const logos = page.locator('img[data-original-designer-logo="true"]');
@@ -19,7 +20,7 @@ test("shared chrome always renders the original designer logo asset", async ({ p
 test("high-DPI screens use the original high-resolution brand asset", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
   const page = await context.newPage();
-  await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_addresses_total: 5348, risk_addresses_high: 132, generated_at: "2026-11-28T10:00:00+00:00" }) }));
+  await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(publicStats) }));
   await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ onchain_profiles_total: 0 }) }));
   await page.goto("http://127.0.0.1:8310/", { waitUntil: "networkidle" });
   const logo = page.locator('header img[data-original-designer-logo="true"]');

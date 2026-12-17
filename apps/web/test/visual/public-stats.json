@@ -1,0 +1,12 @@
+{
+  "methodology": "sepolia-tagged-v1",
+  "risk_addresses_total": 2674,
+  "risk_addresses_high": 144,
+  "sanctions_addresses": 144,
+  "phishing_addresses": 2530,
+  "overlap_addresses": 0,
+  "sources": { "ofac": 127, "uksl": 5, "opensanctions": 144, "scam_sniffer": 2530 },
+  "monitored_transactions": 0,
+  "blocked_today": 0,
+  "generated_at": "2026-11-28T10:00:00+00:00"
+}

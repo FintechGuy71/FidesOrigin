@@ -8,9 +8,11 @@ const messages = {
     protected: 'Authenticated requests',
     admin: 'Administrator dashboard',
     intro:
-      'These read-only endpoints require no API key. The examples use fictional data to show the response format.',
+      'These public endpoints require no API key. The examples use fictional data to show the response format.',
     stats:
-      'Database counts. risk_addresses_total counts address records. blocked_today counts high or critical risk events since midnight UTC, not on-chain transfer decisions.',
+      'Earlier releases counted every database row. With sepolia-tagged-v1, risk_addresses_total counts each Sepolia address once, ignoring case. A record must be CONFIRMED, have a score above 0 and at most 100 and a known risk level, and carry matching source and category tags. Unmatched lookups and static fallback tags do not qualify.',
+    statsNotes:
+      'The sources field counts stored tags. A sanctions-related tag alone does not confirm a sanctions match. Community fraud reports count independently. Lists may have changed since import, and one address can match several lists. Add sanctions_addresses and phishing_addresses, then subtract overlap_addresses. risk_addresses_high counts HIGH or CRITICAL addresses in that union. blocked_today counts HIGH or CRITICAL events since midnight UTC.',
     profiles:
       'Number of Sepolia RiskRegistry profiles indexed by the subgraph. Indexing can lag the latest block.',
     lookup:
@@ -39,9 +41,11 @@ const messages = {
     public: '公开数据',
     protected: '需密钥的接口',
     admin: '管理员看板',
-    intro: '以下只读接口无需密钥。示例使用虚构数据说明返回格式。',
+    intro: '以下公开接口无需密钥。示例使用虚构数据说明返回格式。',
     stats:
-      '链下数据库统计。risk_addresses_total 统计地址记录数。blocked_today 统计自 UTC 零点以来的高风险与严重风险事件，不能用来推算链上拦截次数。',
+      '旧版统计数据库全表行数。采用 sepolia-tagged-v1 后，risk_addresses_total 仅统计 Sepolia 地址，统一转为小写后去重。记录须为 CONFIRMED、评分大于零且不超过 100、风险等级已知，且来源与类别标签相符。未命中查询和仅带静态备用来源标签的记录均不计入。',
+    statsNotes:
+      'sources 汇总库内标签。制裁相关标签不能单独证明制裁命中，社区诈骗来源独立计入。同一地址可能出现在多份名单中，名单也可能在导入后更新。总数等于带制裁相关标签的地址数加上钓鱼地址数，再减去两类重叠地址数。risk_addresses_high 统计其中评级为 HIGH 或 CRITICAL 的地址。blocked_today 统计自 UTC 零点以来这两级的风险事件数。',
     profiles: '子图已索引的 Sepolia RiskRegistry 链上档案数。索引进度可能滞后于最新区块。',
     lookup:
       '传入 address 查询地址。可用 lang（en、cn、tw、jp）指定内置风险因子说明的语言。UNKNOWN 表示证据不足，无法确定风险等级。零分不代表转账获准。',
@@ -69,9 +73,11 @@ const messages = {
     public: '公開資料',
     protected: '需金鑰的介面',
     admin: '管理員儀表板',
-    intro: '以下唯讀介面無需金鑰。範例使用虛構資料說明回應格式。',
+    intro: '以下公開介面無需金鑰。範例使用虛構資料說明回應格式。',
     stats:
-      '鏈下資料庫統計。risk_addresses_total 計算地址紀錄數。blocked_today 統計自 UTC 零時以來的高風險與嚴重風險事件，無法據此推算鏈上攔截次數。',
+      '舊版統計資料表的所有紀錄。採用 sepolia-tagged-v1 後，risk_addresses_total 僅計算 Sepolia 地址，統一轉為小寫後排除重複項目。紀錄須為 CONFIRMED、評分大於零且不超過 100、風險等級已知，且來源與類別標籤相符。查無相符資料的查詢及僅帶有靜態備援來源標籤的紀錄均不列入。',
+    statsNotes:
+      'sources 彙整資料庫中的標籤。單憑制裁相關標籤無法確認制裁命中，社群詐騙通報獨立計入。同一地址可能出現在多份名單中，名單也可能在匯入後更新。總數為帶有制裁相關標籤的地址數加上釣魚地址數，再扣除兩類重複的地址數。risk_addresses_high 計算其中評級為 HIGH 或 CRITICAL 的地址。blocked_today 統計自 UTC 零時以來這兩級的風險事件數。',
     profiles: '子圖已索引的 Sepolia RiskRegistry 鏈上檔案數。索引進度可能落後於最新區塊。',
     lookup:
       '傳入 address 查詢地址。可用 lang（en、cn、tw、jp）指定內建風險因子說明的語言。UNKNOWN 表示證據不足，無法確定風險等級。零分不代表轉帳獲准。',
@@ -100,9 +106,11 @@ const messages = {
     protected: 'API キーが必要なリクエスト',
     admin: '管理者ダッシュボード',
     intro:
-      '以下の読み取り専用 API はキーなしで利用できます。レスポンスの形式を架空のデータで示します。',
+      '以下の公開 API はキーなしで利用できます。レスポンスの形式を架空のデータで示します。',
     stats:
-      'オフチェーンの統計です。risk_addresses_total はデータベース内のアドレス件数、blocked_today は UTC 0 時以降の HIGH と CRITICAL のイベント件数です。オンチェーンでの送金拒否件数とは異なります。',
+      '旧版ではデータベースの全行を集計していました。sepolia-tagged-v1 の risk_addresses_total は、Sepolia のアドレスを小文字に統一し、重複を除いて集計します。対象は CONFIRMED で、スコアが 0 を超え 100 以下で、リスク区分が判明し、情報源と分類のタグが一致する記録です。該当情報のない照会や静的な予備データのみの記録は含みません。',
+    statsNotes:
+      'sources は保存されたタグの集計です。制裁関連タグだけで制裁対象と確定することはできません。詐欺の通報は別途集計します。複数のリストに同じアドレスが載ることがあり、取り込み後にリストが更新される場合もあります。制裁関連タグとフィッシングの件数を足し、両方に該当する件数を引くと総数になります。risk_addresses_high はこのうち HIGH または CRITICAL のアドレス数、blocked_today は UTC 0 時以降の両区分のリスクイベント数です。',
     profiles:
       'サブグラフが索引化した Sepolia RiskRegistry のプロファイル数です。最新ブロックの反映には時間がかかる場合があります。',
     lookup:
@@ -140,12 +148,14 @@ function Endpoint({
   method = 'GET',
   path,
   description,
+  notes,
   examples = [],
   copy,
 }: {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   path: string;
   description: string;
+  notes?: string;
   examples?: Example[];
   copy?: string;
 }) {
@@ -156,6 +166,7 @@ function Endpoint({
         <code className="docs-endpoint-path">{path}</code>
       </div>
       <p>{description}</p>
+      {notes && <p>{notes}</p>}
       {examples.map(({ label, value }) => (
         <div className="docs-code-block" key={label}>
           <div className="docs-code-header">
@@ -182,13 +193,19 @@ export function DocsEndpoints({ lang }: { lang: keyof typeof messages }) {
       <Endpoint
         path="/public/stats"
         description={t.stats}
+        notes={t.statsNotes}
         copy={t.copy}
         examples={[
           {
             label: t.response,
             value: {
+              methodology: 'sepolia-tagged-v1',
               risk_addresses_total: 24,
-              risk_addresses_high: 2,
+              risk_addresses_high: 4,
+              sanctions_addresses: 4,
+              phishing_addresses: 22,
+              overlap_addresses: 2,
+              sources: { ofac: 3, uksl: 1, opensanctions: 4, scam_sniffer: 22 },
               monitored_transactions: 8,
               blocked_today: 1,
               generated_at: '2026-01-01T12:00:00Z',

@@ -1,6 +1,5 @@
 import type { ComponentType } from "react";
 import type { Locale } from "./locales";
-import { siteMetrics } from "./metrics.generated";
 
 import p_about_en from "@/components/legacy/pages/about.en";
 import p_about_cn from "@/components/legacy/pages/about.cn";
@@ -121,10 +120,10 @@ export const pageDefs: Record<string, PageDef> = {
       available: ["en", "cn", "tw", "jp"] as const,
       wallet: true,
       meta: {
-      en: { title: "Address Risk Check | FidesOrigin", description: `Check an Ethereum address against ${siteMetrics.riskAddresses} risk intelligence records from OFAC, UKSL, OpenSanctions, Scam Sniffer, and other identified sources.` },
-      cn: { title: "地址风险查询 | FidesOrigin", description: `查询以太坊地址风险，核对 ${siteMetrics.riskAddresses} 条风险情报记录，来源包括 OFAC、UKSL、OpenSanctions、Scam Sniffer 及其他明确标注的数据源。` },
-      tw: { title: "地址風險查詢 | FidesOrigin", description: `查詢以太坊地址風險，核對 ${siteMetrics.riskAddresses} 條風險情報記錄，來源包括 OFAC、UKSL、OpenSanctions、Scam Sniffer 及其他明確標注的數據源。` },
-      jp: { title: "アドレスリスクチェック | FidesOrigin", description: `OFAC、UKSL、OpenSanctions、Scam Sniffer などの明示されたソースに基づく ${siteMetrics.riskAddresses} 件のリスクインテリジェンス記録で、イーサリアムアドレスを確認します。` },
+      en: { title: "Address Risk Check | FidesOrigin", description: "Screen an Ethereum address and review its risk evidence. Check the data sources and how tagged Sepolia addresses are counted." },
+      cn: { title: "地址风险查询 | FidesOrigin", description: "查询以太坊地址风险及相关证据，核对 Sepolia 风险地址的入库来源、分类和去重方法。" },
+      tw: { title: "地址風險查詢 | FidesOrigin", description: "查詢以太坊地址的風險及相關證據，核對 Sepolia 風險地址的資料來源、分類與去重方式。" },
+      jp: { title: "アドレスリスクチェック | FidesOrigin", description: "イーサリアムアドレスのリスクと根拠を照会できます。Sepolia の情報源、分類、重複を除く集計方法を確認できます。" },
       },
     },
     "brand": {

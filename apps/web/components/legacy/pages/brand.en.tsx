@@ -1,6 +1,5 @@
 /* Interface palette and original designer assets */
 import { StudioImage } from "@/components/art/Studio";
-import { siteMetrics } from "@/i18n/metrics.generated";
 import { SWATCHES } from "./brand.palette";
 
 export default function ContentBrandEN() {
@@ -81,9 +80,9 @@ export default function ContentBrandEN() {
               </div>
               <div className="type-row">
                 <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.85rem", color: "var(--text)" }}>
-                  System Mono — {siteMetrics.riskAddresses} records · HTTP 200
+                  System Mono — 0123456789 · HTTP 200
                 </div>
-                <div className="spec">Metrics · labels · tabular numerals · verified live data</div>
+                <div className="spec">Metrics · labels · tabular numerals</div>
               </div>
             </div>
 

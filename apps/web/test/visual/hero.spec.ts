@@ -1,3 +1,4 @@
+import publicStats from "./stats-sample";
 import { confirmedLow } from "./screening-fixture";
 import { test, expect, type Page } from "@playwright/test";
 
@@ -5,13 +6,7 @@ async function mockMetrics(page: Page) {
   await page.route("**/api/v1/public/stats*", route => route.fulfill({
     status: 200,
     contentType: "application/json",
-    body: JSON.stringify({
-      risk_addresses_total: 5348,
-      risk_addresses_high: 132,
-      monitored_transactions: 0,
-      blocked_today: 0,
-      generated_at: "2026-11-28T10:00:00+00:00",
-    }),
+    body: JSON.stringify(publicStats),
   }));
   await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({
     status: 200,

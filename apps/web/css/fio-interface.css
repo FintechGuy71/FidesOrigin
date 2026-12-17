@@ -157,6 +157,35 @@
   }
   .blog-card h2 { font-size: clamp(1.875rem,2.5vw,2.6rem); text-wrap: balance; }
   .blog-article .blog-content h2, .article > h2 { font-size: clamp(1.75rem,2.55vw,2.45rem); }
+  .origin-metric dt a { text-decoration: underline; text-underline-offset: .24em; text-decoration-color: var(--fio-border); }
+  .origin-metric dt a:hover { text-decoration-color: currentColor; }
+  .intelligence-method {
+    margin-top: 1.5rem;
+    border-block: 1px solid var(--fio-border);
+    font-size: .9375rem;
+    line-height: 1.65;
+    scroll-margin-top: 5rem;
+  }
+  body:has(.intelligence-method[open][data-in-view]) .scroll-top {
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .intelligence-method summary { padding-block: 1rem; font-weight: 550; cursor: pointer; }
+  .intelligence-breakdown { display: grid; gap: 1.5rem 4rem; padding-block: .5rem 1rem; }
+  .intelligence-breakdown p { color: var(--text-secondary); margin-bottom: 1rem; }
+  .intelligence-breakdown code { font-size: .8125rem; }
+  .intelligence-breakdown dl > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-block: .4rem;
+    border-top: 1px solid var(--fio-border);
+  }
+  .intelligence-breakdown dl > div:first-child { border: 0; padding-top: 0; }
+  .intelligence-breakdown dl > div:last-child { font-weight: 600; }
+  .intelligence-breakdown .intelligence-source { padding-inline-start: 1rem; color: var(--text-secondary); font-size: .875rem; }
+  .intelligence-breakdown dd { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  @media (min-width: 55rem) { .intelligence-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .verification-panels .origin-screen {
     margin-top: 2rem;
     padding: clamp(1rem,2vw,1.75rem);
