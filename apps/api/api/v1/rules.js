@@ -36,6 +36,8 @@ function validateExecutableRule(body, requireName = true) {
   ) {
     return 'condition must be an object';
   }
+  if (body.is_active === false) return null;
+  if (body.is_active !== undefined && body.is_active !== true) return 'is_active must be a boolean';
   const name = body.name;
   const alwaysApply = body.condition && body.condition.always_apply === true;
   if (name && !EXECUTABLE_STRATEGIES.has(name) && !alwaysApply) {
@@ -97,7 +99,8 @@ async function handler(req, res) {
     }
     const validationError = validateExecutableRule(body);
     if (validationError) return sendError(res, 400, 'NON_EXECUTABLE_RULE', validationError);
-    const path = '/api/v1/rules/';
+    // Old backends ignored is_active on create. Never send a draft to that endpoint.
+    const path = body.is_active === false ? '/api/v1/rules/drafts' : '/api/v1/rules/';
     const response = await proxyToBackend(path, {
       method: 'POST',
       body: JSON.stringify(body),

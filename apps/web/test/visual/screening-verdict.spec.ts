@@ -133,3 +133,14 @@ test('wallet buttons wait for their handler on a slow connection', async ({ page
   await expect(desktop).toBeEnabled();
   await expect(mobile).toBeEnabled();
 });
+
+test('a legacy low result without evidence cannot display a green badge', async ({ page }) => {
+  await page.route('**/v1/public/risk-check*', route => route.fulfill({
+    json: { address, chain: 'sepolia', risk_score: 1, risk_level: 'LOW', known_address: true },
+  }));
+  await page.goto('/address-check');
+  await page.locator('.ac-search input').fill(address);
+  await page.locator('.ac-search button').click();
+  await expect(page.locator('.ac-result')).toContainText('UNKNOWN');
+  await expect(page.locator('.ac-result .risk-safe')).toHaveCount(0);
+});

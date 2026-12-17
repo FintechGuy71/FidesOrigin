@@ -5,8 +5,9 @@ import { useEffect, useState, useRef } from 'react';
 import { useHydrationReady } from '@/lib/useHydrationReady';
 import type { Dict } from '@/i18n/dictionaries/en';
 import type { Locale } from '@/i18n/locales';
-import { fetchPublicRisk, isScreeningAddress } from '@/lib/risk-check';
-import { getRiskBadgeKind } from '@/lib/risk-presentation';
+import ScreeningEvidence from '@/components/ScreeningEvidence';
+import { fetchPublicRisk, isScreeningAddress, type Screening } from '@/lib/risk-check';
+import { formatRiskTags, getRiskBadgeKind, riskFactorLabel } from '@/lib/risk-presentation';
 import { FIDES_COMPLIANCE_ADDRESS, SEPOLIA_CHAIN_ID, SUBGRAPH_URL as defaultSubgraph } from '@/lib/deployment';
 
 const AC_CSS = `
@@ -79,6 +80,8 @@ type Result = {
   source: string;
   tags: string;
   factors: string;
+  screening?: Screening;
+  unconfirmed?: boolean;
 };
 
 /* 风险徽章图标。原先用 ⚠️ / ⚡ / ✅ 三个 emoji 前缀，它们由平台 emoji 字体渲染，
@@ -259,12 +262,16 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
 
       const level = api?.risk_level ?? profile!.tier.toUpperCase();
       const score = api?.risk_score ?? profile!.riskScore;
-      const kind = getRiskBadgeKind(level, profile?.riskScore, profile?.isSanctioned);
+      // An index result alone cannot establish freshness or a current list decision.
+      const badge = getRiskBadgeKind(level, profile?.riskScore, profile?.isSanctioned);
+      const kind = profile && badge === 'low' ? 'unknown' : badge;
       const labels = {
-        high: profile?.isSanctioned ? dict.sanctioned : level === 'CRITICAL' ? dict.criticalRisk : dict.highRisk,
+        high: level === 'CRITICAL' ? dict.criticalRisk : dict.highRisk,
         medium: dict.mediumRisk,
         low: dict.lowRisk,
-        unknown: api?.known_address === false ? dict.notInDatabase : dict.unknown,
+        unknown: api?.known_address === false && !api.risk_factors.length && !api.tags.length &&
+          !api.screening?.reason_codes.length && (!api.screening || api.screening.list_status === 'no_match')
+          ? dict.notInDatabase : dict.unknown,
       };
       setResult({
         badgeClass: kind === 'high' ? 'risk-black' : kind === 'low' ? 'risk-safe' : 'risk-grey',
@@ -272,11 +279,12 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
         badgeText: labels[kind],
         address: value,
         score: String(score),
-        tier: level,
+        tier: profile && kind === 'unknown' ? 'UNKNOWN' : level,
+        screening: api?.screening,
+        unconfirmed: Boolean(profile),
         source: api ? dict.backendSource : dict.subgraphSource,
-        tags: (api?.tags ?? profile?.tags ?? []).join(', ') || '—',
-        factors: api?.risk_factors.map(f => f.description || f.name || f.type).join(', ') ||
-          (profile?.isSanctioned ? dict.sanctioned : '—'),
+        tags: formatRiskTags(lang, api?.tags ?? profile?.tags ?? []),
+        factors: api?.risk_factors.map(f => riskFactorLabel(lang, f)).join(', ') || '—',
       });
     } finally {
       queryInFlight.current = false;
@@ -372,6 +380,7 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
                 <span className="detail-label">{dict.factorsLabel}</span>
                 <span className="detail-value">{result.factors}</span>
               </div>
+              <ScreeningEvidence lang={lang} screening={result.screening} unconfirmed={result.unconfirmed} />
             </div>
           )}
 

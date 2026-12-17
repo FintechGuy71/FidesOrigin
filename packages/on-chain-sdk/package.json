@@ -1,6 +1,6 @@
 {
   "name": "@fintechguy71/on-chain-sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "FidesOrigin On-Chain SDK — direct smart contract interaction, Guard integration, gas-free risk reads (Sepolia)",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
@@ -19,15 +19,20 @@
     "./package.json": "./package.json"
   },
   "sideEffects": false,
+  "bin": {
+    "fides-verify-pilot": "./scripts/verify-pilot.mjs"
+  },
   "files": [
-    "dist"
+    "dist",
+    "scripts/verify-pilot.mjs"
   ],
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "clean": "rm -rf dist",
     "dev": "tsup --watch",
-    "prepublishOnly": "pnpm run build",
+    "check:package": "pnpm run build && node ../sdk/scripts/check-package.mjs",
+    "prepublishOnly": "pnpm run check:package",
     "test": "vitest run"
   },
   "dependencies": {

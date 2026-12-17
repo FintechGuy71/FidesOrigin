@@ -12,7 +12,7 @@ const messages = {
     stats:
       'Earlier releases counted every database row. With sepolia-tagged-v1, risk_addresses_total counts each Sepolia address once, ignoring case. A record must be CONFIRMED, have a score above 0 and at most 100 and a known risk level, and carry matching source and category tags. Unmatched lookups and static fallback tags do not qualify.',
     statsNotes:
-      'The sources field reflects stored tags. Lists may have changed since import, and one address can match several lists. Add sanctions_addresses and phishing_addresses, then subtract overlap_addresses. risk_addresses_high counts HIGH or CRITICAL addresses in that union. blocked_today counts HIGH or CRITICAL events since midnight UTC.',
+      'The sources field counts stored tags. A sanctions-related tag alone does not confirm a sanctions match. Community fraud reports count independently. Lists may have changed since import, and one address can match several lists. Add sanctions_addresses and phishing_addresses, then subtract overlap_addresses. risk_addresses_high counts HIGH or CRITICAL addresses in that union. blocked_today counts HIGH or CRITICAL events since midnight UTC.',
     profiles:
       'Number of Sepolia RiskRegistry profiles indexed by the subgraph. Indexing can lag the latest block.',
     lookup:
@@ -45,7 +45,7 @@ const messages = {
     stats:
       '旧版统计数据库全表行数。采用 sepolia-tagged-v1 后，risk_addresses_total 仅统计 Sepolia 地址，统一转为小写后去重。记录须为 CONFIRMED、评分大于零且不超过 100、风险等级已知，且来源与类别标签相符。未命中查询和仅带静态备用来源标签的记录均不计入。',
     statsNotes:
-      'sources 反映库内标签，同一地址可能出现在多份名单中，名单也可能在导入后更新。总数等于制裁地址数加上钓鱼地址数，再减去两类重叠地址数。risk_addresses_high 统计其中评级为 HIGH 或 CRITICAL 的地址。blocked_today 统计自 UTC 零点以来这两级的风险事件数。',
+      'sources 汇总库内标签。制裁相关标签不能单独证明制裁命中，社区诈骗来源独立计入。同一地址可能出现在多份名单中，名单也可能在导入后更新。总数等于带制裁相关标签的地址数加上钓鱼地址数，再减去两类重叠地址数。risk_addresses_high 统计其中评级为 HIGH 或 CRITICAL 的地址。blocked_today 统计自 UTC 零点以来这两级的风险事件数。',
     profiles: '子图已索引的 Sepolia RiskRegistry 链上档案数。索引进度可能滞后于最新区块。',
     lookup:
       '传入 address 查询地址。可用 lang（en、cn、tw、jp）指定内置风险因子说明的语言。UNKNOWN 表示证据不足，无法确定风险等级。零分不代表转账获准。',
@@ -77,7 +77,7 @@ const messages = {
     stats:
       '舊版統計資料表的所有紀錄。採用 sepolia-tagged-v1 後，risk_addresses_total 僅計算 Sepolia 地址，統一轉為小寫後排除重複項目。紀錄須為 CONFIRMED、評分大於零且不超過 100、風險等級已知，且來源與類別標籤相符。查無相符資料的查詢及僅帶有靜態備援來源標籤的紀錄均不列入。',
     statsNotes:
-      'sources 反映資料庫中的標籤，同一地址可能出現在多份名單中，名單也可能在匯入後更新。總數為制裁地址數加上釣魚地址數，再扣除兩類重複的地址數。risk_addresses_high 計算其中評級為 HIGH 或 CRITICAL 的地址。blocked_today 統計自 UTC 零時以來這兩級的風險事件數。',
+      'sources 彙整資料庫中的標籤。單憑制裁相關標籤無法確認制裁命中，社群詐騙通報獨立計入。同一地址可能出現在多份名單中，名單也可能在匯入後更新。總數為帶有制裁相關標籤的地址數加上釣魚地址數，再扣除兩類重複的地址數。risk_addresses_high 計算其中評級為 HIGH 或 CRITICAL 的地址。blocked_today 統計自 UTC 零時以來這兩級的風險事件數。',
     profiles: '子圖已索引的 Sepolia RiskRegistry 鏈上檔案數。索引進度可能落後於最新區塊。',
     lookup:
       '傳入 address 查詢地址。可用 lang（en、cn、tw、jp）指定內建風險因子說明的語言。UNKNOWN 表示證據不足，無法確定風險等級。零分不代表轉帳獲准。',
@@ -110,7 +110,7 @@ const messages = {
     stats:
       '旧版ではデータベースの全行を集計していました。sepolia-tagged-v1 の risk_addresses_total は、Sepolia のアドレスを小文字に統一し、重複を除いて集計します。対象は CONFIRMED で、スコアが 0 を超え 100 以下で、リスク区分が判明し、情報源と分類のタグが一致する記録です。該当情報のない照会や静的な予備データのみの記録は含みません。',
     statsNotes:
-      'sources はデータベースに保存されたタグの集計です。複数のリストに同じアドレスが載ることがあり、取り込み後にリストが更新される場合もあります。制裁対象とフィッシングの件数を足し、両方に該当する件数を引くと総数になります。risk_addresses_high はこのうち HIGH または CRITICAL のアドレス数、blocked_today は UTC 0 時以降の両区分のリスクイベント数です。',
+      'sources は保存されたタグの集計です。制裁関連タグだけで制裁対象と確定することはできません。詐欺の通報は別途集計します。複数のリストに同じアドレスが載ることがあり、取り込み後にリストが更新される場合もあります。制裁関連タグとフィッシングの件数を足し、両方に該当する件数を引くと総数になります。risk_addresses_high はこのうち HIGH または CRITICAL のアドレス数、blocked_today は UTC 0 時以降の両区分のリスクイベント数です。',
     profiles:
       'サブグラフが索引化した Sepolia RiskRegistry のプロファイル数です。最新ブロックの反映には時間がかかる場合があります。',
     lookup:

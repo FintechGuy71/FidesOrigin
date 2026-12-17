@@ -32,7 +32,47 @@ export type RiskFlag =
   | 'peeling_chain'
   | 'layering';
 
-export interface RiskCheckInput {
+/** Legacy unscoped calls default to Ethereum. Scoped calls must specify a chain. */
+export interface ScreeningScope {
+  asset?: string;
+  operation?: 'screen' | 'transfer';
+}
+
+/** Wire fields are preserved to allow exact comparison with the HTTP decision. */
+export interface Screening {
+  schema_version?: 'screening.v1';
+  address?: string;
+  decision_digest?: string;
+  covered_sources?: string[];
+  expires_at?: string | null;
+  registry_flag?: boolean | null;
+  known_address?: boolean;
+  community_listed?: boolean | null;
+  registry_read_at?: string | null;
+  degraded?: boolean;
+  triggered_rule_ids?: number[];
+  risk_score?: string;
+  chain: Chain;
+  asset: string | null;
+  operation: 'screen' | 'transfer';
+  list_status: 'match' | 'no_match' | 'unknown';
+  quality: 'valid' | 'stale' | 'conflict' | 'unavailable';
+  action: 'block' | 'review' | 'allow';
+  policy_version: string | null;
+  data_version: string | null;
+  sources: string[];
+  reason_codes: string[];
+  evidence_at: string | null;
+  evaluated_at: string | null;
+  read_at: string | null;
+  transaction_authorized: false;
+  block_number: number | null;
+  block_hash: string | null;
+  root: string | null;
+  decision_id: string | null;
+}
+
+export interface RiskCheckInput extends ScreeningScope {
   /** Ethereum address to check */
   address: string;
   /** Chain ID or chain name (defaults to 1 / ethereum) */
@@ -43,7 +83,7 @@ export interface RiskCheckInput {
   signal?: AbortSignal;
 }
 
-export interface BatchRiskCheckInput {
+export interface BatchRiskCheckInput extends ScreeningScope {
   /** Array of Ethereum addresses to check */
   addresses: string[];
   /** Chain ID or chain name (defaults to 1 / ethereum) */
@@ -54,7 +94,7 @@ export interface BatchRiskCheckInput {
   signal?: AbortSignal;
 }
 
-export interface BatchRiskCheckRequest {
+export interface BatchRiskCheckRequest extends ScreeningScope {
   /** Addresses to check */
   addresses: string[];
   /** Blockchain chain */
@@ -72,6 +112,10 @@ export interface BatchRiskCheckRequest {
 // ============================================================================
 
 export interface RiskCheckResult {
+  /** Absent on older API versions. */
+  screening?: Screening;
+  index?: number;
+  error_code?: string | null;
   /** Address assessed */
   address: string;
   /** Chain */
@@ -137,6 +181,7 @@ export interface RiskCheckResult {
 }
 
 export interface BatchRiskCheckResult {
+  errors?: { address: string; error: string }[];
   /** Per-address results */
   results: RiskCheckResult[];
   /** Addresses that could not be assessed. */
@@ -233,6 +278,10 @@ export interface RiskScore {
 }
 
 export interface AddressRisk {
+  /** Read-only screening. An allow action does not authorize a transaction. */
+  screening?: Screening;
+  index?: number;
+  errorCode?: string;
   /** Address being assessed */
   address: string;
   /** Blockchain chain */
@@ -249,8 +298,8 @@ export interface AddressRisk {
   entities?: Entity[];
   /** Transaction statistics */
   stats?: TransactionStats;
-  /** Assessment timestamp */
-  assessedAt: string;
+  /** Source assessment time. Null if the API did not report one. */
+  assessedAt: string | null;
 }
 
 export interface Entity {
@@ -277,7 +326,7 @@ export interface TransactionStats {
   lastTransaction?: string;
 }
 
-export interface RiskCheckOptions {
+export interface RiskCheckOptions extends ScreeningScope {
   /** Blockchain chain */
   chain?: Chain;
   /** Include detailed entity information */
@@ -672,10 +721,10 @@ export interface FidesOriginClient {
   batchCheckRisk(input: BatchRiskCheckInput): Promise<BatchRiskCheckResult>;
 
   /** [AUDIT FIX 2026-09-18 R3] react/useRiskCheck.ts 在用此别名（客户端实现中存在） */
-  checkBatchAddresses(input: { addresses: string[]; chain?: Chain; detailed?: boolean }): Promise<BatchRiskCheckResponse>;
+  checkBatchAddresses(input: RiskCheckOptions & { addresses: string[]; detailed?: boolean }): Promise<BatchRiskCheckResponse>;
 
   /** Get latest address risk snapshot */
-  getAddressRisk(address: string, options?: { signal?: AbortSignal; chain?: Chain }): Promise<AddressRisk>;
+  getAddressRisk(address: string, options?: RiskCheckOptions): Promise<AddressRisk>;
 
   /** Get dashboard stats */
   getDashboardStats(): Promise<DashboardStats>;

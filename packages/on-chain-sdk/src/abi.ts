@@ -99,12 +99,8 @@ export const COMPLIANCE_ENGINE_ABI = [
 /* ────────────────────────────────────────────────────────────────────────────
  * MerkleRiskRegistry（apps/contracts/contracts/MerkleRiskRegistry.sol）
  * ────────────────────────────────────────────────────────────────────────────
- * 已部署的 OFAC 名单在这份合约上（DEPLOYED.md「Merkle 风险名单状态」）：
- * data-sync 只推送 Merkle root，链上没有逐地址分数，因此「是否在 OFAC 名单内」
- * 必须靠 Merkle proof 在链上核验 —— 单靠 root 无法证否。
- *
- * ⚠ Diamond 的 MerkleRiskRegistryFacet 有自己的一份 diamond storage root，
- *   与这份独立合约的 root 不是同一个；已部署的 OFAC root 只在独立合约上。
+ * 独立注册表和 Diamond 的 MerkleRiskRegistryFacet 使用不同的存储。
+ * 成员证明只覆盖指定根内的叶子。单址分可以独立写入，不能证明来源或名单状态。
  */
 export const MERKLE_REGISTRY_ABI = [
   // MerkleRiskRegistry.sol → bytes32 public merkleRoot / function getMerkleRoot()
@@ -145,7 +141,7 @@ export const SEPOLIA_ADDRESSES = {
   complianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E', // DiamondComplianceEngine
   riskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',     // RiskRegistry
   policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA',     // PolicyEngine
-  merkleRiskRegistry: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B', // MerkleRiskRegistry（OFAC 名单实际所在）
+  merkleRiskRegistry: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B', // MerkleRiskRegistry
   compliantStableCoin: '0x2245A8FCf6aca017327eA8950Ba510e9596595E9', // CompliantStableCoin (fUSD)
   fidesCompliance: '0x2625eA99A0E7D419b8051C4f2B3cC0b5d78d79D5',  // FidesCompliance (UUPS)
 } as const;

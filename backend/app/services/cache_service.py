@@ -2,6 +2,7 @@
 FidesOrigin 缓存服务(重构版)
 Redis 连接池管理 + 多级缓存策略 + 缓存穿透保护
 """
+import asyncio
 import json
 import json as _json_compat  # [LOW Fix #25] 使用 JSON 替代 pickle
 import secrets
@@ -243,6 +244,15 @@ class CacheService:
         return await self._redis.expire(key, seconds)
 
     # ==================== JSON 序列化 ====================
+
+    async def get_optional_json(self, key: str) -> Any | None:
+        """Redis latency and outages must not prevent a fresh risk evaluation."""
+        try:
+            async with asyncio.timeout(0.25):
+                return await self.get_json(key)
+        except Exception as exc:
+            logger.warning("risk_cache_unavailable", error_type=type(exc).__name__)
+            return None
 
     async def get_json(self, key: str) -> Any | None:
         """获取 JSON 缓存"""

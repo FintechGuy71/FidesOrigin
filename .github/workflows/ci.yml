@@ -64,7 +64,7 @@ jobs:
       #   会以 MODULE_NOT_FOUND 失败。该用例已加环境守卫，只对这一种缺口 skip，其它错误照旧抛出
       #   （临时用例实测 skip 分支可触发且退出码为 0）。
       - run: node --test scripts/turbo-run.test.cjs scripts/seed-data.test.cjs scripts/archive/archived-paths.test.cjs scripts/ops-libs.test.cjs
-      - run: node --test scripts/verify-sepolia-batch.test.cjs
+      - run: node --test scripts/verify-sepolia-batch.test.cjs scripts/release-gates.test.cjs scripts/verify-screening-release.test.cjs
 
   build:
     runs-on: ubuntu-latest
@@ -100,6 +100,14 @@ jobs:
       - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
       - run: cd apps/contracts && pnpm install --frozen-lockfile --config.block-exotic-subdeps=false  # [B2-014] frozen
       - run: cd apps/contracts && npx hardhat test
+      - name: Verify a fresh isolated receipt using the independently built SDK
+        run: |
+          set -euo pipefail
+          pnpm --dir packages/on-chain-sdk build
+          export FIDES_PILOT_VECTOR="$RUNNER_TEMP/pilot-vector.json"
+          (cd apps/contracts && node scripts/rehearse-pilot.js > "$FIDES_PILOT_VECTOR")
+          node packages/on-chain-sdk/scripts/verify-pilot.mjs "$FIDES_PILOT_VECTOR"
+          pnpm --dir packages/on-chain-sdk test
 
   security-scan:
     runs-on: ubuntu-latest
@@ -155,3 +163,21 @@ jobs:
       - name: Audit data-sync npm dependency tree
         working-directory: data-sync
         run: npm audit --audit-level=high
+
+  credential-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.6.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22'
+      - run: pnpm --dir scripts/credential-pilot --ignore-workspace install --frozen-lockfile --ignore-scripts
+      - run: node --test scripts/credential-pilot/credential.test.mjs

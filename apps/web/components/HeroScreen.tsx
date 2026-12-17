@@ -5,12 +5,14 @@ import { useHydrationReady } from "@/lib/useHydrationReady";
 import Link from "next/link";
 import type { Dict } from "@/i18n/dictionaries/en";
 import { localize, type Locale } from "@/i18n/locales";
-import { fetchPublicRisk, isScreeningAddress } from "@/lib/risk-check";
+import ScreeningEvidence from "@/components/ScreeningEvidence";
+import { fetchPublicRisk, isScreeningAddress, type Screening } from "@/lib/risk-check";
+import { riskSummaryTags, riskTagLabel } from "@/lib/risk-presentation";
 
 type State =
   | { kind: "idle" }
   | { kind: "checking" }
-  | { kind: "done"; score: number; level: string; tag: string | null }
+  | { kind: "done"; score: number; level: string; tag: string | null; screening?: Screening }
   | { kind: "invalid" }
   | { kind: "error" };
 
@@ -29,7 +31,7 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
     setState({ kind: "checking" });
     const data = await fetchPublicRisk(value, lang);
     setState(data
-      ? { kind: "done", score: data.risk_score, level: data.risk_level, tag: data.tags[0] ?? null }
+      ? { kind: "done", score: data.risk_score, level: data.risk_level, tag: riskSummaryTags(data)[0] ?? null, screening: data.screening }
       : { kind: "error" });
   };
 
@@ -71,7 +73,8 @@ export default function HeroScreen({ d, lang }: { d: Dict["home"]["hero"]["scree
             <strong style={{ color: levelColor(state.level) }}>{state.level}</strong>
             <span className="fio-num">{d.scoreLabel} {state.score}/100</span>
             {state.level === "UNKNOWN" && <span>{d.unknownHint}</span>}
-            {state.tag && <span>{state.tag}</span>}
+            <ScreeningEvidence lang={lang} compact screening={state.screening} />
+            {state.tag && <span>{riskTagLabel(lang, state.tag)}</span>}
             <Link href={localize("/demo", lang)} prefetch={false}>{d.fullDemo} ↗</Link>
           </>
         )}

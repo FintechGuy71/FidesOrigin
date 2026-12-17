@@ -1,8 +1,37 @@
 import { describe, expect, it } from 'vitest';
+import audit from '../public/studio/intelligence-snapshot.json';
 import stats from '../test/visual/public-stats.json';
 import { parsePublicStats, formatMetrics, parseMetricsSnapshot } from './public-metrics.mjs';
 
 describe('public risk intelligence counts', () => {
+  it('reconciles the published audit, dated release and per-source evidence', () => {
+    const counts = parsePublicStats({
+      ...audit,
+      generated_at: audit.observed_at,
+      monitored_transactions: 0,
+      blocked_today: 0,
+    });
+    expect(counts.risk_addresses_total).toBe(audit.risk_addresses_total);
+    expect(Date.parse(audit.sync.activated_at)).toBeLessThanOrEqual(Date.parse(audit.observed_at));
+    expect(audit.sync.version).toMatch(/^[a-f0-9]{64}$/);
+    expect(audit.sync.review_required).toBeLessThanOrEqual(counts.sanctions_addresses);
+    for (const [key, source] of Object.entries(audit.sync.source_evidence)) {
+      expect(source.count).toBe(audit.sources[key as keyof typeof audit.sources]);
+      expect(source.membership_sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(Date.parse(source.observed_at)).toBeLessThanOrEqual(
+        Date.parse(audit.sync.activated_at)
+      );
+    }
+    expect(Object.keys(audit.sync.source_evidence).sort()).toEqual(
+      Object.keys(audit.sources).sort()
+    );
+    expect(Object.keys(audit.sha256).sort()).toEqual(
+      [...Object.keys(audit.sources), 'union', 'sanctions'].sort()
+    );
+    for (const digest of Object.values(audit.sha256)) expect(digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(audit)).not.toMatch(/0x[a-f0-9]{40}/i);
+  });
+
   it('rejects the legacy unfiltered table count even if it has a timestamp', () => {
     expect(() =>
       parsePublicStats({

@@ -916,7 +916,7 @@ async def verify_api_key_record(
         key_record = result.scalar_one_or_none()
 
         if not key_record:
-            logger.warning("api_key_invalid", api_key_prefix=api_key[:8] if len(api_key) > 8 else "")
+            logger.warning("api_key_invalid")
             return None
 
         # [MEDIUM-1 FIX] key_hash 已废弃（原 unsalted SHA-256 存在安全风险），

@@ -52,11 +52,18 @@ import {
 } from './types';
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
-const ZERO_HASH = '0x' + '00'.repeat(32);
-
-/** OFAC 名单在链上的 leaf 编码（DEPLOYED.md：76 个地址全部 score=100 / tier=4 CRITICAL） */
-export const OFAC_RISK_SCORE = 100;
-export const OFAC_RISK_TIER = 4;
+import { readSanctionStatus, OFAC_RISK_SCORE, OFAC_RISK_TIER } from './sanctions';
+export { OFAC_RISK_SCORE, OFAC_RISK_TIER };
+export { verifyMerkleMembership } from './sanctions';
+export type { CompleteSet, SanctionStatus } from './sanctions';
+export { buildPilotIntent, buildPilotPermit, buildPilotRelease, PILOT_ASSET_ABI, PILOT_TRANSFER_SELECTOR } from './pilot-data';
+export type { PilotDomain, PilotIntent, PilotInteger, PilotRelease, PilotPermit } from './pilot-data';
+export { verifyPilotEvidence } from './pilot-evidence';
+export { checkPilotCall } from './pilot-call';
+export type { PilotCall, PilotCallLimits } from './pilot-call';
+export type { PilotAuthoritySnapshot, PilotBalances, PilotEvidence, PilotReceipt, PilotVerification } from './pilot-evidence';
+export { assessTransferEffect } from './transfer-effect';
+export type { TransferEvidence, TransferEffect } from './transfer-effect';
 
 /** CompliantStableCoin.simulateTransfer 在引擎不可达/未授权时返回的 reason */
 export const ENGINE_CHECK_SKIPPED_REASON = 'engine check skipped (unauthorized or unavailable)';
@@ -203,7 +210,7 @@ export class FidesOriginSDK {
     return this.expectedChainId;
   }
 
-  /** 是否配置了 MerkleRiskRegistry（OFAC 名单所在） */
+  /** 是否配置了 独立的 MerkleRiskRegistry */
   get hasMerkleRegistry(): boolean {
     return this.merkleRegistry !== null;
   }
@@ -492,9 +499,7 @@ export class FidesOriginSDK {
    *
    * 数据来源：
    *  1. RiskRegistry 档案里的 sanctioned 标志（可枚举，非 OFAC 名单）；
-   *  2. MerkleRiskRegistry 的 OFAC 名单 —— 已部署的 76 个 OFAC 地址只以 Merkle root
-   *     形式存在于链上（data-sync 只调 updateMerkleRootFromOracle），
-   *     链上无法凭地址直接查成员资格，必须带 Merkle proof 才能核验。
+   *  2. MerkleRiskRegistry 的 score=100、tier=4 成员证明，仅证明当前根内存在该叶子。
    *
    * 因此：拿不到 proof 时状态是 unknown，而不是「未制裁」。
    */
@@ -503,102 +508,13 @@ export class FidesOriginSDK {
     options: SanctionCheckOptions = {}
   ): Promise<SanctionCheck> {
     await this.assertChainId();
-    const registrySanctioned: boolean = await this.registry.isSanctioned(address);
-    if (registrySanctioned) {
-      return {
-        status: 'sanctioned',
-        sanctioned: true,
-        registrySanctioned: true,
-        merkleVerified: null,
-        merkleRoot: null,
-        merkleRiskScore: null,
-        reason: 'RiskRegistry 档案被标记为 sanctioned',
-      };
-    }
-
-    if (!this.merkleRegistry) {
-      return {
-        status: 'unknown',
-        sanctioned: null,
-        registrySanctioned: false,
-        merkleVerified: null,
-        merkleRoot: null,
-        merkleRiskScore: null,
-        reason:
-          '未配置 merkleRiskRegistry —— 已部署的 OFAC 名单在 MerkleRiskRegistry 上，' +
-          '无法确认该地址是否在名单内',
-      };
-    }
-
-    const merkleRoot: string = await this.merkleRegistry.getMerkleRoot();
-    if (!merkleRoot || merkleRoot === ZERO_HASH) {
-      return {
-        status: 'unknown',
-        sanctioned: null,
-        registrySanctioned: false,
-        merkleVerified: null,
-        merkleRoot: merkleRoot ?? null,
-        merkleRiskScore: null,
-        reason: 'Merkle root 为空 —— OFAC 名单尚未发布，无法确认',
-      };
-    }
-
-    const riskScore: bigint = await this.merkleRegistry.getAddressRiskScore(address);
-    if (riskScore >= BigInt(OFAC_RISK_SCORE)) {
-      return {
-        status: 'sanctioned',
-        sanctioned: true,
-        registrySanctioned: false,
-        merkleVerified: null,
-        merkleRoot,
-        merkleRiskScore: Number(riskScore),
-        reason: 'MerkleRiskRegistry 上该地址的风险分已达制裁阈值',
-      };
-    }
-
-    const proof =
-      options.proof ??
-      (this.merkleProofProvider ? await this.merkleProofProvider(address, merkleRoot) : null);
-    if (!proof) {
-      return {
-        status: 'unknown',
-        sanctioned: null,
-        registrySanctioned: false,
-        merkleVerified: null,
-        merkleRoot,
-        merkleRiskScore: Number(riskScore),
-        reason:
-          '缺少 Merkle proof —— 链上只保存了名单 root，' +
-          '没有 proof 无法证明成员资格，也无法证否',
-      };
-    }
-
-    const merkleVerified: boolean = await this.merkleRegistry.verifyAddress(
-      address,
-      OFAC_RISK_SCORE,
-      OFAC_RISK_TIER,
-      proof
-    );
-    if (merkleVerified) {
-      return {
-        status: 'sanctioned',
-        sanctioned: true,
-        registrySanctioned: false,
-        merkleVerified: true,
-        merkleRoot,
-        merkleRiskScore: Number(riskScore),
-        reason: 'Merkle proof 在链上核验通过 —— 该地址在 OFAC 名单内',
-      };
-    }
-    return {
-      status: 'clear',
-      sanctioned: false,
-      registrySanctioned: false,
-      merkleVerified: false,
-      merkleRoot,
-      merkleRiskScore: Number(riskScore),
-      reason: 'RiskRegistry 未标记，且 Merkle proof 核验未通过 —— 已确认不在名单内',
-    };
+    return readSanctionStatus({
+      provider: this.provider,
+      chainId: this.expectedChainId,
+      registry: this.registry,
+      merkle: this.merkleRegistry,
+      proofProvider: this.merkleProofProvider,
+    }, address, options);
   }
 
   /**
@@ -615,12 +531,12 @@ export class FidesOriginSDK {
     return check.sanctioned === true;
   }
 
-  /** 当前 OFAC/Merkle 名单 root */
+  /** 当前 Merkle 集合 root */
   async getMerkleRoot(): Promise<string> {
     await this.assertChainId();
     if (!this.merkleRegistry) {
       throw new FidesOriginError(
-        'FidesOriginSDK: 未配置 merkleRiskRegistry，无法读取 OFAC 名单 root',
+        'FidesOriginSDK: 未配置 merkleRiskRegistry，无法读取集合 root',
         'MERKLE_REGISTRY_MISSING'
       );
     }
@@ -628,14 +544,14 @@ export class FidesOriginSDK {
   }
 
   /**
-   * 用 Merkle proof 在链上核验地址是否在 OFAC 名单内。
-   * leaf 编码固定为 score=100 / tier=4（DEPLOYED.md 的 OFAC 名单约定）。
+   * @deprecated 旧名仅校验 score=100 / tier=4 叶子，不能断言具体来源或未命中。
+   * 请使用 getSanctionStatus 读取证据范围。
    */
   async verifyOfacMembership(address: string, proof: string[]): Promise<boolean> {
     await this.assertChainId();
     if (!this.merkleRegistry) {
       throw new FidesOriginError(
-        'FidesOriginSDK: 未配置 merkleRiskRegistry，无法核验 OFAC 名单',
+        'FidesOriginSDK: 未配置 merkleRiskRegistry，无法核验成员证明',
         'MERKLE_REGISTRY_MISSING'
       );
     }

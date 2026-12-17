@@ -1,10 +1,10 @@
-import { FidesOriginClient, resolveChainId } from './client';
+import { FidesOriginClient } from './client';
+import { hasCurrentAllow } from './screening';
 import { DEFAULT_API_BASE_URL } from './config';
-import { toAddressRisk, toBatchRiskCheckResponse, normalizeRiskLevel } from './risk-mapper';
+import { toBatchRiskCheckResponse, normalizeRiskLevel } from './risk-mapper';
 import {
   AddressRisk,
   RiskCheckOptions,
-  BatchRiskCheckRequest,
   BatchRiskCheckInput,
   BatchRiskCheckResponse,
   RiskLevel
@@ -81,18 +81,12 @@ export async function checkAddress(
   apiKey: string,
   options: RiskCheckOptions & { baseUrl?: string; hmacSecret?: string } = {}
 ): Promise<AddressRisk> {
-  const { baseUrl = DEFAULT_API_BASE_URL, chain, hmacSecret } = options;
+  const { baseUrl = DEFAULT_API_BASE_URL, hmacSecret } = options;
 
   // [MEDIUM Fix #15] 使用缓存的 singleton client
   const client = getCachedClient(baseUrl, apiKey, hmacSecret);
 
-  // [P2-1] 此前硬编码 chainId:1 并丢弃调用方传入的链名 → 永远静默查询以太坊
-  const result = await client.checkRisk({
-    address,
-    chainId: chain ? resolveChainId(chain) : 1,
-    signal: options.signal,
-  });
-  return toAddressRisk(result);
+  return client.checkAddress(address, options);
 }
 
 /**
@@ -111,24 +105,11 @@ export async function checkAddress(
 export async function checkBatchAddresses(
   addresses: string[],
   apiKey: string,
-  options: { baseUrl?: string; chain?: import('./types').Chain; detailed?: boolean; hmacSecret?: string } = {}
+  options: RiskCheckOptions & { baseUrl?: string; detailed?: boolean; hmacSecret?: string } = {}
 ): Promise<BatchRiskCheckResponse> {
-  const { baseUrl = DEFAULT_API_BASE_URL, chain, detailed, hmacSecret } = options;
-  
-  // [MEDIUM Fix #15] 使用缓存的 singleton client
+  const { baseUrl = DEFAULT_API_BASE_URL, hmacSecret, ...scope } = options;
   const client = getCachedClient(baseUrl, apiKey, hmacSecret);
-  
-  // [AUDIT FIX 2026-09-18 R3-L10] 原把 detailed 布尔误映射为 amount:'0' 参数
-  // 发往 API（金额字段被污染）。detailed 仅影响返回粒度，不应产生 amount。
-  /* [AUDIT FIX 2026-09-18 R3] batchCheckRisk 返回 BatchRiskCheckResult
-     （results: RiskCheckResult[]），契约是 BatchRiskCheckResponse
-     （results: AddressRisk[]）。显式映射（与 client.checkBatchAddresses 同逻辑）。 */
-  // [P2-1] 链名统一经 resolveChainId 解析，不再硬编码以太坊
-  const result = await client.batchCheckRisk({
-    addresses,
-    chainId: chain ? resolveChainId(chain) : 1,
-  });
-  return toBatchRiskCheckResponse(result);
+  return client.checkBatchAddresses({ ...scope, addresses });
 }
 
 /**
@@ -172,15 +153,18 @@ export function isRisky(
 }
 
 /**
- * Safe requires positive evidence: a known address, an explicit low level and
- * backend-supplied confidence. Passing only a level is intentionally rejected.
+ * A current screening decision and a known low-risk profile are both required.
+ * Legacy profiles and level strings remain available for display.
  */
 export function isSafe(risk: AddressRisk | RiskLevel): boolean {
   if (typeof risk === 'string') return false;
-  return risk.knownAddress === true
-    && risk.risk.level === 'low'
-    && risk.risk.confidence !== null
-    && risk.risk.confidence > 0;
+  return risk?.knownAddress === true
+    && risk.risk?.level === 'low'
+    && typeof risk.risk.confidence === 'number'
+    && Number.isFinite(risk.risk.confidence)
+    && risk.risk.confidence > 0
+    && risk.risk.confidence <= 1
+    && hasCurrentAllow(risk);
 }
 
 /**
@@ -317,13 +301,7 @@ export class RiskAssessor {
    * Check single address risk
    */
   async check(address: string, options?: RiskCheckOptions): Promise<AddressRisk> {
-    // [P2-1] 链名必须被解析，此前硬编码 chainId:1 → 永远查询以太坊
-    const result = await this.client.checkRisk({
-      address,
-      chainId: options?.chain ? resolveChainId(options.chain) : 1,
-      signal: options?.signal,
-    });
-    return toAddressRisk(result);
+    return this.client.checkAddress(address, options);
   }
 
   /**
@@ -333,7 +311,11 @@ export class RiskAssessor {
     addresses: string[],
     options?: Omit<BatchRiskCheckInput, 'addresses'>
   ): Promise<BatchRiskCheckResponse> {
-    const result = await this.client.batchCheckRisk({ addresses, chainId: options?.chainId || 1 });
+    const result = await this.client.batchCheckRisk({
+      ...options,
+      addresses,
+      chainId: options?.chainId ?? 1,
+    });
     return toBatchRiskCheckResponse(result);
   }
 

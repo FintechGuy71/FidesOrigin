@@ -12,3 +12,19 @@ fs.writeFileSync(
   'utf8'
 );
 console.log('wrote dist/esm/package.json');
+
+// The shared membership reader lives under packages/on-chain-sdk. TypeScript now emits
+// both sources under packages/ in each output. Keep the legacy public entry paths intact.
+for (const format of ['esm', 'cjs', 'types']) {
+  const out = path.join(__dirname, '..', 'dist', format);
+  const ext = format === 'types' ? '.d.ts' : '.js';
+  for (const name of ['index', 'compliance', 'types', 'abis', 'utils']) {
+    const target = './sdk/on-chain/src/' + name + '.js';
+    fs.writeFileSync(
+      path.join(out, name + ext),
+      format === 'cjs'
+        ? `module.exports = require('${target}');\n`
+        : `export * from '${target}';\n`
+    );
+  }
+}

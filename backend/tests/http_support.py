@@ -1,6 +1,8 @@
 """ASGI requests and in-memory WebSocket frames for tests."""
 
 from collections.abc import Awaitable, Callable, Sequence
+from ipaddress import IPv6Address
+from uuid import uuid4
 
 from fastapi import Request, WebSocket, WebSocketDisconnect
 from httpx import ASGITransport
@@ -21,7 +23,10 @@ def transport_for(app: ASGIApp) -> ASGITransport:
 
         await app(scope, receive, forward)
 
-    return ASGITransport(app=handle, raise_app_exceptions=False)
+    # Each function-scoped ASGI client owns a stable test IP. Fast CI runs must
+    # not spend another test's 60-second budget, locally or through Redis.
+    host = str(IPv6Address("2001:db8::") + (uuid4().int >> 32))
+    return ASGITransport(app=handle, raise_app_exceptions=False, client=(host, 123))
 
 
 def make_request(

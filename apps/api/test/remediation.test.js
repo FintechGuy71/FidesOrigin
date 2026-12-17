@@ -44,7 +44,7 @@ test('batch risk uses backend and preserves Sepolia chain', async () => {
   const calls = [];
   global.fetch = async (url, options) => {
     calls.push({ url, options });
-    return new Response(JSON.stringify({ results: [], summary: {} }), { status: 200 });
+    return new Response(JSON.stringify({ results: [{ address: ADDRESS, chain: 'sepolia' }], summary: {} }), { status: 200 });
   };
   const response = res();
   await batchHandler(req('POST', { addresses: [ADDRESS], chainId: 11155111 }, {}, true), response);
@@ -58,7 +58,7 @@ test('single address maps chain and never falls back to Ethereum mainnet', async
   const calls = [];
   global.fetch = async (url) => {
     calls.push(url);
-    return new Response(JSON.stringify({ risk_level: 'unknown' }), { status: 200 });
+    return new Response(JSON.stringify({ address: ADDRESS, chain: 'sepolia', risk_level: 'unknown' }), { status: 200 });
   };
   const response = res();
   await addressHandler(req('GET', undefined, { address: ADDRESS, chainId: '11155111' }), response);
@@ -118,4 +118,155 @@ test('backup production origin is explicit without opening preview or lookalike 
     headers: { origin: 'https://repo-opal-mu.vercel.app.evil.example' },
   }, lookalike), false);
   assert.equal(lookalike.statusCode, 403);
+});
+
+const riskHandler = require('../api/v1/risk/check');
+const publicCheck = require('../lib/public/risk-check');
+function checked(fields, risk_score = 0) {
+  const payload = { schema_version: 'screening.v1', address: ADDRESS, risk_score: String(risk_score), ...fields };
+  const sorted = Object.fromEntries(Object.keys(payload).sort().map(k => [k, payload[k]]));
+  const decision_digest = require('node:crypto').createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
+  return { ...payload, decision_digest };
+}
+
+const transfer = { operation: 'transfer', asset: 'native', chain: 'sepolia' };
+
+test('all risk routes bind the exact operation and asset to an explicit chain', async t => {
+  const calls = t.mock.method(global, 'fetch', async () => Response.json({
+    address: ADDRESS, chain: 'sepolia', risk_score: 0, screening: checked({
+      ...transfer, list_status: 'unknown', quality: 'unavailable', action: 'review',
+      transaction_authorized: false,
+    }),
+  }));
+  for (const handler of [riskHandler, addressHandler, publicCheck]) {
+    const out = res();
+    await handler(req('GET', undefined, { ...transfer, address: ADDRESS }), out);
+    assert.equal(out.statusCode, 200);
+    const params = new URL(String(calls.mock.calls.at(-1).arguments[0])).searchParams;
+    assert.deepEqual(Object.fromEntries(params), transfer);
+    assert.equal(out.body.screening.transaction_authorized, false);
+    for (const context of [
+      { asset: 'native', operation: 'transfer' },
+      { ...transfer, chain: ['sepolia'] },
+      { ...transfer, asset: undefined },
+      { ...transfer, operation: 'bypass' },
+      { ...transfer, asset: 'native&chain=ethereum' },
+    ]) {
+      const invalid = res();
+      await handler(req('GET', undefined, { ...context, address: ADDRESS }), invalid);
+      assert.equal(invalid.statusCode, 400);
+    }
+  }
+  assert.equal(calls.mock.callCount(), 3);
+});
+
+test('batch keeps original indexes across rejected inputs, duplicates and timed-out items', async t => {
+  const a = ADDRESS.toLowerCase();
+  const screening = { ...transfer, transaction_authorized: false, action: 'review', list_status: 'unknown', quality: 'unavailable' };
+  const send = t.mock.method(global, 'fetch', async () => Response.json({ results: [
+    { address: a, chain: 'sepolia', screening: checked(screening, 90), index: 0, risk_level: 'HIGH', risk_score: 90 },
+    { address: a, chain: 'sepolia', screening: checked(screening), risk_score: 0, index: 1, error_code: 'timeout', risk_level: 'UNKNOWN' },
+  ] }));
+  const output = res();
+  await batchHandler(req('POST', { ...transfer, addresses: ['invalid', ADDRESS, a] }), output);
+  assert.equal(output.statusCode, 200);
+  assert.deepEqual(JSON.parse(String(send.mock.calls[0].arguments[1].body)), {
+    chainId: 11155111, asset: 'native', operation: 'transfer', addresses: [ADDRESS, a],
+  });
+  assert.deepEqual(output.body.results.map(r => r.index), [1, 2]);
+  assert.equal(output.body.errors[0].index, 0);
+  assert.equal(output.body.results[1].error_code, 'timeout');
+  const denied = res();
+  await batchHandler(req('POST', { ...transfer, chainId: 1, addresses: [ADDRESS] }), denied);
+  assert.equal(denied.statusCode, 400);
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test('scoped checks reject silently dropped, misbound or authorizing upstream responses', async t => {
+  const base = { address: ADDRESS, chain: 'sepolia', risk_score: 0 };
+  const valid = { ...transfer, transaction_authorized: false, action: 'review', list_status: 'unknown', quality: 'unavailable' };
+  let response;
+  t.mock.method(global, 'fetch', async () => Response.json(response));
+  for (const screening of [undefined, { ...valid, chain: 'ethereum' }, { ...valid, asset: null },
+    { ...valid, operation: 'screen' }, { ...valid, transaction_authorized: true }, { ...valid, action: 'allow' }]) {
+    response = { ...base, screening: screening && checked(screening) };
+    const output = res();
+    await riskHandler(req('GET', undefined, { ...transfer, address: ADDRESS }), output);
+    assert.equal(output.statusCode, 502);
+  }
+  const row = { ...base, screening: checked(valid), index: 0 };
+  for (const results of [[row], [row, row], [row, { ...row, index: 1, address: '0x' + '1'.repeat(40) }]]) {
+    response = { results };
+    const output = res();
+    await batchHandler(req('POST', { ...transfer, addresses: [ADDRESS, ADDRESS] }), output);
+    assert.equal(output.statusCode, 502);
+  }
+});
+
+test('only explicit inactive drafts can store an unsupported single condition', async t => {
+  const rule = { name: 'future_rule', rule_type: 'PATTERN', category: 'compliance', condition: { future: true } };
+  const call = t.mock.method(global, 'fetch', async () => Response.json({ id: 2, is_active: false }, { status: 201 }));
+  for (const is_active of [true, undefined, 'false', 0, false]) {
+    const response = res();
+    await rulesHandler(req('POST', { ...rule, is_active }, {}, true), response);
+    assert.equal(response.statusCode, is_active === false ? 201 : 400);
+  }
+  assert.equal(call.mock.callCount(), 1);
+  assert.match(String(call.mock.calls[0].arguments[0]), /\/api\/v1\/rules\/drafts$/);
+  assert.equal(JSON.parse(String(call.mock.calls[0].arguments[1].body)).is_active, false);
+});
+
+test('only a current, complete read-only no-match can be shown as allow', async t => {
+  const now = Date.now();
+  const assessment = {
+    address: ADDRESS, operation: 'screen', chain: 'sepolia', asset: null, action: 'allow',
+    transaction_authorized: false, quality: 'valid', list_status: 'no_match',
+    sources: [], covered_sources: ['ofac', 'hmt', 'openSanctions'], reason_codes: [], policy_version: 'p1',
+    data_version: 'v2', degraded: false, registry_flag: false, community_listed: false,
+    evidence_at: new Date(now - 60000).toISOString(), expires_at: new Date(now + 60000).toISOString(),
+    block_number: 1, block_hash: '0x' + '1'.repeat(64), root: '0x' + '2'.repeat(64),
+  };
+  let screening;
+  t.mock.method(global, 'fetch', async () => Response.json({
+    address: ADDRESS, chain: 'sepolia', risk_score: 0, screening,
+  }));
+  const { matchesScope } = require('../lib/decision');
+  const fields = { address: ADDRESS, chain: 'sepolia', risk_score: 0, screening: checked(assessment) };
+  const context = { chain: 'sepolia', fields: { operation: 'screen' } };
+  for (const name of ['registry_risk_signal', 'database_risk_signal', 'sanctioned_list', 'scam_list']) {
+    assert.equal(matchesScope({ ...fields, risk_factors: [{ name }] }, ADDRESS, context), false);
+  }
+  assert.equal(matchesScope({ ...fields, tags: ['customer-note'] }, ADDRESS, context), true);
+  for (const tags of [['registry_risk_signal'], ['note', 'database_risk_signal'], 'invalid', [1]]) {
+    assert.equal(matchesScope({ ...fields, risk_factors: [], tags }, ADDRESS, context), false);
+  }
+  for (const change of [{}, { triggered_rule_ids: [1] }, { expires_at: new Date(now - 1).toISOString() }, { address: '0x' + '1'.repeat(40) },
+    { covered_sources: ['ofac'] }, { community_listed: null }, { registry_flag: true }, { degraded: true }, { data_version: null }, { root: null }]) {
+    screening = checked({ ...assessment, ...change });
+    const output = res();
+    await riskHandler(req('GET', undefined, { address: ADDRESS }), output);
+    assert.equal(output.statusCode, Object.keys(change).length ? 502 : 200);
+  }
+});
+
+test('the gateway checks the echoed scope and canonical decision checksum before localization', async t => {
+  const { createHash } = require('node:crypto');
+  const payload = {
+    action: 'review', address: ADDRESS.toLowerCase(), asset: 'native', chain: 'sepolia',
+    list_status: 'unknown', operation: 'transfer', quality: 'unavailable',
+    reason_codes: ['no_confirmed_version'], risk_score: '72.0', schema_version: 'screening.v1',
+    transaction_authorized: false,
+  };
+  const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  let screening = { ...payload, decision_digest: digest };
+  let risk_score = 72;
+  t.mock.method(global, 'fetch', async () => Response.json({ address: ADDRESS, risk_score, chain: 'sepolia', screening }));
+  for (const change of ['none', 'score', 'digest', 'data']) {
+    risk_score = change === 'score' ? 0 : 72;
+    screening = { ...payload, decision_digest: change === 'digest' ? 'x' : digest };
+    if (change === 'data') screening.reason_codes = [];
+    const output = res();
+    await riskHandler(req('GET', undefined, { ...transfer, address: ADDRESS }), output);
+    assert.equal(output.statusCode, change === 'none' ? 200 : 502);
+  }
 });

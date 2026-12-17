@@ -78,6 +78,18 @@ async def test_chain_registry_uses_backup_rpc() -> None:
     assert [call[0] for call in FakeClient.calls] == ["https://rpc-one", "https://rpc-two"]
 
 
+async def test_confirmed_reads_are_canonical_and_never_share_a_latest_or_old_block_entry() -> None:
+    first, second = "0x" + "1" * 64, "0x" + "2" * 64
+    FakeClient.responses = [{"result": "0x01"}, {"result": "0x00"}, {"result": "0x01"}]
+    service = ChainRegistryService()
+    assert await service.is_sanctioned(ADDRESS, "sepolia") is True
+    assert await service.is_sanctioned(ADDRESS, "sepolia", block_hash=first) is False
+    assert await service.is_sanctioned(ADDRESS, "sepolia", block_hash=second) is True
+    params = FakeClient.calls[1][1]["params"]
+    assert isinstance(params, list)
+    assert params[1] == {"blockHash": first, "requireCanonical": True}
+
+
 @pytest.mark.asyncio
 async def test_chain_registry_fails_explicitly_instead_of_false_unknown() -> None:
     FakeClient.responses = [RuntimeError("one down"), {"error": {"message": "two invalid"}}]

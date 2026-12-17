@@ -8,12 +8,12 @@ export const siteMetrics = {
   "overlapAddresses": "0",
   "sources": {
     "ofac": "127",
-    "uksl": "5",
+    "uksl": "6",
     "opensanctions": "144",
     "scam_sniffer": "2,530"
   },
   "onchainProfiles": "147",
   "txMonitored": "0",
   "alertsToday": "0",
-  "generatedAt": "2026-12-16T16:36:11.854829+00:00"
+  "generatedAt": "2026-12-17T16:18:21.779320+00:00"
 } as const;

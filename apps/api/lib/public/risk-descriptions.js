@@ -1,7 +1,19 @@
 // The upstream API also accepts custom rules. Only translate messages whose
 // provenance we can identify, keeping user-defined evidence and rule names intact.
-/** @type {Array<[string, RegExp, Record<string, string>]>} */
+/** @type {Array<[string|string[], RegExp, Record<string, string>]>} */
 const messages = [
+  [['sanctioned_list', 'registry_risk_signal'], /^Sepolia RiskRegistry 风险标记（链上回读）$/, {
+    en: 'Sepolia RiskRegistry risk flag confirmed on-chain.',
+    cn: 'Sepolia RiskRegistry 链上回读确认风险标记。',
+    tw: 'Sepolia RiskRegistry 鏈上讀取確認風險標記。',
+    jp: 'Sepolia RiskRegistry のリスクフラグをオンチェーンで確認しました。',
+  }],
+  [['sanctioned_list', 'database_risk_signal'], /^数据库风险标签（链上回读不可用，来源待核）$/, {
+    en: 'Risk tag in the database. On-chain confirmation is unavailable and the source remains unverified.',
+    cn: '数据库含风险标签，链上回读不可用，来源待核。',
+    tw: '資料庫含風險標籤，無法讀取鏈上狀態，來源待核。',
+    jp: 'データベースにリスクタグがあります。オンチェーンで確認できず、情報源も未確認です。',
+  }],
   ['sanctioned_list', /^Sepolia RiskRegistry 官方制裁名单在册（链上回读）$/, {
     en: 'Sepolia RiskRegistry sanctions flag confirmed on-chain.',
     cn: 'Sepolia RiskRegistry 链上回读确认制裁标记。',
@@ -39,7 +51,8 @@ function localizeEvidence(data, language) {
   if (!Array.isArray(data?.risk_factors)) return data;
   const risk_factors = data.risk_factors.map(factor => {
     if (typeof factor?.description !== 'string') return factor;
-    const entry = messages.find(([name, pattern]) => name === factor.name && pattern.test(factor.description));
+    const entry = messages.find(([name, pattern]) =>
+      (Array.isArray(name) ? name.includes(factor.name) : name === factor.name) && pattern.test(factor.description));
     if (!entry) return factor;
     const [, pattern, copy] = entry;
     return { ...factor, description: factor.description.replace(pattern, copy[language]) };

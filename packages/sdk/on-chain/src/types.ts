@@ -50,8 +50,7 @@ export interface ContractAddresses {
   riskOracle: string;
   /**
    * [AUDIT FIX 2026-12-10 P1-2] MerkleRiskRegistry 地址（可选，但强烈建议）。
-   * 已部署的 OFAC 名单在这份合约上（DEPLOYED.md:71 / :83），RiskRegistry 上没有 merkle 逻辑；
-   * 不配置时制裁判定只能是 unknown（fail-closed，绝不静默返回「未制裁」）。
+   * 注册表未标记且缺少 Merkle 证据时，名单状态为 unknown。
    */
   merkleRiskRegistry?: string;
 }
@@ -150,41 +149,12 @@ export interface SDKOptions {
    * 绝不允许「不知道链却照常读」：主网 provider 指向测试网地址会静默读到空档案并回答「未制裁」。
    */
   chainId: number;
-  /** OFAC / Merkle proof 获取器（链下）。拿不到时制裁状态为 unknown（fail-closed）。 */
+  /** Merkle proof 获取器（链下）。拿不到时制裁状态为 unknown（fail-closed）。 */
   merkleProofProvider?: MerkleProofProvider;
 }
 
-/** OFAC / Merkle 名单的链下 proof 获取器 */
-export type MerkleProofProvider = (
-  address: string,
-  merkleRoot: string
-) => Promise<string[] | null> | string[] | null;
-
-/** 制裁判定三态 */
-export type SanctionStatus = 'sanctioned' | 'clear' | 'unknown';
-
-/** 制裁判定详情 */
-export interface SanctionCheck {
-  status: SanctionStatus;
-  /** true=已制裁，false=已确认未制裁，null=无法确认 */
-  sanctioned: boolean | null;
-  /** RiskRegistry 档案里的 sanctioned 标志 */
-  registrySanctioned: boolean;
-  /** Merkle 名单核验结果；null=未提供 proof / 未配置注册表 */
-  merkleVerified: boolean | null;
-  /** MerkleRiskRegistry 当前 root（null=未配置或读取失败） */
-  merkleRoot: string | null;
-  /** MerkleRiskRegistry 上记录的逐地址风险分（0=未写入） */
-  merkleRiskScore: number | null;
-  /** 结论依据 */
-  reason: string;
-}
-
-/** 制裁判定选项 */
-export interface SanctionCheckOptions {
-  /** 该地址在当前 merkleRoot 下的 Merkle proof（不提供则状态为 unknown） */
-  proof?: string[];
-}
+import type { MerkleProofProvider, SanctionCheck } from '../../../on-chain-sdk/src/sanctions.js';
+export type { MerkleProofProvider, SanctionCheck, SanctionCheckOptions, SanctionStatus } from '../../../on-chain-sdk/src/sanctions.js';
 
 /* -- 错误类型 --------------------------------------------------------------- */
 

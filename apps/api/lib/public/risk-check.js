@@ -7,12 +7,12 @@
 //           + 强制 GET-only + 参数严格校验。
 // 只读代理到后端 /api/v1/address/{address}/risk，不接受任何写操作。
 const { localizeEvidence } = require('./risk-descriptions');
+const { screeningContext, matchesScope } = require('../screening');
 const { proxyToBackend } = require('../../api/_lib/proxy');
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
 const {
   withMiddleware,
   isValidEthereumAddress,
-  resolveChain,
   sendError,
   sendUpstreamError,
   SCOPE,
@@ -29,7 +29,7 @@ async function handler(req, res) {
   // 端点级更严限流（Redis 后端；跨 serverless 实例一致）
   if (!(await checkRateLimit(req, res, PUBLIC_LIMIT))) return;
 
-  const { address, chain, chainId, lang = 'en' } = req.query || {};
+  const { address, lang = 'en' } = req.query || {};
   if (!['en', 'cn', 'tw', 'jp'].includes(lang)) {
     return sendError(res, 400, 'BAD_REQUEST', 'lang must be en, cn, tw or jp');
   }
@@ -37,26 +37,26 @@ async function handler(req, res) {
   if (!address) {
     return sendError(res, 400, 'BAD_REQUEST', 'Missing required query parameter: address');
   }
-  if (!isValidEthereumAddress(address)) {
+  if (typeof address !== 'string' || !isValidEthereumAddress(address)) {
     return sendError(res, 400, 'INVALID_ADDRESS', 'Invalid Ethereum address format');
   }
 
-  /* [P3-2 / P3-3 FIX] 链解析与 /v1/risk/check、/v1/risk/address/:address 统一：
-     先归一化（空串 chainId 视为未提供 → 默认 Sepolia）再校验，并接受 SDK
-     发送的链名 ?chain=ethereum。 */
-  const resolved = resolveChain({ chain, chainId });
+  const resolved = screeningContext(req.query);
   if (resolved.error) {
     return sendError(res, 400, resolved.error, resolved.message);
   }
 
   try {
     const response = await proxyToBackend(
-      `/api/v1/address/${address}/risk?chain=${resolved.chain}`,
+      `/api/v1/address/${address}/risk?${resolved.query}`,
       { timeoutMs: 25000, retries: 1, retryDelayMs: 1000 }
     );
     const data = await response.json().catch(() => null);
     // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
     if (!response.ok) return sendUpstreamError(res, response, data, 'RISK_CHECK_FAILED', 'Risk check failed');
+    if (!matchesScope(data, address, resolved)) {
+      return sendError(res, 502, 'SCREENING_MISMATCH', 'Unverified risk response scope');
+    }
     return res.status(response.status).json(localizeEvidence(data, lang));
   } catch (error) {
     console.error('[public/risk-check] Proxy error:', error.message);

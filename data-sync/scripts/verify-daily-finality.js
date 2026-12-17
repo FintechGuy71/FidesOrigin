@@ -2,9 +2,10 @@
 
 // This step receives no wallet, signer credentials, or RPC URL from the sync step.
 const fs = require('node:fs');
-const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
-const { Interface, Transaction, getAddress, isHexString, keccak256 } = require('ethers');
+const { Interface, Transaction, getAddress, isHexString, keccak256, toQuantity } = require('ethers');
+const { digest, validateFinality } = require('../src/dailyRelease');
+const { readJournal, readStage, proofPath, report } = require('../src/dailyHandoff');
 const { OWNER, RISK, MERKLE } = require('../src/sepoliaPermissions');
 
 const { readPair, readOnly: rpc } = require('../src/sepoliaRead');
@@ -27,7 +28,7 @@ const events = new Interface([
   'event MerkleRootUpdated(bytes32 indexed oldRoot,bytes32 indexed newRoot,uint256 timestamp,string version)',
 ]);
 
-function verifyEvents(tx, receipt, kind) {
+function verifyEvents(tx, receipt, kind, recovering) {
   const decoded = receipt.logs
     .filter((log) => getAddress(log.address) === getAddress(tx.to))
     .map((log) => events.parseLog(log))
@@ -52,23 +53,23 @@ function verifyEvents(tx, receipt, kind) {
   }
   const [accounts, scores, tiers, flags] = args;
   const done = decoded.filter((e) => e.name === 'BatchUpdateCompleted');
+  const outcomes = decoded.filter(e => ['RiskProfileUpdated', 'BatchUpdateSkipped'].includes(e.name));
   check(
-    done.length === 1 &&
-      Number(done[0].args.count) === accounts.length &&
-      !decoded.some((e) => e.name === 'BatchUpdateSkipped') &&
-      updates.length === accounts.length &&
-      updates.every(
-        ({ args: a }, i) =>
-          a.account === accounts[i] &&
-          a.score === scores[i] &&
-          a.tier === tiers[i] &&
-          a.sanctioned === flags[i]
-      ),
+    accounts.length > 0 && new Set(accounts).size === accounts.length &&
+      done.length === 1 && decoded.at(-1) === done[0] &&
+      Number(done[0].args.count) === updates.length && outcomes.length === accounts.length &&
+      outcomes.every(({ name, args: a }, i) => name === 'BatchUpdateSkipped'
+        ? recovering && a.index === BigInt(i) && a.addr === accounts[i] && a.reason === 'Update too frequent'
+        : a.account === accounts[i] && a.score === scores[i] && a.tier === tiers[i] && a.sanctioned === flags[i]),
     'profile events'
   );
+  if (updates.length < accounts.length) return {
+    applied: updates.length, skipped: accounts.length - updates.length,
+    skipped_indices: outcomes.flatMap((e, i) => e.name === 'BatchUpdateSkipped' ? [i] : []),
+  };
 }
 
-function verifyTransaction(row, tx, receipt, block, operator = OWNER) {
+function verifyTransaction(row, tx, receipt, block, operator = OWNER, recovering = false) {
   const contract = row.kind === 'merkle' ? MERKLE : RISK;
   check(
     tx.hash === row.hash &&
@@ -124,7 +125,7 @@ function verifyTransaction(row, tx, receipt, block, operator = OWNER) {
       signed.maxFeePerGas * signed.gasLimit === BigInt(row.maximumWei),
     'fee'
   );
-  verifyEvents(tx, receipt, row.kind);
+  const effects = verifyEvents(tx, receipt, row.kind, recovering);
   return {
     hash: row.hash,
     kind: row.kind,
@@ -133,10 +134,21 @@ function verifyTransaction(row, tx, receipt, block, operator = OWNER) {
     gasUsed: Number(gas),
     feeWei: String(gas * price),
     finalized: true,
+    ...(recovering ? { recovery_only: true, ...effects } : {}),
   };
 }
 
 async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
+  return verifyReceipts(rows, read, timeout, false);
+}
+
+// A recovery result accounts for the previous nonce. It can never satisfy
+// the activation proof. The next plan is derived from a fresh state diff.
+async function verifyRecovery(rows, read = rpc) {
+  return verifyReceipts(rows, read, 0, true);
+}
+
+async function verifyReceipts(rows, read, timeout, recovering) {
   if (!rows.length) return [];
   check(
     new Set(rows.map((r) => r.hash)).size === rows.length &&
@@ -153,13 +165,23 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
   const results = await readPair(async (url) => {
     check(BigInt(await read(url, 'eth_chainId', [])) === 11155111n, 'chain');
     let highest = 0;
+    const first = new Map();
     for (const row of rows) {
-      const r = await read(url, 'eth_getTransactionReceipt', [row.hash]);
+      const receiptDeadline = Math.min(deadline, Date.now() + 180000);
+      let r;
+      do {
+        r = await read(url, 'eth_getTransactionReceipt', [row.hash], { pendingReceipt: true });
+        if (r === null) {
+          check(Date.now() < receiptDeadline, 'pending receipt, reconcile the original hash');
+          await sleep(5000);
+        }
+      } while (r === null);
       check(
         r.status === '0x1' && r.transactionHash === row.hash && Number(r.blockNumber) > 0,
         'receipt'
       );
       highest = Math.max(highest, Number(r.blockNumber));
+      first.set(row.hash, { number: r.blockNumber, hash: r.blockHash });
     }
     while (true) {
       const final = await read(url, 'eth_getBlockByNumber', ['finalized', false]);
@@ -171,9 +193,15 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
     for (const row of rows) {
       const tx = await read(url, 'eth_getTransactionByHash', [row.hash]);
       const receipt = await read(url, 'eth_getTransactionReceipt', [row.hash]);
-      check(Number(receipt.blockNumber) <= highest, 'receipt moved beyond checked height');
+      const seen = first.get(row.hash);
+      check(receipt.blockNumber === seen.number && receipt.blockHash === seen.hash &&
+        isHexString(seen.hash, 32), 'receipt moved before finality');
       const block = await read(url, 'eth_getBlockByNumber', [receipt.blockNumber, false]);
-      verified.push(verifyTransaction(row, tx, receipt, block));
+      const result = verifyTransaction(row, tx, receipt, block, OWNER, recovering);
+      if (result.skipped) {
+        result.effects_digest = await recoverPartialBatch(read, url, tx, block, result.skipped_indices);
+      }
+      verified.push(result);
     }
     return verified;
   });
@@ -181,46 +209,147 @@ async function verifyAll(rows, read = rpc, { timeout = 25 * 60 * 1000 } = {}) {
   return results[0];
 }
 
-function submissions(records) {
+const state = new Interface([
+  'function merkleRoot() view returns(bytes32)',
+  'function getSanctionedAddresses() view returns(address[])',
+  'function getRiskProfile(address) view returns(uint8,uint8,bytes32[],uint256,bool)',
+]);
+
+async function recoverPartialBatch(read, url, tx, block, skippedIndices) {
+  const [accounts, scores, tiers, flags, tags] = events.parseTransaction({ data: tx.input }).args;
+  const profiles = [];
+  const now = BigInt(block.timestamp);
+  for (let i = 0; i < accounts.length; i++) {
+    const data = state.encodeFunctionData('getRiskProfile', [accounts[i]]);
+    const encoded = await read(url, 'eth_call', [{ to: RISK, data }, block.number]);
+    const [score, tier, actual, updated, listed] = state.decodeFunctionResult('getRiskProfile', encoded);
+    if (skippedIndices.includes(i)) {
+      check(updated > 0n && updated <= now && now - updated < 3600n, 'unexplained cooldown');
+    } else {
+      check(updated === now && score === scores[i] && tier === tiers[i] && listed === flags[i] &&
+        digest(actual) === digest(tags[i]), 'partial batch effect');
+    }
+    profiles.push([accounts[i], encoded]);
+  }
+  const header = await read(url, 'eth_getBlockByNumber', [block.number, false]);
+  check(header.number === block.number && header.hash === block.hash, 'recovery block moved');
+  return digest(profiles);
+}
+
+// Both readers must cover the same finalized height. Bracket the numbered
+// eth_calls with canonical hash checks, including on a replacement reader.
+async function verifySnapshot(manifest, verified, read = rpc) {
+  const finalized = async url => {
+    check(BigInt(await read(url, 'eth_chainId', [])) === 11155111n, 'chain');
+    const block = await read(url, 'eth_getBlockByNumber', ['finalized', false]);
+    const number = Number(block.number);
+    check(Number.isSafeInteger(number) && number > 0, 'finalized height');
+    return number;
+  };
+  const height = Math.min(...await readPair(finalized));
+  check(verified.every(row => row.finalized && row.block <= height), 'snapshot predates receipt');
+  const at = toQuantity(height);
+  const members = Object.keys(manifest.members);
+  const expected = [...members, ...manifest.pending_removals].sort();
+  const accounts = [...expected, ...manifest.removed];
+  const [a, b] = await readPair(async url => {
+    check(await finalized(url) >= height, 'finalized height regressed');
+    const blockAt = async number => {
+      const block = await read(url, 'eth_getBlockByNumber', [number, false]);
+      check(block.number === number && isHexString(block.hash, 32), 'block header');
+      return block.hash;
+    };
+    const hash = await blockAt(at);
+    for (const row of verified) {
+      check(await blockAt(toQuantity(row.block)) === row.blockHash, 'receipt block changed');
+    }
+    async function call(name, args = []) {
+      const data = state.encodeFunctionData(name, args);
+      const to = name === 'merkleRoot' ? MERKLE : RISK;
+      const response = await read(url, 'eth_call', [{ to, data }, at]);
+      return state.decodeFunctionResult(name, response);
+    }
+    check((await call('merkleRoot'))[0] === manifest.root, 'finalized root');
+    const [listed] = await call('getSanctionedAddresses');
+    check(digest(listed.map(a => a.toLowerCase()).sort()) === digest(expected), 'sanction membership');
+    const pending = new Set(manifest.pending_removals);
+    const profiles = [];
+    for (let i = 0; i < accounts.length; i += 5) {
+      const rows = await Promise.all(accounts.slice(i, i + 5).map(async address => {
+        const [score, tier, tags, updated, sanctioned] = await call('getRiskProfile', [address]);
+        const target = manifest.members[address];
+        const tagDigest = digest([...tags].sort());
+        check(updated > 0n, 'missing profile');
+        if (target) {
+          check(sanctioned && Number(score) === target.score && Number(tier) === target.tier &&
+            tagDigest === target.tag_digest, 'profile values or tags');
+        } else if (pending.has(address)) {
+          check(sanctioned, 'pending removal unexpectedly cleared');
+        } else {
+          check(!sanctioned && score === 0n && tier === 0n && tags.length === 0, 'removal');
+        }
+        return [address, Number(score), Number(tier), tagDigest, String(updated), sanctioned];
+      }));
+      profiles.push(...rows);
+    }
+    check(await blockAt(at) === hash, 'snapshot moved');
+    return { hash, digest: digest(profiles), reader: new URL(url).hostname };
+  });
+  check(a.hash === b.hash && a.digest === b.digest && a.reader !== b.reader, 'public nodes disagree');
+  return {
+    block_number: height, block_hash: a.hash, profile_digest: a.digest,
+    verified_profiles: accounts.length, readers: [a.reader, b.reader],
+  };
+}
+
+function submissions(records, { requireSigned = false } = {}) {
   const rows = [];
-  for (let i = 0; i < records.length; i += 2) {
-    const intent = records[i],
-      sent = records[i + 1];
-    check(sent, 'broadcast outcome unknown, reconcile by operator and nonce');
+  const nonces = new Set();
+  for (let i = 0; i < records.length;) {
+    const intent = records[i++];
+    const signed = records[i]?.phase === 'signed' ? records[i++] : null;
+    const sent = records[i]?.phase === 'submitted' ? records[i++] : null;
+    check(signed || sent, 'broadcast outcome unknown, reconcile by operator and nonce');
+    // Old two-line archives remain readable. A missing reply is only legal
+    // on the final call, and only the original signed hash may be checked.
     check(
       intent.phase === 'intent' &&
-        sent.phase === 'submitted' &&
-        ['kind', 'dataHash', 'attemptedAt', 'maximumWei', 'nonce'].every(
-          (key) => intent[key] === sent[key]
+        (!requireSigned || signed) &&
+        (sent || i === records.length) &&
+        (!signed || !sent || signed.hash === sent.hash) &&
+        Number.isSafeInteger(intent.nonce) && intent.nonce >= 0 && !nonces.has(intent.nonce) &&
+        [signed, sent].filter(Boolean).every(record =>
+          isHexString(record.hash, 32) &&
+          ['kind', 'dataHash', 'attemptedAt', 'maximumWei', 'nonce'].every(
+            key => intent[key] === record[key]
+          )
         ),
       'journal records disagree'
     );
-    rows.push(sent);
+    nonces.add(intent.nonce);
+    rows.push(sent || signed);
   }
   return rows;
 }
 
 async function main() {
-  const logs = path.resolve(__dirname, '../logs');
-  const rows = fs
-    .readFileSync(path.join(logs, 'sepolia-submissions.jsonl'), 'utf8')
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-  const verified = await verifyAll(submissions(rows));
-  fs.writeFileSync(
-    path.join(logs, 'sepolia-finality.json'),
-    JSON.stringify(
-      {
-        checkedAt: new Date().toISOString(),
-        chainId: 11155111,
-        operator: OWNER,
-        verified,
-      },
-      null,
-      2
-    )
-  );
+  const rows = readJournal();
+  const env = process.env;
+  const stage = env.DAILY_STAGE_PASSED === 'true' ? readStage(env, rows) : null;
+  const verified = await verifyAll(submissions(rows, { requireSigned: Boolean(stage) }));
+  const proof = {
+    checkedAt: new Date().toISOString(), chainId: 11155111, operator: OWNER,
+    verified, journal_digest: digest(rows),
+  };
+  if (stage) {
+    proof.version = stage.release.version;
+    proof.snapshot = await verifySnapshot(stage.release.manifest, verified);
+    proof.checkedAt = new Date().toISOString();
+    validateFinality(stage.release, rows, proof);
+    report(stage.release, 'finalized', { snapshot: proof.snapshot });
+  }
+  fs.writeFileSync(proofPath, JSON.stringify(proof, null, 2), { flush: true });
+  if (stage) fs.appendFileSync(env.GITHUB_OUTPUT, 'proof=' + digest(proof) + '\n');
   const lines = ['## Sepolia finality', '', 'Finalized transactions | ' + verified.length, ''];
   for (const row of verified) {
     lines.push(
@@ -236,6 +365,8 @@ async function main() {
     );
   }
   if (!verified.length) lines.push('No transactions submitted.');
+  if (stage) lines.push('Checked ' + proof.snapshot.verified_profiles +
+    ' profiles at finalized block ' + proof.snapshot.block_number + ' on both readers.');
   if (process.env.GITHUB_STEP_SUMMARY)
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
   console.log('Verified finalized transactions:', verified.length);
@@ -248,4 +379,4 @@ if (require.main === module)
     );
     process.exitCode = 1;
   });
-module.exports = { verifyTransaction, verifyAll, submissions };
+module.exports = { verifyTransaction, verifyAll, verifyRecovery, submissions, verifySnapshot };

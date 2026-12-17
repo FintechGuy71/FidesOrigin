@@ -106,6 +106,8 @@ export function useRiskCheck(
     enabled = true,
     signal,
     chain,
+    asset,
+    operation,
   } = options;
 
   const [state, setState] = useState<{
@@ -170,7 +172,7 @@ export function useRiskCheck(
     // [P2-9] 外部 signal 与内部取消信号合并，两者任一触发都会真正取消请求
     const requestSignal = combineSignals(signalRef.current, controller.signal);
 
-    setState(prev => ({ ...prev, loading: true, error: null }));
+    setState({ data: null, loading: true, error: null });
 
     // [AUDIT FIX 2026-09-18 R3-M15] 请求令牌 + abort 检查：address 快速切换时
     // 旧响应后到会覆盖新 address 的状态。
@@ -178,6 +180,8 @@ export function useRiskCheck(
       const result = await activeClient.getAddressRisk(address, {
         signal: requestSignal,
         chain,
+        asset,
+        operation,
       });
       // 已被更新的请求取代 / 组件已卸载 → 不再写入状态
       if (requestSignal.aborted || !mountedRef.current) return;
@@ -197,7 +201,7 @@ export function useRiskCheck(
         data: null
       });
     }
-  }, [address, activeClient, enabled, chain]);
+  }, [address, activeClient, enabled, chain, asset, operation]);
 
   const clear = useCallback(() => {
     if (pollTimerRef.current) {
@@ -223,6 +227,8 @@ export function useRiskCheck(
   useEffect(() => {
     if (enabled && address) {
       void fetchRisk();
+    } else {
+      clear();
     }
 
     return () => {
@@ -230,7 +236,7 @@ export function useRiskCheck(
         abortControllerRef.current.abort();
       }
     };
-  }, [address, enabled, fetchRisk]);
+  }, [address, enabled, fetchRisk, clear]);
 
   // 串行轮询：上一轮结束后才安排下一轮，避免慢请求在 setInterval 中叠加。
   useEffect(() => {
@@ -288,14 +294,15 @@ export function useRiskCheck(
  */
 export function useBatchRiskCheck(
   addresses: string[],
-  options: UseRiskCheckOptions & { chain?: import('../types').Chain; detailed?: boolean }
+  options: UseRiskCheckOptions & RiskCheckOptions & { detailed?: boolean }
 ): {
   loading: boolean;
   error: ApiError | null;
   data: { results: AddressRisk[]; failed: string[] } | null;
   refetch: () => Promise<void>;
 } {
-  const { client, options: clientOptions, chain, detailed } = options;
+  const { client, options: clientOptions, chain, asset, operation, detailed, signal, enabled = true } = options;
+  const currentRequest = useRef<AbortController | null>(null);
 
   // [R4] addresses 是数组：调用方传内联字面量（最常见写法）时每次渲染都是新引用，
   // 直接进 useCallback 依赖会让 fetchRisk 每次渲染换身份 → 下面的 effect 重跑 →
@@ -350,18 +357,27 @@ export function useBatchRiskCheck(
 
   const fetchRisk = useCallback(async () => {
     const currentAddresses = addressesRef.current;
-    if (!activeClient || !currentAddresses.length) return;
-
-    setState(prev => ({ ...prev, loading: true, error: null }));
+    currentRequest.current?.abort();
+    if (!activeClient || !enabled || !currentAddresses.length) {
+      setState({ data: null, loading: false, error: null });
+      return;
+    }
+    const controller = new AbortController();
+    currentRequest.current = controller;
+    const requestSignal = combineSignals(signal, controller.signal);
+    setState({ data: null, loading: true, error: null });
 
     try {
       const result = await activeClient.checkBatchAddresses({
         addresses: currentAddresses,
         chain,
-        detailed
+        asset,
+        operation,
+        detailed,
+        signal: requestSignal,
       });
 
-      if (!mountedRef.current) return;
+      if (requestSignal.aborted || !mountedRef.current) return;
 
       setState({
         loading: false,
@@ -372,7 +388,7 @@ export function useBatchRiskCheck(
         }
       });
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (requestSignal.aborted || !mountedRef.current) return;
       const error = toApiError(err);
       setState({
         loading: false,
@@ -380,13 +396,12 @@ export function useBatchRiskCheck(
         data: null
       });
     }
-  }, [activeClient, addressKey, chain, detailed]);
+  }, [activeClient, addressKey, chain, asset, operation, detailed, signal, enabled]);
 
   useEffect(() => {
-    if (addressesRef.current.length > 0) {
-      void fetchRisk();
-    }
-  }, [addressKey, fetchRisk]);
+    void fetchRisk();
+    return () => currentRequest.current?.abort();
+  }, [fetchRisk]);
 
   return {
     loading: state.loading,

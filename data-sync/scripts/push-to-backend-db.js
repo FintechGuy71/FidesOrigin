@@ -7,6 +7,8 @@
 
 const { Client } = require('pg');
 const { sharedRiskLevel, tagsForEntry } = require('../src/riskGrading');
+const { databaseChanges, validateFinality } = require('../src/dailyRelease');
+const { activate, readHistory, transaction } = require('../src/dailyStore');
 
 function backendClient(url, env = process.env) {
   const ssl = env.DB_SSL === 'disable'
@@ -18,6 +20,19 @@ function backendClient(url, env = process.env) {
   return new Client({ connectionString: url, ssl, connectionTimeoutMillis: 20000 });
 }
 
+async function withBackend(operation) {
+  if (!process.env.BACKEND_DATABASE_URL) throw Error('Backend database must be configured');
+  const client = backendClient(process.env.BACKEND_DATABASE_URL);
+  try {
+    await client.connect();
+    return await operation(client);
+  } catch {
+    throw Error('Backend publication history could not be read or persisted');
+  } finally {
+    await client.end();
+  }
+}
+
 // Same role, relation and TLS policy as the live upsert, without mutating a row.
 async function requireBackend(env = process.env, connect = backendClient) {
   if (!env.BACKEND_DATABASE_URL) throw Error('Backend database must be configured');
@@ -25,12 +40,9 @@ async function requireBackend(env = process.env, connect = backendClient) {
   try {
     client = connect(env.BACKEND_DATABASE_URL, env);
     await client.connect();
-    const { rows } = await client.query(`
-      SELECT current_setting('transaction_read_only') = 'off'
-        AND has_table_privilege('address_risks', 'SELECT')
-        AND has_table_privilege('address_risks', 'INSERT')
-        AND has_table_privilege('address_risks', 'UPDATE') AS ready`);
-    if (rows[0]?.ready !== true) throw Error('permissions');
+    const history = await readHistory(client);
+    if (history.storage !== 'postgres') throw Error('Missing migration 009');
+    return history;
   } catch {
     throw Error('Backend database not ready for sync');
   } finally {
@@ -51,6 +63,22 @@ async function requireBackend(env = process.env, connect = backendClient) {
 //   真正的缺陷是 data-sync 的 SHARED_RISK_THRESHOLDS 与 packages/shared 漂移（N35），
 //   那是跨模块契约问题，需用户拍板，不在本脚本内单方面改。
 const DELISTED_RISK_LEVEL = 'UNKNOWN';
+const RETURN_FIELDS = 'RETURNING address, chain, risk_score, risk_level, tags, status';
+
+function verifyRows(operation, result, chain, expected) {
+  const mismatch = () => new Error(`Backend ${operation} rows do not match the plan`);
+  if (result.rowCount !== expected.size || result.rows.length !== expected.size) throw mismatch();
+  for (const row of result.rows) {
+    const target = expected.get(row.address);
+    if (!target || row.chain !== chain || row.status !== 'CONFIRMED' ||
+        row.risk_score == null || Number(row.risk_score) !== target.score ||
+        row.risk_level !== target.level || JSON.stringify(row.tags) !== JSON.stringify(target.tags)) {
+      throw mismatch();
+    }
+    expected.delete(row.address);
+  }
+  return result.rowCount;
+}
 
 // [FIX] 原实现用链上 tier 映射展示 level：TIER_TO_LEVEL = ['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL']
 // 当时链上 tier 阈值（30/50/80/95）与全站展示阈值（30/70/90）不同，
@@ -90,6 +118,10 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
 
   const chain = process.env.BACKEND_CHAIN || 'sepolia';
   if (!/^[a-z0-9_-]+$/i.test(chain)) throw new Error('Invalid BACKEND_CHAIN');
+  const publication = options.publication;
+  if (publication && chain !== publication.release.manifest.chain) throw Error('Wrong publication chain');
+  const addresses = [...entries.map(row => row.address), ...delistedAddresses].map(a => a.toLowerCase());
+  if (new Set(addresses).size !== addresses.length) throw new Error('Duplicate or conflicting backend update');
 
   // [FIX 2026-12-09 P2] --dry-run：不连库、不写库，只报告将要发生的写入量。
   //   批量写生产 Neon 库此前既无 dry-run 也无确认/快照。
@@ -101,15 +133,23 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
 
   console.log(`\n🗄️ Syncing ${entries.length} profiles to backend DB...`);
   const client = backendClient(url);
-  await client.connect();
-
   try {
+    await client.connect();
+    const receipt = await transaction(client, chain, writeProfiles);
+    console.log(`   ✅ Backend DB sync complete: ${receipt.upserted} upserted, ${receipt.delisted} delisted`);
+    return receipt;
+  } finally {
+    await client.end();
+  }
+
+  async function writeProfiles() {
     let upserted = 0;
     const CHUNK = 25;
     for (let i = 0; i < entries.length; i += CHUNK) {
       const chunk = entries.slice(i, i + CHUNK);
       const values = [];
       const params = [];
+      const expected = new Map();
       chunk.forEach((e, idx) => {
         const base = idx * 8;
         // 兼容复数 sources（mergeData 输出）与单数 source（直接 fetch 未 merge），
@@ -132,6 +172,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
           ? e.tags
           : tagsForEntry({ ...e, sources: srcs });
         values.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8})`);
+        expected.set(e.address.toLowerCase(), { score, level, tags });
         params.push(
           e.address.toLowerCase(),
           chain,
@@ -144,7 +185,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
         );
       });
 
-      await client.query(
+      const result = await client.query(
         `INSERT INTO address_risks (id, address, chain, risk_score, risk_level, tags, status, last_updated_at, report_count)
          SELECT gen_random_uuid(), v.address, v.chain, v.risk_score::numeric, v.risk_level, v.tags::jsonb, v.status, v.last_updated_at::timestamptz, v.report_count::int
          FROM (VALUES ${values.join(', ')}) AS v(address, chain, risk_score, risk_level, tags, status, last_updated_at, report_count)
@@ -154,11 +195,11 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
            risk_level = EXCLUDED.risk_level,
            tags = EXCLUDED.tags,
            status = EXCLUDED.status,
-           last_updated_at = EXCLUDED.last_updated_at,
-           report_count = EXCLUDED.report_count`,
+           last_updated_at = EXCLUDED.last_updated_at
+         ${RETURN_FIELDS}`,
         params
       );
-      upserted += chunk.length;
+      upserted += verifyRows('upsert', result, chain, expected);
       console.log(`   📤 ${upserted}/${entries.length} upserted`);
     }
 
@@ -169,23 +210,46 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
       console.log(`   🗑️ Zeroing ${delistedAddresses.length} delisted addresses...`);
       const now = new Date().toISOString();
       for (const addr of delistedAddresses) {
-        await client.query(
+        if (publication?.release.manifest.repair.includes(addr)) {
+          // Only an older, recorded removal whose *finalized* profile is now
+          // zero may repair a missing tombstone. A first zero-row write fails.
+          await client.query(`INSERT INTO address_risks
+            (id, address, chain, risk_score, risk_level, tags, status, last_updated_at, report_count)
+            VALUES (gen_random_uuid(), $1, $2, 0, $3, '[]'::jsonb, 'CONFIRMED', $4, 0)
+            ON CONFLICT (address, chain) DO NOTHING`, [addr, chain, DELISTED_RISK_LEVEL, now]);
+        }
+        const result = await client.query(
           `UPDATE address_risks
              SET risk_score = 0, risk_level = $4, tags = '[]'::jsonb,
                  status = 'CONFIRMED', last_updated_at = $2
-           WHERE address = $1 AND chain = $3`,
+           WHERE address = $1 AND chain = $3
+           ${RETURN_FIELDS}`,
           [addr.toLowerCase(), now, chain, DELISTED_RISK_LEVEL]
         );
-        delisted++;
+        delisted += verifyRows('delist', result, chain, new Map([
+          [addr.toLowerCase(), { score: 0, level: DELISTED_RISK_LEVEL, tags: [] }],
+        ]));
       }
       console.log(`   ✅ ${delisted} delisted addresses zeroed`);
     }
 
-    console.log(`   ✅ Backend DB sync complete: ${upserted} upserted, ${delisted} delisted`);
+    if (publication) {
+      const { release, journal, proof } = publication;
+      validateFinality(release, journal, proof);
+      await activate(client, release, journal, proof, { upserted, delisted });
+    }
     return { upserted, delisted };
-  } finally {
-    await client.end();
   }
+}
+
+async function publishFinalized(release, journal, proof) {
+  validateFinality(release, journal, proof);
+  const { entries, removed } = databaseChanges(release.manifest);
+  const receipt = await pushToBackendDb(entries, removed, { publication: { release, journal, proof } });
+  if (receipt.upserted !== entries.length || receipt.delisted !== removed.length) {
+    throw Error('Missing publication receipt');
+  }
+  return receipt;
 }
 
 // 独立运行：node scripts/push-to-backend-db.js（读 cache/risk-database.json）
@@ -205,4 +269,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { pushToBackendDb, requireBackend };
+module.exports = { pushToBackendDb, requireBackend, withBackend, publishFinalized };

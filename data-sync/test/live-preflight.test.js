@@ -12,7 +12,8 @@ test('the database must exist, be writable and support the required privileges b
     connect: async () => log.push('connected'),
     query: async (sql) => {
       log.push(sql);
-      return { rows: [{ ready: true }] };
+      if (sql.includes('FROM daily_sync_releases')) return { rows: [] };
+      return { rows: [{ releases: true, outbox: true, writable: true }] };
     },
     end: async () => log.push('closed'),
   };
@@ -27,7 +28,9 @@ test('the database must exist, be writable and support the required privileges b
   assert.match(log[1], /^\s*SELECT/i);
   assert.match(log[1], /has_table_privilege/);
   assert.match(log[1], /transaction_read_only/);
-  client.query = async () => ({ rows: [{ ready: false }] });
+  client.query = async () => ({ rows: [{ releases: false, outbox: false, writable: true }] });
+  await assert.rejects(requireBackend(options, () => client), /not ready/);
+  client.query = async () => ({ rows: [{ releases: true, outbox: true, writable: false }] });
   await assert.rejects(
     requireBackend(options, () => client),
     /not ready/
@@ -82,7 +85,7 @@ test('the live job reserves 15 minutes for setup, tests and archive upload', () 
   const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
   const job = Number(workflow.match(/^    timeout-minutes: (\d+)/m)[1]);
   const steps = [...workflow.matchAll(/^        timeout-minutes: (\d+)/gm)].map(match => Number(match[1]));
-  assert.deepEqual(steps, [3, 27, 30]);
+  assert.deepEqual(steps, [3, 27, 30, 8]);
   assert.equal(job - steps.reduce((sum, limit) => sum + limit, 0), 15);
 });
 
@@ -149,6 +152,16 @@ test('a dry run can preview cached OFAC profiles without Redis, but a live run m
   assert.equal(result.chain.toWrite, 1);
   assert.equal(result.backendDb.status, 'not_run');
 
+  service.fetchOpenSanctions = async () => [
+    { address: '0x' + '2'.repeat(40), source: 'OPEN_SANCTIONS', riskScore: 100 },
+  ];
+  const review = await service.run(true);
+  assert.equal(review.reviewCandidates, 1);
+  assert.equal(review.stats.merged, 1);
+  assert.equal(review.chain.toWrite, 1);
+  assert.equal(review.backendDb.status, 'not_run');
+  service.fetchOpenSanctions = async () => [];
+
   service.primarySourceOk = false;
   service.loadLocalCache = () => [];
   service.fetchOFAC = async () => [{ address, source: 'OFAC_SDN_ADVANCED_STATIC', riskScore: 100 }];
@@ -156,4 +169,25 @@ test('a dry run can preview cached OFAC profiles without Redis, but a live run m
   assert.equal(preview.chain.toWrite, 1);
   assert.equal(preview.sourceHealth.ofac, false);
   await assert.rejects(service.run(false), /online OFAC/);
+});
+
+test('only a successful live finality check can reach keyless database publication', () => {
+  const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
+  const steps = workflow.split(/^      - name: /m);
+  const finality = steps.find(s => s.includes('node scripts/verify-daily-finality.js'));
+  const publish = steps.find(s => s.includes('node scripts/publish-daily.js'));
+  assert.ok(publish && steps.indexOf(publish) > steps.indexOf(finality));
+  assert.ok(!finality.includes('secrets.'));
+  assert.match(publish, /steps\.daily\.outcome == 'success'/);
+  assert.match(publish, /steps\.finality\.outcome == 'success'/);
+  assert.match(publish, /steps\.daily\.outputs\.handoff/);
+  assert.match(publish, /steps\.finality\.outputs\.proof/);
+  assert.match(publish, /secrets\.BACKEND_DATABASE_URL/);
+  assert.doesNotMatch(publish, /PRIVATE_KEY|SYNC_PRIVATE|ALLOW_LOCAL_SIGNER/);
+  assert.equal(workflow.match(/secrets\.DEPLOYER_PRIVATE_KEY/g)?.length, 1);
+  const upload = steps.find(s => s.includes('actions/upload-artifact@'));
+  assert.match(upload, /daily-publication\.json/);
+  assert.ok(upload.includes('data-sync/logs/sync-${{ github.run_id }}.json'));
+  assert.doesNotMatch(upload, /logs\/sync-\*/);
+  assert.doesNotMatch(upload, /RUNNER_TEMP|cache\/|logs\/\s*\n/);
 });

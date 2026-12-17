@@ -127,6 +127,41 @@ describe('useRiskCheck request lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('discards delayed batch results from the previous network and forwards the asset', async () => {
+    let chain: 'sepolia' | 'ethereum' = 'sepolia';
+    const pending: Array<(reply: unknown) => void> = [];
+    mockFetch.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+    const client = new FidesOriginClient({ baseUrl: BASE_URL });
+    const hook = renderHook(() => reactEntry.useBatchRiskCheck([ADDRESS], {
+      client, chain, asset: 'native', operation: 'transfer',
+    }));
+    chain = 'ethereum';
+    hook.rerender();
+    pending[1](jsonResponse({ results: [riskPayload('high')] }));
+    await flush();
+    pending[0](jsonResponse({ results: [{ ...riskPayload('low'), chain: 'sepolia' }] }));
+    await flush();
+    expect(hook.current()?.data?.results[0].chain).toBe('ethereum');
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toMatchObject({
+      chainId: 1, asset: 'native', operation: 'transfer',
+    });
+    hook.unmount();
+  });
+
+  it('preserves batch failures in the options hook without inventing a timestamp', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      results: [{ ...riskPayload('UNKNOWN'), index: 0, error_code: 'timeout' }],
+    }));
+    const hook = renderHook(() => reactEntry.useBatchRiskCheckByOptions({ baseUrl: BASE_URL }));
+    await act(async () => { await hook.current()?.check([ADDRESS], 1); });
+    expect(hook.current()?.data[0]).toMatchObject({
+      index: 0, error_code: 'timeout', overallLevel: 'unknown',
+    });
+    expect(hook.current()?.data[0].timestamp).toBeUndefined();
+    expect(hook.current()?.errors).toEqual([{ address: ADDRESS, error: 'timeout' }]);
+    hook.unmount();
+  });
+
   // [P0-1] The unmount guard must cancel the in-flight request.
   it('aborts the in-flight request when the component unmounts', () => {
     mockFetch.mockImplementation(() => new Promise(() => undefined));

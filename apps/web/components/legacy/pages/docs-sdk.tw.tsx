@@ -28,7 +28,8 @@ export default function ContentDocsSdkTW() {
 
 
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST SDK v0.3.5</span></h1>
+      <h1>SDK <span className="docs-version">REST SDK v0.4.0 · 候選版</span></h1>
+      <p className="docs-note">本頁範例對應候選版本。接入前請核實已安裝的套件版本和來源。舊版的布林查詢不能用來放行交易。</p>
       <p className="docs-lead">用於 REST API 整合、唯讀鏈上查詢和明確設定合約控制的 JavaScript SDK。</p>
 
       <h2>Packages</h2>
@@ -100,9 +101,12 @@ export default function ContentDocsSdkTW() {
         </div>
         <pre tabIndex={0}><code>const result = await fides.checkRisk(&#123;
 {"\n  "}address: '0x0000000000000000000000000000000000000001',
-{"\n  "}chainId: 11155111
+{"\n  "}chainId: 11155111,
+{"\n  "}asset: 'native',
+{"\n  "}operation: 'transfer'
 {"\n"}&#125;);
 {"\n"}
+{"\n"}console.log(result.screening?.action, result.screening?.reason_codes);
 {"\n"}console.log(result.risk_level); // UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL
 {"\n"}console.log(result.risk_score);   // 0-100
 {"\n"}console.log(result.risk_factors); // 風險標記陣列</code></pre>
@@ -168,7 +172,7 @@ export default function ContentDocsSdkTW() {
       </div>
 
 
-      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.1.0</span></h2>
+      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · 候選版</span></h2>
       <p>如需直接與合約互動，請使用 On-Chain SDK，並沿用上述 GitHub Packages 註冊表設定。唯讀 <code>eth_call</code> 查詢本身不要求支付交易手續費。若在狀態變更交易中呼叫 view 函式，仍會在該交易內消耗 gas。</p>
 
       <h3>安裝</h3>
@@ -195,6 +199,7 @@ export default function ContentDocsSdkTW() {
 {"\n"}const addresses = &#123;
 {"\n  "}complianceEngine: '0xdF36A8b16F064308eeDE21A740FAc4e87b724F0E',
 {"\n  "}riskRegistry: '0x953f985f38f94d6159c0600d1f15D543895cE896',
+{"\n  "}merkleRiskRegistry: '{deployments.networks.sepolia.current.MerkleRiskRegistry}',
 {"\n  "}policyEngine: '0xCA12BB2daD2a6D429277823366D8C88a490EDDeA'
 {"\n"}&#125;;
 {"\n"}
@@ -236,10 +241,13 @@ export default function ContentDocsSdkTW() {
         <pre tabIndex={0}><code>const profile = await sdk.getRiskProfile(sender);
 {"\n"}console.log(profile.riskScore, profile.tier, profile.isSanctioned);
 {"\n"}
-{"\n"}const sanctioned = await sdk.isSanctioned(sender);
+{"\n"}const check = await sdk.getSanctionStatus(sender);
+{"\n"}console.log(check.status, check.quality, check.scope, check.blockHash);
+{"\n"}if (check.status === 'unknown') throw new Error(check.reasonCode);
 {"\n"}const tier = await sdk.getRiskTier(sender);
 {"\n"}const tags = await sdk.getTags(sender);</code></pre>
       </div>
+      <p className="docs-note">證明無效或缺失時，名單狀態仍可能未知。單獨的 100 分不能證明被列入制裁名單。請核對適用範圍和區塊。本結果不授予轉帳權限。</p>
 
       <h3>事件監聽</h3>
       <p className="docs-note">Sepolia 引擎在轉帳後鉤子中發出 <code>TransferRecorded</code> 事件。<code>success</code> 僅表示底層轉帳是否成功，不代表合規結論。SDK 從檔案更新中擷取制裁通知。結束監聽時呼叫 <code>stopListening()</code>。</p>

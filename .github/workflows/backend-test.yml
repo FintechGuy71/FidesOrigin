@@ -20,7 +20,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        # Docker Official Image mirrored on ECR Public. Pin the same multi-platform index.
+        image: public.ecr.aws/docker/library/postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_DB: fidesorigin_test
           POSTGRES_USER: fidesorigin
@@ -75,7 +76,10 @@ jobs:
 
       - name: Verify production image and compiled drivers
         run: |
-          docker build -t fidesorigin-backend:ci backend
+          # Change only the registry of digest-pinned stages on the runner.
+          set -o pipefail
+          sed -E 's|^FROM (python:[^ ]+@sha256:[a-f0-9]{64})|FROM public.ecr.aws/docker/library/\1|' backend/Dockerfile \
+            | docker build -f - -t fidesorigin-backend:ci backend
           docker run --rm --network none fidesorigin-backend:ci python -c \
             'import sys, asyncpg, sqlalchemy, redis, gunicorn, uvicorn; assert sys.version_info[:2] == (3, 13)'
 

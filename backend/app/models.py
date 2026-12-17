@@ -11,8 +11,10 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -20,8 +22,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, ENUM, INET, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, ENUM, INET, JSONB, UUID
 from sqlalchemy.orm import DynamicMapped, Mapped, mapped_column, relationship
 
 from app.core.enums import NamedStrEnum
@@ -170,6 +173,72 @@ class Address(Base):
     @extra_metadata.setter
     def extra_metadata(self, value: dict[str, object] | None) -> None:
         self.meta_info = value
+
+
+class DailySyncRelease(Base):
+    """Publication journal and the single activated snapshot of each chain."""
+
+    __tablename__ = "daily_sync_releases"
+
+    chain: Mapped[str] = mapped_column(String(50), primary_key=True)
+    version: Mapped[str] = mapped_column(Text, primary_key=True)
+    previous_version: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    manifest: Mapped[dict[str, object]] = mapped_column(JSONB)
+    journal: Mapped[list[dict[str, object]]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    block_number: Mapped[int | None] = mapped_column(BigInteger)
+    block_hash: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('prepared', 'active', 'superseded', 'abandoned')",
+            name="ck_daily_sync_status",
+        ),
+        CheckConstraint(
+            "status <> 'active' OR (activated_at IS NOT NULL AND block_number IS NOT NULL "
+            "AND block_number >= 0 AND block_hash IS NOT NULL "
+            "AND block_hash ~ '^0x[0-9a-fA-F]{64}$')",
+            name="ck_daily_sync_active_block",
+        ),
+        Index("uq_daily_sync_active_chain", "chain", unique=True, postgresql_where=text("status = 'active'")),
+    )
+
+
+class DailySyncOutbox(Base):
+    """Committed activation notifications have a stable (chain, version) identity."""
+
+    __tablename__ = "daily_sync_outbox"
+
+    chain: Mapped[str] = mapped_column(String(50), primary_key=True)
+    version: Mapped[str] = mapped_column(Text, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["chain", "version"], ["daily_sync_releases.chain", "daily_sync_releases.version"]
+        ),
+    )
+
+
+class MonitorReviewEvent(Base):
+    """Append-only review receipts. Scope identifiers are keyed, never public addresses."""
+
+    __tablename__ = "monitor_review_events"
+
+    sequence: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    scope_id: Mapped[str] = mapped_column(String(64))
+    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    input_digest: Mapped[str] = mapped_column(String(64))
+    receipt: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("scope_id", "request_id", name="uq_review_scope_request"),
+        Index("ix_review_scope_sequence", "scope_id", "sequence"),
+    )
 
 
 class AddressRisk(Base):
@@ -409,6 +478,12 @@ class RiskEvent(Base):
 
     # 关系
     address_obj: Mapped[Address | None] = relationship("Address", back_populates="risk_events")
+
+    @property
+    def chain(self) -> str | None:
+        """Legacy events without an attributed network remain unscoped."""
+        value = (self.details or {}).get("chain")
+        return value if isinstance(value, str) else None
 
     __table_args__ = (
         Index("ix_risk_events_level_detected", "severity", "detected_at"),

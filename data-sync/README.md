@@ -93,33 +93,51 @@ CHAINALYSIS_API_KEY=...
 node sanctions-sync.js
 ```
 
-### 4. 执行完整同步
+### 4. 预演与正式发布
 
 ```bash
-# 获取数据 + 同步到链上（现役管道）
-node scripts/daily-sync.js          # 完整同步（写链）
-node scripts/daily-sync.js --dry-run  # 只拉取+建树，不写链
+node scripts/daily-sync.js --dry-run
 ```
 
-> 境外网络需代理时：`HTTPS_PROXY=http://127.0.0.1:7897 HTTP_PROXY=http://127.0.0.1:7897 node scripts/daily-sync.js --dry-run`
+正式日更入口是主分支的 [Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml)。手动触发默认预演。预演不签名、不连写锁、不写后端库，允许使用缓存。三源在线且可读取链上名单时，预演与正式发布采用相同的待复核筛选规则。降级预演的 `review_candidates` 为 `null`，不能据此推断待复核地址为零。
+
+独立的非 Actions 本地写入命令保留原行为。在 Actions 外执行 `node scripts/daily-sync.js` 仍可能真实签名和写库，不受下述迁移 009 门禁、签名前后 PostgreSQL 日志确认、分步终局和版本激活保障约束。恢复时不可用它重放已提交交易。
 
 ### 4b. 管道行为说明（来源注册表 / 校验 / 增量写入）
 
-管道由 `src/provenance.js` 的 **SOURCE_REGISTRY** 驱动，主流程遍历注册表抓取 → 逐条校验 → 合并 →
-增量写链 → 写库。**新增数据源只需在注册表加一项**（id/method/category/authority/expectMin/
-sourceTags/mergeIntoChain），无需改主流程。
+管道按 `src/provenance.js` 的 **SOURCE_REGISTRY** 抓取。正式发布还会检查 `src/dailyRelease.js` 的来源清单、交易权限和终局证据。增加可写链的来源需要同步审核这些约束。
 
 | 阶段 | 行为 |
 |---|---|
 | 采集 | 每源独立抓取；单源异常不阻断其余源 |
 | 校验 | 逐条检查地址、分数、来源标识、`fetchedAt` 时间戳、风险等级和标签。**不合格条目不入库**。正式运行将拒绝计数和最多 10 条样本写入 `cache/provenance/rejected-<源>.json`。排查时核对文件时间和当次日志 |
-| 一致性比对 | 产出低于 `expectMin` 或比上轮有效基线骤降 ≥50% 时告警。正式同步要求 OFAC 在线且通过校验，失败时在建树前停止。仅完整、健康的在线批次可更新对应源的 `provenance-<源>.json`，演练和回退均保留原基线 |
+| 一致性比对 | 正式日更要求 OFAC、英国名单和 OpenSanctions 在线且校验通过。低于 `expectMin` 或比缓存基线、数据库活动版本骤降 ≥50% 时停止。全新且仅见于聚合源的地址进入待复核集合。已在链上的限制保留，直至取得足够的撤销依据 |
 | 分级 | 链上 tier `30/50/80/95`（`src/riskGrading.js` RISK_TIERS，进 Merkle leaf、被 PolicyEngine 阻断逻辑消费）。展示 level 已于 2026-10-02 **对齐链上**（50/80/95，无 UNKNOWN 共 4 档，链上 UNKNOWN+LOW 并入展示 LOW），单一事实源在 `packages/shared` RISK_THRESHOLDS，后端两引擎与前端均已对齐。对齐后同一 score 两端同档（scam 75 → 链上 MEDIUM / 展示 MEDIUM）。⚠️ 改展示阈值需同步 `packages/shared` + `backend/app/services/risk_engine*.py` + `apps/web` 硬编码 + 本文件 `SHARED_RISK_THRESHOLDS` 四处 |
-| 写链 | **增量**：先读链上现状做 diff，只写状态不一致的地址；无变化则零交易（幂等）。批次失败指数退避重试（`CHAIN_RETRY_ATTEMPTS` 默认 3） |
-| 写库 | 制裁名单 + 下架清零一批；风险源（scam）**单独一批、不写链** |
+| 写链 | 按链上差异预估整轮费用并固定调用摘要和 nonce。无变化时零交易。每笔先记意图，再持久化签名哈希，然后广播。提交结果不明时停止，只查原哈希 |
+| 写库 | 双节点确认终局后，独立的无签名密钥步骤分批写入制裁、下架和风险数据。风险源只入库。所有批次、版本切换、回执及 outbox 在同一事务中提交，实际返回记录不匹配即回滚 |
 
-标签三端同源：`tagsForEntry()` 是唯一实现，链上 bytes32[] / 本地 JSON / 后端库 jsonb 用同一份
-确定性结果（排序 + 去重 + 限量 ≤10）。
+正式清单以递归排序键的 UTF-8 JSON 的 SHA-256 为版本号。清单保存源文件摘要、观察时间、记录引用、成员增减、待复核地址、冷却期内待撤销地址和原交易计划。来源未声明生效时间时该值为空。证据从最早观察时间起有效 26 小时。Merkle 根只覆盖地址、分数和等级，不能单独证明来源、标签或未命中。
+
+`complete` 仅表示制裁名单的撤销是否处理完毕。社区风险另看 `community.healthy`、成员数、成员摘要与观察时间。Scam Sniffer 失联、空列表、校验失败、数据过期或数量骤降至少一半时，保留历史风险和原观察时间，不刷新旧风险行。此时仍可核对官方来源，社区状态未知，不得据此放行。
+
+正式预检从数据库读取当前活动版本并确认写入能力。所有公开筛查样本须返回一致的 SHA-256 策略版本。策略读取失败、必需规则缺失、规则超限、条件或权重不可执行、返回未知原因时，均在签名前停止。首次没有数据版本时，同样核验策略，并要求筛查结果明确报告尚未确认。数据过期或有未完成版本时，公开结果须准确报告降级原因且不能放行，才可继续刷新。
+
+激活后，公开验收按本轮名单选取官方及社区样本，历史参考地址按当前归属核对。逐个校验 `screening.v1` 的地址、链、分数字符串、决策摘要、来源、版本、根、区块号及哈希、操作和禁止放行的依据。摘要用于检查内容一致性，不能证明签署权。
+
+**故障恢复**
+
+- 每轮查看 `logs/sync-<run_id>.json` 的输入与去重数、各源健康状态、Chainalysis 缺口、下架结果、实际写库计数、各阶段差异及读取错误。验收须在 `runtimeVerification.checks` 中分别确认 chain 与 public 未跳过且通过。`null` 表示未获数据。工件按运行编号上传，只含获准的统计字段，排除原始地址和报错文本。
+- 先查 `daily-publication.json`。只有 `active` 表示数据库已激活，`finalized` 仅表示在两个节点的同一终局区块核对过交易、名单、根和档案。存在待撤销地址时 `complete=false`。缓存或后续公开端点检查失败时，先核对已提交的版本和回执。
+- 在隔离目录将归档的 `sepolia-submissions.jsonl` 放入 `data-sync/logs/`，从 `data-sync` 执行 `node scripts/verify-daily-finality.js` 可只读复核原交易。单凭归档无法恢复私有清单或激活版本。原始证据和签名交易正文不上传到 Actions 工件。
+- 应用后端迁移 009 后，下一轮会先核实所有未完成版本的原始哈希，再按链上差异补全。只有意图、哈希缺失或终局不确定时会阻止新签名，需要核对原账号和 nonce。已经链上撤销但库内仍有旧标记的记录会在终局确认后修复。
+- 档案变更在准备前按最新区块时间检查一小时冷却。若并发更新导致历史批次触发冷却跳过，恢复步骤须由两个节点核实原交易、跳过索引、原因和该区块内每项档案的实际结果。仅恢复计入旧交易，残缺版本不能激活。新计划按重新读取的链上状态计算。
+- 正式日更必须先应用迁移 009，并为同步角色授予对应表的必需权限。版本表缺失或不完整、权限不足、日志回读不符和事务提交失败都会停止实发。旧库可供只读诊断，预演仍可在没有数据库凭据的环境执行。
+
+### 只读核对 FATF 辖区分类
+
+在 `data-sync` 目录运行 `node scripts/weekly-classification-report.js daily-active.json [weekly-files trusted-checkpoint-hash]`。输入是已获准的 `daily_sync_releases` 活动行 JSON，须带完整清单、激活回执和终局日志。报告仅输出官方列名数和两类 FATF 标签及其他辖区标签的有效、待复核计数。程序不访问网络、不写库、不改链上标签，也不会按辖区新增列名。
+
+可选目录包含同轮 `weekly-checkpoint.json`、`weekly-preview.json`、`weekly-input.json`、`weekly-before.json`。本轮有变更时还需 `weekly-signed.jsonl` 和 `weekly-finality.json`。最后一个参数是独立可信的已确认检查点摘要，使用周任务 `sha(checkpoint)` 的编码。私有输入不在公开工件中，不能仅凭同一文件自算摘要认定可信。到达 `verification.validUntil`、缺少时效证据、无法绑定原始来源或未确认结果时，相应分类只计入待复核，已有官方列名保留。
 
 ### 4c. 关键日志与验证方式
 
@@ -141,7 +159,7 @@ sourceTags/mergeIntoChain），无需改主流程。
 
 - `rejected` 非 0 时，查看正式任务的 `cache/provenance/rejected-<源>.json` 中的 `rejectedSamples`。演练只将拒绝原因写入日志。
 - 首次回填 tags 后，`Diff` 应长期为 `0 to write`；若每日都非 0，说明有字段抖动
-- 退出码：写链批次重试耗尽 / Merkle 推送失败 / 下架失败 → `exit 1`，workflow 显示 failure
+- 交易结果不明、Merkle 推送失败或下架异常都会令工作流失败。按原哈希排查，避免重复签名。
 
 **四端一致性抽查**（制裁地址应为 100/CRITICAL、tags 三源；scam 地址应为 75/**MEDIUM**、tags 含 `scam` 不含 `sanctioned`、链上 `sanctioned=false`）。
 

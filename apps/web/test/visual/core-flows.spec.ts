@@ -1,3 +1,4 @@
+import { confirmedLow } from "./screening-fixture";
 import { test, expect, type Page } from "@playwright/test";
 import screeningTotals from "./protocol-stats.json";
 
@@ -83,7 +84,9 @@ test("demo tabs are keyboard operable and both queries render API results", asyn
   await expect(screenTab).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "Screen Address" }).click();
   await expect(page.locator("#demo-panel-screen")).toContainText("CRITICAL");
-  await expect(page.locator("#demo-panel-screen")).toContainText("OFAC_SDN_ADVANCED");
+  const historical = "Historical risk tag (cannot confirm list membership)";
+  await expect(page.locator("#demo-panel-screen")).toContainText(historical);
+  await expect(page.locator("#demo-panel-screen")).not.toContainText("OFAC_SDN_ADVANCED");
   await screenTab.focus();
   await page.keyboard.press("ArrowRight");
   const riskTab = page.getByRole("tab", { name: "Risk Score", exact: true });
@@ -91,7 +94,8 @@ test("demo tabs are keyboard operable and both queries render API results", asyn
   await expect(riskTab).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "Check Risk", exact: true }).click();
   await expect(page.locator("#demo-panel-risk")).toContainText("100/100");
-  await expect(page.locator("#demo-panel-risk")).toContainText("OFAC SDN");
+  await expect(page.locator("#demo-panel-risk")).toContainText(historical);
+  await expect(page.locator("#demo-panel-risk")).not.toContainText("OFAC SDN");
   await expect(page.locator("#demo-panel-risk")).toHaveCSS("opacity", "1");
   await expect(page.locator("#demo-panel-risk .demo-result")).toHaveAttribute("role", "status");
 });
@@ -102,7 +106,7 @@ for (const [verdict, score] of [["LOW", 5], ["HIGH", 95]] as const) {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.route("**/v1/public/risk-check*", route => route.fulfill({
-      json: { risk_score: score, risk_level: score >= 80 ? "HIGH" : "LOW", tags: [] },
+      json: score >= 80 ? { risk_score: score, risk_level: "HIGH", tags: [] } : confirmedLow(route, score),
     }));
     await page.goto("/demo");
     const panel = page.getByRole("tabpanel");
@@ -128,7 +132,7 @@ test("address check rejects invalid input and renders a low-risk API response", 
   }));
   await page.route("**/v1/public/risk-check*", route => {
     requests += 1;
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ risk_score: 0, risk_level: "low", tags: [], risk_factors: [] }) });
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(confirmedLow(route)) });
   });
   await page.goto("/address-check", { waitUntil: "networkidle" });
   await expect(page.locator(".ac-summary .num")).toHaveText(["12", "9", "1", "2"]);
