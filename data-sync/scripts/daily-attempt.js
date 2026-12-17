@@ -55,6 +55,19 @@ async function admission(db, env) {
         AND has_table_privilege('daily_sync_outbox', 'SELECT')
         AND has_table_privilege('daily_sync_releases', 'SELECT') AS writable`);
     if (access?.writable !== true) throw Error('Missing closure privileges');
+    // A manual publication must not occupy the slot of a late automatic run.
+    // Previews do not enter this function. Only one unambiguous published
+    // scheduled batch can be the base for a supplemental live operation.
+    if (!timing.day) {
+      const { rows } = await db.query(`
+        SELECT a.run_id FROM daily_sync_attempts a
+        JOIN daily_sync_releases r ON r.chain = a.chain AND r.version = a.version
+        JOIN daily_sync_outbox o ON o.chain = a.chain AND o.version = a.version
+        WHERE a.chain = $1 AND a.schedule_day = $2::date AND a.status = 'published'
+          AND r.manifest->>'run_id' = a.run_id AND r.status IN ('active', 'superseded')
+          AND r.activated_at BETWEEN a.started_at AND a.finished_at`, [chain, cycle]);
+      if (rows.length !== 1) throw Error('Natural publication unresolved; use the preview');
+    }
     // A version published by the former workflow during rollout must also
     // consume this slot, even though it has no row in the attempts table.
     const { rowCount } = await db.query(`
@@ -66,9 +79,18 @@ async function admission(db, env) {
           AND (schedule_day = $4::date OR (schedule_day IS NULL
             AND started_at >= (($4::date + TIME '07:17') AT TIME ZONE 'UTC')))
       ) AND ($3::date IS NULL OR NOT EXISTS (
-        SELECT FROM daily_sync_releases
-        WHERE chain = $1 AND status = 'active'
-        AND activated_at >= (($3::date + TIME '07:17') AT TIME ZONE 'UTC')
+        SELECT FROM daily_sync_releases live
+        WHERE live.chain = $1 AND live.status = 'active'
+        AND live.activated_at >= (($3::date + TIME '07:17') AT TIME ZONE 'UTC')
+        AND NOT EXISTS (
+          SELECT FROM daily_sync_attempts prior
+          JOIN daily_sync_outbox o ON prior.chain = o.chain AND prior.version = o.version
+          WHERE prior.chain = live.chain AND prior.version = live.version
+            AND prior.schedule_day IS NULL AND prior.status = 'published'
+            AND prior.started_at < (($3::date + TIME '07:17') AT TIME ZONE 'UTC')
+            AND live.manifest->>'run_id' = prior.run_id
+            AND live.activated_at BETWEEN prior.started_at AND prior.finished_at
+        )
       )) ON CONFLICT DO NOTHING`, [chain, env.GITHUB_RUN_ID, timing.day, cycle]);
     if (rowCount === 1) return { ...timing, admitted: true };
     if (timing.day && rowCount === 0) {
@@ -78,7 +100,7 @@ async function admission(db, env) {
         JOIN daily_sync_outbox o ON o.chain = r.chain AND o.version = r.version
         WHERE a.chain = $1 AND a.schedule_day = $2::date AND a.status = 'published'
           AND a.finished_at >= a.started_at AND r.activated_at BETWEEN a.started_at AND a.finished_at
-          AND r.manifest->>'run_id' = a.run_id AND r.status = 'active'`,
+          AND r.manifest->>'run_id' = a.run_id AND r.status IN ('active', 'superseded')`,
       [chain, timing.day]);
       if (rows.length === 1 && rows[0].status === 'published') return { ...timing, admitted: false };
     }
