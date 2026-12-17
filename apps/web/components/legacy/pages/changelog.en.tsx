@@ -71,7 +71,7 @@ export default function ContentChangelogEN() {
             <p className="micro">Changelog</p>
             <h1 className="display">Protocol <span>evolution</span></h1>
             <p className="lead" style={{ maxWidth: "600px", margin: "20px auto" }}>The website evidence archive, Sepolia contracts and REST SDK each have their own version. Test counts refer to the release shown.</p>
-            <ReleaseVersions />
+            <ReleaseVersions candidate="Release candidate" />
           </div>
         </div>
       </section>

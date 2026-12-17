@@ -5,14 +5,16 @@ import sdk from '../../../../packages/sdk/package.json';
 const repository = 'https://github.com/FintechGuy71/FidesOrigin/blob/main';
 
 /** Current references change independently of the dated entries below them. */
-export function ReleaseVersions() {
+export function ReleaseVersions({ candidate }: { candidate: string }) {
   return (
     <p>
       <a href={RELEASE_URL}>Web {EVIDENCE_VERSION}</a>
       {' · '}
       <a href={`${repository}/packages/config/deployments.json`}>Sepolia v{deployment.version}</a>
       {' · '}
-      <a href={`${repository}/packages/sdk/package.json`}>REST SDK v{sdk.version}</a>
+      <a href={`${repository}/packages/sdk/package.json`}>
+        REST SDK v{sdk.version} · {candidate}
+      </a>
     </p>
   );
 }
