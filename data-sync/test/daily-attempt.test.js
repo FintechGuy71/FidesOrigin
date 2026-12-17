@@ -15,14 +15,18 @@ const env = {
   GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '50074693863', DAILY_CRON: '17 7 * * *',
 };
 const clock = '2026-12-17T14:22:23Z';
+env.CREATED_AT = '2026-12-17T07:17:00Z';
 const scheduled = { ...env };
 const manual = { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch', DAILY_CRON: '', MANUAL_LIVE: 'true' };
 
 test('late schedule reports lag against 07:17 UTC, never borrows the next day', () => {
   assert.deepEqual(slot(scheduled, clock), { day: '2026-12-17', lagSeconds: 25523 });
   assert.deepEqual(slot(scheduled, '2026-12-17T07:17:00Z'), { day: '2026-12-17', lagSeconds: 0 });
-  for (const t of ['2026-12-17T07:16:59Z','2026-12-18T02:00:00Z','invalid']) {
+  for (const t of ['2026-12-17T07:16:59Z','2026-12-18T02:00:00Z','2026-12-18T07:18:00Z','invalid']) {
     assert.throws(() => slot(scheduled, t));
+  }
+  for (const CREATED_AT of ['', '2026-12-17T07:16:59Z', '2026-12-17T16:00:00Z']) {
+    assert.throws(() => slot({ ...env, CREATED_AT }, clock));
   }
   assert.deepEqual(slot(manual, clock), { day: null, lagSeconds: null });
 });
@@ -37,7 +41,7 @@ test('preview, fork, different workflow, wrong cron and retries cannot reserve a
   assert.throws(() => slot({ ...manual, MANUAL_LIVE: '' }, clock));
 });
 
-function db({ duplicate, active, changed = 1, prior = false } = {}) {
+function db({ duplicate, active, changed = 1, prior = false, writable = true } = {}) {
   const operations = [];
   const client = { async query(sql, args) {
     const key = sql.trim().split(/\s+/)[0];
@@ -47,9 +51,16 @@ function db({ duplicate, active, changed = 1, prior = false } = {}) {
       assert.match(sql, /fidesorigin\.daily\.release/);
       operations.push('LOCK');
     }
+    if (sql.includes('has_table_privilege')) {
+      for (const grant of ["'daily_sync_attempts', 'SELECT'", "'daily_sync_attempts', 'INSERT'",
+        "'daily_sync_attempts', 'UPDATE'", "'daily_sync_outbox', 'SELECT'", "'daily_sync_releases', 'SELECT'"]) {
+        assert.ok(sql.includes(grant));
+      }
+      return { rows: [{ writable }] };
+    }
     if (sql.includes('clock_timestamp()')) return { rows: [{ stamp: new Date(clock) }] };
     if (key === 'INSERT') {
-      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17']);
+      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17']);
       assert.match(sql, /ON CONFLICT DO NOTHING/);
       assert.equal(operations.includes('LOCK'), true);
       return { rowCount: duplicate || prior ? 0 : 1 };
@@ -59,8 +70,8 @@ function db({ duplicate, active, changed = 1, prior = false } = {}) {
       assert.equal(operations.includes('LOCK'), true);
       return { rowCount: changed };
     }
+    if (sql.includes('FROM daily_sync_attempts')) return { rows: duplicate === 'published' ? [{ status: duplicate }] : [] };
     if (sql.includes('JOIN daily_sync_outbox')) return { rows: active ? [active] : [] };
-    if (sql.includes('FROM daily_sync_attempts')) return { rows: duplicate ? [{ status: duplicate }] : [] };
     return { rows: [] };
   } };
   return { client, operations };
@@ -76,6 +87,13 @@ test('one claimant, no silent retry after a failed, incomplete or unrecognized p
     await assert.rejects(admission(b.client, env));
     assert.equal(b.operations.at(-1), 'ROLLBACK');
   }
+});
+
+test('missing completion privileges prevent the first reservation before signing', async () => {
+  const a = db({ writable: false });
+  await assert.rejects(admission(a.client, env), /privileges/);
+  assert.ok(!a.operations.includes('INSERT'));
+  assert.equal(a.operations.at(-1), 'ROLLBACK');
 });
 
 test('success requires active manifest, correct run, revision and content hash, plus matching outbox', async () => {

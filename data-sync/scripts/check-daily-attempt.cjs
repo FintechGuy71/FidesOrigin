@@ -11,7 +11,8 @@ const { admission, finish } = require('./daily-attempt');
 async function exercise(left, right) {
   const schema = 'attempt_test_' + randomBytes(10).toString('hex');
   const repo = 'FintechGuy71/FidesOrigin';
-  const run = n => ({
+  const run = (n, day = 17) => ({
+    CREATED_AT: when(day),
     GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
     GITHUB_WORKFLOW_REF: repo + '/.github/workflows/daily-sanctions-sync.yml@refs/heads/main',
     GITHUB_EVENT_NAME: 'schedule', GITHUB_SHA: 'b'.repeat(40), GITHUB_RUN_ATTEMPT: '1',
@@ -50,16 +51,18 @@ async function exercise(left, right) {
     assert.deepEqual(rows, [{ day: '2026-12-17', run_id: winner.GITHUB_RUN_ID }]);
     const manifest = { chain: 'sepolia', run_id: winner.GITHUB_RUN_ID, commit: winner.GITHUB_SHA };
     const version = digest(manifest);
-    await left.query("INSERT INTO daily_sync_releases VALUES ('sepolia', $1, $2, 'active', $3)",
-      [version,manifest,when(17)]);
+    await left.query("INSERT INTO daily_sync_releases VALUES ('sepolia', $1, $2, 'active', statement_timestamp())",
+      [version,manifest]);
     await assert.rejects(finish(left,winner,true), /Publication not verified/);
     await left.query("INSERT INTO daily_sync_outbox VALUES ('sepolia', $1)", [version]);
     assert.equal(await finish(right,winner,true), 'published');
     await assert.rejects(finish(left,winner,false), /Ambiguous/);
     assert.equal((await admission(at(left,17),run(13))).admitted, false);
-    assert.equal((await admission(at(left,18),run(14))).admitted, true);
-    assert.equal(await finish(right,run(14),false), 'failed');
-    await assert.rejects(admission(at(right,18),run(15)), /unresolved/);
+    assert.equal((await admission(at(left,18),run(14,18))).admitted, true);
+    assert.equal(await finish(right,run(14,18),false), 'failed');
+    await assert.rejects(admission(at(right,18),run(15,18)), /unresolved/);
+    const manual = { ...run(16,18), GITHUB_EVENT_NAME: 'workflow_dispatch', DAILY_CRON: '', MANUAL_LIVE: 'true' };
+    await assert.rejects(admission(at(left,18),manual), /unresolved/);
     const states = await left.query('SELECT status, version FROM daily_sync_attempts ORDER BY schedule_day');
     assert.deepEqual(states.rows, [{status:'published',version},{status:'failed',version:null}]);
   } finally {

@@ -29,12 +29,17 @@ function slot(env, stamp) {
   const scheduled = context(env);
   const now = new Date(stamp);
   if (!Number.isFinite(now.getTime())) throw Error('No reliable clock');
+  const created = Date.parse(env.CREATED_AT);
+  if (!Number.isFinite(created) || created > now.getTime() ||
+      new Date(created).toISOString().slice(0, 10) !== now.toISOString().slice(0, 10)) {
+    throw Error('Unexpected run creation date');
+  }
   if (!scheduled) return { day: null, lagSeconds: null };
   // Use database UTC, not a caller-supplied recovery date. A delayed event
   // cannot make up yesterday's slot inside the K8s or weekly write window.
   const day = now.toISOString().slice(0, 10);
   const due = Date.parse(day + 'T00:00:00Z') + startMinute * 60000;
-  if (now.getTime() < due) throw Error('Outside the daily window');
+  if (created < due || now.getTime() < due) throw Error('Outside the daily window');
   return { day, lagSeconds: Math.floor((now.getTime() - due) / 1000) };
 }
 
@@ -42,20 +47,38 @@ async function admission(db, env) {
   return transaction(db, chain, async () => {
     const { rows: [row] } = await db.query('SELECT clock_timestamp() AS stamp');
     const timing = slot(env, row.stamp);
+    const cycle = new Date(row.stamp.getTime() - startMinute * 60000).toISOString().slice(0, 10);
+    const { rows: [access] } = await db.query(`
+      SELECT has_table_privilege('daily_sync_attempts', 'SELECT')
+        AND has_table_privilege('daily_sync_attempts', 'INSERT')
+        AND has_table_privilege('daily_sync_attempts', 'UPDATE')
+        AND has_table_privilege('daily_sync_outbox', 'SELECT')
+        AND has_table_privilege('daily_sync_releases', 'SELECT') AS writable`);
+    if (access?.writable !== true) throw Error('Missing closure privileges');
     // A version published by the former workflow during rollout must also
     // consume this slot, even though it has no row in the attempts table.
     const { rowCount } = await db.query(`
       INSERT INTO daily_sync_attempts (chain, run_id, schedule_day, status, started_at)
       SELECT $1::varchar(50), $2::text, $3::date, 'started', statement_timestamp()
-      WHERE $3::date IS NULL OR NOT EXISTS (
+      WHERE NOT EXISTS (
+        SELECT FROM daily_sync_attempts
+        WHERE chain = $1 AND status IN ('started', 'failed')
+          AND (schedule_day = $4::date OR (schedule_day IS NULL
+            AND started_at >= (($4::date + TIME '07:17') AT TIME ZONE 'UTC')))
+      ) AND ($3::date IS NULL OR NOT EXISTS (
         SELECT FROM daily_sync_releases
         WHERE chain = $1 AND status = 'active'
         AND activated_at >= (($3::date + TIME '07:17') AT TIME ZONE 'UTC')
-      ) ON CONFLICT DO NOTHING`, [chain, env.GITHUB_RUN_ID, timing.day]);
+      )) ON CONFLICT DO NOTHING`, [chain, env.GITHUB_RUN_ID, timing.day, cycle]);
     if (rowCount === 1) return { ...timing, admitted: true };
     if (timing.day && rowCount === 0) {
       const { rows } = await db.query(`
-        SELECT status FROM daily_sync_attempts WHERE chain = $1 AND schedule_day = $2::date`,
+        SELECT a.status FROM daily_sync_attempts a
+        JOIN daily_sync_releases r ON a.chain = r.chain AND a.version = r.version
+        JOIN daily_sync_outbox o ON o.chain = r.chain AND o.version = r.version
+        WHERE a.chain = $1 AND a.schedule_day = $2::date AND a.status = 'published'
+          AND a.finished_at >= a.started_at AND r.activated_at BETWEEN a.started_at AND a.finished_at
+          AND r.manifest->>'run_id' = a.run_id AND r.status = 'active'`,
       [chain, timing.day]);
       if (rows.length === 1 && rows[0].status === 'published') return { ...timing, admitted: false };
     }
