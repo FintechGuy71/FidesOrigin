@@ -162,7 +162,7 @@ export class Verifier {
     return { target, nonce, revision };
   }
 
-  async check(request, presentation) {
+  async #prepare(request, presentation) {
     try {
       // Copy only scalar wire fields before asynchronous proof validation.
       const p = {...presentation};
@@ -173,32 +173,71 @@ export class Verifier {
           !opaque(p.nonce) || !opaque(p.handle) || !validTime(p.start) || p.end !== p.start + 3600 ||
           typeof p.proof !== 'string' || !/^[0-9a-f]{608}$/.test(p.proof) ||
           typeof p.holder !== 'string' || !/^[0-9a-f]{88}$/.test(p.holder) ||
-          typeof p.binding !== 'string' || !/^[0-9a-f]{128}$/.test(p.binding)) return denied;
+          typeof p.binding !== 'string' || !/^[0-9a-f]{128}$/.test(p.binding)) return null;
       const db = this.#db;
       const q = db.prepare('SELECT revision FROM challenge WHERE account=? AND nonce=? AND target=?')
         .get(account, p.nonce, target);
-      if (!q) return denied;
+      if (!q) return null;
       const key = createPublicKey({key: Buffer.from(p.holder, 'hex'), format: 'der', type: 'spki'});
       const presentationHeader = context(target, p.nonce, q.revision);
       if (key.asymmetricKeyType !== 'ed25519' ||
-          !verify(null, binding(presentationHeader, p.proof), key, Buffer.from(p.binding, 'hex'))) return denied;
+          !verify(null, binding(presentationHeader, p.proof), key, Buffer.from(p.binding, 'hex'))) return null;
       if (!await bbs.verifyProof({
         publicKey: this.#issuer, header, proof: Buffer.from(p.proof, 'hex'), ciphersuite,
         presentationHeader, disclosedMessageIndexes: exposed, disclosedMessages: disclosed({...p, domain}),
-      })) return denied;
-      // Recheck the authoritative version, status, freshness and nonce atomically,
-      // after all async work. The caller supplies the current signed intent.
-      const now = this.#now();
-      if (!validTime(now) || now < p.start || now >= p.end) return denied;
-      const result = db.prepare(`
-        DELETE FROM challenge WHERE nonce=? AND target=? AND account=? AND revision=?
-          AND issued <= ? AND expires > ? AND EXISTS (
-            SELECT 1 FROM qualification AS s WHERE s.account=challenge.account AND s.handle=?
-              AND s.revision=challenge.revision AND s.status='active' AND s.checked<=? AND s.checked>?
-          )
-      `).run(p.nonce, target, account, q.revision, now, now, p.handle, now, now - 300);
-      return result.changes === 1
-        ? { eligible: true, revision: q.revision, transactionAuthorized: false } : denied;
+      })) return null;
+      return { p, target, account, revision: q.revision };
+    } catch {
+      return null;
+    }
+  }
+
+  // After all async verification, recheck status, expiry, revision and nonce
+  // together. No network or asynchronous work is allowed during consumption.
+  #consume({ p, target, account, revision }) {
+    const now = this.#now();
+    if (!validTime(now) || now < p.start || now >= p.end) return false;
+    const result = this.#db.prepare(`
+      DELETE FROM challenge WHERE nonce=? AND target=? AND account=? AND revision=?
+        AND issued <= ? AND expires > ? AND EXISTS (
+          SELECT 1 FROM qualification AS s WHERE s.account=challenge.account AND s.handle=?
+            AND s.revision=challenge.revision AND s.status='active' AND s.checked<=? AND s.checked>?
+        )
+    `).run(p.nonce, target, account, revision, now, now, p.handle, now, now - 300);
+    return result.changes === 1;
+  }
+
+  async check(request, presentation) {
+    try {
+      const item = await this.#prepare(request, presentation);
+      return item && this.#consume(item)
+        ? { eligible: true, revision: item.revision, transactionAuthorized: false } : denied;
+    } catch {
+      return denied;
+    }
+  }
+
+  // The trusted local wallet supplies the gate. Its reserve() runs synchronously
+  // on the same database connection as the two challenge deletions.
+  async checkPair(payer, recipient, gate) {
+    try {
+      const from = { ...payer.target };
+      const to = { ...recipient.target };
+      if (from.wallet === to.wallet ||
+          targetDigest({ ...from, wallet: to.wallet }) !== targetDigest(to)) return denied;
+      const [left, right] = await Promise.all([
+        this.#prepare(from, payer.proof), this.#prepare(to, recipient.proof),
+      ]);
+      if (!left || !right || await gate.preflight() !== true) return denied;
+      this.#db.exec('BEGIN IMMEDIATE');
+      try {
+        requireValid(this.#consume(left) && this.#consume(right) && gate.reserve() === true);
+        this.#db.exec('COMMIT');
+        return { eligible: true, transactionAuthorized: false };
+      } catch {
+        this.#db.exec('ROLLBACK');
+        return denied;
+      }
     } catch {
       return denied;
     }

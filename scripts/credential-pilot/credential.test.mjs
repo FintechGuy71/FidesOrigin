@@ -48,6 +48,31 @@ test('intent, chain, tenant, verifier, proof, wallet and policy are bound', asyn
   assert.equal((await verifier.check(target, p)).eligible, true);
 });
 
+test('two qualifications and local delegation are consumed together or rolled back together', async t => {
+  const store = new DatabaseSync(':memory:');
+  t.after(() => store.close());
+  const paired = new Verifier(store, keys.publicKey, () => start);
+  const receiving = { ...scope, wallet: '0x' + 'c'.repeat(40) };
+  const receiver = generateKeyPairSync('ed25519');
+  const card = await issue(keys, receiver.publicKey, receiving, randomBytes(32).toString('hex'), start);
+  paired.update(scope, claim.handle, 1, 'active', start);
+  paired.update(receiving, card.handle, 1, 'active', start);
+  const to = { ...target, ...receiving };
+  const payer = { target, proof: await present(claim, holder.privateKey, paired.challenge(target)) };
+  const recipient = { target: to, proof: await present(card, receiver.privateKey, paired.challenge(to)) };
+  const gate = { preflight: async () => true, reserve: () => true };
+  assert.equal((await paired.checkPair(payer, recipient, { ...gate, reserve: () => false })).eligible, false);
+  assert.equal((await paired.checkPair(payer, recipient, { ...gate, preflight: async () => false })).eligible, false);
+  assert.equal((await paired.checkPair(payer, payer, gate)).eligible, false);
+  const attempts = await Promise.all([
+    paired.checkPair(payer, recipient, gate), paired.checkPair(payer, recipient, gate),
+  ]);
+  assert.equal(attempts.filter(result => result.eligible).length, 1);
+  assert.ok(attempts.every(result => result.transactionAuthorized === false));
+  assert.equal((await paired.check(target, payer.proof)).eligible, false);
+  assert.equal((await paired.check(to, recipient.proof)).eligible, false);
+});
+
 test('freshness, challenge expiry, rotation, suspension and irrevocable withdrawal', async () => {
   const delayed = await present(claim, holder.privateKey, verifier.challenge(target));
   now += 61;
