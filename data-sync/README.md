@@ -109,7 +109,7 @@ node scripts/daily-sync.js --dry-run
 
 | 阶段 | 行为 |
 |---|---|
-| 采集 | 每源独立抓取；单源异常不阻断其余源 |
+| 采集 | 独立抓取各源。正式日更要求三份制裁资料均为本轮在线取得。文件结构、摘要或发布信息校验失败时停止，静态名单只可提供降级覆盖 |
 | 校验 | 逐条检查地址、分数、来源标识、`fetchedAt` 时间戳、风险等级和标签。**不合格条目不入库**。正式运行将拒绝计数和最多 10 条样本写入 `cache/provenance/rejected-<源>.json`。排查时核对文件时间和当次日志 |
 | 一致性比对 | 正式日更要求 OFAC、英国名单和 OpenSanctions 在线且校验通过。低于 `expectMin` 或比缓存基线、数据库活动版本骤降 ≥50% 时停止。全新且仅见于聚合源的地址进入待复核集合。已在链上的限制保留，直至取得足够的撤销依据 |
 | 分级 | 链上 tier `30/50/80/95`（`src/riskGrading.js` RISK_TIERS，进 Merkle leaf、被 PolicyEngine 阻断逻辑消费）。展示 level 已于 2026-10-02 **对齐链上**（50/80/95，无 UNKNOWN 共 4 档，链上 UNKNOWN+LOW 并入展示 LOW），单一事实源在 `packages/shared` RISK_THRESHOLDS，后端两引擎与前端均已对齐。对齐后同一 score 两端同档（scam 75 → 链上 MEDIUM / 展示 MEDIUM）。⚠️ 改展示阈值需同步 `packages/shared` + `backend/app/services/risk_engine*.py` + `apps/web` 硬编码 + 本文件 `SHARED_RISK_THRESHOLDS` 四处 |
@@ -117,6 +117,20 @@ node scripts/daily-sync.js --dry-run
 | 写库 | 双节点确认终局后，独立的无签名密钥步骤分批写入制裁、下架和风险数据。风险源只入库。所有批次、版本切换、回执及 outbox 在同一事务中提交，实际返回记录不匹配即回滚 |
 
 正式清单以递归排序键的 UTF-8 JSON 的 SHA-256 为版本号。清单保存源文件摘要、观察时间、记录引用、成员增减、待复核地址、冷却期内待撤销地址和原交易计划。来源未声明生效时间时该值为空。证据从最早观察时间起有效 26 小时。Merkle 根只覆盖地址、分数和等级，不能单独证明来源、标签或未命中。
+
+#### 如何核验本轮文件
+
+预演的 `daily-preview.json` 和日更统计中的 `sourceIntegrity[源]` 对应正式清单的 `sources[源].integrity`。核对 `sourceHealth`、`provenance[源].consistencyOk` 和文件证据。旧版本或静态快照可能没有文件证据。原文 SHA-256 用于重算和追溯，`observed_at` 是本轮下载完成时间。两者都不能证明发布方签名。公开摘要排除查询参数、ETag 原值、地址和原文。
+
+| 源 | 默认 HTTPS 入口的核验方式 | 时效与回退 |
+|---|---|---|
+| [OFAC](https://ofac.treasury.gov/specially-designated-nationals-list-sdn-list/hash-values-for-ofac-sanctions-list-files) | 必须匹配官方 XML 的 SHA-256 Digest。ZIP 解压后核对同一摘要。仅允许发布服务跳到指定 GovCloud 桶的对应文件 | 解析 XML 中的 `DateOfIssue`，记录为 `issued_on`。比对发布服务的修改时间，避免把对象复制时间当作新版 |
+| [英国 UKSL](https://www.gov.uk/government/publications/the-uk-sanctions-list) | 核对文件长度、[表头](https://www.gov.uk/guidance/format-guide-for-the-uk-sanctions-list)、列数和报告日期。HEAD 和 GET 均有 ETag 或修改时间时须一致。ETag 只用于检测传输期间的变化 | `reported_on` 按英国日历判断。和 OFAC 一样允许多日无更新，拒绝未来日期和已知版本回退 |
+| [OpenSanctions](https://www.opensanctions.org/docs/bulk/updates/) | 只读取 sanctions 索引指定版本的 `targets.simple.csv`，核对导出状态、文件大小和索引中的 SHA-1。记录索引和 CSV 各自的 SHA-256。SHA-1 仅用于比对发布记录 | 导出和版本时间均须在最近 48 小时内。拒绝已知版本回退、同版本改换文件或日期。继续遵守发布方的授权范围 |
+
+上游未提供摘要时，`upstream_algorithm` 与 `upstream_checksum` 为空。只有 HTTP SHA-256 核验成功时 `http_sha256_verified` 才为真。显式镜像标记为 `mirror`，已有官方版本后禁止降级到镜像。本地基线可用于预演，正式发布还会比对数据库活动版本。没有既往版本的首次下载只能核验当前发布信息。
+
+Chainalysis 是可选交叉核验。Actions 中如有获授权的完整离线批次，应用独立可信渠道交付的 64 位十六进制 SHA-256 设置 `CHAINALYSIS_CACHE_SHA256`，与原始文件字节逐一对应。不可从恢复出来的同一缓存自算可信值。批次只能包含完整的查询结果和原始 UTC 时间，最大 16 MiB，最长 48 小时。缺文件、缺摘要、摘要不符、重复字段、过期或无交集均保留覆盖缺口。只给本轮已独立确认的名单地址补充归因，禁止单独增加地址、抬分或据此放行。
 
 `complete` 仅表示制裁名单的撤销是否处理完毕。社区风险另看 `community.healthy`、成员数、成员摘要与观察时间。Scam Sniffer 失联、空列表、校验失败、数据过期或数量骤降至少一半时，保留历史风险和原观察时间，不刷新旧风险行。此时仍可核对官方来源，社区状态未知，不得据此放行。
 
@@ -152,12 +166,12 @@ node scripts/daily-sync.js --dry-run
 ✅ All addresses already in sync — no chain write needed (idempotent)
 ✅ Root unchanged, skip                                               ← Merkle 根未变，跳过写链
 ⛓️ Chain write: 0 written, 139 already in sync                        ← 汇总
-🌲 Merkle Root: 0xab5b151ddc70fe9debbdf55bbd65531192dafa7b68c92ac1a428c83d9b128ed0
+🌲 Merkle Root: 0xab5b151d…9b128ed0
 ```
 
 判读要点：
 
-- `rejected` 非 0 时，查看正式任务的 `cache/provenance/rejected-<源>.json` 中的 `rejectedSamples`。演练只将拒绝原因写入日志。
+- `rejected` 非 0 时，查看正式任务的 `cache/provenance/rejected-<源>.json` 中的 `rejectedSamples`。演练只将拒绝数量写入日志。
 - 首次回填 tags 后，`Diff` 应长期为 `0 to write`；若每日都非 0，说明有字段抖动
 - 交易结果不明、Merkle 推送失败或下架异常都会令工作流失败。按原哈希排查，避免重复签名。
 
@@ -167,11 +181,12 @@ node scripts/daily-sync.js --dry-run
 > 这是「展示对齐链上、不升合约」决策的直接后果：链上阻断行为**未变**（scam 本就不写链、PolicyEngine 阻断线在 80），仅 UI/后端的展示档位随之调整。
 > 后端 API 端点需**重新部署**后返回值才从 `HIGH` 变为 `MEDIUM`（部署前仍是旧值 HIGH）。
 
-下面用的是真实在役地址，可直接复制执行：
+以下历史样本仅供说明，核验前请确认本轮名单归属。
 
 ```bash
 # ① 链上（getRiskProfile；0xbaf1e57f = keccak("getRiskProfile(address)")[:4]）
-curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0x953f985f38f94d6159c0600d1f15D543895cE896","data":"0xbaf1e57f000000000000000000000000252a8bd2319d8a555b872990601221b3a2053bce"},"latest"]}' https://ethereum-sepolia-rpc.publicnode.com
+listed=0x252a8bd2319d8a555b872990601221b3a2053bce
+curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0x953f985f38f94d6159c0600d1f15D543895cE896","data":"0xbaf1e57f000000000000000000000000'"${listed#0x}"'"},"latest"]}' https://ethereum-sepolia-rpc.publicnode.com
 # 期望 result 前 64 位含 ...64（=100 分）、次段 ...04（=tier 4 CRITICAL）
 
 # ② 后端端点（制裁地址）
@@ -188,7 +203,8 @@ curl -s -X POST -H 'Content-Type: application/json' --data '{"query":"{ riskProf
 # 期望 tags 为可读字符串（非 0x… 十六进制），hasIndexingErrors:false
 
 # ④ scam 地址不应写链（sanctioned=false）
-curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0x953f985f38f94d6159c0600d1f15D543895cE896","data":"0xdf592f7d000000000000000000000000101ce0cedd142f199c9ef61739ae59b6611a0fc0"},"latest"]}' https://ethereum-sepolia-rpc.publicnode.com
+community=0x101ce0cedd142f199c9ef61739ae59b6611a0fc0
+curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0x953f985f38f94d6159c0600d1f15D543895cE896","data":"0xdf592f7d000000000000000000000000'"${community#0x}"'"},"latest"]}' https://ethereum-sepolia-rpc.publicnode.com
 # 期望 result 全 0（false）
 ```
 

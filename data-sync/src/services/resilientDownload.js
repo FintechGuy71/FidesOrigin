@@ -126,7 +126,13 @@ function request(url, options, redirects = 0, initialPublic = null) {
         discardResponse(response, options.signal);
         if (redirects >= 5) return reject(new Error('Too many download redirects'));
         if (!response.headers.location) return reject(new Error('Redirect without Location'));
-        const next = assertUrl(new URL(response.headers.location, url).toString(), options.allowHttp);
+        let next;
+        try {
+          next = assertUrl(new URL(response.headers.location, url).toString(), options.allowHttp);
+          if (options.allowRedirect && !options.allowRedirect(next.href, url.href)) throw Error();
+        } catch {
+          return reject(new DownloadIntegrityError('Rejected download redirect'));
+        }
         const nextOptions = { ...options, headers: { ...(options.headers || {}) } };
         if (next.origin !== url.origin) {
           // Origin includes scheme, host and port; HTTPS downgrade also strips credentials.
@@ -151,11 +157,24 @@ function request(url, options, redirects = 0, initialPublic = null) {
 
 function digestFromHeader(value) {
   if (!value) return null;
-  const text = String(value);
-  const base64 = text.match(/sha-256=([A-Za-z0-9+/]+={0,2})/i);
-  if (base64) return Buffer.from(base64[1], 'base64').toString('hex');
-  const hexadecimal = text.match(/sha-256:?([a-f0-9]{64})/i);
+  const fields = String(value).split(',').map(v => v.trim()).filter(v => /^sha-256/i.test(v));
+  if (fields.length !== 1) return null;
+  const base64 = fields[0].match(/^sha-256=([A-Za-z0-9+/]{43}=)$/i);
+  if (base64) {
+    const bytes = Buffer.from(base64[1], 'base64');
+    return bytes.toString('base64') === base64[1] ? bytes.toString('hex') : null;
+  }
+  // The SLS XML endpoint emits the hex value directly after the algorithm name.
+  const hexadecimal = fields[0].match(/^sha-256:?([a-f0-9]{64})$/i);
   return hexadecimal ? hexadecimal[1].toLowerCase() : null;
+}
+
+function advertisedDigest(value) {
+  const digest = digestFromHeader(value);
+  if (!digest && /(?:^|,)\s*sha-256/i.test(value ?? '')) {
+    throw new DownloadIntegrityError('Ambiguous or malformed SHA-256 digest');
+  }
+  return digest;
 }
 
 async function sha256File(file, signal) {
@@ -250,18 +269,24 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const lock = acquireDestinationLock(destination);
   try {
-    let headLength;
+    let headLength, headTag, headModified;
     let expectedDigest = options.expectedSha256 ? String(options.expectedSha256).toLowerCase() : null;
     if (expectedDigest && !/^[a-f0-9]{64}$/.test(expectedDigest)) throw new Error('expectedSha256 must be a SHA-256 hex digest');
 
     if (!expectedDigest && options.verifyDigest !== false) {
       try {
-        const head = await request(url, { method: 'HEAD', allowHttp, inactivityMs: options.inactivityMs, signal });
+        const head = await request(url, { method: 'HEAD', allowHttp, inactivityMs: options.inactivityMs,
+          allowRedirect: options.allowRedirect, signal });
         head.resume();
         if (head.statusCode < 200 || head.statusCode >= 300) throw new Error(`HEAD failed with HTTP ${head.statusCode}`);
-        if (head.statusCode === 200) headLength = head.headers['content-length'];
-        expectedDigest = digestFromHeader(head.headers.digest);
-      } catch {
+        if (head.statusCode === 200) {
+          headLength = head.headers['content-length'];
+          headTag = head.headers.etag;
+          headModified = head.headers['last-modified'];
+        }
+        expectedDigest = advertisedDigest(head.headers.digest);
+      } catch (error) {
+        if (error instanceof DownloadIntegrityError) throw error;
         signal?.throwIfAborted(); // GET Digest remains an option only within the same budget.
       }
     }
@@ -301,6 +326,8 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         signal.throwIfAborted();
         return storeDownload(destination, {
           sourceUrl, archiveUrl: ofac.archiveUrl, sha256: expectedDigest,
+          lastModified: headModified && Number.isFinite(Date.parse(headModified))
+            ? new Date(headModified).toISOString() : null,
           digestVerified: true, digestSource: 'xml-head', resumed: false,
         });
       }
@@ -316,7 +343,8 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           ...(options.headers || {}),
           ...(offset > 0 ? { Range: `bytes=${offset}-` } : {}),
         };
-        const response = await request(url, { method: 'GET', headers, allowHttp, inactivityMs: options.inactivityMs, signal });
+        const response = await request(url, { method: 'GET', headers, allowHttp, inactivityMs: options.inactivityMs,
+          allowRedirect: options.allowRedirect, signal });
         retryAfterHeader = response.headers['retry-after'] || null;
         if (response.statusCode === 416 && offset > 0) {
           discardResponse(response, signal);
@@ -328,12 +356,25 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
           throw new Error(`Download failed with HTTP ${response.statusCode}`);
         }
         const append = response.statusCode === 206 && offset > 0;
+        const tag = response.headers.etag;
+        const modified = response.headers['last-modified'];
+        if (options.compareValidators &&
+            ((headTag && tag && headTag !== tag) || (headModified && modified && headModified !== modified))) {
+          discardResponse(response, signal);
+          throw new DownloadIntegrityError('CSV representation changed between HEAD and GET');
+        }
         const declaredLength = Number(response.headers['content-length']);
         if (Number.isFinite(declaredLength) && declaredLength >= 0 && declaredLength + (append ? offset : 0) > maxBytes) {
           discardResponse(response, signal);
           throw new IntegrityError(limitError);
         }
-        const responseDigest = digestFromHeader(response.headers.digest);
+        let responseDigest;
+        try {
+          responseDigest = advertisedDigest(response.headers.digest);
+        } catch (error) {
+          discardResponse(response, signal);
+          throw error;
+        }
         // [FIX 2026-12-09 P2-14] requireDigest 仍为显式 opt-in（默认值不改）。
         // [实测 2026-12-10] HMT（UK Sanctions List，daily-sync.js:396）与 OpenSanctions（:509）
         // 两个生产调用点均未传 requireDigest；经代理对两个端点发 HEAD 与 GET 实测，
@@ -352,7 +393,7 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         if (!responseDigest && !expectedDigest) {
           console.warn(
             `[resilientDownload] ⚠️ ${path.basename(destination)}: 上游未提供 Digest 头且未指定 expectedSha256，` +
-            '本次下载【未做任何完整性校验】（metadata.digestVerified=false）'
+            '未核实上游 SHA-256（metadata.digestVerified=false）'
           );
         }
         if (responseDigest && expectedDigest && responseDigest.toLowerCase() !== expectedDigest.toLowerCase()) {
@@ -395,6 +436,18 @@ async function downloadWithResume(sourceUrl, destination, options = {}) {
         }
         return storeDownload(destination, {
           sourceUrl, sha256,
+          ...(sourceUrl === ofac.xmlUrl ? {
+            // Use the same SLS metadata for ZIP and XML. A redirected
+            // object's Last-Modified differs from the publication's.
+            lastModified: headModified && Number.isFinite(Date.parse(headModified))
+              ? new Date(headModified).toISOString() : null,
+          } : {}),
+          ...(options.compareValidators ? {
+            etagMatched: Boolean(tag && headTag === tag),
+            lengthChecked: headLength != null || Number.isFinite(declaredLength) || response.statusCode === 206,
+            lastModified: modified && Number.isFinite(Date.parse(modified))
+              ? new Date(modified).toISOString() : null,
+          } : {}),
           digestVerified: Boolean(authoritativeDigest),
           digestSource: responseDigest ? 'response-digest' : (expectedDigest ? 'head-or-expected-digest' : null),
           resumed: offset > 0,

@@ -9,6 +9,19 @@ const { crc32, createInflateRaw } = require('node:zlib');
 
 const xmlUrl = 'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_ADVANCED.XML';
 const archiveUrl = xmlUrl.replace('.XML', '.ZIP');
+const publicationHost = 'https://wc2h-sls-prod-public-published.s3.us-gov-west-1.amazonaws.com';
+const objectId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+// SLS returns the XML digest at HEAD but redirects GET to a short-lived
+// GovCloud object. Keep the query private and verify the extracted XML.
+function allowPublicationRedirect(target, from) {
+  if (from !== archiveUrl && from !== xmlUrl) return false;
+  const url = new URL(target);
+  const parts = url.pathname.split('/');
+  return url.origin === publicationHost && !url.username && !url.password && !url.hash &&
+    parts.length === 6 && parts[1] === 'Published' && objectId.test(parts[2]) &&
+    /^\d{4}-\d\d-\d\d$/.test(parts[3]) && objectId.test(parts[4]) && from.endsWith('/' + parts[5]);
+}
 const maxArchiveBytes = 16 * 1024 * 1024;
 const maxXmlBytes = 256 * 1024 * 1024;
 const filename = Buffer.from('SDN_ADVANCED.XML');
@@ -86,7 +99,9 @@ async function unpack(bytes, sha256, maxBytes, part, signal) {
 async function downloadArchive(request, sha256, options, maxBytes, part) {
   const timeout = AbortSignal.timeout(Math.min(options.maxDurationMs || 180000, 180000));
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const headers = request(new URL(archiveUrl), { inactivityMs: options.inactivityMs, signal })
+  const headers = request(new URL(archiveUrl), {
+    inactivityMs: options.inactivityMs, signal, allowRedirect: options.allowRedirect,
+  })
     .then(response => {
       if (signal.aborted) response.destroy();
       return response;
@@ -112,4 +127,4 @@ async function downloadArchive(request, sha256, options, maxBytes, part) {
   }
 }
 
-module.exports = { xmlUrl, archiveUrl, maxXmlBytes, downloadArchive };
+module.exports = { xmlUrl, archiveUrl, maxXmlBytes, downloadArchive, allowPublicationRedirect };

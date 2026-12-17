@@ -15,6 +15,12 @@ const ukHeader = 'Unique ID,Name 1,Other Information,Address Line 1';
 const openHeader = '"id","schema","name","identifiers"';
 
 function fixture(t) {
+  // Exercise the legacy mirror layouts here. The official UKSL and pinned
+  // OpenSanctions index are covered separately in source-index.test.js.
+  t.mock.property(process, 'env', {
+    ...process.env, HMT_URL: 'https://mirror.example.test/uk.csv',
+    OPEN_SANCTIONS_URL: 'https://mirror.example.test/open.csv',
+  });
   const service = new DailySyncService();
   let data, sha256;
   const snapshots = new Map();
@@ -120,6 +126,7 @@ for (const [method, flag, header] of [
     const cached = await service[method]();
     assert.deepEqual(cached.map(row => row.address), [a.toLowerCase()]);
     assert.match(cached[0].source, /_STATIC$/);
+    assert.equal(service[flag], false, 'mtime cannot make an offline snapshot an online source');
   });
 }
 

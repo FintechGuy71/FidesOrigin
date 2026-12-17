@@ -45,6 +45,21 @@ test('malformed trailing XML is fatal even when the last address was complete', 
   }
 });
 
+test('official OFAC requires one complete Gregorian issue date in the verified XML', async t => {
+  const { readOfacEvidence } = require('../src/services/ofacReader');
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-17T13:48:40Z'));
+  const issue = '<DateOfIssue CalendarTypeID="1"><Year>2026</Year><Month>12</Month><Day>16</Day></DateOfIssue>';
+  const read = date => {
+    const body = doc.replace('<root>', '<Sanctions>' + date) + feature(good) + '</Sanctions>';
+    return readOfacEvidence(chunks(body), createHash('sha256').update(body).digest('hex'), { requirePublication: true });
+  };
+  assert.equal((await read(issue)).issuedOn, '2026-12-16');
+  for (const bad of ['', issue + issue, issue.replace('16', '19'), issue.replace('12', '13'),
+    issue.replace('16', '01</Day><Day>16'), issue.replace('ID="1"', 'ID="2"')]) {
+    await assert.rejects(read(bad), /publication/);
+  }
+});
+
 test('a validated document preserves distinct OFAC records and currency links without original text', async () => {
   const { readOfacEvidence } = require('../src/services/ofacReader');
   const body = doc + '<DistinctParty FixedRef="123"><Profile ID="42">' +

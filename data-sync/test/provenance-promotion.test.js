@@ -47,6 +47,24 @@ test('an online preview cannot lower the baseline used to detect the next OFAC d
   assert.equal(next.ok, false);
 });
 
+test('a newly downloaded older UKSL report cannot replace a newer local baseline', t => {
+  const { service, snapshotDir } = fixture(t);
+  const digest = 'a'.repeat(64);
+  const latest = {
+    endpoint: 'publisher', document_sha256: digest, observed_at: new Date().toISOString(),
+    reported_on: '2026-10-03', records: 500, length_checked: true, bytes: 5000,
+  };
+  service.sourceIntegrity.hmt = latest;
+  service.validateSource('hmt', rows('HMT_OFSI', 100));
+  service.sourceIntegrity.hmt = { ...latest, reported_on: '2026-10-02' };
+  service.hmtSourceOk = true;
+  service.validateSource('hmt', rows('HMT_OFSI', 90), { dryRun: true });
+  assert.equal(service.lastProvenanceSummary.hmt.consistencyOk, false);
+  assert.equal(service.hmtSourceOk, false);
+  assert.throws(() => service.validateSource('hmt', rows('HMT_OFSI', 90), { requireOnline: true }), /validation/);
+  assert.equal(compareWithPrevious('hmt', 60, { snapshotDir }).previous, 100);
+});
+
 test('a static or mixed batch remains available for coverage but cannot update a live baseline', t => {
   const { service, snapshotDir } = fixture(t);
   for (const [id, tag] of [
@@ -107,16 +125,39 @@ test('previews inspect current secondary feeds without replacing any recovery sn
   const previous = ['hmt-eth-source.txt', 'open-sanctions-source.txt', 'scam-sniffer-source.txt'];
   for (const name of previous) fs.writeFileSync(path.join(dir, name), 'last good');
   const wallets = rows('HMT_OFSI', 100).map(r => r.address);
+  const openCsv = 'id,schema,name\n' + wallets.map((addr, i) => i + ',CryptoWallet,' + addr).join('\n');
+  const version = new Date().toISOString().slice(0, 19).replace(/[^0-9]/g, '') + '-abc';
+  const prefix = 'https://data.opensanctions.org/artifacts/sanctions/' + version + '/';
+  const index = JSON.stringify({
+    name: 'sanctions', result: 'success', version, disabled: false, last_export: new Date().toISOString(),
+    index_url: prefix + 'index.json', resources: [{
+      name: 'targets.simple.csv', url: prefix + 'targets.simple.csv',
+      size: openCsv.length, checksum: createHash('sha1').update(openCsv).digest('hex'),
+    }],
+  });
+  t.mock.method(require('../src/services/resilientDownload'), 'downloadTextWithResume', async () => ({
+    text: index, metadata: { sha256: createHash('sha256').update(index).digest('hex') },
+  }));
   t.mock.method(require('axios'), 'get', async () => ({ status: 200, data: JSON.stringify(wallets) }));
   t.mock.method(require('../src/services/resilientDownload'), 'downloadWithResume', async (_, file) => {
     const text = file.endsWith('uk-sanctions-list.csv')
-      ? 'Name 1,Other Information\nname,' + wallets[0]
-      : 'id,schema,name\n' + wallets.map((addr, i) => i + ',CryptoWallet,' + addr).join('\n');
+      ? 'Report Date: 01-Jan-2025\nLast Updated,Unique ID,Name 1,Other Information,Address Line 1\n' +
+        '01/01/2025,GB1,name,' + wallets[0] + ','
+      : openCsv;
     fs.writeFileSync(file, text);
-    return { sha256: createHash('sha256').update(text).digest('hex') };
+    return { sha256: createHash('sha256').update(text).digest('hex'), lengthChecked: true };
   });
   const preview = await service.run(true);
   assert.deepEqual(preview.sources, { ofac: 100, hmt: 1, openSanctions: 100, scamSniffer: 100 });
+  const report = require('../src/dailyEvidence').syncReport(preview);
+  assert.equal(report.sourceIntegrity.hmt.reported_on, '2025-01-01');
+  assert.equal(report.sourceIntegrity.hmt.upstream_checksum, null);
+  assert.equal(report.sourceIntegrity.openSanctions.document_sha256, createHash('sha256').update(openCsv).digest('hex'));
+  assert.equal(report.sourceIntegrity.openSanctions.version, version);
+  assert.equal(report.sourceIntegrity.openSanctions.upstream_algorithm, 'sha1');
+  assert.equal(report.sourceIntegrity.openSanctions.observed_at, preview.provenance.openSanctions.fetchedAt);
+  assert.deepEqual(require('../src/dailyEvidence').syncReport(report).sourceIntegrity, report.sourceIntegrity);
+  assert.doesNotMatch(JSON.stringify(report), /https?:|0x[0-9a-f]{40}/);
   for (const name of previous) assert.equal(fs.readFileSync(path.join(dir, name), 'utf8'), 'last good', name);
   assert.deepEqual(fs.readdirSync(snapshotDir), []);
 });
@@ -134,6 +175,7 @@ test('a repeated live OFAC drop stops before building a partial tree on every at
 });
 
 test('an online secondary snapshot advances only after cross-run validation', async t => {
+  t.mock.property(process, 'env', { ...process.env, HMT_URL: 'https://mirror.example.test/uk.csv' });
   const { service, snapshotDir, dir } = fixture(t);
   service.primarySourceOk = true;
   service.fetchOFAC = async () => rows('OFAC_SDN_ADVANCED', 100);

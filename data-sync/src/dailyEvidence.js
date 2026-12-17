@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { writeJsonAtomic } = require('./utils/atomicWrite');
+const { publicIntegrity } = require('./services/sourceIntegrity');
 
 const sources = ['ofac', 'hmt', 'openSanctions', 'scamSniffer'];
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -30,19 +31,22 @@ function syncReport(summary) {
     return check;
   });
   const cacheStatus = allowed(cache.status,
-    ['ok', 'missing', 'unreadable', 'digest-mismatch', 'invalid', 'future', 'stale', 'no-match']);
+    ['ok', 'missing', 'unverified', 'unreadable', 'digest-mismatch', 'invalid', 'future', 'stale', 'no-match']);
   return {
     timestamp: iso(summary.timestamp), dryRun: flag(summary.dryRun),
     stats: fields(summary.stats, [...sources, 'local', 'chainalysis', 'merged', 'unique']),
     sources: fields(summary.sources, sources),
+    sourceIntegrity: Object.fromEntries(['ofac', 'hmt', 'openSanctions'].map(id =>
+      [id, publicIntegrity(id, summary.sourceIntegrity?.[id])])),
     sourceHealth: fields(summary.sourceHealth, [...sources, 'chainalysis', 'localCache'], flag),
     provenance: Object.fromEntries(sources.map(id => [id, {
       ...fields(summary.provenance?.[id], ['input', 'accepted', 'rejected', 'duplicates', 'previousCount']),
       consistencyOk: flag(summary.provenance?.[id]?.consistencyOk),
     }])),
     chainalysisCache: {
-      status: cacheStatus, fetchedAt: iso(cache.fetchedAt),
-      gap: cacheStatus !== 'ok' || !count(cache.matched) || summary.sourceHealth?.chainalysis !== true,
+      status: cacheStatus, fetchedAt: iso(cache.fetchedAt), digestVerified: flag(cache.digestVerified),
+      gap: cacheStatus !== 'ok' || !count(cache.matched) || cache.digestVerified !== true ||
+        summary.sourceHealth?.chainalysis !== true,
       ...fields(cache, ['screened', 'positive', 'matched']),
     },
     reviewCandidates: count(summary.reviewCandidates),

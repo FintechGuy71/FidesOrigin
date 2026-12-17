@@ -5,19 +5,25 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { isAddress, ZeroAddress } = require('ethers');
 const { SOURCE_AUTHORITY } = require('./riskGrading');
+const { parseEvidenceJson } = require('./services/evidenceJson');
 
 const defaultFile = path.join(__dirname, '../cache/chainalysis-sanctions.json');
 const MAX_AGE_MS = 48 * 60 * 60 * 1000;
+const MAX_BYTES = 16 * 1024 * 1024;
 
-function readCache(file = defaultFile, expectedSha256) {
+function readCache(file = defaultFile, expectedSha256, requireDigest = false) {
   let bytes;
   let data;
   try {
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.size > MAX_BYTES) return { status: 'invalid' };
+    if (requireDigest && !expectedSha256) return { status: 'unverified' };
     bytes = fs.readFileSync(file);
-    if (expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== expectedSha256) {
+    if (bytes.length !== info.size) return { status: 'invalid' };
+    if (expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== expectedSha256.toLowerCase()) {
       return { status: 'digest-mismatch' };
     }
-    data = JSON.parse(bytes.toString('utf8'));
+    data = parseEvidenceJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch (error) {
     return { status: error.code === 'ENOENT' ? 'missing' : 'unreadable' };
   }
@@ -57,8 +63,9 @@ function readCache(file = defaultFile, expectedSha256) {
   };
 }
 
-function corroborate(sanctionSources, file) {
-  const { addresses, ...summary } = readCache(file);
+function corroborate(sanctionSources, file, { expectedSha256, requireDigest } = {}) {
+  const { addresses, bytes, ...summary } = readCache(file, expectedSha256, requireDigest);
+  if (requireDigest || expectedSha256) summary.digestVerified = Boolean(bytes);
   const matches = [];
   if (addresses) {
     for (const { address, riskScore, provenance } of sanctionSources.flat()) {

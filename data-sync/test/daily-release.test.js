@@ -32,6 +32,43 @@ function plan(entries, options = {}) {
   });
 }
 
+test('publisher evidence stays bound to the document, observation and last activated version', () => {
+  const entries = [row(a, ofac), row(b, hmt, open)];
+  const hash = 'f'.repeat(64);
+  const base = {
+    endpoint: 'publisher', document_sha256: hash, observed_at: observedAt, bytes: 1000, records: 5,
+    private: 'do-not-print',
+  };
+  const sourceIntegrity = {
+    ofac: { ...base, http_sha256_verified: true, issued_on: '2026-12-10', modified_at: '2026-12-10T01:00:00.000Z' },
+    hmt: { ...base, length_checked: true, reported_on: '2026-12-15' },
+    openSanctions: {
+      ...base, version: '20261216090500-abc', published_at: '2026-12-16T09:05:00.000Z',
+      upstream_checksum: 'e'.repeat(40), index_sha256: 'd'.repeat(64),
+    },
+  };
+  const documents = { ofac: hash, hmt: hash, openSanctions: hash };
+  const previous = plan(entries, { documents, sourceIntegrity });
+  assert.equal(previous.manifest.sources.openSanctions.integrity.version, sourceIntegrity.openSanctions.version);
+  assert.equal(previous.manifest.sources.ofac.integrity.issued_on, sourceIntegrity.ofac.issued_on);
+  assert.equal(publicEvidence(previous).sources.hmt.integrity.upstream_checksum, null);
+  assert.ok(!JSON.stringify(previous).includes('do-not-print'));
+  plan(entries, { documents, sourceIntegrity, previous });
+  assert.throws(() => plan(entries, { documents, previous }), /publication/);
+  for (const [id, change] of [
+    ['ofac', { http_sha256_verified: false }], ['ofac', { modified_at: '2026-12-09T00:00:00.000Z' }],
+    ['ofac', { issued_on: '2026-12-09' }], ['ofac', { issued_on: '2026-12-17' }],
+    ['hmt', { reported_on: '2026-12-12' }], ['hmt', { endpoint: 'mirror' }],
+    ['hmt', { observed_at: '2026-12-16T09:10:00.000Z' }], ['hmt', { document_sha256: 'c'.repeat(64) }],
+    ['openSanctions', { upstream_checksum: 'a'.repeat(40) }],
+    ['openSanctions', { version: '20261215090500-xyz' }],
+    ['openSanctions', { published_at: '2026-12-15T09:05:00.000Z' }],
+  ]) {
+    const input = { ...sourceIntegrity, [id]: { ...sourceIntegrity[id], ...change } };
+    assert.throws(() => plan(entries, { documents, previous, sourceIntegrity: input }), /publication/, id);
+  }
+});
+
 test('equal counts still reveal per-source withdrawals, introductions and relisting', () => {
   const yesterday = plan([row(a, ofac, hmt), row(b, ofac), row(c, hmt), row(d, open)]);
   const today = plan([row(a, hmt), row(b, ofac), row(c, hmt, ofac), row(d, open)], { previous: yesterday });

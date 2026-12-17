@@ -9,6 +9,15 @@ const http = require('http');
 const crypto = require('crypto');
 const { downloadWithResume, digestFromHeader } = require('../src/services/resilientDownload');
 
+test('a digest cannot be truncated, duplicated or hidden in an unrelated field', () => {
+  const digest = 'c'.repeat(64);
+  for (const value of ['sha-256' + digest + 'f', 'not-sha-256' + digest,
+    'sha-256' + digest + ',sha-256' + 'd'.repeat(64), 'sha-256=abcd', 'sha-256=' + digest]) {
+    assert.equal(digestFromHeader(value), null);
+  }
+  assert.equal(digestFromHeader('sha-512=other, sha-256' + digest), digest);
+});
+
 function startServer(content, digest) {
   const server = http.createServer((req, res) => {
     if (digest) res.setHeader('Digest', `sha-256=${digest}`);
@@ -84,7 +93,7 @@ test('download: requireDigest 时缺失摘要不得替换正式缓存', async ()
 });
 
 test('download: 哈希不匹配时拒绝替换正式缓存', async () => {
-  const server = await startServer('abcdef', 'AAAA');
+  const server = await startServer('abcdef', Buffer.alloc(32, 1).toString('base64'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fides-download-'));
   const destination = path.join(dir, 'source.txt');
   try {
