@@ -18,6 +18,14 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 - `list_status` 为 `match`、`no_match` 或 `unknown`。检查 `quality`、`degraded`、`sources`、`covered_sources`、`evidence_at`、`expires_at`、`registry_read_at`、`block_hash`、`policy_version` 和 `data_version`。版本限于所述快照，不证明其后发生的变化。即使 `action=allow` 也只代表本次只读筛查通过，`transaction_authorized` 永远为 false。
 - `screening.v1` 的 `decision_digest` 是移除该字段后，保留 null、递归按键排序、无多余空格、UTF-8 JSON 的 SHA-256 小写十六进制。摘要可用于复算和核对内容，不证明签发人身份。复核需要保留原始响应、规则定义和日更版本。
 
+### 历史区块的成员复查
+
+活动版本绑定终局区块。查询默认先要求 PublicNode 在该区块上执行 `isSanctioned`，并传入 `requireCanonical: true`。有的节点能提供区块头，却已裁剪该高度的合约状态。仅当默认 Sepolia 配置遇到明确的历史状态缺失、且已验证的活动版本满足复查条件时，后台才会向项目现有的 Tenderly 公共读节点查询链标识和同一规范区块上的 `getSanctionedAddresses()`。第二个节点只收到公共合约、查询方法和区块哈希，不接收用户查询地址、租户或资产。个人查询在后台与已核实的完整集合比对。
+
+复查要求链标识为 11155111，返回的数组必须能按 ABI 完整解码，长度在 1 到 4,096 之间，没有零地址或重复项，成员必须与该版清单中的注册表成员完全一致。整个链读过程沿用单次查询的 6 秒总上限。同次批查的不同地址仍分别走逐址读取路径，仅对同一版本、相同刷新方式共用这次集合核验。同一地址再次强制刷新会重新读，集合结果不跨请求复用。校验成功后使用真实回读时间，日志事件 `chain_registry_confirmed_set_verified` 不含名单或用户地址。该路径依赖当前注册表维护的列表与逐址标记保持一致。升级注册表前须重新核对这一约束。直接回读有明确结果时不会启动集合复查。备查前后均会检测当前工作进程中保留的同址同块直接读数。该冲突保护不跨工作进程共享。结果冲突、数据无效、超时或没有可验证读数时，保留冲突或降级状态。禁止改查最新区块、放宽名单条件或把旧时间标成当前读数。
+
+显式配置 `SEPOLIA_RPC_URLS` 时只使用该列表，部署方应提供支持历史状态的节点。关闭链读或自定义注册表不会自动启用公共备用读者。排查时按时间比对 `chain_registry_rpc_failed`、`chain_registry_historical_state_unavailable`、`chain_registry_archive_failed`、`chain_registry_direct_conflict`、集合复查成功事件、筛查质量和活动区块。不要将单条节点警告当作公开接口失败。
+
 ## 规则
 
 有已验证版本时，先完成注册表查询，再在共享事务锁内读取最新策略。规则发布与筛查冲突时，单查返回 HTTP 409，批量返回 `evaluation_failed` 和 `policy_changed`，可在规则发布完成后重试。

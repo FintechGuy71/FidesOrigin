@@ -15,10 +15,12 @@ worker 约 100×10s ≈ 17 分钟；全部 RPC 失败时抛 RuntimeError 且策�
 """
 
 import asyncio
+import json
 import logging
 import re
 import time
 from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -29,9 +31,107 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+_PUBLIC_NODE = "https://ethereum-sepolia-rpc.publicnode.com"
+_ARCHIVE = "https://sepolia.gateway.tenderly.co"
+_REGISTRY = "0x953f985f38f94d6159c0600d1f15D543895cE896"
+_MAX_MEMBERS = 4096
+
 
 class ChainRegistryUnavailableError(RuntimeError):
     """链上事实不可得（RPC 全部失败 / 熔断开路 / 超过 deadline）。"""
+
+
+class ChainRegistryConflictError(ChainRegistryUnavailableError):
+    """A direct observation at the same block contradicts the release."""
+
+
+class _PrunedStateError(RuntimeError):
+    """Only the exact historical-state error can initiate a public set read."""
+
+
+@dataclass
+class _RequestVerification:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    observed_at: datetime | None = None
+    seen: set[str] = field(default_factory=set)
+
+
+@dataclass(frozen=True)
+class ConfirmedRegistry:
+    """Expected membership of a complete, verified active daily release."""
+
+    block_hash: str
+    members: frozenset[str]
+    evidence_at: datetime
+    expires_at: datetime
+    verification: _RequestVerification = field(
+        default_factory=_RequestVerification, init=False, compare=False, repr=False
+    )
+    refreshed: _RequestVerification = field(
+        default_factory=_RequestVerification, init=False, compare=False, repr=False
+    )
+
+    def current(self) -> bool:
+        return self.evidence_at <= datetime.now(UTC) < self.expires_at
+
+
+def _unique_fields(items: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(items)
+    if len(fields) != len(items):
+        raise ValueError("Duplicate RPC field")
+    return fields
+
+
+def _registry_members(value: str, count: int) -> frozenset[str]:
+    # ABI address[] has one offset, one length, and exactly count padded words.
+    if (
+        not 0 < count <= _MAX_MEMBERS
+        or len(value) != 130 + count * 64
+        or not value.startswith(f"0x{32:064x}{count:064x}")
+        or not re.fullmatch(r"(?:0{24}[a-fA-F0-9]{40})+", value[130:])
+    ):
+        raise ValueError("Invalid registry array")
+    members = frozenset("0x" + value[i + 24 : i + 64].lower() for i in range(130, len(value), 64))
+    if len(members) != count or "0x" + "0" * 40 in members:
+        raise ValueError("Invalid registry member")
+    return members
+
+
+async def _public_result(
+    client: httpx.AsyncClient, request_id: int, method: str, params: list[object], limit: int
+) -> str:
+    # Construct a new request. Never inherit query data, auth, or cookies from either RPC.
+    request = httpx.Request(
+        "POST",
+        _ARCHIVE,
+        headers={"Accept-Encoding": "identity"},
+        json={"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+    )
+    response = await client.send(request, stream=True, auth=None, follow_redirects=False)
+    try:
+        if (
+            response.status_code != 200
+            or response.headers.get("content-encoding", "identity") != "identity"
+        ):
+            raise ValueError("Invalid public RPC response")
+        data = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(data) + len(chunk) > limit:
+                raise ValueError("Oversized public RPC response")
+            data.extend(chunk)
+    finally:
+        await response.aclose()
+    body = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if (
+        not isinstance(body, dict)
+        or set(body) != {"jsonrpc", "id", "result"}
+        or body["jsonrpc"] != "2.0"
+        or type(body["id"]) is not int
+        or body["id"] != request_id
+        or not isinstance(body["result"], str)
+    ):
+        raise ValueError("Invalid public RPC envelope")
+    return body["result"]
 
 
 def _redact_url(value: str) -> str:
@@ -46,7 +146,8 @@ def _redact_url(value: str) -> str:
 
 
 def _safe_error(error: Exception) -> str:
-    return re.sub(r"https?://\S+", "[redacted-url]", str(error))[:300]
+    text = re.sub(r"https?://\S+", "[redacted-url]", str(error), flags=re.IGNORECASE)
+    return re.sub(r"0x[0-9a-f]{40,}", "[redacted-hex]", text, flags=re.IGNORECASE)[:300]
 
 
 class ChainRegistryService:
@@ -91,9 +192,7 @@ class ChainRegistryService:
                     await aclose()
 
         if self._client is None:
-            self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(settings.CHAIN_READ_TIMEOUT)
-            )
+            self._client = httpx.AsyncClient(timeout=httpx.Timeout(settings.CHAIN_READ_TIMEOUT))
             self._client_loop = loop
         if self._semaphore is None:
             self._semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_RPC)
@@ -151,7 +250,14 @@ class ChainRegistryService:
 
     # ==================== 链读 ====================
 
-    async def _rpc_call(self, rpc_url: str, payload: dict[str, object], timeout: float) -> bool:
+    async def _rpc_call(
+        self,
+        rpc_url: str,
+        payload: dict[str, object],
+        timeout: float,
+        *,
+        strict: bool,
+    ) -> bool:
         """执行一次 eth_call（受共享信号量与 deadline 约束）。"""
         client = await self._get_client()
         semaphore = self._semaphore
@@ -160,22 +266,123 @@ class ChainRegistryService:
         async with asyncio.timeout(timeout), semaphore:
             response = await client.post(rpc_url, json=payload)
         response.raise_for_status()
-        body = response.json()
+        body = response.json(object_pairs_hook=_unique_fields) if strict else response.json()
+        if strict and (
+            response.status_code != 200
+            or not isinstance(body, dict)
+            or body.get("jsonrpc") != "2.0"
+            or type(body.get("id")) is not int
+            or body["id"] != 1
+            or set(body) not in ({"jsonrpc", "id", "error"}, {"jsonrpc", "id", "result"})
+        ):
+            raise ValueError("Invalid pinned registry envelope")
         if "error" in body:
-            raise RuntimeError(str(body["error"]))
+            error = body["error"]
+            if (
+                strict
+                and isinstance(error, dict)
+                and set(error) == {"code", "message"}
+                and type(error["code"]) is int
+                and error["code"] == -32000
+                and isinstance(error["message"], str)
+                and re.fullmatch(
+                    r"state not available: historical state 0x[0-9a-fA-F]{64}", error["message"]
+                )
+            ):
+                raise _PrunedStateError("Historical state unavailable")
+            raise RuntimeError("Registry RPC error")
         result = body.get("result")
-        if not isinstance(result, str) or not re.fullmatch(r"0x0{0,63}[01]", result):
+        pattern = r"0x0{63}[01]" if strict else r"0x0{0,63}[01]"
+        if not isinstance(result, str) or not re.fullmatch(pattern, result):
             raise RuntimeError("Invalid eth_call result")
         return bool(int(result, 16))
 
+    async def _verify_set(self, confirmed: ConfirmedRegistry, deadline: float) -> datetime:
+        remaining = deadline - time.monotonic()
+        semaphore = self._semaphore
+        if remaining <= 0 or semaphore is None or not 0 < len(confirmed.members) <= _MAX_MEMBERS:
+            raise ChainRegistryUnavailableError("Registry verification unavailable")
+        async with (
+            asyncio.timeout(remaining),
+            semaphore,
+            httpx.AsyncClient(
+                trust_env=False,
+                timeout=remaining,
+            ) as client,
+        ):
+            if not confirmed.current() or self._circuit_state() == "open":
+                raise ChainRegistryUnavailableError("Registry verification unavailable")
+            if await _public_result(client, 1, "eth_chainId", [], 1024) != "0xaa36a7":
+                raise ValueError("Unexpected registry chain")
+            if not confirmed.current() or self._circuit_state() == "open":
+                raise ChainRegistryUnavailableError("Registry verification unavailable")
+            params: list[object] = [
+                {"to": _REGISTRY, "data": "0x93f8a1dc"},
+                {"blockHash": confirmed.block_hash, "requireCanonical": True},
+            ]
+            count = len(confirmed.members)
+            result = await _public_result(client, 2, "eth_call", params, 1024 + count * 64)
+            members = _registry_members(result, count)
+            if members != confirmed.members:
+                raise ValueError("Registry membership mismatch")
+        if (
+            time.monotonic() >= deadline
+            or not confirmed.current()
+            or self._circuit_state() == "open"
+        ):
+            raise ChainRegistryUnavailableError("Registry verification unavailable")
+        logger.info("chain_registry_confirmed_set_verified")
+        return datetime.now(UTC)
+
+    async def _confirmed_at(
+        self,
+        confirmed: ConfirmedRegistry,
+        deadline: float,
+        refresh: bool,
+        address: str,
+    ) -> datetime:
+        # One validated manifest per screening request. Share only success within
+        # that request. Cancellation or failure releases the lock for the next reader.
+        verification = confirmed.refreshed if refresh else confirmed.verification
+        async with asyncio.timeout(deadline - time.monotonic()), verification.lock:
+            if (
+                time.monotonic() >= deadline
+                or not confirmed.current()
+                or self._circuit_state() == "open"
+            ):
+                raise ChainRegistryUnavailableError("Registry verification unavailable")
+            if refresh and address in verification.seen:
+                verification.observed_at = None
+                verification.seen.clear()
+            if verification.observed_at is None:
+                verification.observed_at = await self._verify_set(confirmed, deadline)
+            if refresh:
+                verification.seen.add(address)
+            return verification.observed_at
+
+    def _check_direct(self, key: tuple[str, str, str, str | None], expected: bool) -> None:
+        direct = self._cache.get(key)
+        if direct is not None and direct[1] != expected:
+            raise ChainRegistryConflictError("Conflicting direct registry observation")
+
     async def is_sanctioned(
-        self, address: str, chain: str, *, block_hash: str | None = None,
+        self,
+        address: str,
+        chain: str,
+        *,
+        block_hash: str | None = None,
     ) -> bool | None:
         value, _ = await self.observe(address, chain, block_hash=block_hash)
         return value
 
     async def observe(
-        self, address: str, chain: str, *, block_hash: str | None = None, refresh: bool = False,
+        self,
+        address: str,
+        chain: str,
+        *,
+        block_hash: str | None = None,
+        refresh: bool = False,
+        confirmed: ConfirmedRegistry | None = None,
     ) -> tuple[bool | None, datetime | None]:
         """读取 Sepolia RiskRegistry 的 isSanctioned(address)。
 
@@ -192,7 +399,12 @@ class ChainRegistryService:
             raise ValueError("Invalid block hash")
         key = (chain.lower(), settings.RISK_REGISTRY_ADDRESS.lower(), address.lower(), block_hash)
         cached = self._cache.get(key)
-        if not refresh and cached and time.monotonic() - cached[0] < self._cache_ttl:
+        if (
+            not refresh
+            and cached
+            and self._circuit_opened_at is None
+            and time.monotonic() - cached[0] < self._cache_ttl
+        ):
             return cached[1], cached[2]
 
         calldata = self._IS_SANCTIONED_SELECTOR + address.lower()[2:].rjust(64, "0")
@@ -221,16 +433,50 @@ class ChainRegistryService:
                 if remaining <= 0:
                     errors.append("request deadline exceeded")
                     break
+                archive = False
+                strict = (
+                    block_hash is not None
+                    and rpc_url == settings.SEPOLIA_RPC_URL == _PUBLIC_NODE
+                    and not settings.SEPOLIA_RPC_URLS
+                )
                 try:
-                    value = await self._rpc_call(rpc_url, payload, remaining)
-                except Exception as exc:
-                    errors.append(_safe_error(exc))
+                    try:
+                        value = await self._rpc_call(rpc_url, payload, remaining, strict=strict)
+                    except _PrunedStateError:
+                        if (
+                            confirmed is None
+                            or block_hash != confirmed.block_hash
+                            or block_hash == "0x" + "0" * 64
+                            or settings.RISK_REGISTRY_ADDRESS.lower() != _REGISTRY.lower()
+                        ):
+                            raise
+                        logger.warning("chain_registry_historical_state_unavailable")
+                        expected = address.lower() in confirmed.members
+                        self._check_direct(key, expected)
+                        archive = True
+                        observed_at = await self._confirmed_at(
+                            confirmed, deadline, refresh, address.lower()
+                        )
+                        self._check_direct(key, expected)
+                        self._record_success()
+                        # Keep public-set observations out of the direct-read cache.
+                        return expected, observed_at
+                except ChainRegistryConflictError:
+                    logger.warning("chain_registry_direct_conflict")
                     self._record_failure()
-                    logger.warning(
-                        "chain_registry_rpc_failed rpc=%s error=%s",
-                        _redact_url(rpc_url),
-                        _safe_error(exc),
-                    )
+                    raise
+                except Exception as exc:
+                    category = type(exc).__name__
+                    errors.append(category)
+                    self._record_failure()
+                    if archive:
+                        logger.warning("chain_registry_archive_failed category=%s", category)
+                    else:
+                        logger.warning(
+                            "chain_registry_rpc_failed rpc=%s category=%s",
+                            _redact_url(rpc_url),
+                            category,
+                        )
                     continue
                 self._record_success()
                 if len(self._cache) >= 10000:

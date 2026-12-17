@@ -1,6 +1,9 @@
-
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
@@ -10,19 +13,28 @@ from app.services import chain_registry_service as module
 from app.services.chain_registry_service import ChainRegistryService
 
 if TYPE_CHECKING:
-    from typing import Self
+    from typing import Any, Self
 
 ADDRESS = "0x175d44451403Edf28469dF03A9280c1197ADb92c"
+BLOCK = "0x" + "a1" * 32
+MEMBER = "0x" + "ab" * 20
+OTHER = "0x" + "cd" * 20
+PUBLIC = "https://ethereum-sepolia-rpc.publicnode.com"
+ARCHIVE = "https://sepolia.gateway.tenderly.co"
+PRUNED = {"code": -32000, "message": "state not available: historical state 0x" + "b2" * 32}
+_HTTP_CLIENT = httpx.AsyncClient
 
 
 class FakeResponse:
+    status_code = 200
+
     def __init__(self, body: dict[str, object]) -> None:
         self._body = body
 
     def raise_for_status(self) -> None:
         return None
 
-    def json(self) -> dict[str, object]:
+    def json(self, **_kwargs: object) -> dict[str, object]:
         return self._body
 
 
@@ -106,6 +118,8 @@ def test_rpc_logging_helpers_remove_credentials_and_urls() -> None:
     error = module._safe_error(RuntimeError("failed https://user:pass@example.com/v2/secret"))
     assert "example.com" not in error
     assert "secret" not in error
+    calldata = "0xdf592f7d" + ADDRESS[2:].zfill(64)
+    assert ADDRESS[2:] not in module._safe_error(RuntimeError(f"reverted {calldata}"))
 
 
 @pytest.mark.asyncio
@@ -113,6 +127,300 @@ async def test_repeated_rpc_failures_open_the_circuit_without_breaking_fallback(
     service = ChainRegistryService()
     FakeClient.responses = [RuntimeError("unavailable") for _ in range(6)]
     for _ in range(4):
-        with pytest.raises(module.ChainRegistryUnavailableError, match="All Sepolia RPC endpoints failed"):
+        with pytest.raises(
+            module.ChainRegistryUnavailableError, match="All Sepolia RPC endpoints failed"
+        ):
             await service.is_sanctioned(ADDRESS, "sepolia")
     assert len(FakeClient.calls) == 6
+
+
+def abi(*members: str) -> str:
+    return "0x" + f"{32:064x}{len(members):064x}" + "".join(a[2:].zfill(64) for a in members)
+
+
+@pytest.fixture
+def confirmed() -> module.ConfirmedRegistry:
+    now = datetime.now(UTC)
+    return module.ConfirmedRegistry(
+        BLOCK, frozenset({MEMBER, OTHER}), now - timedelta(hours=1), now + timedelta(hours=12)
+    )
+
+
+@pytest.fixture
+def nodes(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    state: dict[str, Any] = {
+        "calls": [],
+        "primary": {"jsonrpc": "2.0", "id": 1, "error": PRUNED},
+        "chain": {"jsonrpc": "2.0", "id": 1, "result": "0xaa36a7"},
+        "set": {"jsonrpc": "2.0", "id": 2, "result": abi(OTHER, MEMBER)},
+    }
+
+    async def reply(_transport: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        stage = "primary"
+        if request.url == httpx.URL(ARCHIVE):
+            stage = "chain" if payload["method"] == "eth_chainId" else "set"
+        state["calls"].append(stage)
+        if stage == state.get("stall_once"):
+            state.pop("stall_once")
+            state["entered"].set()
+            await state.get("resume", asyncio.Event()).wait()
+        if stage in state.get("delay", {}):
+            await asyncio.sleep(state["delay"][stage])
+        body = state[stage]
+        if isinstance(body, Exception):
+            raise body
+        if isinstance(body, bytes):
+            return httpx.Response(200, content=body)
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _HTTP_CLIENT)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URL", PUBLIC)
+    monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URLS", None)
+    monkeypatch.setattr(
+        module.settings, "RISK_REGISTRY_ADDRESS", "0x953f985f38f94d6159c0600d1f15D543895cE896"
+    )
+    return state
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        {"code": -32000, "message": "execution reverted"},
+        {**PRUNED, "code": -32001},
+        {**PRUNED, "code": -32000.0},
+        {**PRUNED, "message": str(PRUNED["message"]) + " extra"},
+        {**PRUNED, "message": str(PRUNED["message"])[:-1]},
+        {**PRUNED, "data": "unexpected"},
+    ],
+)
+async def test_archive_requires_exact_historical_state_error(
+    confirmed: module.ConfirmedRegistry, nodes: dict[str, Any], error: dict[str, object]
+) -> None:
+    nodes["primary"]["error"] = error
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await ChainRegistryService().observe(
+            MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed
+        )
+    assert nodes["calls"] == ["primary"]
+
+
+@pytest.mark.parametrize(
+    ("stage", "bad"),
+    [
+        ("primary", httpx.ConnectError("unavailable")),
+        ("primary", {"jsonrpc": "2.0", "id": True, "error": PRUNED}),
+        ("primary", {"jsonrpc": "2.0", "id": 1, "error": PRUNED, "result": "0x0"}),
+        ("chain", {"jsonrpc": "2.0", "id": 1, "result": "0x1"}),
+        ("chain", {"jsonrpc": "2.0", "id": 1, "result": 11155111}),
+        ("chain", {"jsonrpc": "2.0", "id": True, "result": "0xaa36a7"}),
+        ("set", {"jsonrpc": "2.0", "id": 2, "error": PRUNED, "result": abi(MEMBER, OTHER)}),
+        ("set", {"jsonrpc": "2.0", "id": 1, "result": abi(MEMBER, OTHER)}),
+        ("set", {"jsonrpc": "1.0", "id": 2, "result": abi(MEMBER, OTHER)}),
+        ("set", b'{"jsonrpc":"2.0","id":2,"id":2,"result":"' + abi(MEMBER, OTHER).encode() + b'"}'),
+        ("set", b" " * 2048),
+    ],
+)
+async def test_bad_rpc_responses_are_unavailable_and_count_once(
+    confirmed: module.ConfirmedRegistry, nodes: dict[str, Any], stage: str, bad: object
+) -> None:
+    nodes[stage] = bad
+    service = ChainRegistryService()
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await service.observe(MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    assert nodes["calls"][-1] == stage
+    assert service._failure_count == 1
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        "0x" + f"{64:064x}" + abi(MEMBER, OTHER)[66:],
+        abi(MEMBER, OTHER)[:66] + f"{3:064x}" + abi(MEMBER, OTHER)[130:],
+        abi(MEMBER, OTHER)[:130] + "1" + abi(MEMBER, OTHER)[131:],
+        abi(MEMBER, OTHER) + "00",
+        abi(MEMBER, OTHER)[:-2],
+        abi(MEMBER, OTHER)[:-2] + "gg",
+        abi(MEMBER, MEMBER),
+        abi(MEMBER, "0x" + "0" * 40),
+        abi(MEMBER),
+        abi(MEMBER, ADDRESS),
+        abi(MEMBER, OTHER, ADDRESS),
+    ],
+)
+async def test_archive_requires_complete_canonical_abi_and_exact_set_equality(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, result: str
+) -> None:
+    nodes["set"]["result"] = result
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await ChainRegistryService().observe(
+            MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed
+        )
+    assert nodes["calls"] == ["primary", "chain", "set"]
+
+
+async def test_archive_logs_no_member_data_and_does_not_cache_forced_reads(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, caplog: pytest.LogCaptureFixture
+) -> None:
+    service = ChainRegistryService()
+    caplog.set_level(logging.INFO, logger=module.__name__)
+    value, observed = await service.observe(
+        MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed
+    )
+    assert value and observed is not None
+    assert "chain_registry_confirmed_set_verified" in caplog.messages
+    assert all(value not in caplog.text for value in (MEMBER, OTHER, ADDRESS, BLOCK))
+    nodes["set"]["result"] = abi(MEMBER)
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await service.observe(
+            MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed, refresh=True
+        )
+    assert nodes["calls"] == ["primary", "chain", "set"] * 2
+    assert service._failure_count == 1
+
+
+async def test_cancelled_first_archive_read_does_not_cancel_the_waiting_reader(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry
+) -> None:
+    service = ChainRegistryService()
+    nodes.update(stall_once="set", entered=asyncio.Event())
+    first = asyncio.create_task(
+        service.observe(MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    )
+    await asyncio.wait_for(nodes["entered"].wait(), 2)
+    other = asyncio.create_task(
+        service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    )
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    value, observed = await asyncio.wait_for(other, 2)
+    assert value is False and observed is not None
+    assert nodes["calls"].count("set") == 2 and service._failure_count == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"jsonrpc": "2.0", "id": 1, "result": "0x0"},
+        {"jsonrpc": "2.0", "id": True, "result": "0x" + "0" * 64},
+        {"jsonrpc": "2.0", "id": 2, "result": "0x" + "0" * 64},
+        {"jsonrpc": "1.0", "id": 1, "result": "0x" + "0" * 64},
+        {"result": "0x" + "0" * 64},
+    ],
+)
+async def test_default_pinned_primary_cannot_report_a_malformed_negative(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, body: dict[str, object]
+) -> None:
+    nodes["primary"] = body
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await ChainRegistryService().observe(
+            ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed
+        )
+    assert nodes["calls"] == ["primary"]
+
+
+async def test_same_block_conflict_arriving_during_the_archive_read_is_preserved(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry
+) -> None:
+    service = ChainRegistryService()
+    nodes.update(stall_once="set", entered=asyncio.Event(), resume=asyncio.Event())
+    first = asyncio.create_task(
+        service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    )
+    await asyncio.wait_for(nodes["entered"].wait(), 2)
+    nodes["primary"] = {"jsonrpc": "2.0", "id": 1, "result": "0x" + f"{1:064x}"}
+    direct = await service.observe(
+        ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed, refresh=True
+    )
+    assert direct[0] is True
+    nodes["resume"].set()
+    with pytest.raises(module.ChainRegistryConflictError):
+        await first
+
+
+async def test_pruned_reads_share_total_deadline_but_not_another_callers_timeout(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module.settings, "CHAIN_READ_TIMEOUT", 1)
+    service = ChainRegistryService()
+    nodes.update(stall_once="set", entered=asyncio.Event(), delay={"primary": 0.5})
+    first = asyncio.create_task(
+        service.observe(MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    )
+    await asyncio.wait_for(nodes["entered"].wait(), 2)
+    del nodes["delay"]
+    second = asyncio.create_task(
+        service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    )
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await first
+    value, observed = await second
+    assert value is False and observed is not None and nodes["calls"].count("set") == 2
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "latest",
+        "no_manifest",
+        "wrong_block",
+        "custom_url",
+        "explicit_urls",
+        "custom_registry",
+        "stale",
+        "oversized",
+    ],
+)
+async def test_public_archive_is_disabled_outside_verified_default_scope(
+    case: str,
+    nodes: dict[str, Any],
+    confirmed: module.ConfirmedRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    if case == "custom_url":
+        monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URL", "https://rpc.example.test")
+    if case == "explicit_urls":
+        monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URLS", PUBLIC)
+    if case == "custom_registry":
+        monkeypatch.setattr(module.settings, "RISK_REGISTRY_ADDRESS", MEMBER)
+    if case == "stale":
+        confirmed = replace(confirmed, expires_at=datetime.now(UTC))
+    if case == "oversized":
+        confirmed = replace(confirmed, members=frozenset(f"0x{i:040x}" for i in range(1, 4098)))
+    block = "0x" + "12" * 32 if case == "wrong_block" else BLOCK
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await ChainRegistryService().observe(
+            MEMBER,
+            "sepolia",
+            block_hash=None if case == "latest" else block,
+            confirmed=None if case == "no_manifest" else confirmed,
+        )
+    assert nodes["calls"] == ["primary"]
+
+
+async def test_disabled_chain_and_open_circuit_do_not_attempt_archive(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = ChainRegistryService()
+    assert await service.observe(ADDRESS, "ethereum", block_hash=BLOCK, confirmed=confirmed) == (
+        None,
+        None,
+    )
+    monkeypatch.setattr(module.settings, "CHAIN_READ_FALLBACK_ENABLED", False)
+    assert await service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed) == (
+        None,
+        None,
+    )
+    monkeypatch.setattr(module.settings, "CHAIN_READ_FALLBACK_ENABLED", True)
+    nodes["set"]["result"] = abi(OTHER)
+    for _ in range(service.CIRCUIT_FAILURE_THRESHOLD):
+        with pytest.raises(module.ChainRegistryUnavailableError):
+            await service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    with pytest.raises(module.ChainRegistryUnavailableError, match="open"):
+        await service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    assert nodes["calls"] == ["primary", "chain", "set"] * service.CIRCUIT_FAILURE_THRESHOLD
