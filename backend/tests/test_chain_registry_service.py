@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 import httpx
@@ -116,3 +117,68 @@ async def test_repeated_rpc_failures_open_the_circuit_without_breaking_fallback(
         with pytest.raises(module.ChainRegistryUnavailableError, match="All Sepolia RPC endpoints failed"):
             await service.is_sanctioned(ADDRESS, "sepolia")
     assert len(FakeClient.calls) == 6
+
+
+_PIN = "0x" + "8d" * 32
+_MISSING_STATE: dict[str, object] = {"error": {"code": -32000, "message": "state not available: historical state unavailable"}}
+
+
+async def test_missing_history_recovers_at_the_same_canonical_block(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URLS", "https://rpc-one")
+    FakeClient.responses = [_MISSING_STATE, {"result": "0x01"}]
+    service = ChainRegistryService()
+    assert await service.is_sanctioned(ADDRESS, "sepolia", block_hash=_PIN) is True
+    assert await service.is_sanctioned(ADDRESS, "sepolia", block_hash=_PIN) is True
+    assert len(FakeClient.calls) == 2
+    for endpoint, payload in FakeClient.calls:
+        assert endpoint == "https://rpc-one"
+        params = payload["params"]
+        assert isinstance(params, list)
+        assert params[1] == {"blockHash": _PIN, "requireCanonical": True}
+
+
+async def test_missing_history_still_fails_closed_and_does_not_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URLS", "https://rpc-one")
+    FakeClient.responses = [_MISSING_STATE, _MISSING_STATE, {"result": "0x00"}]
+    service = ChainRegistryService()
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await service.is_sanctioned(ADDRESS, "sepolia", block_hash=_PIN)
+    assert len(FakeClient.calls) == 2
+    assert service._failure_count == 1
+    assert await service.is_sanctioned(ADDRESS, "sepolia", block_hash=_PIN) is False
+    assert len(FakeClient.calls) == 3
+
+
+@pytest.mark.parametrize(
+    ("block", "response"),
+    [
+        (None, _MISSING_STATE),
+        (_PIN, {"error": {"code": -32000, "message": "non-canonical block"}}),
+        (_PIN, {"error": {"code": -32005, "message": "rate limited"}}),
+        (_PIN, {"result": "malformed"}),
+    ],
+)
+async def test_other_failures_are_not_retried(
+    monkeypatch: pytest.MonkeyPatch, block: str | None, response: dict[str, object],
+) -> None:
+    monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URLS", "https://rpc-one")
+    FakeClient.responses = [response, {"result": "0x00"}]
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await ChainRegistryService().is_sanctioned(ADDRESS, "sepolia", block_hash=block)
+    assert len(FakeClient.calls) == 1
+
+
+async def test_prefer_an_existing_backup_to_repeating_the_first_call() -> None:
+    FakeClient.responses = [_MISSING_STATE, {"result": "0x01"}]
+    assert await ChainRegistryService().is_sanctioned(ADDRESS, "sepolia", block_hash=_PIN) is True
+    assert [url for url, _ in FakeClient.calls] == ["https://rpc-one", "https://rpc-two"]
+
+
+async def test_half_open_probe_does_not_repeat_a_failed_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URLS", "https://rpc-one")
+    service = ChainRegistryService()
+    service._circuit_opened_at = time.monotonic() - service.CIRCUIT_COOLDOWN_SECONDS - 1
+    FakeClient.responses = [_MISSING_STATE, {"result": "0x00"}]
+    with pytest.raises(module.ChainRegistryUnavailableError):
+        await service.is_sanctioned(ADDRESS, "sepolia", block_hash=_PIN)
+    assert len(FakeClient.calls) == 1

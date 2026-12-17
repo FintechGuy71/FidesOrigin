@@ -151,16 +151,36 @@ class ChainRegistryService:
 
     # ==================== 链读 ====================
 
-    async def _rpc_call(self, rpc_url: str, payload: dict[str, object], timeout: float) -> bool:
+    async def _rpc_call(
+        self, rpc_url: str, payload: dict[str, object], timeout: float, *, retry_history: bool,
+    ) -> bool:
         """执行一次 eth_call（受共享信号量与 deadline 约束）。"""
         client = await self._get_client()
         semaphore = self._semaphore
         if semaphore is None:
             raise RuntimeError("RPC client has been closed")
-        async with asyncio.timeout(timeout), semaphore:
-            response = await client.post(rpc_url, json=payload)
-        response.raise_for_status()
-        body = response.json()
+
+        async def read() -> dict[str, object]:
+            async with semaphore:
+                response = await client.post(rpc_url, json=payload)
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict):
+                raise RuntimeError("Invalid eth_call response")
+            return data
+
+        # A provider pool can briefly route a pinned read to a node without
+        # history. One repeat must use the same canonical hash and deadline.
+        async with asyncio.timeout(timeout):
+            body = await read()
+            error = body.get("error")
+            if (
+                retry_history and isinstance(error, dict) and error.get("code") == -32000
+                and str(error.get("message", "")).startswith("state not available: historical state")
+            ):
+                await asyncio.sleep(0.05)
+                body = await read()
+
         if "error" in body:
             raise RuntimeError(str(body["error"]))
         result = body.get("result")
@@ -216,13 +236,17 @@ class ChainRegistryService:
 
         errors: list[str] = []
         try:
-            for rpc_url in self._rpc_urls():
+            urls = self._rpc_urls()
+            retry_history = block_hash is not None and len(urls) == 1 and not self._half_open_probe_active
+            for rpc_url in urls:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     errors.append("request deadline exceeded")
                     break
                 try:
-                    value = await self._rpc_call(rpc_url, payload, remaining)
+                    value = await self._rpc_call(
+                        rpc_url, payload, remaining, retry_history=retry_history,
+                    )
                 except Exception as exc:
                     errors.append(_safe_error(exc))
                     self._record_failure()
