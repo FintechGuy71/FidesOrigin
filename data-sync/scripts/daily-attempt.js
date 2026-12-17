@@ -72,7 +72,7 @@ async function admission(db, env) {
     // consume this slot, even though it has no row in the attempts table.
     const { rowCount } = await db.query(`
       INSERT INTO daily_sync_attempts (chain, run_id, schedule_day, status, started_at)
-      SELECT $1::varchar(50), $2::text, $3::date, 'started', statement_timestamp()
+      SELECT $1::varchar(50), $2::text, $3::date, 'started', $5::timestamptz
       WHERE NOT EXISTS (
         SELECT FROM daily_sync_attempts
         WHERE chain = $1 AND status IN ('started', 'failed')
@@ -91,7 +91,7 @@ async function admission(db, env) {
             AND live.manifest->>'run_id' = prior.run_id
             AND live.activated_at BETWEEN prior.started_at AND prior.finished_at
         )
-      )) ON CONFLICT DO NOTHING`, [chain, env.GITHUB_RUN_ID, timing.day, cycle]);
+      )) ON CONFLICT DO NOTHING`, [chain, env.GITHUB_RUN_ID, timing.day, cycle, row.stamp]);
     if (rowCount === 1) return { ...timing, admitted: true };
     if (timing.day && rowCount === 0) {
       const { rows } = await db.query(`

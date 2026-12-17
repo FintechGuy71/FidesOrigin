@@ -60,7 +60,8 @@ function db({ duplicate, active, changed = 1, prior = false, writable = true } =
     }
     if (sql.includes('clock_timestamp()')) return { rows: [{ stamp: new Date(clock) }] };
     if (key === 'INSERT') {
-      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17']);
+      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17', new Date(clock)]);
+      assert.match(sql, /'started', \$5::timestamptz/);
       assert.match(sql, /ON CONFLICT DO NOTHING/);
       assert.equal(operations.includes('LOCK'), true);
       return { rowCount: duplicate || prior ? 0 : 1 };
