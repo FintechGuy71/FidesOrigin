@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import stats from "../test/visual/public-stats.json" with { type: "json" };
 import screeningTotals from "../test/visual/protocol-stats.json" with { type: "json" };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,7 +36,6 @@ const routes = htmlFiles.map(file => {
   return `/${relative.slice(0, -".html".length)}`;
 }).sort().filter(route => !requestedRoutes.size || requestedRoutes.has(route));
 
-const stats = { risk_addresses_total: 5348, risk_addresses_high: 132, monitored_transactions: 0, blocked_today: 0, generated_at: "2026-11-28T10:00:00+00:00" };
 const dashboardStats = {
   today_blocked: { value: 12, change: 4 }, risk_addresses: { value: 5348, change: -2 },
   compliance_rate: { value: 98.7, change: 1.2 }, monitored_transactions: { value: 1200, change: 8 },
@@ -43,7 +43,7 @@ const dashboardStats = {
 };
 
 async function mockNetwork(page) {
-  await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(stats) }));
+  await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...stats, generated_at: new Date().toISOString() }) }));
   await page.route("**/api/v1/auth/me", route => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
   await page.route("**/api/v1/dashboard/stats", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ stats: dashboardStats }) }));
   await page.route("**/api/v1/dashboard/events", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ events: [] }) }));

@@ -1,15 +1,19 @@
-/* ⚠ 本文件由 scripts/fetch-metrics.mjs 生成，请勿手改。
-   数据源：公开统计 API（数据库情报）+ Sepolia Subgraph（链上当前档案）。
-   最近成功拉取：2026-12-16T14:59:37.167284+00:00 */
+/* ⚠ 由 scripts/fetch-metrics.mjs 生成。Sepolia 有来源标签的去重地址及链上档案快照。 */
 export const siteMetrics = {
-  /** 风险情报库记录数（address_risks 全量），非链上档案数 */
-  riskAddresses: "5,364",
-  /** Sepolia RiskRegistry 当前存在的链上档案数，经 Subgraph 全集分页 */
-  onchainProfiles: "147",
-  /** 已监控交易总数（transactions 全量） */
-  txMonitored: "0",
-  /** 今日高危拦截数（risk_events 今日 HIGH/CRITICAL） */
-  alertsToday: "0",
-  /** 最近完整拉取时间 */
-  generatedAt: "2026-12-16T14:59:37.167284+00:00",
+  "methodology": "sepolia-tagged-v1",
+  "riskAddresses": "2,674",
+  "highRiskAddresses": "144",
+  "sanctionsAddresses": "144",
+  "phishingAddresses": "2,530",
+  "overlapAddresses": "0",
+  "sources": {
+    "ofac": "127",
+    "uksl": "6",
+    "opensanctions": "144",
+    "scam_sniffer": "2,530"
+  },
+  "onchainProfiles": "147",
+  "txMonitored": "0",
+  "alertsToday": "0",
+  "generatedAt": "2026-12-17T16:18:21.779320+00:00"
 } as const;

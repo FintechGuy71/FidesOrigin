@@ -6,7 +6,8 @@
    - 链上档案数：Subgraph riskProfiles 的 keyset 分页全集。
    - 任一来源失败时保留上次完整快照；首次克隆仅使用明确的未知值。
    ================================================================ */
-import { writeFileSync, existsSync } from "node:fs";
+import { writeFileSync, readFileSync } from "node:fs";
+import { formatMetrics, parseMetricsSnapshot, parsePublicStats, unavailableMetrics } from "../lib/public-metrics.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -24,8 +25,6 @@ const SUBGRAPH_ENDPOINT =
 // 与公开只读网关的 25s 冷启动 + 单次重试窗口对齐，避免过早重复请求。
 const TIMEOUT_MS = 65000;
 const MAX_ONCHAIN_PROFILES = 100000;
-
-const fmt = (n) => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n.toLocaleString("en-US") : null);
 
 async function fetchJson(url, options = {}) {
   const controller = new AbortController();
@@ -47,7 +46,7 @@ async function fetchStats() {
   let lastError;
   for (const endpoint of STATS_ENDPOINTS) {
     try {
-      return await fetchJson(endpoint);
+      return parsePublicStats(await fetchJson(endpoint));
     } catch (error) {
       lastError = error;
       console.warn(`[fetch-metrics] statistics route failed: ${error.message}`);
@@ -84,66 +83,42 @@ async function fetchOnchainProfileCount() {
   }
 }
 
-function render({ riskAddresses, onchainProfiles, txMonitored, alertsToday, generatedAt }) {
-  return `/* ⚠ 本文件由 scripts/fetch-metrics.mjs 生成，请勿手改。
-   数据源：公开统计 API（数据库情报）+ Sepolia Subgraph（链上当前档案）。
-   最近成功拉取：${generatedAt} */
-export const siteMetrics = {
-  /** 风险情报库记录数（address_risks 全量），非链上档案数 */
-  riskAddresses: "${riskAddresses}",
-  /** Sepolia RiskRegistry 当前存在的链上档案数，经 Subgraph 全集分页 */
-  onchainProfiles: "${onchainProfiles}",
-  /** 已监控交易总数（transactions 全量） */
-  txMonitored: "${txMonitored}",
-  /** 今日高危拦截数（risk_events 今日 HIGH/CRITICAL） */
-  alertsToday: "${alertsToday}",
-  /** 最近完整拉取时间 */
-  generatedAt: "${generatedAt}",
-} as const;
+function render(metrics) {
+  return `/* ⚠ 由 scripts/fetch-metrics.mjs 生成。Sepolia 有来源标签的去重地址及链上档案快照。 */
+export const siteMetrics = ${JSON.stringify(metrics, null, 2)} as const;
 `;
 }
 
+function previousSnapshot() {
+  try {
+    const source = readFileSync(OUT, "utf8");
+    const match = source.match(/export const siteMetrics = (\{[\s\S]*\}) as const;\s*$/);
+    if (match) return parseMetricsSnapshot(JSON.parse(match[1]));
+  } catch {
+    // Unsupported, corrupt and pre-methodology snapshots are never used as evidence.
+  }
+  return null;
+}
+
 async function main() {
+  const previous = previousSnapshot();
+  let snapshot;
   try {
     const [data, onchainCount] = await Promise.all([fetchStats(), fetchOnchainProfileCount()]);
-    const riskAddresses = fmt(data.risk_addresses_total);
-    const onchainProfiles = fmt(onchainCount);
-    const txMonitored = fmt(data.monitored_transactions);
-    const alertsToday = fmt(data.blocked_today);
-    if (!riskAddresses || !onchainProfiles || !txMonitored || !alertsToday) {
-      throw new Error("unexpected payload shape");
+    snapshot = formatMetrics(data, onchainCount);
+    if (previous && Date.parse(previous.generatedAt) > Date.parse(snapshot.generatedAt)) {
+      throw new Error("Statistics endpoint returned an older observation");
     }
-    writeFileSync(
-      OUT,
-      render({
-        riskAddresses,
-        onchainProfiles,
-        txMonitored,
-        alertsToday,
-        generatedAt: data.generated_at ?? new Date().toISOString(),
-      }),
-      "utf8"
-    );
-    console.log(`[fetch-metrics] updated: intelligence=${riskAddresses} onchain=${onchainProfiles} tx=${txMonitored} alerts=${alertsToday}`);
-  } catch (err) {
-    if (existsSync(OUT)) {
-      console.warn(`[fetch-metrics] fetch failed (${err.message}) — keeping the last complete metrics snapshot`);
-    } else {
-      writeFileSync(
-        OUT,
-        render({
-          riskAddresses: "—",
-          onchainProfiles: "—",
-          txMonitored: "—",
-          alertsToday: "—",
-          generatedAt: "unavailable (never fetched)",
-        }),
-        "utf8"
-      );
-      console.warn("[fetch-metrics] fetch failed — wrote explicit unknown values, never fabricated counts");
+    console.log(`[fetch-metrics] updated: tagged=${snapshot.riskAddresses} onchain=${snapshot.onchainProfiles} asOf=${snapshot.generatedAt}`);
+  } catch (error) {
+    if (previous) {
+      console.warn(`[fetch-metrics] ${error.message} — keeping validated snapshot from ${previous.generatedAt}`);
+      return;
     }
+    snapshot = unavailableMetrics;
+    console.warn(`[fetch-metrics] ${error.message} — no verified snapshot available`);
   }
-  /* 自然返回，避免 Windows + 代理运行时强退触发 libuv 句柄关闭问题。 */
+  writeFileSync(OUT, render(snapshot), "utf8");
 }
 
 await main();

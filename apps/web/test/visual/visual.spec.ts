@@ -1,3 +1,4 @@
+import publicStats from "./stats-sample";
 import { test, expect, type Page } from "@playwright/test";
 import { siteMetrics } from "../../i18n/metrics.generated";
 
@@ -19,13 +20,7 @@ async function stabilize(page: Page) {
   await page.route("**/api/v1/public/stats*", route => route.fulfill({
     status: 200,
     contentType: "application/json",
-    body: JSON.stringify({
-      risk_addresses_total: 5348,
-      risk_addresses_high: 132,
-      monitored_transactions: 0,
-      blocked_today: 0,
-      generated_at: "2026-11-23T22:45:08+00:00",
-    }),
+    body: JSON.stringify(publicStats),
   }));
   await page.route("**/api/v1/public/onchain-profiles*", route => route.fulfill({
     status: 200,
@@ -106,7 +101,7 @@ test("behavior: metrics retain an honest cached snapshot on API failure", async 
   /* 断言值必须取自构建期快照，不能写字面量：prebuild 的 fetch-metrics 会按线上数据
      重写 metrics.generated.ts，库每增长一条记录，硬编码的 "5,348" 就会让所有 PR 的
      visual 必挂（本 PR 遇到的就是 5348 → 5349）。 */
-  await expect(page.getByText(siteMetrics.riskAddresses, { exact: true })).toBeVisible();
+  await expect(page.locator("[data-risk-total]")).toHaveText(siteMetrics.riskAddresses);
   await expect(page.getByText(siteMetrics.onchainProfiles, { exact: true })).toBeVisible();
 });
 

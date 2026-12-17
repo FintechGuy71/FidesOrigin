@@ -1,3 +1,4 @@
+import publicStats from "./public-stats.json" with { type: "json" };
 /* 极简静态服务器 —— 供 Playwright webServer 托管 out/ 产物。
    零依赖（node 内置 http），避免 CI 再装 serve/python。 */
 import { createServer } from "node:http";
@@ -47,10 +48,7 @@ createServer(async (req, res) => {
   const pathname = new URL(req.url || '/', 'http://visual.local').pathname;
   if (pathname === '/api/v1/public/stats' && process.env.VISUAL_AUDIT_MODE === 'true') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify({
-      risk_addresses_total: 5348, risk_addresses_high: 132, monitored_transactions: 0,
-      blocked_today: 0, generated_at: '2026-11-28T10:00:00+00:00',
-    }));
+    res.end(JSON.stringify({ ...publicStats, generated_at: new Date().toISOString() }));
     return;
   }
   if (pathname === '/api/v1/public/onchain-profiles' && process.env.VISUAL_AUDIT_MODE === 'true') {

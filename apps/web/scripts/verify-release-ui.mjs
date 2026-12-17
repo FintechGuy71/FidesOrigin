@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { EVIDENCE_VERSION, RELEASE_EVIDENCE_URL, RELEASE_URL } from '../lib/verification-release.mjs';
 import { checkEvidenceLinks, verifyEvidenceArchive } from './verify-evidence.mjs';
 import { readRiskCount } from './wait-production.mjs';
+import { parsePublicStats } from '../lib/public-metrics.mjs';
 import decision from '../../api/lib/decision.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -87,16 +88,30 @@ async function screenshot(page, filename, fullPage = false) {
   result.screenshots.push(target);
 }
 
-async function openHome(browser, name, locale, viewport, expected, image) {
-  const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
-  const page = await context.newPage();
-  await observe(page, name);
+// Compare each page to its own response, including method, source arithmetic and time.
+function observePublicStats(page) {
   let stats;
   page.on('response', response => {
     if (response.ok() && new URL(response.url()).pathname === '/api/v1/public/stats') {
       stats = response.json().catch(() => null);
     }
   });
+  return async () => {
+    const status = await readMetrics(page);
+    assert.equal(status, 'live', `${page.url()} did not obtain live metrics`);
+    const observed = parsePublicStats(await stats);
+    const recorded = result.metrics[page.url()];
+    assert.equal(recorded.updatedAt, observed.generated_at, 'Statistics timestamp differs from its source');
+    recorded.evidence = observed;
+    return observed.risk_addresses_total;
+  };
+}
+
+async function openHome(browser, name, locale, viewport, expected, image) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  await observe(page, name);
+  const readTotal = observePublicStats(page);
   const response = await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   const peer = await response.serverAddr();
   const edge = (await response.headerValue('cf-ray'))?.split('-').pop();
@@ -108,9 +123,7 @@ async function openHome(browser, name, locale, viewport, expected, image) {
   for (const text of expected) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
-  const status = await readMetrics(page);
-  assert.equal(status, 'live', `${name} did not obtain live metrics`);
-  const renderedCounts = [await readRiskCount(page, (await stats)?.risk_addresses_total)];
+  const renderedCounts = [await readRiskCount(page, await readTotal())];
   for (const text of ['<50ms', '6 Networks', '6 条网络', '6 ネットワーク', 'RiskRegistryV2', '0xdA4D86D812b4AdF3e0023a6D4b1FF20139abD3b3']) {
     assert.strictEqual(await page.getByText(text, { exact: false }).count(), 0, `${name} contains retired claim ${text}`);
   }
@@ -143,12 +156,15 @@ async function openVerification(browser, name, locale, viewport, expected, image
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
   await observe(page, name);
+  const readTotal = observePublicStats(page);
   await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.evaluate(() => document.fonts.ready);
   for (const text of expected) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
-  await readMetrics(page);
+  const expectedCount = (await readTotal()).toLocaleString('en-US');
+  const counter = page.locator('.verification-panels .fio-num').first();
+  assert.equal((await counter.textContent())?.trim(), expectedCount, `${name} has an incorrect sourced count`);
   for (const address of Object.values(CONTRACTS)) {
     const href = `https://sepolia.etherscan.io/address/${address}`;
     assert.strictEqual(await page.locator(`a[href="${href}"]`).count(), 1, `${name} missing current contract ${address}`);
@@ -290,10 +306,10 @@ const browser = await chromium.launch({
   ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 try {
-  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Risk intelligence records', 'On-chain profiles · Sepolia', 'Automated verification cycle'], 'desktop-en.jpg');
-  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['风险情报记录', '链上档案 · Sepolia', '自动验证周期'], 'mobile-cn.jpg');
-  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['風險情報記錄', '鏈上檔案 · Sepolia', '自動驗證週期']);
-  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['リスク情報レコード', 'オンチェーンプロファイル · Sepolia', '自動検証サイクル']);
+  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Risk-tagged addresses', 'On-chain profiles · Sepolia', 'Automated verification cycle'], 'desktop-en.jpg');
+  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['有来源的风险地址', '链上档案 · Sepolia', '自动验证周期'], 'mobile-cn.jpg');
+  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['有來源的風險地址', '鏈上檔案 · Sepolia', '自動驗證週期']);
+  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['出典付きリスクアドレス', 'オンチェーンプロファイル · Sepolia', '自動検証サイクル']);
 
   await openVerification(browser, 'verification-en', '/verification', { width: 1440, height: 1000 }, ['Public Verification', 'Current Sepolia deployments', 'Download evidence bundle'], 'verification-en.jpg');
   await openVerification(browser, 'verification-cn', '/cn/verification', { width: 1280, height: 900 }, ['公开验证中心', '当前 Sepolia 合约部署', '下载验证证据包'], 'verification-cn.jpg');

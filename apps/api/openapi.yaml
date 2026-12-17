@@ -12,6 +12,7 @@ info:
     Response schemas follow the backend models and controllers. GET /v1/rules
     reshapes pagination, POST /v1/risk/batch-check combines error lists, and
     GET /v1/public/risk-check translates built-in risk factor descriptions.
+    GET /v1/public/stats validates and returns only the documented aggregates.
 
     Base URL note: the serverless functions live under /api/**, and
     apps/api/vercel.json additionally rewrites /v1/:path* to /api/v1/:path*.
@@ -275,13 +276,15 @@ paths:
     get:
       summary: Public Aggregate Statistics (keyless)
       description: |
-        Aggregate counters for the marketing site. Proxies to backend
-        GET /api/v1/public/stats and returns the body verbatim.
+        The website uses sepolia-tagged-v1. Older, unversioned results counted
+        database rows across all networks, including unmatched queries. Do not
+        compare those totals directly with the new, deduplicated address counts.
 
-        Exposes totals only - no address-level or event-level detail. GET-only, global
-        60/min/IP + endpoint 20/min/IP, CORS-whitelisted origins. Successful responses
-        carry Cache-Control: public, max-age=60, stale-while-revalidate=300; error
-        responses are no-store so a 5xx body is never cached at the edge.
+        GET only. Global limit 60/min/IP and endpoint limit 20/min/IP. The gateway
+        validates the upstream aggregates before caching and returns no addresses
+        or individual events. Successful responses allow up to 60 seconds of
+        freshness and 300 seconds of stale-while-revalidate. Upstream errors
+        and inconsistent aggregates are never cached.
       operationId: getPublicStats
       tags:
         - Public Statistics
@@ -299,6 +302,12 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '502':
+          description: Missing, unversioned or inconsistent statistics from the backend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -1507,30 +1516,85 @@ components:
 
     PublicStats:
       type: object
+      additionalProperties: false
+      description: |
+        Count each valid Sepolia address (0x plus 40 hexadecimal digits) once
+        after lowercasing. Eligible rows have status CONFIRMED, a score greater
+        than 0 and at most 100, a level of LOW, MEDIUM, HIGH or CRITICAL, and
+        a matching source and category tag. Unmatched lookups and static fallback
+        tags do not qualify. Counts reflect tags stored in the database. Source
+        lists can change independently of the latest import. A sanctions-related
+        tag alone cannot establish a sanctions match. A separate community
+        signal may count even without a sanctions list match.
       required:
-        [
-          risk_addresses_total,
-          risk_addresses_high,
-          monitored_transactions,
-          blocked_today,
-          generated_at,
-        ]
+        - methodology
+        - risk_addresses_total
+        - risk_addresses_high
+        - sanctions_addresses
+        - phishing_addresses
+        - overlap_addresses
+        - sources
+        - monitored_transactions
+        - blocked_today
+        - generated_at
       properties:
+        methodology:
+          type: string
+          enum: [sepolia-tagged-v1]
         risk_addresses_total:
           type: integer
-          description: Rows in address_risks.
+          minimum: 0
+          description: sanctions_addresses + phishing_addresses - overlap_addresses.
         risk_addresses_high:
           type: integer
-          description: Rows in address_risks with risk_level HIGH or CRITICAL.
+          minimum: 0
+          description: Eligible addresses rated HIGH or CRITICAL, a subset of risk_addresses_total.
+        sanctions_addresses:
+          type: integer
+          minimum: 0
+          description: Distinct addresses tagged sanctioned and at least one of OFAC_SDN_ADVANCED, HMT_OFSI or OPEN_SANCTIONS.
+        phishing_addresses:
+          type: integer
+          minimum: 0
+          description: Distinct addresses tagged scam and SCAM_SNIFFER.
+        overlap_addresses:
+          type: integer
+          minimum: 0
+          description: Addresses counted in both sanctions_addresses and phishing_addresses.
+        sources:
+          type: object
+          additionalProperties: false
+          description: Distinct eligible addresses per source. One address can appear in multiple sources.
+          required: [ofac, uksl, opensanctions, scam_sniffer]
+          properties:
+            ofac:
+              type: integer
+              minimum: 0
+              description: OFAC_SDN_ADVANCED.
+            uksl:
+              type: integer
+              minimum: 0
+              description: HMT_OFSI (UK Sanctions List).
+            opensanctions:
+              type: integer
+              minimum: 0
+              description: OPEN_SANCTIONS.
+            scam_sniffer:
+              type: integer
+              minimum: 0
+              description: SCAM_SNIFFER. Equal to phishing_addresses.
         monitored_transactions:
           type: integer
+          minimum: 0
           description: Rows in transactions.
         blocked_today:
           type: integer
+          minimum: 0
           description: HIGH/CRITICAL rows in risk_events detected since 00:00 UTC.
         generated_at:
           type: string
           format: date-time
+          description: Time the database statistics were aggregated. Each feed has its own collection schedule.
 
     PublicOnchainProfiles:
       type: object
