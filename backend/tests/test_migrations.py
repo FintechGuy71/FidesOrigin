@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import date
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -295,6 +296,30 @@ class TestMigrationPerformance:
             assert elapsed < 1.0
 
 
+async def test_daily_attempts_allow_manual_retries_but_only_one_natural_run_per_chain_day(
+    db_session: AsyncSession,
+) -> None:
+    assert await db_session.scalar(text("SELECT to_regclass('daily_sync_attempts')::text"))
+    insert = text("""
+        INSERT INTO daily_sync_attempts(chain,run_id,schedule_day,status)
+        VALUES (:chain,:run_id,CAST(:day AS date),:status)
+        RETURNING started_at IS NOT NULL AND finished_at IS NULL AND version IS NULL
+    """)
+    row = {"chain": "sepolia", "run_id": "a", "day": date(2026, 12, 17), "status": "started"}
+    assert await db_session.scalar(insert, row)
+    for bad in [
+        {**row, "run_id": "b"},
+        {**row, "day": None},
+        {**row, "run_id": "c", "day": None, "status": "unknown"},
+    ]:
+        with pytest.raises(IntegrityError):
+            async with db_session.begin_nested():
+                await db_session.execute(insert, bad)
+    for key in ["manual-1", "manual-2"]:
+        await db_session.execute(insert, {**row, "day": None, "run_id": key})
+    await db_session.execute(insert, {**row, "chain": "ethereum"})
+
+
 async def test_daily_releases_hold_one_confirmed_version_per_network(
     db_session: AsyncSession,
 ) -> None:
@@ -358,6 +383,19 @@ def test_alembic_downgrade_chain_renders_offline() -> None:
         "alembic downgrade head:base --sql 失败:\n" + result.stdout + "\n" + result.stderr
     )
     # 链必须真的回退到 base：每个 revision 都要出现一次 downgrade 记录。
-    for revision in ("010", "009", "008", "007", "006", "005", "004", "003", "002", "001", "000000000000"):
+    for revision in (
+        "011",
+        "010",
+        "009",
+        "008",
+        "007",
+        "006",
+        "005",
+        "004",
+        "003",
+        "002",
+        "001",
+        "000000000000",
+    ):
         marker = "Running downgrade " + revision + " ->"
         assert marker in result.stderr, (revision, result.stderr[-2000:])
