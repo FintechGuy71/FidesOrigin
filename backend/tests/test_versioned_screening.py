@@ -117,6 +117,152 @@ def rpc(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return state
 
 
+@pytest.fixture
+def archive_rpc(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    state: dict[str, Any] = {"primary": [], "archive": []}
+
+    async def reply(_transport: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        if request.url.host == "ethereum-sepolia-rpc.publicnode.com":
+            state["primary"].append(payload)
+            error = {
+                "code": -32000,
+                "message": "state not available: historical state 0x" + "f" * 64,
+            }
+            body = {"jsonrpc": "2.0", "id": 1, "error": error}
+            if payload["params"][0]["data"].endswith(state.get("direct_conflict", "disabled")):
+                body = {"jsonrpc": "2.0", "id": 1, "result": "0x" + f"{state.get('flag', 0):064x}"}
+            return httpx.Response(200, json=body)
+        state["archive"].append(request)
+        result = (
+            "0xaa36a7"
+            if payload["method"] == "eth_chainId"
+            else ("0x" + f"{32:064x}{1:064x}" + HIT[2:].zfill(64))
+        )
+        return httpx.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": payload["id"], "result": result},
+            headers={"Set-Cookie": "test=should_not_be_forwarded"},
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    monkeypatch.setattr(registry.settings, "CHAIN_READ_FALLBACK_ENABLED", True)
+    monkeypatch.setattr(registry.settings, "SEPOLIA_RPC_URLS", None)
+    monkeypatch.setattr(
+        registry.settings, "SEPOLIA_RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com"
+    )
+    monkeypatch.setattr(
+        registry.settings, "RISK_REGISTRY_ADDRESS", "0x953f985f38f94d6159c0600d1f15D543895cE896"
+    )
+    monkeypatch.setattr(registry.chain_registry_service, "_cache", {})
+    monkeypatch.setattr(registry.chain_registry_service, "_circuit_opened_at", None)
+    monkeypatch.setattr(registry.chain_registry_service, "_failure_count", 0)
+    return state
+
+
+async def test_pruned_confirmed_read_verifies_the_public_set_without_a_user_query(
+    client: httpx.AsyncClient, db_session: AsyncSession, archive_rpc: dict[str, Any]
+) -> None:
+    await activate_legacy_ofac(db_session, manifest())
+    for address, status, action in ((MISS, "no_match", "allow"), (HIT, "match", "block")):
+        before = datetime.now(UTC)
+        response = await client.get(
+            f"/api/v1/address/{address}/risk?chain=sepolia&force_refresh=true"
+        )
+        assert response.status_code == 200, response.text
+        check = response.json()["screening"]
+        assert (check["list_status"], check["action"]) == (status, action)
+        assert check["registry_flag"] is (address == HIT)
+        assert before <= datetime.fromisoformat(check["registry_read_at"]) <= datetime.now(UTC)
+        assert not check["reason_codes"] and not check["degraded"]
+    assert len(archive_rpc["primary"]) == 2
+    assert len(archive_rpc["archive"]) == 4
+    for request in archive_rpc["archive"]:
+        assert request.url == httpx.URL("https://sepolia.gateway.tenderly.co")
+        assert request.method == "POST"
+        assert not {"authorization", "cookie", "x-api-key", "referer"}.intersection(request.headers)
+        body = json.loads(request.content)
+        if body["method"] == "eth_chainId":
+            assert body["params"] == []
+        else:
+            assert body["method"] == "eth_call"
+            assert body["params"] == [
+                {"to": "0x953f985f38f94d6159c0600d1f15D543895cE896", "data": "0x93f8a1dc"},
+                {"blockHash": BLOCK, "requireCanonical": True},
+            ]
+        assert MISS[2:] not in request.content.decode() and HIT[2:] not in request.content.decode()
+
+
+@pytest.mark.parametrize("address", [HIT, MISS])
+async def test_pruned_refresh_never_overrides_an_existing_direct_conflict(
+    client: httpx.AsyncClient, db_session: AsyncSession, archive_rpc: dict[str, Any], address: str
+) -> None:
+    await activate_legacy_ofac(db_session, manifest())
+    url = f"/api/v1/address/{address}/risk?chain=sepolia&force_refresh=true"
+    archive_rpc.update(direct_conflict=address[2:], flag=int(address == MISS))
+    first = (await client.get(url)).json()["screening"]
+    assert first["quality"] == "conflict" and "registry_conflict" in first["reason_codes"]
+    del archive_rpc["direct_conflict"]
+    second = (await client.get(url)).json()["screening"]
+    assert second["quality"] == "conflict" and "registry_conflict" in second["reason_codes"]
+    assert second["registry_read_at"] is None and second["registry_flag"] is None
+    assert second["list_status"] == "unknown" and second["action"] != "allow"
+    assert len(archive_rpc["primary"]) == 2 and not archive_rpc["archive"]
+
+
+@pytest.mark.parametrize("operation", ["screen", "transfer"])
+async def test_pruned_batch_reuses_only_its_own_verified_set_and_keeps_direct_conflicts(
+    client: httpx.AsyncClient, db_session: AsyncSession, archive_rpc: dict[str, Any], operation: str
+) -> None:
+    await activate_legacy_ofac(db_session, manifest())
+    archive_rpc["direct_conflict"] = HIT[2:]
+    batch = await client.post(
+        "/api/v1/address/batch-check",
+        json={
+            "chainId": 11155111,
+            "addresses": [HIT, MISS, COMMUNITY, REVIEW],
+            "operation": operation,
+            "asset": "native",
+        },
+    )
+    assert batch.status_code == 200, batch.text
+    hit, miss, community, review = [r["screening"] for r in batch.json()["results"]]
+    assert hit["quality"] == "conflict" and "registry_conflict" in hit["reason_codes"]
+    assert miss["action"] == ("allow" if operation == "screen" else "review")
+    assert community["action"] == "review"
+    assert miss["registry_read_at"] == community["registry_read_at"]
+    assert "source_review_required" in review["reason_codes"] and review["registry_flag"] is None
+    assert len(archive_rpc["primary"]) == 4 and len(archive_rpc["archive"]) == 2
+    second = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia")
+    assert second.json()["screening"]["registry_read_at"] != miss["registry_read_at"]
+    assert len(archive_rpc["archive"]) == 4
+
+
+@pytest.mark.parametrize("case", ["pending", "incomplete", "stale", "review", "invalid"])
+async def test_pruned_primary_does_not_send_archive_calls_for_unverified_evidence(
+    case: str, client: httpx.AsyncClient, db_session: AsyncSession, archive_rpc: dict[str, Any]
+) -> None:
+    data = manifest()
+    if case == "pending":
+        db_session.add(
+            DailySyncRelease(chain="sepolia", version="f" * 64, status="prepared", manifest={})
+        )
+    elif case == "incomplete":
+        data.update(complete=False, pending_removals=[MISS])
+    elif case == "stale":
+        data["expires_at"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    elif case == "review":
+        data["members"][HIT]["review"] = True
+    elif case == "invalid":
+        data["sources"]["ofac"]["digest"] = "f" * 64
+    await activate_legacy_ofac(db_session, data)
+    response = await client.get(f"/api/v1/address/{HIT}/risk?chain=sepolia&force_refresh=true")
+    check = response.json()["screening"]
+    assert check["action"] != "allow" and check["list_status"] == "unknown"
+    assert check["registry_flag"] is None and check["registry_read_at"] is None
+    assert len(archive_rpc["primary"]) == 1 and not archive_rpc["archive"]
+
+
 async def test_membership_and_absence_are_limited_to_one_verified_snapshot(
     client: httpx.AsyncClient,
     db_session: AsyncSession,

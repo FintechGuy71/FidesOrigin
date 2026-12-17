@@ -15,7 +15,9 @@ from app.core.exceptions import ConflictException
 from app.models import DailySyncRelease
 from app.schemas import ScreeningEvidence
 from app.services.chain_registry_service import (
+    ChainRegistryConflictError,
     ChainRegistryUnavailableError,
+    ConfirmedRegistry,
     chain_registry_service,
 )
 from app.services.screening import digest
@@ -122,6 +124,7 @@ class DailyEvidence:
     manifest: _Manifest | None = None
     community: frozenset[str] | None = None
     revision: tuple[str, str, bool] | None = None
+    confirmed: ConfirmedRegistry | None = None
 
     @staticmethod
     def _preparing(chain: str) -> Exists:
@@ -229,7 +232,15 @@ class DailyEvidence:
         if community is None:
             evidence.reason_codes.append("community_unavailable")
             evidence.degraded = True
-        return cls(evidence, manifest, community, revision)
+        confirmed = None
+        if not evidence.degraded and evidence.quality == "valid":
+            confirmed = ConfirmedRegistry(
+                release.block_hash,
+                frozenset(manifest.members),
+                manifest.evidence_at,
+                manifest.expires_at,
+            )
+        return cls(evidence, manifest, community, revision, confirmed)
 
     async def for_address(
         self,
@@ -242,6 +253,15 @@ class DailyEvidence:
         evidence = self.base.model_copy(deep=True)
         if chain != "sepolia":
             return evidence
+        manifest = self.manifest
+        member = manifest.members.get(address) if manifest else None
+        needs_review = manifest is not None and (
+            address in manifest.review_candidates
+            or (
+                member is not None
+                and (member.review or not {"ofac", "hmt"}.intersection(member.sources))
+            )
+        )
         if read_registry or self.manifest is not None:
             try:
                 (
@@ -252,7 +272,11 @@ class DailyEvidence:
                     chain,
                     block_hash=evidence.block_hash,
                     refresh=refresh,
+                    confirmed=self.confirmed if read_registry and not needs_review else None,
                 )
+            except ChainRegistryConflictError:
+                evidence.quality = "conflict"
+                evidence.reason_codes.append("registry_conflict")
             except ChainRegistryUnavailableError:
                 evidence.reason_codes.append("rpc_unavailable")
             else:
@@ -262,11 +286,9 @@ class DailyEvidence:
                 evidence.degraded = True
                 if evidence.quality == "valid":
                     evidence.quality = "unavailable"
-        if self.manifest is None:
+        if manifest is None:
             return evidence
 
-        manifest = self.manifest
-        member = manifest.members.get(address)
         if self.community is not None:
             evidence.community_listed = address in self.community
         if member is not None:
@@ -278,10 +300,7 @@ class DailyEvidence:
             evidence.reason_codes.append("evidence_outside_window")
         elif address in manifest.pending_removals:
             evidence.reason_codes.append("pending_removal")
-        elif address in manifest.review_candidates or (
-            member is not None
-            and (member.review or not {"ofac", "hmt"}.intersection(member.sources))
-        ):
+        elif needs_review:
             evidence.reason_codes.append("source_review_required")
         elif evidence.registry_flag is not None and evidence.registry_flag != (member is not None):
             evidence.quality = "conflict"
