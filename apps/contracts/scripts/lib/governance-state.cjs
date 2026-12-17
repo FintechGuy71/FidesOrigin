@@ -47,8 +47,15 @@ async function finalizedReader(send, chainId) {
     const abi = new ethers.Interface([fn]);
     const data = abi.encodeFunctionData(fn, args);
     const result = await send('eth_call', [{ to: address(target), data }, tag]);
-    const [value] = abi.decodeFunctionResult(fn, result);
-    return value;
+    // Reject noncanonical booleans and trailing words before interpreting grants or links.
+    const decoded = abi.decodeFunctionResult(fn, result);
+    if (
+      !ethers.isHexString(result, true) ||
+      abi.encodeFunctionResult(fn, decoded) !== result.toLowerCase()
+    ) {
+      throw new Error('Invalid governance readback');
+    }
+    return decoded[0];
   };
   const confirm = async () => {
     const again = await send('eth_getBlockByNumber', [tag, false]);

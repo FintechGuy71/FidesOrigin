@@ -1,5 +1,7 @@
 # Read-only governance inventory
 
+[存量 Diamond 及两份演示资产的中文验收说明与离线复验](GOVERNANCE_DEPENDENCIES.zh-CN.md)解释 `dependencyReview` 和两项独立的 `local-runtime` 检查。
+
 From `apps/contracts`, run `pnpm exec hardhat build`, then run `pnpm exec hardhat test mocha test/GovernanceInventory.test.js --network hardhat` to verify this tool on isolated fixtures. For a separate authorized Sepolia read, use `node scripts/governance-preflight.js`. The CLI reads the versioned deployment registry and environment variables. It does not load a deployment account or a dotenv file. The normal data publication workflow is independent.
 
 The report is stored in ignored `deployments/sepolia-governance-preflight-latest.json` or at `GOVERNANCE_REPORT`. Restrict access to that file because it associates public addresses with operational roles. The CLI prints counts and a block anchor only. An exit code of 0 means all specified readbacks matched. Code 2 means at least one check was blocked or unknown. Code 1 means there is no usable new report. Never reuse an older successful file following a failed command. Every outcome has `writeAuthorized=false`.
