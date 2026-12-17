@@ -1,0 +1,48 @@
+name: Public screening freshness
+
+# CI runs the offline tests on PRs. Only the daily schedule probes public HTTP.
+# UTC 07:53 follows the 30-minute grace period. UTC 08:47 leaves 30 minutes
+# before yesterday's on-time 26-hour snapshot would expire.
+on:
+  schedule:
+    - cron: '53 7 * * *'
+    - cron: '47 8 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-screening-freshness
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: >-
+      github.event_name == 'schedule' && github.repository == 'FintechGuy71/FidesOrigin' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    # One pass with eight HTTP deadlines of 65 seconds, plus setup and archive.
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/api/lib/decision.js
+            /scripts/verify-screening-release.cjs
+            /scripts/screening-observations.cjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Check the public release on both routes
+        run: node scripts/screening-observations.cjs --watch screening-observation.json
+      - name: Preserve the sanitized sample on success or failure
+        if: always() && hashFiles('screening-observation.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 [pin]
+        with:
+          name: screening-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: screening-observation.json
+          retention-days: 35
+          if-no-files-found: error

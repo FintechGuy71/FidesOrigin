@@ -27,6 +27,10 @@ function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, auth
       reason_codes: noVersion ? ['no_confirmed_version'] : ['risk_signals'],
       risk_score: '75', root: '0x' + '2'.repeat(64), schema_version: 'screening.v1', transaction_authorized: Boolean(authorized),
     };
+    if (stale) Object.assign(s, {
+      quality: 'stale', list_status: 'unknown', degraded: true, community_listed: null,
+      reason_codes: ['evidence_outside_window'],
+    });
     if (removed || wrongTransfer) {
       s.community_listed = false;
       s.registry_flag = false;
@@ -67,7 +71,7 @@ test('a legitimately delisted fixture stays usable while transfers remain restri
   await assert.rejects(verify(mock({ wrongTransfer: true })));
 });
 
-const { sample, summarize, releaseWindow } = require('./screening-observations.cjs');
+const { sample, summarize, releaseWindow, probeStatus } = require('./screening-observations.cjs');
 
 test('a still-valid prior snapshot cannot conceal an overdue refresh', () => {
   const observed = Date.parse('2026-12-16T07:50:00Z');
@@ -82,6 +86,21 @@ test('a still-valid prior snapshot cannot conceal an overdue refresh', () => {
   assert.equal(releaseWindow(expires, expires, observed).state, 'unknown');
 });
 
+test('expired evidence is reported even when the API no longer returns a usable decision', async () => {
+  const record = await sample(mock({ stale: true }));
+  assert.equal(record.protocolReady, true);
+  assert.equal(record.releaseReady, false);
+  assert.deepEqual(record.window, { state: 'expired', secondsRemaining: 0 });
+  const probes = [record];
+  for (const flag of ['noVersion', 'mismatched', 'mixedClock']) {
+    probes.push(await sample(mock({ stale: true, [flag]: true })));
+  }
+  const summary = summarize(probes);
+  assert.equal(summary.expired, 1);
+  assert.equal(summary.windowUnknown, 3);
+  assert.equal(summary.expiryWarnings, 0);
+});
+
 test('public observations flag expiry and report missing historical coverage separately', async () => {
   const s = await sample(mock());
   assert.ok(s.window.secondsRemaining > 0 && s.window.secondsRemaining < 120);
@@ -89,6 +108,28 @@ test('public observations flag expiry and report missing historical coverage sep
   delete legacy.window;
   assert.equal(summarize([s,legacy]).expiryWarnings, 1);
   assert.equal(summarize([s,legacy]).windowUnknown, 1);
+  assert.equal(probeStatus(legacy, '--watch').exitCode, 2);
+  assert.equal(probeStatus(legacy, '--capture').exitCode, 0);
+});
+
+test('a scheduled watch requires a fresh release while the deployment probe keeps its protocol gate', async () => {
+  const current = await sample(mock());
+  current.window = { state: 'current', secondsRemaining: 7200 };
+  assert.deepEqual(probeStatus(current, '--watch'), { exitCode: 0, warnings: [] });
+  current.window.secondsRemaining--;
+  assert.match(probeStatus(current, '--watch').warnings.join(' '), /two hours/);
+  assert.equal(probeStatus(current, '--watch').exitCode, 0);
+
+  const late = { ...current, window: { state: 'late', secondsRemaining: 3000 } };
+  const expired = await sample(mock({ stale: true }));
+  assert.match(probeStatus(late, '--watch').warnings.join(' '), /overdue/);
+  assert.match(probeStatus(expired, '--watch').warnings.join(' '), /expired/);
+  for (const record of [late, expired, await sample(mock({ mismatched: true }))]) {
+    assert.equal(probeStatus(record, '--watch').exitCode, 2);
+    assert.equal(probeStatus(record, '--capture').exitCode, 0);
+  }
+  const unavailable = await sample(mock({ down: true }));
+  for (const mode of ['--watch', '--capture']) assert.equal(probeStatus(unavailable, mode).exitCode, 1);
 });
 
 test('observations keep failures in the denominator without retaining bodies, addresses or errors', async () => {
@@ -120,6 +161,23 @@ test('percentiles use nearest rank within each path, operation and cache class',
   assert.equal(groups.length, 5);
   assert.ok(groups.some(g => g.samples === 20 && g.p95ms === 19 && g.p99ms === 20));
   assert.ok(groups.some(g => g.samples === 1 && g.cache === 'HIT' && g.p95ms === 20));
+});
+
+test('only the main schedule can run the two read-only freshness probes and retain their sanitized result', () => {
+  const { readFileSync } = require('node:fs');
+  const workflow = readFileSync(require.resolve('../.github/workflows/screening-freshness.yml'), 'utf8');
+  assert.deepEqual([...workflow.matchAll(/- cron: '([^']+)'/g)].map(m => m[1]), ['53 7 * * *', '47 8 * * *']);
+  assert.match(workflow, /permissions:\s+contents: read/);
+  assert.match(workflow, /github\.event_name == 'schedule'/);
+  assert.match(workflow, /github\.repository == 'FintechGuy71\/FidesOrigin'/);
+  assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.doesNotMatch(workflow, /secrets\.|: write|pull_request|workflow_dispatch|TOKEN|PRIVATE_KEY/);
+  for (const line of workflow.match(/uses: .*/g)) assert.match(line, /@[a-f0-9]{40}(?:\s|$)/);
+  assert.deepEqual([...workflow.matchAll(/run: (.*)/g)].map(m => m[1]), [
+    'node scripts/screening-observations.cjs --watch screening-observation.json',
+  ]);
+  assert.match(workflow, /if: always\(\)[\s\S]+actions\/upload-artifact@[\s\S]+path: screening-observation\.json/);
 });
 
 test('a main deployment waits for the matching production API before performing public checks', async () => {

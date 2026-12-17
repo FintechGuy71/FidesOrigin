@@ -36,7 +36,8 @@ async function sample(request) {
       path, operation, cache: caches.includes(cache) ? cache : 'unknown', ms, ageSeconds,
     }));
     const first = report.observations[0];
-    const window = report.releaseReady ? releaseWindow(first.evidenceMs, first.expiryMs, Date.now()) : undefined;
+    const window = report.releaseReady || report.releaseExpired
+      ? releaseWindow(first.evidenceMs, first.expiryMs, Date.now()) : undefined;
     return { ...observation, protocolReady: true,
       releaseReady: report.releaseReady && window.state !== 'expired' && window.state !== 'unknown', readings, window };
   } catch {
@@ -48,7 +49,7 @@ function summarize(records) {
   assert.ok(records.length, 'No observations');
   const seen = new Set();
   let protocolReady = 0, releaseReady = 0;
-  let late = 0, expiryWarnings = 0, windowUnknown = 0;
+  let late = 0, expired = 0, expiryWarnings = 0, windowUnknown = 0;
   const buckets = new Map();
   const dates = [];
   for (const record of records) {
@@ -64,7 +65,8 @@ function summarize(records) {
       assert.ok(['current', 'awaiting', 'late', 'expired'].includes(window.state));
       assert.ok(Number.isSafeInteger(window.secondsRemaining) && window.secondsRemaining >= 0);
       late += Number(window.state === 'late');
-      expiryWarnings += Number(window.secondsRemaining < 7200);
+      if (window.state === 'expired') expired++;
+      else if (window.secondsRemaining < 7200) expiryWarnings++;
     }
     const pairs = new Set();
     assert.equal(record.readings.length, record.protocolReady ? 4 : 0);
@@ -94,26 +96,41 @@ function summarize(records) {
   });
   return {
     first: dates[0], last: dates.at(-1), probes: records.length, protocolReady, releaseReady,
-    late, expiryWarnings, windowUnknown,
+    late, expired, expiryWarnings, windowUnknown,
     unavailable: records.length - protocolReady, degraded: protocolReady - releaseReady, groups,
   };
 }
 
-module.exports = { sample, summarize, releaseWindow };
+// Deployment may precede the first release. The scheduled watch also checks
+// that a usable snapshot was observed in the current UTC collection window.
+function probeStatus({ protocolReady, releaseReady, window }, mode) {
+  if (!protocolReady) return { exitCode: 1, warnings: ['Public screening probe failed.'] };
+  const warnings = [];
+  if (window?.state === 'expired') warnings.push('Public screening evidence has expired.');
+  else if (!releaseReady || !window) warnings.push('Public screening has no consistent current release.');
+  else {
+    if (window.state === 'late') warnings.push('Refresh overdue. Evidence still predates the scheduled refresh after 30 minutes.');
+    if (mode === '--watch' && window.state === 'awaiting') warnings.push('Awaiting the current daily release.');
+    if (window.secondsRemaining < 7200) warnings.push('Less than two hours of valid screening evidence remain.');
+  }
+  const missed = mode === '--watch' && (!releaseReady || window?.state !== 'current');
+  return { exitCode: missed ? 2 : 0, warnings };
+}
+
+module.exports = { sample, summarize, releaseWindow, probeStatus };
 if (require.main === module) {
   const [mode, ...files] = process.argv.slice(2);
-  if (mode === '--capture' && files.length === 1) {
+  if ((mode === '--capture' || mode === '--watch') && files.length === 1) {
     sample().then(record => {
       writeFileSync(files[0], JSON.stringify(record) + '\n', {flag: 'wx'});
       console.log(JSON.stringify(summarize([record]), null, 2));
-      if (record.window?.state === 'late') console.log('::warning::Refresh overdue. The active evidence still predates the scheduled refresh after 30 minutes.');
-      if (record.releaseReady && record.window.secondsRemaining < 7200) console.log('::warning::Less than two hours of valid screening evidence remain.');
-      if (!record.protocolReady) process.exitCode = 1;
-      else if (!record.releaseReady) console.log('::warning::Public screening has no consistent current release.');
+      const { exitCode, warnings } = probeStatus(record, mode);
+      for (const warning of warnings) console.log('::warning::' + warning);
+      process.exitCode = exitCode;
     });
   } else if (mode === '--summary' && files.length) {
     console.log(JSON.stringify(summarize(files.map(f => JSON.parse(readFileSync(f, 'utf8')))), null, 2));
   } else {
-    throw Error('Use --capture OUTPUT or --summary INPUT [INPUT ...]');
+    throw Error('Use --capture OUTPUT, --watch OUTPUT or --summary INPUT [INPUT ...]');
   }
 }
