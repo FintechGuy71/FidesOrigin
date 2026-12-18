@@ -28,7 +28,7 @@ async function exercise(client) {
       await client.query('SET LOCAL search_path = pg_temp');
       await client.query(`CREATE TEMP TABLE address_risks (chain text, address text,
         risk_score numeric(5,2), risk_level varchar(20), tags ${type}, status varchar(50),
-        report_count integer, last_updated_at timestamptz, PRIMARY KEY(chain, address))`);
+        report_count integer, last_updated_at timestamptz, risk_factors json, PRIMARY KEY(chain, address))`);
       await client.query(`CREATE TEMP TABLE daily_sync_releases (version text, chain text,
         status text, manifest jsonb, journal jsonb, activated_at timestamptz, block_number bigint, block_hash text)`);
       await client.query('CREATE TEMP TABLE daily_sync_outbox (chain text, version text)');
@@ -36,13 +36,18 @@ async function exercise(client) {
         VALUES ($1, 'sepolia', 'active', $2, '[]'), ($3, 'sepolia', 'prepared', $4, '[]')`,
       [digest(prior), JSON.stringify(prior), release.version, JSON.stringify(manifest)]);
       for (const i of [1, 2, 3, 4, 5]) {
-        await client.query(`INSERT INTO address_risks VALUES ($1,$2,$3,'MEDIUM',$4,'CONFIRMED',$5,now())`,
+        await client.query(`INSERT INTO address_risks VALUES ($1,$2,$3,'MEDIUM',$4,'CONFIRMED',$5,now(),$6)`,
           [i === 5 ? 'other' : 'sepolia', a(i === 5 ? 1 : i), i === 2 ? 78 : 75,
-            JSON.stringify(i === 2 ? source.concat('fraud') : source), i === 3 ? 2 : 0]);
+            JSON.stringify(i === 2 ? source.concat('fraud') : source), i === 3 ? 2 : 0,
+            JSON.stringify([{ name: i === 2 ? 'reported_address' : 'scam_list' }])]);
       }
-      const apply = () => activate(client, release, [], proof, { upserted: 4, delisted: 0 });
+      // JSON null is different from SQL NULL. A foreign object is
+      // independent evidence and must never break or reset a publication.
+      await client.query("UPDATE address_risks SET risk_factors = 'null', risk_level = 'HIGH' WHERE address = $1", [a(4)]);
+      await client.query("UPDATE address_risks SET risk_factors = '{}' WHERE address = $1", [a(2)]);
+      const apply = () => activate(client, release, [], proof, { upserted: 0, delisted: 0 });
       const rows = async () => (await client.query(`SELECT tags, risk_score::int AS score, report_count AS reports,
-        risk_level AS level FROM address_risks ORDER BY chain DESC, address`)).rows;
+        risk_level AS level, risk_factors AS factors FROM address_risks ORDER BY chain DESC, address`)).rows;
       const before = await rows();
       await client.query('SAVEPOINT activating');
       await apply();
@@ -50,10 +55,11 @@ async function exercise(client) {
       assert.deepEqual(await rows(), before);
       await apply();
       const after = await rows();
-      assert.deepEqual(after[0], { tags: [], score: 0, reports: 0, level: 'UNKNOWN' });
+      assert.deepEqual(after[0], { tags: [], score: 0, reports: 0, level: 'UNKNOWN', factors: [] });
       assert.deepEqual(after[1], { ...before[1], tags: ['fraud'] });
       assert.deepEqual(after[2], { ...before[2], tags: [], reports: 2 });
-      assert.deepEqual(after.slice(3), before.slice(3));
+      assert.deepEqual(after[3], after[0], 'still in archive, no longer a scored record');
+      assert.deepEqual(after[4], before[4], 'other network unaffected');
       const outbox = await client.query('SELECT version FROM daily_sync_outbox');
       assert.deepEqual(outbox.rows, [{version: release.version}]);
     } finally {

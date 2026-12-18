@@ -38,6 +38,9 @@ async function prepareDaily({ contract, provider, currentRoot, batchSize, sancti
     ...input, ...removals, entries, runId: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA,
     previous: history.previous, recovered: history.prepared.map(recoveryRef), storage: history.storage,
   });
+  if (!release.manifest.community.archive || !release.manifest.risk_only.length) {
+    throw Error('No verifiable historical archive for first publication');
+  }
   release.manifest.recovery_receipts = receipts;
   release.manifest.calls = await estimatePlan(provider, release.manifest, currentRoot,
     entries, input.initialProfiles, batchSize);

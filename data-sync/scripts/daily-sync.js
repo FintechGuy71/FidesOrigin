@@ -596,34 +596,25 @@ class DailySyncService {
     return addresses;
   }
 
-  // ========== 1d. 加载 Scam Sniffer 钓鱼/诈骗地址黑名单 ==========
-  /**
-   * @dev Scam Sniffer 是 web3 反诈骗安全团队，维护公开的钓鱼/诈骗地址黑名单
-   *      （blacklist/address.json，GitHub raw，免费批量下载）。
-   *
-   *      与制裁源的本质区别：这是【风险情报】不是【官方制裁】。按 D-2 决策，
-   *      ——不写链上 RiskRegistry（避免"举报当制裁"误封）
-   *      ——只进后端库，source=SCAM_SNIFFER、riskScore=75（对齐链上后为 MEDIUM，
-   *        低于制裁的 100/CRITICAL。注：2026-10-02 展示阈值对齐链上前，75 曾展示为 HIGH）
-   *      由后端引擎的独立 RiskListStrategy 识别并给 75 分，与 SanctionedListStrategy 隔离。
-   *
-   *      实测（2026-09-03）：2,530 个 EVM 地址，与现役制裁名单零重叠。
-   */
+  // The public EVM file is a historical archive. Never score, upsert or
+  // publish it to a registry, even when it was checked a moment ago.
   async fetchScamSniffer() {
-    console.log('📥 Loading Scam Sniffer phishing/scam blacklist...');
+    console.log('📥 Checking the discontinued Scam Sniffer address archive...');
     this.scamSnifferOk = false;
     this.scamSnifferFetchedAt = null;
+    this.scamSnifferArchive = null;
     const rules = getSource('scamSniffer');
     const makeRows = (addresses, fetchedAt, source) => Array.from(addresses, address => ({
-      address, fetchedAt, sources: [source], riskScore: 75,
-      reason: 'Scam Sniffer phishing/scam blacklist',
+      address, fetchedAt, sources: [source], riskScore: 0,
+      reason: 'Historical Scam Sniffer address · review only',
     }));
     try {
-      const addresses = await fetchScamSnifferAddresses();
+      const { addresses, archive } = await fetchScamSnifferAddresses();
+      this.scamSnifferArchive = archive;
       this.scamSnifferFetchedAt = new Date().toISOString();
       return makeRows(addresses, this.scamSnifferFetchedAt, 'SCAM_SNIFFER');
-    } catch (e) {
-      console.warn(`   ⚠️ Scam Sniffer fetch failed: ${e.message}`);
+    } catch {
+      console.warn('   ⚠️ Scam Sniffer archive not verified');
     }
     // A restored snapshot can have a new mtime. Keep its original timestamp for
     // diagnostics only. Never treat a snapshot as a successful online fetch.
@@ -1321,10 +1312,9 @@ class DailySyncService {
     this.chainalysisCache = undefined;
     let chainalysisData = [];
     let merged = this.mergeData([...sanctionSources, localData]);
-    // A later risk-only upsert must never replace a sanction or its attribution.
-    const sanctioned = new Set(merged.map(row => row.address.toLowerCase()));
+    // Compare the entire source before partitioning out registry overlaps.
     const scamSnifferData = this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk
-      ? (fetched.scamSniffer || []).filter(row => !sanctioned.has(row.address.toLowerCase())) : [];
+      ? fetched.scamSniffer || [] : [];
     
     if (merged.length === 0) {
       // [AUDIT-FIX] 0 条数据不再静默成功：主源 SDN_ADVANCED.XML 常态应有百余个
@@ -1389,6 +1379,7 @@ class DailySyncService {
                 .map(([id, source]) => [id, source.fetchedAt])),
               riskOnly: scamSnifferData.map(row => row.address),
               communityObservedAt: this.scamSnifferFetchedAt,
+              archive: this.scamSnifferArchive,
               online: {
                 ofac: this.primarySourceOk, hmt: this.hmtSourceOk, openSanctions: this.openSanctionsOk,
                 scamSniffer: this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk,
@@ -1461,13 +1452,9 @@ class DailySyncService {
       console.log(`   🗄️  Backend DB URL source: ${backendUrlSource}`);
       const { pushToBackendDb } = require('./push-to-backend-db');
       try {
-        // One transaction covers both sources. A cooling-down sanction must not
-        // be downgraded by a phishing record. A confirmed removal may retain it.
-        const pending = new Set((delistResult.rateLimited || []).map(item => item.address));
-        const riskOnly = scamSnifferData.filter(row => !pending.has(row.address));
-        const retained = new Set(riskOnly.map(row => row.address));
-        const removed = (delistResult.addresses || []).filter(address => !retained.has(address));
-        const batch = [...merged, ...riskOnly];
+        // The legacy CLI has no archive journal. Only sanctions may be projected.
+        const removed = delistResult.addresses || [];
+        const batch = merged;
         const receipt = await pushToBackendDb(batch, removed);
         backendDbResults.push(receipt);
         if (!receipt || (!receipt.skipped &&

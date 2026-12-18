@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, case, cast, func, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +26,7 @@ from app.models import (
 from app.schemas import RiskFactor
 
 logger = get_logger(__name__)
+ARCHIVE_SOURCES = ("SCAM_SNIFFER", "SCAM_SNIFFER_STATIC")
 
 
 def _normalize_address(address: str) -> str:
@@ -241,10 +243,22 @@ class AddressRepository:
         Returns:
             (总数, 记录列表)
         """
-        base_query = select(AddressRisk).where(
-            AddressRisk.risk_score >= min_score,
-            AddressRisk.risk_score <= max_score
+        # Apply the same legacy projection as the response before counting,
+        # filtering and paginating. Never write the adjusted score to the row.
+        tags = cast(AddressRisk.tags, JSONB)
+        factors = cast(AddressRisk.risk_factors, JSONB)
+        archive_only = and_(
+            AddressRisk.risk_score == 75,
+            func.coalesce(AddressRisk.report_count, 0) == 0,
+            or_(*(tags.contains([source]) for source in ARCHIVE_SOURCES)),
+            tags.contained_by([*ARCHIVE_SOURCES, "scam"]),
+            or_(
+                factors.is_(None), factors == JSONB.NULL, factors == [],
+                and_(factors[0]["name"].astext == "scam_list", factors[1].is_(None)),
+            ),
         )
+        score = case((archive_only, 0), else_=AddressRisk.risk_score)
+        base_query = select(AddressRisk).where(score >= min_score, score <= max_score)
 
         if query:
             # [P2-005 FIX] 前缀匹配利用索引，query 参数已做 LIKE 通配符转义
@@ -257,7 +271,8 @@ class AddressRepository:
         if risk_level:
             try:
                 level = RiskLevel(risk_level.upper())  # [AUDIT FIX 2026-09-18 R3-M2] 枚举值为大写
-                base_query = base_query.where(AddressRisk.risk_level == level)
+                visible_level = case((archive_only, RiskLevel.UNKNOWN.value), else_=AddressRisk.risk_level)
+                base_query = base_query.where(visible_level == level.value)
             except ValueError as exc:
                 # [H-3 Fix] 无效的风险等级不再静默忽略，而是抛出验证异常
                 raise ValidationException(
@@ -273,7 +288,7 @@ class AddressRepository:
         # 分页
         offset = (page - 1) * page_size
         result = await self.db.execute(
-            base_query.order_by(AddressRisk.risk_score.desc())
+            base_query.order_by(score.desc(), AddressRisk.id)
             .offset(offset)
             .limit(page_size)
         )

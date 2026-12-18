@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -20,7 +21,7 @@ from app.services.chain_registry_service import (
     ConfirmedRegistry,
     chain_registry_service,
 )
-from app.services.screening import digest
+from app.services.screening import HISTORICAL_REASON, digest
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,11 +49,20 @@ class _Member(BaseModel):
     review: StrictBool
 
 
+class _Archive(BaseModel):
+    address_count: StrictInt
+    sha256: str
+
+
 class _CommunitySource(BaseModel):
+    # Older manifests carried no scope. They describe the same historical list.
+    scope: Literal["historical_only"] = "historical_only"
     healthy: StrictBool
     count: StrictInt = Field(gt=0)
     digest: str
     observed_at: AwareDatetime
+    archive: _Archive | None = None
+    excluded: list[_Address] = Field(default_factory=list)
 
 
 class _CommunityEvidence(BaseModel):
@@ -60,25 +70,38 @@ class _CommunityEvidence(BaseModel):
     risk_only: list[_Address]
 
     @classmethod
-    def verified_members(cls, raw: object, expires_at: datetime) -> frozenset[str] | None:
-        # A failed optional feed cannot turn a known risk into a clean result
-        # or erase valid official membership evidence.
+    def verified_members(
+        cls, raw: object, evidence_at: datetime, expires_at: datetime
+    ) -> tuple[frozenset[str] | None, frozenset[str]]:
+        # An intact prior snapshot may still justify review after expiry. Only
+        # a successful, in-window check can assert membership or absence.
         try:
             proof = cls.model_validate(raw)
             source = proof.community
             members = frozenset(proof.risk_only)
+            accounts = sorted(proof.risk_only + source.excluded)
+            now = datetime.now(UTC)
             if (
-                source.healthy
-                and source.count == len(proof.risk_only) == len(members)
+                source.count == len(proof.risk_only) == len(members)
                 and source.digest == digest(sorted(members))
-                and "0x" + "0" * 40 not in members
-                and source.observed_at <= datetime.now(UTC) < expires_at
-                and expires_at <= source.observed_at + timedelta(hours=26)
+                and len(accounts) == len(set(accounts))
+                and "0x" + "0" * 40 not in accounts
+                and source.observed_at <= evidence_at <= now
+                and (not source.healthy or expires_at <= source.observed_at + timedelta(hours=26))
             ):
-                return members
+                if source.archive is not None:
+                    fingerprint = hashlib.sha256("\n".join(accounts).encode("ascii")).hexdigest()
+                    if (
+                        source.archive.address_count != len(accounts)
+                        or source.archive.sha256 != fingerprint
+                    ):
+                        return None, frozenset()
+                elif source.excluded or "archive" in source.model_fields_set:
+                    return None, frozenset()
+                return (members if source.healthy and now < expires_at else None), members
         except (ValueError, TypeError, OverflowError):
             pass
-        return None
+        return None, frozenset()
 
 
 class _Manifest(BaseModel):
@@ -95,6 +118,10 @@ class _Manifest(BaseModel):
     removed: list[_Address]
     review_candidates: list[_Address]
     run_id: object = None
+    # Validate the optional feed separately so bad archive metadata cannot
+    # invalidate the independently verified sanctions lists.
+    community: object = None
+    risk_only: object = None
 
     def validate_scope(self) -> None:
         interval = self.expires_at - self.evidence_at
@@ -132,6 +159,7 @@ class DailyEvidence:
     confirmed: ConfirmedRegistry | None = None
     activated_at: datetime | None = None
     community_observed_at: object = None
+    historical: frozenset[str] = frozenset()
 
     @staticmethod
     def _preparing(chain: str) -> Exists:
@@ -235,7 +263,9 @@ class DailyEvidence:
         if evidence.reason_codes:
             evidence.quality = "unavailable"
             evidence.degraded = True
-        community = _CommunityEvidence.verified_members(release.manifest, manifest.expires_at)
+        community, historical = _CommunityEvidence.verified_members(
+            release.manifest, manifest.evidence_at, manifest.expires_at
+        )
         if community is None:
             evidence.reason_codes.append("community_unavailable")
             evidence.degraded = True
@@ -256,6 +286,7 @@ class DailyEvidence:
             confirmed,
             release.activated_at,
             metadata.get("observed_at") if isinstance(metadata, dict) else None,
+            historical,
         )
 
     async def for_address(
@@ -324,4 +355,6 @@ class DailyEvidence:
             evidence.reason_codes.append("registry_conflict")
         elif evidence.quality == "valid":
             evidence.list_status = "match" if member is not None else "no_match"
+        if evidence.community_listed is None and address in self.historical:
+            evidence.reason_codes.append(HISTORICAL_REASON)
         return evidence

@@ -138,7 +138,11 @@ test('previews inspect current secondary feeds without replacing any recovery sn
   t.mock.method(require('../src/services/resilientDownload'), 'downloadTextWithResume', async () => ({
     text: index, metadata: { sha256: createHash('sha256').update(index).digest('hex') },
   }));
-  t.mock.method(require('axios'), 'get', async () => ({ status: 200, data: JSON.stringify(wallets) }));
+  t.mock.method(require('axios'), 'get', async url => ({
+    status: 200, data: JSON.stringify(url.includes('/commits?') ? [
+      { sha: '3'.repeat(40), commit: { committer: { date: '2026-01-01T00:00:00Z' } } },
+    ] : wallets),
+  }));
   t.mock.method(require('../src/services/resilientDownload'), 'downloadWithResume', async (_, file) => {
     const text = file.endsWith('uk-sanctions-list.csv')
       ? 'Report Date: 01-Jan-2025\nLast Updated,Unique ID,Name 1,Other Information,Address Line 1\n' +

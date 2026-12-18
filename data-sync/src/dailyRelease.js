@@ -5,6 +5,7 @@ const { ZeroAddress } = require('ethers');
 const { normalizeTarget, tagToBytes32, fingerprint } = require('./chainProfileSync');
 const { TAG_BY_STRING } = require('./riskGrading');
 const { buildMerkleTree } = require('./merkleBuilder');
+const { membershipHash, pinned } = require('./adapters/scamSniffer');
 const { publicIntegrity, publicationCurrent } = require('./services/sourceIntegrity');
 const evidenceWindow = 26 * 3600000;
 
@@ -111,10 +112,62 @@ function checkCorroboration(manifest) {
   'invalid corroboration proof');
 }
 
+function validArchive(proof, all, observed) {
+  if (!proof || !all.length || proof.address_count !== all.length ||
+      !/^[0-9a-f]{40}$/.test(proof.commit) || !/^[0-9a-f]{40}$/.test(proof.blob) ||
+      !/^[0-9a-f]{64}$/.test(proof.document_sha256) ||
+      proof.sha256 !== membershipHash(all) || !(Date.parse(proof.updated_at) <= observed)) return false;
+  return Date.parse(proof.updated_at) > Date.parse(pinned.updated_at) || digest(proof) === digest(pinned);
+}
+
+function publicArchive(proof) {
+  if (!proof) return null;
+  const { commit, blob, updated_at, sha256, document_sha256, address_count } = proof;
+  return { commit, blob, updated_at, sha256, document_sha256, address_count };
+}
+
+// File changes and eligibility changes have different meanings. Retain the
+// registry overlap to reconstruct the entire file on the next UTC release.
+function planArchive(input, members) {
+  const { pending, riskOnly, evidenceAt, online } = input;
+  const previous = input.previous?.manifest;
+  const prior = previous?.community;
+  const before = addresses([...(previous?.risk_only ?? []), ...(prior?.excluded ?? [])]);
+  const baseline = prior?.archive ?? (membershipHash(before) === pinned.sha256 ? pinned : null);
+  const current = addresses(riskOnly);
+  const oldSet = new Set(before), newSet = new Set(current);
+  const added = current.filter(a => !oldSet.has(a));
+  const withdrawn = before.filter(a => !newSet.has(a));
+  // Do not let a same-sized replacement or a large truncation silently
+  // replace the archive. Large revisions need an independent source review.
+  const bound = Math.max(1, Math.floor(before.length / 10));
+  const proof = publicArchive(input.archive);
+  const observed = Date.parse(input.communityObservedAt);
+  const now = Date.parse(evidenceAt);
+  const healthy = online.scamSniffer === true && observed <= now && now < observed + evidenceWindow &&
+    validArchive(proof, current, observed) && current.length * 2 > before.length &&
+    (!before.length || (added.length <= bound && withdrawn.length <= bound)) &&
+    (!baseline || digest(proof) === digest(baseline) ||
+      (proof.commit !== baseline.commit && Date.parse(proof.updated_at) > Date.parse(baseline.updated_at)));
+  const all = healthy ? current : before;
+  const eligible = a => !members[a] && !pending.includes(a);
+  const risk = all.filter(eligible);
+  const community = {
+    scope: 'historical_only', healthy, count: risk.length, digest: digest(risk),
+    observed_at: healthy ? new Date(observed).toISOString() :
+      prior?.observed_at ?? previous?.evidence_at ?? evidenceAt,
+    archive: healthy ? proof : baseline,
+    excluded: all.filter(a => !eligible(a)),
+    added: healthy && before.length ? added : null,
+    withdrawn: healthy && before.length ? withdrawn : null,
+  };
+  return { risk, community };
+}
+
 function planDailyRelease(input) {
   const {
     entries, root, evidenceAt, runId, commit, initialProfiles, review,
-    removed, pending, repair = [], riskOnly, online, previous, documents = {}, facts = {},
+    removed, pending, repair = [], online, previous, documents = {}, facts = {},
   } = input;
   if (previous) insist(previous.version === digest(previous.manifest), 'previous version changed');
   insist(entries.length && buildMerkleTree(entries).root === root, 'root does not match members');
@@ -170,23 +223,8 @@ function planDailyRelease(input) {
       added: current.filter(a => !before.has(a)), withdrawn: last.filter(a => !after.has(a)).sort(),
     };
   }
-  // Community risk is independently verified. On failure, carry the previous
-  // set only as historical evidence. Never advance its observation time or
-  // upsert it as a newly confirmed risk. Official listings always take priority.
-  const eligible = a => !members[a] && !pending.includes(a);
-  const priorRisk = addresses(previous?.manifest.risk_only ?? []).filter(eligible);
-  const freshRisk = addresses(riskOnly).filter(eligible);
-  const observed = Date.parse(input.communityObservedAt);
-  const now = Date.parse(evidenceAt);
-  const healthy = online.scamSniffer === true && freshRisk.length * 2 > priorRisk.length &&
-    observed <= now && now < observed + evidenceWindow;
-  const risk = healthy ? freshRisk : priorRisk;
-  if (healthy) oldest = Math.min(oldest, observed);
-  const community = {
-    healthy, count: risk.length, digest: digest(risk),
-    observed_at: healthy ? new Date(observed).toISOString() :
-      previous?.manifest.community?.observed_at ?? previous?.manifest.evidence_at ?? evidenceAt,
-  };
+  const { risk, community } = planArchive(input, members);
+  if (community.healthy) oldest = Math.min(oldest, Date.parse(community.observed_at));
   const manifest = {
     schema: 'fidesorigin.daily.v1', chain: 'sepolia', chain_id: 11155111,
     storage: input.storage ?? 'postgres',
@@ -199,7 +237,7 @@ function planDailyRelease(input) {
     risk_only: risk, community,
   };
   const receipt = input.corroboration;
-  if (receipt?.coverageComplete === true && now - Date.parse(receipt.fetchedAt) <= corroborationWindow) {
+  if (receipt?.coverageComplete === true && Date.parse(evidenceAt) - Date.parse(receipt.fetchedAt) <= corroborationWindow) {
     // Verify the ephemeral positives before discarding their identities. A
     // plausible count and an arbitrary subset hash are insufficient.
     insist(Array.isArray(input.corroborationMatches), 'missing corroboration matches');
@@ -224,6 +262,13 @@ function checkRelease(release, now = Date.now()) {
   const risk = addresses(m.risk_only);
   const evidence = m.community;
   const observed = Date.parse(evidence?.observed_at);
+  if (evidence?.scope !== undefined) {
+    const all = addresses([...risk, ...evidence.excluded]);
+    insist(evidence.scope === 'historical_only' &&
+      evidence.excluded.every(a => m.members[a] || m.pending_removals.includes(a)) &&
+      (evidence.archive ? validArchive(evidence.archive, all, observed) : !all.length && !evidence.healthy),
+    'invalid historical archive');
+  }
   insist(typeof evidence?.healthy === 'boolean' && evidence.count === risk.length &&
     evidence.digest === digest(risk) && observed <= Date.parse(m.evidence_at) &&
     risk.every(a => !m.members[a] && !m.pending_removals.includes(a)) &&
@@ -259,13 +304,9 @@ function databaseChanges(manifest) {
     address, riskScore: row.score, tier: row.tier,
     tags: row.tags.filter(tag => Object.hasOwn(TAG_BY_STRING, tag)),
   }));
-  const risk = new Set(manifest.risk_only);
-  if (manifest.community.healthy) {
-    for (const address of risk) {
-      entries.push({ address, riskScore: 75, tags: ['SCAM_SNIFFER', 'scam'] });
-    }
-  }
-  return { entries, removed: manifest.removed.filter(address => !risk.has(address)) };
+  // Historical evidence lives in the versioned manifest. It may neither
+  // create a scored row nor veto a verified registry tombstone.
+  return { entries, removed: manifest.removed };
 }
 
 // Public artifacts are a digest and counts only, never the underlying lists,
@@ -278,6 +319,8 @@ function publicEvidence({ version, manifest: m }, status) {
     community: {
       healthy: m.community.healthy, count: m.community.count, digest: m.community.digest,
       observed_at: m.community.observed_at,
+      scope: 'historical_only', archive: publicArchive(m.community.archive),
+      added: m.community.added?.length ?? null, withdrawn: m.community.withdrawn?.length ?? null,
     },
     sources: Object.fromEntries(Object.entries(m.sources).map(([id, s]) => [id, {
       digest: s.digest, document_sha256: s.document_sha256, count: s.count, observed_at: s.observed_at,

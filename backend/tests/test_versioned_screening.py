@@ -39,6 +39,99 @@ def checksum(value: object) -> str:
     ).hexdigest()
 
 
+@pytest.mark.parametrize(
+    ("extra", "available"),
+    [
+        ({}, True),
+        ({"scope": "historical_only"}, True),
+        ({"scope": "live"}, False),
+        ({"scope": None}, False),
+    ],
+)
+async def test_optional_archive_scope_cannot_claim_live_coverage(
+    extra: dict[str, object], available: bool
+) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.services.daily_evidence import DailyEvidence
+
+    data = manifest()
+    data["community"].update(extra)
+    release = DailySyncRelease(
+        chain="sepolia",
+        status="active",
+        version=checksum(data),
+        manifest=data,
+        activated_at=datetime.now(UTC),
+        block_number=188,
+        block_hash=BLOCK,
+    )
+    db = MagicMock()
+    db.scalar = AsyncMock(return_value="daily_sync_releases")
+    db.execute = AsyncMock(return_value=MagicMock())
+    db.execute.return_value.one_or_none.return_value = (release, "1", False)
+    evidence = await DailyEvidence.load(db, "sepolia")
+    assert evidence.base.quality == "valid" and evidence.manifest is not None
+    assert evidence.manifest.community == data["community"]
+    assert evidence.manifest.risk_only == [COMMUNITY]
+    assert evidence.community == (frozenset({COMMUNITY}) if available else None)
+    assert evidence.base.degraded is not available
+
+
+@pytest.mark.parametrize(
+    ("case", "hint"),
+    [("expired", True), ("carried", True), ("digest", False), ("file", False), ("future", False)],
+)
+async def test_degraded_archive_retains_only_verified_hints_without_database_tags(
+    case: str, hint: bool, rpc: dict[str, Any]
+) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.services.daily_evidence import DailyEvidence
+
+    data = manifest()
+    observed = datetime.now(UTC) - timedelta(days=2)
+    data["community"].update(
+        observed_at=observed.isoformat(),
+        healthy=case == "expired",
+        scope="historical_only",
+        archive={"address_count": 1, "sha256": hashlib.sha256(COMMUNITY.encode()).hexdigest()},
+    )
+    if case == "expired":
+        data.update(
+            evidence_at=observed.isoformat(),
+            expires_at=(observed + timedelta(hours=26)).isoformat(),
+        )
+    elif case == "digest":
+        data["community"]["digest"] = "f" * 64
+    elif case == "file":
+        data["community"]["archive"]["sha256"] = "f" * 64
+    elif case == "future":
+        data["community"]["observed_at"] = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    release = DailySyncRelease(
+        chain="sepolia",
+        status="active",
+        version=checksum(data),
+        manifest=data,
+        activated_at=datetime.now(UTC),
+        block_number=188,
+        block_hash=BLOCK,
+    )
+    db = MagicMock()
+    db.scalar = AsyncMock(return_value="daily_sync_releases")
+    db.execute = AsyncMock(return_value=MagicMock())
+    db.execute.return_value.one_or_none.return_value = (release, "1", False)
+    daily = await DailyEvidence.load(db, "sepolia")
+    for address in (COMMUNITY, MISS):
+        evidence = await daily.for_address(address, "sepolia", read_registry=True, refresh=True)
+        assert evidence.community_listed is None and evidence.degraded
+        assert "community_unavailable" in evidence.reason_codes
+        assert ("scam_sniffer_historical" in evidence.reason_codes) == (
+            hint and address == COMMUNITY
+        )
+    assert rpc["blocks"]
+
+
 def manifest() -> dict[str, Any]:
     observed = datetime.now(UTC) - timedelta(hours=1)
     return {
@@ -446,10 +539,14 @@ async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
     response = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["risk_level"] == "MEDIUM" and body["known_address"] is True
+    assert body["risk_level"] == "UNKNOWN" and body["known_address"] is True
+    assert body["risk_score"] == 0 and not body["risk_factors"]
     assert body["screening"]["list_status"] == "no_match"
     assert body["screening"]["action"] == "review"
     assert body["screening"]["community_listed"] is True
+    assert body["screening"]["community_scope"] == "historical_only"
+    assert body["screening"]["reason_codes"] == ["scam_sniffer_historical"]
+    assert not body["screening"]["triggered_rule_ids"]
     assert not body["screening"]["sources"]
     db_session.add(RiskRule(name="new_address", condition={"min_days": 7}, risk_score_impact=10))
     await db_session.commit()
@@ -460,6 +557,88 @@ async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
     assert result["screening"]["action"] == "review"
     assert "address_history_unavailable" in result["screening"]["reason_codes"]
     assert len(rpc["blocks"]) == 2
+
+
+async def test_search_uses_the_visible_score_for_page_counts_and_ordering(
+    client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    from app.models import AddressRisk
+
+    tags = ["SCAM_SNIFFER", "scam"]
+    examples: list[tuple[str, list[str]]] = [(COMMUNITY, []), (MISS, ["fraud"])]
+    for addr, extra in examples:
+        db_session.add(
+            AddressRisk(
+                address=addr,
+                chain="ethereum",
+                status="CONFIRMED",
+                tags=[*tags, *extra],
+                risk_score=75,
+                risk_level="MEDIUM",
+                risk_factors=[{"name": "scam_list", "weight": 1, "score": 75}],
+            )
+        )
+    await db_session.commit()
+    for params, target, expected in [
+        ("min_score=70", MISS, 75),
+        ("risk_level=UNKNOWN&max_score=0", COMMUNITY, 0),
+    ]:
+        response = await client.get(f"/api/v1/address/search?page_size=1&{params}")
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page["total"] == page["pages"] == 1
+        assert page["items"][0]["address"] == target
+        assert page["items"][0]["risk_score"] == expected
+        assert page["items"][0]["tags"] == (["fraud"] if expected else [])
+
+
+async def test_verified_archive_withdrawal_overrides_leftover_tags_but_preserves_fraud(
+    client: httpx.AsyncClient, db_session: AsyncSession, rpc: dict[str, Any]
+) -> None:
+    from sqlalchemy import update
+
+    from app.models import AddressRisk
+
+    data = manifest()
+    await activate(db_session, data)
+    tags = ["SCAM_SNIFFER", "scam"]
+    db_session.add_all(
+        [
+            AddressRisk(address=COMMUNITY, chain="sepolia", tags=tags),
+            AddressRisk(address=MISS, chain="sepolia", tags=[*tags, "fraud"]),
+        ]
+    )
+    await db_session.commit()
+
+    async def screen() -> list[dict[str, Any]]:
+        result = await client.post(
+            "/api/v1/address/batch-check",
+            json={"addresses": [COMMUNITY, MISS], "chainId": 11155111},
+        )
+        assert result.status_code == 200, result.text
+        return list(result.json()["results"])
+
+    before, other = await screen()
+    assert before["risk_score"] == 0 and before["screening"]["action"] == "review"
+    assert before["screening"]["reason_codes"] == ["scam_sniffer_historical"]
+    assert other["risk_score"] == 75 and other["screening"]["community_listed"] is False
+
+    data["risk_only"] = [MISS]
+    data["community"].update(scope="historical_only", digest=checksum([MISS]))
+    await db_session.execute(update(DailySyncRelease).values(version=checksum(data), manifest=data))
+    await db_session.commit()
+    removed, added = await screen()
+    assert removed["screening"]["community_listed"] is False
+    assert removed["screening"]["action"] == "allow" and not removed["screening"]["reason_codes"]
+    assert removed["risk_score"] == 0 and not removed["known_address"]
+    detail = await client.get(f"/api/v1/address/{COMMUNITY}/risk?chain=sepolia")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["tags"] == [] and not detail.json()["known_address"]
+    assert added["screening"]["community_listed"] is True
+    assert added["screening"]["action"] == "review"
+    assert "scam_sniffer_historical" in added["screening"]["reason_codes"]
+    assert added["risk_score"] == 75 and len(added["risk_factors"]) == 1
+    assert rpc["blocks"]
 
 
 async def test_community_source_failure_preserves_official_evidence_and_legacy_signals(
@@ -514,7 +693,9 @@ async def test_community_source_failure_preserves_official_evidence_and_legacy_s
         )
         assert [d["list_status"] for d in decisions] == ["no_match", "no_match", "match"]
         assert [d["action"] for d in decisions] == ["review", "review", "block"]
-        assert rows[1]["risk_score"] == 75 and rows[1]["known_address"] is True
+        assert rows[1]["risk_score"] == 0 and rows[1]["known_address"] is True
+        assert not rows[1]["risk_factors"] and not decisions[1]["triggered_rule_ids"]
+        assert "scam_sniffer_historical" in decisions[1]["reason_codes"]
         assert rows[2]["risk_score"] == 100 and decisions[2]["sources"] == ["hmt", "ofac"]
     assert rpc["blocks"]
 
@@ -858,8 +1039,9 @@ async def test_exact_stored_source_requires_verified_ofac_membership_for_rule_at
     assert (
         clean["screening"]["action"] == "allow" and clean["screening"]["list_status"] == "no_match"
     )
-    assert community["risk_score"] == 75 and community["screening"]["action"] == "review"
-    assert community["risk_factors"][0]["name"] == "scam_list"
+    assert community["risk_score"] == 0 and community["screening"]["action"] == "review"
+    assert not community["risk_factors"]
+    assert community["screening"]["reason_codes"] == ["scam_sniffer_historical"]
     protected = await client.get(
         f"/api/v1/address/{MISS}/risk?chain=sepolia&asset=native&operation=transfer"
     )

@@ -102,6 +102,12 @@ async def test_issuance_check_binds_versions_expiry_and_one_time_challenge(
     assert health.status_code == 200, health.text
     snapshot = health.json()
     assert snapshot["status"] == "current" and snapshot["source_complete"] is True
+    assert snapshot["source_status"] == {
+        "ofac": "recorded",
+        "hmt": "recorded",
+        "openSanctions": "recorded",
+        "community": "historical_only",
+    }
     assert snapshot["data_version"] == checksum(data)
     assert snapshot["attempt_id"] == hashlib.sha256(RUN_ID.encode()).hexdigest()
     assert snapshot["attempt_status"] == "published"
