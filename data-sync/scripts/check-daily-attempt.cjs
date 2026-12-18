@@ -80,9 +80,42 @@ async function exercise(left, right) {
       [version,manifest]);
     await assert.rejects(finish(at(left,17),winner,true), /Publication not verified/);
     await left.query("INSERT INTO daily_sync_outbox VALUES ('sepolia', $1)", [version]);
+    // An activation alone does not resolve a conflicting attempt or a
+    // late acknowledgement. Neither failure may mutate the original claim.
+    await assert.rejects(finish(at(right,18),winner,true), /Publication not verified/);
+    const rollover = {
+      query: (sql, params) => at(right, /^\s*UPDATE/.test(sql) ? 18 : 17).query(sql, params),
+    };
+    await assert.rejects(finish(rollover,winner,true), /Ambiguous/);
+    await left.query(`INSERT INTO daily_sync_attempts VALUES
+      ('sepolia','30',NULL,'2026-12-17 00:01Z','2026-12-17 00:02Z','failed',NULL)`);
+    await assert.rejects(finish(at(right,17),winner,true), /Publication not verified/);
+    await left.query("DELETE FROM daily_sync_attempts WHERE run_id = '30'");
+    await verifyClaim(winner, 17);
     assert.equal(await finish(at(right,17),winner,true), 'published');
     await assert.rejects(finish(at(left,17),winner,false), /Ambiguous/);
     await assert.rejects(verifyClaim(winner, 17), /No current daily signing admission/);
+    assert.equal((await admission(at(left,17),lastWake)).admitted, false);
+    // A complete receipt must not hide another attempt, even if it came
+    // from a legacy manual run that did not set schedule_day.
+    for (const status of ['failed', 'started']) {
+      await left.query(`INSERT INTO daily_sync_attempts VALUES
+        ('sepolia','31',NULL,'2026-12-17 00:01Z',$1,$2,NULL)`,
+      [status === 'started' ? null : '2026-12-17 00:02Z', status]);
+      await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
+      await left.query("DELETE FROM daily_sync_attempts WHERE run_id = '31'");
+    }
+    const extra = { ...manifest, run_id: '32' };
+    for (const status of ['prepared', 'superseded']) {
+      await left.query(`INSERT INTO daily_sync_releases VALUES
+        ('sepolia',$1,$2,$3,$4,'2026-12-17 00:01Z')`,
+      [digest(extra), extra, status, status === 'prepared' ? null : '2026-12-17 00:02Z']);
+      await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
+      await left.query('DELETE FROM daily_sync_releases WHERE version = $1', [digest(extra)]);
+    }
+    await left.query("UPDATE daily_sync_releases SET status = 'superseded'");
+    await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
+    await left.query("UPDATE daily_sync_releases SET status = 'active'");
     assert.equal((await admission(at(left,17),lastWake)).admitted, false);
     await left.query("UPDATE daily_sync_releases SET manifest = $1", [{ ...manifest, commit: 'a'.repeat(40) }]);
     await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
@@ -100,6 +133,15 @@ async function exercise(left, right) {
       ('sepolia','37',NULL,'2026-12-18 07:10Z','2026-12-18 07:32Z','published',$1)`,
     [manualVersion]);
     await left.query("INSERT INTO daily_sync_outbox VALUES ('sepolia', $1)", [manualVersion]);
+    assert.equal((await admission(at(left,18),run(14,18))).admitted, false);
+    // A legacy rollout across midnight blocks an extra send but cannot
+    // stand in for a successful run contained within this UTC day.
+    await left.query("UPDATE daily_sync_attempts SET started_at = '2026-12-17 23:59Z' WHERE run_id = '37'");
+    await assert.rejects(admission(at(left,18),run(14,18)), /unresolved/);
+    await left.query("UPDATE daily_sync_attempts SET started_at = '2026-12-18 07:10Z' WHERE run_id = '37'");
+    await left.query("UPDATE daily_sync_releases SET created_at = '2026-12-17 23:59Z' WHERE version = $1", [manualVersion]);
+    await assert.rejects(admission(at(left,18),run(14,18)), /unresolved/);
+    await left.query("UPDATE daily_sync_releases SET created_at = '2026-12-18 07:11Z' WHERE version = $1", [manualVersion]);
     assert.equal((await admission(at(left,18),run(14,18))).admitted, false);
     const fallback = { ...run(15,19), DAILY_CRON: '41 7 * * *' };
     assert.equal((await admission(at(left,19),fallback)).admitted, true);

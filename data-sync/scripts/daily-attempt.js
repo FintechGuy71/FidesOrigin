@@ -51,6 +51,39 @@ function verifiedRelease(release, runId) {
     release.version === digest(release.manifest);
 }
 
+// Count the same evidence that blocks admission, including legacy manual
+// attempts, unclaimed preparations and work that crossed UTC midnight.
+const dayAttempts = `
+  SELECT chain, run_id, schedule_day, status, started_at, finished_at, version
+  FROM daily_sync_attempts WHERE chain = $1
+    AND (schedule_day = $2::date OR started_at >= $3::timestamptz OR finished_at >= $3::timestamptz)`;
+const dayReleases = `
+  SELECT chain, version, status, manifest, created_at, activated_at
+  FROM daily_sync_releases WHERE chain = $1
+    AND (created_at >= $3::timestamptz OR activated_at >= $3::timestamptz)`;
+
+// A skip needs a finished receipt. Closing a run needs its own unclosed
+// reservation. Both must account for the entire day's publication history.
+async function solePublication(db, day, runId = null) {
+  const { rows } = await db.query(`
+    WITH attempts AS (${dayAttempts}), releases AS (${dayReleases})
+    SELECT a.run_id, r.manifest, r.version FROM attempts a
+    JOIN releases r ON a.chain = r.chain AND r.manifest->>'run_id' = a.run_id
+    JOIN daily_sync_outbox o ON o.chain = r.chain AND o.version = r.version
+    WHERE (SELECT count(*) FROM attempts) = 1 AND (SELECT count(*) FROM releases) = 1
+      AND r.status = 'active' AND (statement_timestamp() AT TIME ZONE 'UTC')::date = $2::date
+      AND a.started_at >= $3::timestamptz AND r.created_at BETWEEN a.started_at AND r.activated_at
+      AND r.activated_at <= statement_timestamp()
+      AND (
+        ($4::text IS NULL AND a.status = 'published' AND a.version = r.version
+          AND (a.schedule_day = $2::date OR a.schedule_day IS NULL)
+          AND a.finished_at BETWEEN r.activated_at AND statement_timestamp())
+        OR (a.run_id = $4 AND a.status = 'started' AND a.schedule_day = $2::date
+          AND a.version IS NULL AND a.finished_at IS NULL)
+      )`, [chain, day, day + 'T00:00:00Z', runId]);
+  return rows.length === 1 && verifiedRelease(rows[0], runId ?? rows[0].run_id) ? rows[0] : null;
+}
+
 async function admission(db, env) {
   context(env);
   return transaction(db, chain, async () => {
@@ -73,28 +106,11 @@ async function admission(db, env) {
     const tooLate = row.stamp.getTime() >= cutoff;
     const { rowCount } = tooLate ? { rowCount: 0 } : await db.query(`
       INSERT INTO daily_sync_attempts (chain, run_id, schedule_day, status, started_at)
-      SELECT $1::varchar(50), $2::text, $3::date, 'started', $5::timestamptz
-      WHERE NOT EXISTS (
-        SELECT FROM daily_sync_attempts
-        WHERE chain = $1 AND (schedule_day = $3::date OR started_at >= $4::timestamptz
-          OR finished_at >= $4::timestamptz)
-      ) AND NOT EXISTS (
-        SELECT FROM daily_sync_releases
-        WHERE chain = $1 AND (created_at >= $4::timestamptz OR activated_at >= $4::timestamptz)
-      ) ON CONFLICT DO NOTHING`, [chain, env.GITHUB_RUN_ID, timing.day, midnight, row.stamp]);
+      SELECT $1::varchar(50), $4::text, $2::date, 'started', $5::timestamptz
+      WHERE NOT EXISTS (${dayAttempts}) AND NOT EXISTS (${dayReleases})
+      ON CONFLICT DO NOTHING`, [chain, timing.day, midnight, env.GITHUB_RUN_ID, row.stamp]);
     if (rowCount === 1) return { ...timing, admitted: true };
-    if (rowCount === 0) {
-      const { rows } = await db.query(`
-        SELECT a.run_id, r.manifest, r.version FROM daily_sync_attempts a
-        JOIN daily_sync_releases r ON a.chain = r.chain AND a.version = r.version
-        JOIN daily_sync_outbox o ON o.chain = r.chain AND o.version = r.version
-        WHERE a.chain = $1 AND a.status = 'published'
-          AND (a.schedule_day = $2::date OR (a.schedule_day IS NULL AND r.activated_at >= $3::timestamptz))
-          AND a.finished_at <= statement_timestamp() AND r.activated_at BETWEEN a.started_at AND a.finished_at
-          AND r.manifest->>'run_id' = a.run_id AND r.status IN ('active', 'superseded')`,
-      [chain, timing.day, midnight]);
-      if (rows.length === 1 && verifiedRelease(rows[0], rows[0].run_id)) return { ...timing, admitted: false };
-    }
+    if (rowCount === 0 && await solePublication(db, timing.day)) return { ...timing, admitted: false };
     if (tooLate) throw Error('Insufficient time before UTC midnight. Do not replay.');
     throw Error('Existing or unresolved attempt. Reconcile without replay.');
   });
@@ -106,18 +122,15 @@ async function finish(db, env, success) {
     const status = success ? 'published' : 'failed';
     let version = null;
     if (success) {
-      const { rows } = await db.query(`
-        SELECT r.manifest, r.version FROM daily_sync_releases r
-        JOIN daily_sync_outbox o ON o.chain = r.chain AND o.version = r.version
-        WHERE r.chain = $1 AND r.status = 'active' AND r.activated_at IS NOT NULL`, [chain]);
-      const release = rows[0];
-      if (rows.length !== 1 || !verifiedRelease(release, env.GITHUB_RUN_ID) ||
-          release.manifest.commit !== env.GITHUB_SHA) throw Error('Publication not verified');
+      const { rows: [row] } = await db.query('SELECT clock_timestamp() AS stamp');
+      const release = await solePublication(db, row.stamp.toISOString().slice(0, 10), env.GITHUB_RUN_ID);
+      if (!release || release.manifest.commit !== env.GITHUB_SHA) throw Error('Publication not verified');
       version = release.version;
     }
     const { rowCount } = await db.query(`
       UPDATE daily_sync_attempts SET status = $3, version = $4, finished_at = statement_timestamp()
-      WHERE chain = $1 AND run_id = $2 AND status = 'started' AND finished_at IS NULL`,
+      WHERE chain = $1 AND run_id = $2 AND status = 'started' AND finished_at IS NULL
+        AND ($3 <> 'published' OR schedule_day = (statement_timestamp() AT TIME ZONE 'UTC')::date)`,
     [chain, env.GITHUB_RUN_ID, status, version]);
     if (rowCount !== 1) throw Error('Ambiguous daily attempt');
     return status;

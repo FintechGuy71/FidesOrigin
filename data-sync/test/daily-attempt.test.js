@@ -85,7 +85,7 @@ function db({ at = clock, duplicate, active, changed = 1, prior = false, writabl
     }
     if (sql.includes('clock_timestamp()')) return { rows: [{ stamp: new Date(at) }] };
     if (key === 'INSERT') {
-      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17T00:00:00Z', new Date(at)]);
+      assert.deepEqual(args, ['sepolia', '2026-12-17', '2026-12-17T00:00:00Z', env.GITHUB_RUN_ID, new Date(at)]);
       assert.match(sql, /'started', \$5::timestamptz/);
       assert.match(sql, /ON CONFLICT DO NOTHING/);
       assert.equal(operations.includes('LOCK'), true);
@@ -97,11 +97,12 @@ function db({ at = clock, duplicate, active, changed = 1, prior = false, writabl
       return { rowCount: changed };
     }
     if (sql.includes('FROM daily_sync_attempts')) {
+      assert.ok(sql.includes('JOIN daily_sync_outbox'));
+      if (args[3] === env.GITHUB_RUN_ID) return { rows: active ? [active] : [] };
       const manifest = { chain: 'sepolia', run_id: '12345', commit: 'b'.repeat(40) };
       return { rows: duplicate === 'published'
         ? [{ run_id: manifest.run_id, manifest, version: digest(manifest) }] : [] };
     }
-    if (sql.includes('JOIN daily_sync_outbox')) return { rows: active ? [active] : [] };
     return { rows: [] };
   } };
   return { client, operations };
@@ -130,6 +131,10 @@ test('reserve a full workflow timeout before UTC midnight without blocking a ver
   await assert.rejects(admission(unclaimed.client, env), /UTC midnight/);
   assert.ok(!unclaimed.operations.includes('INSERT'));
   assert.equal((await admission(db({ ...late, duplicate: 'published' }).client, env)).admitted, false);
+  const unresolved = db({ ...late, duplicate: 'started' });
+  await assert.rejects(admission(unresolved.client, env), /UTC midnight/);
+  assert.ok(!unresolved.operations.includes('INSERT'));
+  assert.equal(unresolved.operations.at(-1), 'ROLLBACK');
   assert.equal(slot(env, late.at).day, '2026-12-17');
 });
 
@@ -144,6 +149,7 @@ test('success requires active manifest, correct run, revision and content hash, 
   const manifest = { run_id: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA, chain: 'sepolia' };
   const version = digest(manifest);
   assert.equal(await finish(db({ active: { manifest, version } }).client, env, true), 'published');
+  await assert.rejects(finish(db({ active: { manifest, version }, changed: 0 }).client, env, true), /Ambiguous/);
   for (const active of [null, {manifest, version:'f'.repeat(64)},
     ...[{...manifest,run_id:'123'},{...manifest,commit:'b'.repeat(40)}].map(m => ({ manifest:m, version:digest(m) }))]) {
     await assert.rejects(finish(db({ active }).client, env, true));
