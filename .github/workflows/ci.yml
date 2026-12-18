@@ -105,8 +105,10 @@ jobs:
           set -euo pipefail
           pnpm --dir packages/on-chain-sdk build
           export FIDES_PILOT_VECTOR="$RUNNER_TEMP/pilot-vector.json"
-          (cd apps/contracts && node scripts/rehearse-pilot.js > "$FIDES_PILOT_VECTOR")
+          FIDES_PILOT_SNAPSHOT="$RUNNER_TEMP/pilot-authority.json"
+          (cd apps/contracts && node scripts/rehearse-pilot.js --snapshot "$FIDES_PILOT_SNAPSHOT" > "$FIDES_PILOT_VECTOR")
           node packages/on-chain-sdk/scripts/verify-pilot.mjs "$FIDES_PILOT_VECTOR"
+          node packages/on-chain-sdk/scripts/verify-pilot.mjs "$FIDES_PILOT_VECTOR" "$FIDES_PILOT_SNAPSHOT"
           pnpm --dir packages/on-chain-sdk test
 
   security-scan:

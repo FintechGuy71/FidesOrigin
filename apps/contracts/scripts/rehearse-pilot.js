@@ -1,8 +1,14 @@
 'use strict';
 
+const fs = require('node:fs');
+const { readPilotSnapshot } = require('./lib/pilot-readback.cjs');
 const { deployPilot, rehearsePilot } = require('./lib/pilot.cjs');
 
 async function main() {
+  const [flag, snapshotFile, ...extra] = process.argv.slice(2);
+  if (flag !== undefined && (flag !== '--snapshot' || !snapshotFile || extra.length)) {
+    throw new Error('Use --snapshot NEW_FILE for isolated node readback');
+  }
   if (process.env.HARDHAT_NETWORK && process.env.HARDHAT_NETWORK !== 'hardhat') {
     throw new Error('EDR required');
   }
@@ -25,9 +31,19 @@ async function main() {
       network: { ...connection.networkConfig, name: connection.networkName },
     });
     const report = await rehearsePilot(pilot);
-    console.log(
-      JSON.stringify(report, (_, value) => (typeof value === 'bigint' ? String(value) : value), 2)
+    const vector = JSON.stringify(
+      report,
+      (_, value) => (typeof value === 'bigint' ? String(value) : value),
+      2
     );
+    if (snapshotFile) {
+      const authority = await readPilotSnapshot(pilot, JSON.parse(vector));
+      fs.writeFileSync(snapshotFile, JSON.stringify(authority, null, 2) + '\n', {
+        flag: 'wx',
+        mode: 0o600,
+      });
+    }
+    console.log(vector);
   } finally {
     await connection.close();
   }
