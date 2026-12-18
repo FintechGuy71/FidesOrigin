@@ -495,11 +495,9 @@ async def readiness_check() -> dict[str, str] | JSONResponse:
     """就绪检查端点"""
     try:
         container = get_container()
-        # CacheService.get() deliberately returns a soft miss when Redis is not
-        # configured; readiness must verify a real round trip instead.
-        if not container.cache.is_connected:
-            raise ConnectionError("Redis is not connected")
-        await container.cache.redis.ping()
+        # A partial startup or an unverified connection must never pass readiness.
+        if not container._initialized or not await container.cache.check_ready():
+            raise ConnectionError("Cache service unavailable")
         return {"status": "ready"}
     except Exception as e:
         logger.warning("readiness_check_failed", error_type=type(e).__name__)
