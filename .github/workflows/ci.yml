@@ -27,9 +27,9 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
       # [CI-FIX] block-exotic-subdeps: pnpm 在 CI 中不读取 .npmrc，用 CLI 参数禁用
-      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
       - run: pnpm turbo run build --filter=@fidesorigin/shared --filter=@fidesorigin/config
-      - run: cd apps/contracts && pnpm install --frozen-lockfile --config.block-exotic-subdeps=false  # [B2-014] frozen
+      - run: cd apps/contracts && pnpm install --frozen-lockfile --config.block-exotic-subdeps=false # [B2-014] frozen
       # [AUDIT FIX 2026-12-08 P1] 旧实现只 lint @fidesorigin/web；--filter=@fidesorigin/config
       # 匹配零任务（packages/config 没有 lint 脚本），于是 apps/api、apps/contracts、
       # apps/subgraph、apps/guard-sdk、apps/mempool-watcher 从未被任何 workflow lint。
@@ -50,10 +50,10 @@ jobs:
         with:
           node-version: '22'
           cache: 'pnpm'
-      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
       - run: pnpm turbo run build --filter=@fidesorigin/shared --filter=@fidesorigin/config
       - run: pnpm test
-      - run: node --test scripts/lib/ops.test.cjs  # [AUDIT FIX 2026-12-10] 上链前链/合约代码闸门的离线回归（23 用例，无外部依赖：ethers 不可解析时该用例自动 skip）
+      - run: node --test scripts/lib/ops.test.cjs # [AUDIT FIX 2026-12-10] 上链前链/合约代码闸门的离线回归（23 用例，无外部依赖：ethers 不可解析时该用例自动 skip）
       # [AUDIT FIX 2026-12-10] 根 scripts/ 下另外 4 个测试文件此前从未被任何 workflow 执行：
       #   根 package.json 的 test 是 node scripts/turbo-run.cjs test（即 turbo run test），
       #   只跑 pnpm-workspace.yaml 声明的 apps/* 与 packages/*，根级 *.test.cjs 不在其中。
@@ -78,7 +78,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'pnpm'
-      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
       - run: pnpm turbo run build --filter=@fidesorigin/shared --filter=@fidesorigin/config
       # [CI-FIX] subgraph build 需要先生成类型文件
       - run: cd apps/subgraph && pnpm codegen
@@ -97,18 +97,19 @@ jobs:
         with:
           node-version: '22'
           cache: 'pnpm'
-      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
-      - run: cd apps/contracts && pnpm install --frozen-lockfile --config.block-exotic-subdeps=false  # [B2-014] frozen
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
+      - run: cd apps/contracts && pnpm install --frozen-lockfile --config.block-exotic-subdeps=false # [B2-014] frozen
       - run: cd apps/contracts && npx hardhat test
       - name: Verify a fresh isolated receipt using the independently built SDK
         run: |
           set -euo pipefail
           pnpm --dir packages/on-chain-sdk build
           export FIDES_PILOT_VECTOR="$RUNNER_TEMP/pilot-vector.json"
-          FIDES_PILOT_SNAPSHOT="$RUNNER_TEMP/pilot-authority.json"
+          export FIDES_PILOT_SNAPSHOT="$RUNNER_TEMP/pilot-authority.json"
           (cd apps/contracts && node scripts/rehearse-pilot.js --snapshot "$FIDES_PILOT_SNAPSHOT" > "$FIDES_PILOT_VECTOR")
           node packages/on-chain-sdk/scripts/verify-pilot.mjs "$FIDES_PILOT_VECTOR"
           node packages/on-chain-sdk/scripts/verify-pilot.mjs "$FIDES_PILOT_VECTOR" "$FIDES_PILOT_SNAPSHOT"
+          node --test scripts/verify-pilot-snapshot.test.mjs
           pnpm --dir packages/on-chain-sdk test
 
   security-scan:
@@ -122,7 +123,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'pnpm'
-      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
       - name: Audit all dependencies (critical)
         run: pnpm audit --audit-level critical
 
@@ -140,7 +141,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'pnpm'
-      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false  # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false # [AUDIT FIX 2026-09-17 B2-014] 锁文件一致性必须在 CI 校验
       - run: pnpm turbo run build --filter=@fidesorigin/shared --filter=@fidesorigin/config
       - run: cd apps/web && pnpm build
       - run: cd apps/web && python _verify.py
@@ -180,7 +181,7 @@ jobs:
           version: 11.6.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22'
+          node-version: '>=22.14.0 <23'
       - run: pnpm --dir scripts/credential-pilot --ignore-workspace install --frozen-lockfile --ignore-scripts
       - run: node --test --test-concurrency=2 scripts/credential-pilot/*.test.mjs
       - run: pnpm --filter @fintechguy71/on-chain-sdk... install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
