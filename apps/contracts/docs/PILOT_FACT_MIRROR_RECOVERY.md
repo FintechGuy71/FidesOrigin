@@ -15,7 +15,7 @@ pnpm exec hardhat test mocha --no-compile --network hardhat test/PilotFactMirror
 
 只有 `status === 'consistent'` 时，才可把返回的根用于本次只读比对。所有返回值均包含 `transactionAuthorized: false`。读端不会自动签名、发送交易、暂停或修改任何通道。两次查询之间若链头变化，应重新读取，不缓存上一次成功结论。
 
-- 源端必须有唯一的 `MerkleRootUpdated` 事件，区块、时间、根和注册表 `historyIndex` 与签名事实一致。版本取该更新计数，事件中的字符串版本仅描述合约。当前根相同但计数较新也拒用，避免遗漏撤销后又恢复的中间更新。
+- 源端必须有唯一的 `MerkleRootUpdated` 事件，区块、时间、根和注册表 `historyIndex` 与签名事实一致。版本取该更新计数，事件中的字符串版本仅描述合约。对账要求源区块的计数恰好比父区块多一。允许同块包含无关交易。同一块多次改根时，即使最后恢复到第一笔的根，也拒用整块的更新，防止将块末版本错误归给较早的事件。父区块状态不可读时停止使用。当前根相同但计数较新也拒用。
 - 本地样本的 `manifestHash` 取 `keccak256(abi.encode(channelId, sourceBlockHash, sourceTxHash, uint256(logIndex)))`。它只定位这次源事件，不能证明原始数据质量。
 - 目标端必须在原区块内有唯一且活跃的 `FactRecorded`，与通道、版本、序号及根一致。另复算 EIP-712 摘要并核对 `acceptedDigest`。成功但无事件的重复交易无法替代首份回执。
 - 演练要求源更新后至少两个新区块，最终性声明的时间不得早于第二个后继块。任一链头超过 120 秒或来自未来均拒用。这两个数值只适用于演练。时间和签名都无法独立证明共识最终性。

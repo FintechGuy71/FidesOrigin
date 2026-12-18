@@ -199,6 +199,52 @@ describe('PilotFactMirror / isolated 31338 → 31337 receipt reconciliation', fu
     assert.deepEqual(await heights(), before);
   });
 
+  async function publishTogether(members, extraTransactions) {
+    const provider = source.ethers.provider;
+    const before = await registry.historyIndex();
+    const nonce = await provider.getTransactionCount(registry.runner.address);
+    const hashes = [];
+    const first = (options) => registry.updateMerkleRoot(members.root, options);
+    await provider.send('evm_setAutomine', [false]);
+    try {
+      for (const send of [first, ...extraTransactions]) {
+        const tx = await send({ nonce: nonce + hashes.length, gasLimit: 500000n });
+        hashes.push(tx.hash);
+      }
+      await provider.send('evm_mine', []);
+    } finally {
+      await provider.send('evm_setAutomine', [true]);
+    }
+    const block = await provider.getBlock('latest');
+    assert.deepEqual([...block.transactions], hashes);
+    const version = await registry.historyIndex();
+    assert.equal(await registry.merkleRoot(), members.root);
+    await provider.send('hardhat_mine', ['0x2']);
+    const receipt = await provider.getTransactionReceipt(hashes[0]);
+    return { receipt, block, version, members, before };
+  }
+
+  it('rejects the first of three updates attributed to the final version in the same block', async function () {
+    const members = tree(2, 3);
+    const misattributed = await publishTogether(members, [
+      (options) => registry.updateMerkleRoot(tree(3, 4).root, options),
+      (options) => registry.updateMerkleRoot(members.root, options),
+    ]);
+    assert.equal(misattributed.version, misattributed.before + 3n);
+    const accepted = await submit(await attest(misattributed, 1));
+    assert.equal((await inspect(misattributed, accepted)).status, 'source-evidence-mismatch');
+  });
+
+  it('permits unrelated transactions alongside a single source update', async function () {
+    const publication = await publishTogether(tree(2, 3), [
+      (options) =>
+        registry.runner.sendTransaction({ ...options, to: registry.runner.address, value: 0n }),
+    ]);
+    assert.equal(publication.version, publication.before + 1n);
+    const accepted = await submit(await attest(publication, 1));
+    assert.equal((await inspect(publication, accepted)).status, 'consistent');
+  });
+
   it('rejects gaps, accepts a replay once and refuses stale membership until removal propagates', async function () {
     const before = await publish(tree(1, 2));
     const first = await attest(before, 1);

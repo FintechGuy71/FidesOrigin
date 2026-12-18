@@ -87,6 +87,9 @@ async function reconcile({
       update.args.newRoot !== fact.root ||
       update.args.timestamp !== fact.observedAt ||
       update.args.timestamp !== BigInt(update.block.timestamp) ||
+      // historyIndex is an end-of-block counter. Require exactly one update
+      // so an earlier log cannot borrow a later version after A -> B -> A.
+      (await registry.historyIndex({ blockTag: update.block.number - 1 })) + 1n !== fact.version ||
       (await registry.historyIndex({ blockTag: update.block.number })) !== fact.version ||
       digest(
         ['bytes32', 'bytes32', 'bytes32', 'uint256'],
