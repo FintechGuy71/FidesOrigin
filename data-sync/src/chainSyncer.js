@@ -15,6 +15,7 @@ const { ethers } = require('ethers');
 const { NonceManager } = require('./utils/nonceManager');
 const { ValidationError, withErrorHandling } = require('./utils/errors');
 const { sendAlert } = require('./alertManager');
+const { MERKLE } = require('./sepoliaPermissions');
 
 const logger = createLogger('ChainSyncer');
 
@@ -507,11 +508,6 @@ async function syncMerkleRootToChain(merkleRoot, totalAddresses, auditLogger) {
     return { txHash: null, skipped: true };
   }
 
-  // [P0 修复] NonceManager 的真实 API 是 getNextNonce/markSubmitted/markCompleted/
-  // syncFromChain。旧代码调用不存在的 getNonce() → 本函数在广播 Merkle root 之前
-  // 抛 TypeError → 每轮同步以 SYNC_FAILED 结束，链上 Merkle root 永不更新。
-  const nonce = await nonceManager.getNextNonce();
-
   // [M-2 FIX] 调用 ORACLE_ROLE 专用入口 updateMerkleRootFromOracle(bytes32)
   // （原三参数 updateMerkleRoot(bytes32,uint256,uint256) 在仓库内不存在对应合约）
   const txData = await contract.updateMerkleRootFromOracle.populateTransaction(
@@ -521,10 +517,17 @@ async function syncMerkleRootToChain(merkleRoot, totalAddresses, auditLogger) {
   const unsignedTx = {
     ...txData,
     from: signer.address,
-    nonce,
     gasLimit: 500000n,
     chainId: Number(signer.chainId),
   };
+
+  // Only the scheduled daily workflow can own this target's publication slot.
+  // Inspect the populated destination, independent of the legacy variable name.
+  if (unsignedTx.chainId === 11155111 && unsignedTx.to?.toLowerCase() === MERKLE.toLowerCase()) {
+    throw new Error('Registered Sepolia Merkle root writes require the scheduled daily sync');
+  }
+  const nonce = await nonceManager.getNextNonce();
+  unsignedTx.nonce = nonce;
 
   try {
     const gasEstimate = await provider.estimateGas(unsignedTx);
