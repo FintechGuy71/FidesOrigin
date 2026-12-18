@@ -2,11 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
-const { requireBackend } = require('../scripts/push-to-backend-db');
-const { preflight } = require('../scripts/check-live-readiness');
+const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
 const options = { BACKEND_DATABASE_URL: 'postgresql://localhost/unused' };
 
 test('the database must exist, be writable and support the required privileges before a live run', async () => {
+  const { requireBackend } = require('../scripts/push-to-backend-db');
   const log = [];
   const client = {
     connect: async () => log.push('connected'),
@@ -45,6 +45,7 @@ test('the database must exist, be writable and support the required privileges b
   assert.equal(log.at(-1), 'closed');
 });
 test('a failing public sample or database blocks the signing step', async () => {
+  const { preflight } = require('../scripts/check-live-readiness');
   const ok = async () => ({ pass: true });
   await assert.rejects(
     preflight(async () => ({ pass: false }), ok),
@@ -58,31 +59,67 @@ test('a failing public sample or database blocks the signing step', async () => 
   );
   await preflight(ok, ok);
 });
+test('daily workflow limits live work to the three scheduled wake-ups, and rejects manual writes before checkout', () => {
+  assert.deepEqual([...workflow.matchAll(/- cron: '([^']+)'/g)].map(m => m[1]),
+    ['17 7 * * *', '41 7 * * *', '23 8 * * *']);
+  assert.match(workflow, /dry_run:\s+description:[^\n]+\s+required: false\s+default: true\s+type: boolean/);
+  assert.match(workflow, /group: fidesorigin-daily-sanctions-sync\s+cancel-in-progress: false\s+queue: max/);
+  const jobs = workflow.split(/^  sync:$/m);
+  const refusal = jobs[0].split('  reject-manual-write:')[1];
+  assert.match(refusal, /if: github\.event_name == 'workflow_dispatch' && inputs\.dry_run != true/);
+  assert.match(refusal, /permissions: \{\}/);
+  assert.match(refusal, /::error::[\s\S]+exit 1/);
+  assert.doesNotMatch(refusal, /uses:|secrets\.|github\.token/);
+  const start = jobs[1].split('runs-on:')[0].replace(/\s+/g, ' ');
+  assert.ok(start.includes("github.repository == 'FintechGuy71/FidesOrigin' && github.ref == 'refs/heads/main' &&"));
+  assert.ok(start.includes("((github.event_name == 'schedule' && github.run_attempt == '1') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true))"));
+  assert.doesNotMatch(workflow, /MANUAL_LIVE/);
+});
+
 test('live preflight receives no signing secret and is skipped for previews', () => {
-  const workflow = readFileSync(
-    require.resolve('../../.github/workflows/daily-sanctions-sync.yml'),
-    'utf8'
-  );
-  const before = workflow.indexOf('- name: Check live dependencies');
-  const after = workflow.indexOf('- name: Run daily sync');
-  assert.ok(before > 0 && before < after);
-  const step = workflow.slice(before, after);
-  assert.match(step, /github.event_name == 'schedule'/);
-  assert.match(step, /github.event.inputs.dry_run == 'false'/);
-  assert.doesNotMatch(step, /PRIVATE_KEY|SYNC_PRIVATE|ALLOW_LOCAL_SIGNER/);
-  assert.match(step, /node scripts\/check-live-readiness.js/);
+  const steps = workflow.split(/^      - name: /m);
+  const clock = steps.find(s => s.startsWith('Verify live run creation time'));
+  const claim = steps.find(s => s.startsWith('Reserve one daily attempt'));
+  const check = steps.find(s => s.startsWith('Check live dependencies'));
+  const run = steps.find(s => s.startsWith('Run daily sync'));
+  assert.ok(steps.indexOf(clock) < steps.indexOf(claim) && steps.indexOf(claim) < steps.indexOf(check));
+  assert.ok(steps.indexOf(check) < steps.indexOf(run));
+  for (const step of [clock, claim, check]) assert.doesNotMatch(step, /PRIVATE_KEY|SYNC_PRIVATE|ALLOW_LOCAL_SIGNER/);
+  for (const step of [clock, claim]) assert.match(step, /^        if: github\.event_name == 'schedule'$/m);
+  assert.match(check, /^        if: github\.event_name == 'schedule' && steps\.claim\.outputs\.admitted == 'true'$/m);
+  assert.match(check, /node scripts\/check-live-readiness.js/);
+  assert.ok(workflow.includes("DAILY_CRON: ${{ github.event.schedule || '' }}"));
+  const clockOutput = 'CREATED_AT: ${{ steps.clock.outputs.created }}';
+  for (const step of [claim, run]) assert.ok(step.includes(clockOutput));
 });
 
 test('a manual preview uses a public endpoint and receives no shared Redis or RPC secrets', () => {
-  const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
-  const rpc = workflow.split('\n').find(line => line.trim().startsWith('RPC_URL:'));
-  assert.ok(rpc.includes("(github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com'"));
-  const shared = workflow.split('\n').find(line => line.trim().startsWith('CHAIN_WRITE_REDIS_URL:'));
-  assert.match(shared, /\(github.event_name == 'schedule' \|\| github.event.inputs.dry_run == 'false'\) && secrets\.CHAIN_WRITE_REDIS_URL \|\| ''/);
+  const steps = workflow.split(/^      - name: /m);
+  const cache = steps.find(s => s.startsWith('Restore/Save data-sync cache'));
+  const tests = steps.find(s => s.startsWith('Run data-sync tests'));
+  const run = steps.find(s => s.startsWith('Run daily sync'));
+  const live = "github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true'";
+  for (const step of [cache, tests, run]) {
+    assert.equal(step.match(/^        if: (.+)$/m)[1],
+      "(" + live + ") || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)");
+  }
+  assert.ok(cache.includes("github.event_name == 'schedule' && 'sanctions-cache' || 'sanctions-preview'"));
+  assert.doesNotMatch(cache + tests, /secrets\./);
+  for (const [key, secret, fallback] of [
+    ['RPC_URL', 'SEPOLIA_RPC', 'https://ethereum-sepolia-rpc.publicnode.com'],
+    ['CHAIN_WRITE_REDIS_URL', 'CHAIN_WRITE_REDIS_URL', ''],
+    ['BACKEND_DATABASE_URL', 'BACKEND_DATABASE_URL', ''],
+    ['SYNC_PRIVATE_KEY', 'DEPLOYER_PRIVATE_KEY', ''],
+  ]) {
+    const line = run.split('\n').find(s => s.trim().startsWith(key + ':'));
+    assert.equal(line.trim(), key + ': ${{ ' + live + ' && secrets.' + secret + " || '" + fallback + "' }}");
+  }
+  assert.ok(run.includes('ALLOW_LOCAL_SIGNER: ${{ ' + live + ' }}'));
+  assert.ok(run.includes("DRY_RUN: ${{ github.event_name != 'schedule' || steps.claim.outputs.admitted != 'true' }}"));
+  assert.match(run, /if \[ "\$DRY_RUN" = "false" \]; then\s+node scripts\/daily-sync\.js\s+else\s+node scripts\/daily-sync\.js --dry-run/);
 });
 
 test('the live job reserves 15 minutes for setup, tests and archive upload', () => {
-  const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
   const job = Number(workflow.match(/^    timeout-minutes: (\d+)/m)[1]);
   const steps = [...workflow.matchAll(/^        timeout-minutes: (\d+)/gm)].map(match => Number(match[1]));
   assert.deepEqual(steps, [1, 3, 27, 30, 8, 2]);
@@ -171,13 +208,35 @@ test('a dry run can preview cached OFAC profiles without Redis, but a live run m
   await assert.rejects(service.run(false), /online OFAC/);
 });
 
+test('daily workflow archives a status record even when the schedule is skipped or the claim fails', () => {
+  const steps = workflow.split(/^      - name: /m);
+  const finish = steps.find(s => s.startsWith('Record daily attempt outcome'));
+  const evidence = steps.find(s => s.startsWith('Record scheduled wake evidence'));
+  const upload = steps.find(s => s.includes('actions/upload-artifact@'));
+  assert.ok(finish && evidence && steps.indexOf(finish) < steps.indexOf(evidence) &&
+    steps.indexOf(evidence) < steps.indexOf(upload));
+  assert.match(finish, /id: finish/);
+  assert.match(finish, /^        if: always\(\) && github\.event_name == 'schedule' && steps\.claim\.outputs\.admitted == 'true'$/m);
+  assert.match(evidence, /^        if: always\(\) && github\.event_name == 'schedule'$/m);
+  assert.doesNotMatch(evidence, /secrets\.|github\.token|PRIVATE_KEY|DATABASE_URL|toJSON\(/i);
+  for (const id of ['clock', 'claim', 'daily', 'finality', 'activate', 'finish']) {
+    assert.ok(evidence.includes('steps.' + id + '.outcome'));
+  }
+  assert.ok(evidence.includes('steps.claim.outputs.admitted'));
+  assert.match(upload, /^        if: always\(\)$/m);
+  for (const step of [evidence, upload]) assert.ok(step.includes('data-sync/logs/daily-wake.json'));
+});
+
 test('only a successful live finality check can reach keyless database publication', () => {
-  const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
   const steps = workflow.split(/^      - name: /m);
   const finality = steps.find(s => s.includes('node scripts/verify-daily-finality.js'));
   const publish = steps.find(s => s.includes('node scripts/publish-daily.js'));
   assert.ok(publish && steps.indexOf(publish) > steps.indexOf(finality));
   assert.ok(!finality.includes('secrets.'));
+  for (const step of [finality, publish]) {
+    assert.ok(step.includes("github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true'"));
+  }
+  assert.doesNotMatch(workflow, /github\.event\.inputs\.dry_run/);
   assert.match(publish, /steps\.daily\.outcome == 'success'/);
   assert.match(publish, /steps\.finality\.outcome == 'success'/);
   assert.match(publish, /steps\.daily\.outputs\.handoff/);
