@@ -17,6 +17,7 @@ const claim = await issue(keys, holder.publicKey, scope, subject, start);
 const db = new DatabaseSync(':memory:');
 let now = start;
 const verifier = new Verifier(db, keys.publicKey, () => now);
+verifier.pinIssuer(scope);
 const refresh = (serial, status = 'active') => verifier.update(scope, claim.handle, serial, status, now);
 refresh(1);
 
@@ -52,6 +53,7 @@ test('two qualifications and local delegation are consumed together or rolled ba
   const store = new DatabaseSync(':memory:');
   t.after(() => store.close());
   const paired = new Verifier(store, keys.publicKey, () => start);
+  paired.pinIssuer(scope);
   const receiving = { ...scope, wallet: '0x' + 'c'.repeat(40) };
   const receiver = generateKeyPairSync('ed25519');
   const card = await issue(keys, receiver.publicKey, receiving, randomBytes(32).toString('hex'), start);
@@ -73,13 +75,31 @@ test('two qualifications and local delegation are consumed together or rolled ba
   assert.equal((await paired.check(to, recipient.proof)).eligible, false);
 });
 
+test('one proof key cannot consent on behalf of both distinct wallets', async t => {
+  const store = new DatabaseSync(':memory:');
+  t.after(() => store.close());
+  const paired = new Verifier(store, keys.publicKey, () => start);
+  paired.pinIssuer(scope);
+  const receiver = { ...scope, wallet: '0x' + 'd'.repeat(40) };
+  const to = { ...target, ...receiver };
+  const card = await issue(keys, holder.publicKey, receiver, randomBytes(32).toString('hex'), start);
+  paired.update(scope, claim.handle, 1, 'active', start);
+  paired.update(receiver, card.handle, 1, 'active', start);
+  const payer = { target, proof: await present(claim, holder.privateKey, paired.challenge(target)) };
+  const recipient = { target: to, proof: await present(card, holder.privateKey, paired.challenge(to)) };
+  let contacted = false;
+  const verdict = await paired.checkPair(payer, recipient, {
+    preflight() { contacted = true; return true; }, reserve: () => true,
+  });
+  assert.equal(verdict.eligible, false);
+  assert.equal(contacted, false);
+});
+
 test('freshness, challenge expiry, rotation, suspension and irrevocable withdrawal', async () => {
   const delayed = await present(claim, holder.privateKey, verifier.challenge(target));
   now += 61;
   assert.equal((await verifier.check(target, delayed)).eligible, false);
-  now += 300;
   const fresh = async () => present(claim, holder.privateKey, verifier.challenge(target));
-  assert.equal((await verifier.check(target, await fresh())).eligible, false);
   refresh(2);
   const pending = await fresh();
   refresh(3, 'suspended');
@@ -88,9 +108,15 @@ test('freshness, challenge expiry, rotation, suspension and irrevocable withdraw
   assert.equal((await verifier.check(target, pending)).eligible, false);
   assert.throws(() => refresh(3));
   assert.equal((await verifier.check(target, await fresh())).eligible, true);
+  now += 299;
+  const nearlyStale = await fresh();
+  now += 1;
+  assert.equal((await verifier.check(target, nearlyStale)).eligible, false);
+  assert.throws(() => verifier.challenge(target));
+  assert.throws(() => refresh(5));
   refresh(5, 'revoked');
   assert.throws(() => refresh(6));
-  assert.equal((await verifier.check(target, await fresh())).eligible, false);
+  assert.throws(() => verifier.challenge(target));
 });
 
 test('local-only pilot bounds reject mainnet or unrecognized inputs', async () => {
@@ -102,6 +128,7 @@ test('local-only pilot bounds reject mainnet or unrecognized inputs', async () =
 
 test('a proof cannot be relabeled by a holder, even with a valid local signature', async () => {
   const other = { ...scope, audience: 'partner_C' };
+  verifier.pinIssuer(other);
   const next = { ...target, ...other };
   const replacement = await issue(keys, holder.publicKey, other, subject, now);
   verifier.update(other, replacement.handle, 1, 'active', now);
@@ -116,8 +143,14 @@ test('a proof cannot be relabeled by a holder, even with a valid local signature
   verifier.update(other, rotated.handle, 2, 'active', now);
   assert.throws(() => verifier.update(other, replacement.handle, 3, 'active', now));
   assert.equal((await verifier.check(next, old)).eligible, false);
-  now += 3600;
-  verifier.update(other, rotated.handle, 3, 'active', now);
+  for (let revision = 3; revision <= 16; revision++) {
+    now += 250;
+    verifier.update(other, rotated.handle, revision, 'active', now);
+  }
+  now += 99;
   const expired = await present(rotated, rotatedKey.privateKey, verifier.challenge(next));
+  now++;
+  assert.throws(() => verifier.update(other, rotated.handle, 17, 'active', now));
+  assert.throws(() => verifier.challenge(next));
   assert.equal((await verifier.check(next, expired)).eligible, false);
 });

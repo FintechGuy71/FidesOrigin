@@ -35,7 +35,7 @@ export async function issueForGrant({ db, keys, release, read, grant, clock }, s
     if (!stillActive() || !verifier.reserveIssuance(product, revision, checked)) return null;
     const card = await issue(keys, holder, product, subject, start);
     if (!stillActive() || time() < start || clock() >= expires) return null;
-    verifier.update(product, card.handle, revision, 'active', checked);
+    verifier.update(product, card.handle, revision, 'active', checked, card.end);
     return card;
   } catch {
     // No secret, source error, proof, key or request data leaves the boundary.

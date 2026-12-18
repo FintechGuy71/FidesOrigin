@@ -1,6 +1,5 @@
 // Private, offline qualification pilot. No RPC, transaction or production key path.
-// The verifier is configured with one trusted issuer. Rotate to a new verifier
-// when trust changes. Only the trusted status adapter may call update().
+// Only the trusted operator may provision or rotate issuer pins and update status.
 import { createHash, createPublicKey, randomBytes, sign, verify } from 'node:crypto';
 import * as bbs from '@digitalbazaar/bbs-signatures';
 
@@ -34,7 +33,7 @@ export function productDigest(product) {
   return digest(scope(product));
 }
 
-function targetDigest(target) {
+export function targetDigest(target) {
   requireValid(exact(target, [...fields, 'policy', 'data', 'intent']) &&
     id(target.policy) && id(target.data) && typeof target.intent === 'string' &&
     /^0x[0-9a-f]{64}$/.test(target.intent));
@@ -44,7 +43,8 @@ function targetDigest(target) {
 function disclosed(v) {
   return [v.domain, v.handle, v.holder, v.start, v.end].map(bytes);
 }
-const context = (target, nonce, revision) => bytes(['presentation-v1', target, nonce, revision]);
+const context = (target, nonce, revision, cancel) =>
+  bytes([cancel ? 'withdraw-presentation-v1' : 'presentation-v1', target, nonce, revision]);
 const binding = (ph, proof) => bytes(['holder-v1', hex(ph), proof]);
 
 export const authority = () => bbs.generateKeyPair({ciphersuite});
@@ -63,11 +63,14 @@ export async function issue(issuer, holder, product, subject, start) {
   return { ...card, subject, signature, publicKey: issuer.publicKey };
 }
 
-export async function present(card, key, challenge) {
+export const present = (card, key, challenge) => prove(card, key, challenge, false);
+export const withdrawPresentation = (card, key, challenge) => prove(card, key, challenge, true);
+
+async function prove(card, key, challenge, cancel) {
   const { domain, handle, holder, start, end, publicKey, signature, subject } = card;
   const { target, nonce, revision } = challenge;
   requireValid(opaque(target) && opaque(nonce) && Number.isSafeInteger(revision));
-  const presentationHeader = context(target, nonce, revision);
+  const presentationHeader = context(target, nonce, revision, cancel);
   const proof = hex(await bbs.deriveProof({
     publicKey, signature, header, ciphersuite, presentationHeader,
     messages: [...disclosed(card), bytes(subject)], disclosedMessageIndexes: exposed,
@@ -79,6 +82,32 @@ export async function present(card, key, challenge) {
 }
 
 const denied = Object.freeze({eligible: false, transactionAuthorized: false});
+const handleId = handle => digest(['retired-handle-v1', handle]);
+export const challengeId = nonce => digest(['private-challenge-v1', nonce]);
+
+function issuerId(domain, key) {
+  requireValid(key instanceof Uint8Array && key.length === 96 && key.some(byte => byte !== 0));
+  return digest(['issuer-pin-v1', domain, hex(key)]);
+}
+
+function trustDomain(product) {
+  const [tenant, audience, chain, asset, , action] = scope(product);
+  return digest(['trust-domain-v1', tenant, audience, chain, asset, action]);
+}
+
+export function writeCredentialState(db, operation) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = operation();
+    requireValid(typeof result?.then !== 'function');
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 export class Verifier {
   #db;
   #issuer;
@@ -87,10 +116,16 @@ export class Verifier {
     this.#db = db;
     this.#issuer = Buffer.from(issuerKey);
     this.#now = now;
+    // Pre-pin demo databases cannot be safely assigned an issuer retrospectively.
+    const columns = db.prepare('PRAGMA table_info(qualification)').all();
+    requireValid(!columns.length || columns.some(column => column.name === 'issuer'));
     db.exec(`
+      PRAGMA secure_delete=ON;
+      CREATE TABLE IF NOT EXISTS issuer_pin(domain TEXT PRIMARY KEY, issuer TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS retired_issuer(issuer TEXT PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS qualification(
-        account TEXT PRIMARY KEY, handle TEXT NOT NULL, revision INTEGER NOT NULL,
-        status TEXT NOT NULL, checked INTEGER NOT NULL
+        account TEXT PRIMARY KEY, handle TEXT, revision INTEGER NOT NULL,
+        status TEXT, checked INTEGER, issuer TEXT, expires INTEGER
       ) STRICT;
       CREATE TABLE IF NOT EXISTS retired(handle TEXT PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS issuance_claim(
@@ -98,13 +133,89 @@ export class Verifier {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS challenge(
         nonce TEXT PRIMARY KEY, account TEXT NOT NULL, target TEXT NOT NULL,
-        revision INTEGER NOT NULL, issued INTEGER NOT NULL, expires INTEGER NOT NULL
+        revision INTEGER NOT NULL, issued INTEGER NOT NULL, expires INTEGER NOT NULL, pair TEXT
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS pilot_pending(
+        pair TEXT PRIMARY KEY, expires INTEGER NOT NULL, grant_slot TEXT NOT NULL, slot TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS challenge_account ON challenge(account);
+      CREATE INDEX IF NOT EXISTS challenge_pair ON challenge(pair);
+      CREATE TRIGGER IF NOT EXISTS clear_pair AFTER DELETE ON pilot_pending BEGIN
+        DELETE FROM challenge WHERE pair=OLD.pair;
+      END;
+      CREATE TRIGGER IF NOT EXISTS clear_qualification BEFORE UPDATE ON qualification BEGIN
+        DELETE FROM pilot_pending WHERE pair IN (SELECT pair FROM challenge WHERE account=OLD.account);
+        DELETE FROM challenge WHERE account=OLD.account;
+        INSERT OR IGNORE INTO retired(handle)
+          SELECT OLD.handle WHERE OLD.handle IS NOT NULL AND OLD.handle IS NOT NEW.handle;
+      END;
     `);
   }
 
   #account(v) {
-    return digest([hex(this.#issuer), ...scope(v)]);
+    // Replacing the signing key must not reset this product's revision counter.
+    return digest(['qualification-account-v2', ...scope(v)]);
+  }
+
+  #trusted(product) {
+    const domain = trustDomain(product);
+    const issuer = issuerId(domain, this.#issuer);
+    requireValid(this.#db.prepare('SELECT 1 FROM issuer_pin WHERE domain=? AND issuer=?').get(domain, issuer));
+    return issuer;
+  }
+
+  #pin(domain, key) {
+    const issuer = issuerId(domain, key);
+    const db = this.#db;
+    requireValid(!db.prepare('SELECT 1 FROM retired_issuer WHERE issuer=?').get(issuer));
+    db.prepare('INSERT OR IGNORE INTO issuer_pin VALUES (?,?)').run(domain, issuer);
+    requireValid(db.prepare('SELECT issuer FROM issuer_pin WHERE domain=?').get(domain).issuer === issuer);
+    return true;
+  }
+
+  // Local operator only. A grant, proof or verification request can never install a pin.
+  pinIssuer(product) {
+    requireValid(exact(product, fields));
+    return writeCredentialState(this.#db, () => this.#pin(trustDomain(product), this.#issuer));
+  }
+
+  #replace(product, successor) {
+    requireValid(exact(product, fields));
+    const db = this.#db;
+    return writeCredentialState(db, () => {
+      const domain = trustDomain(product);
+      const issuer = this.#trusted(product);
+      db.prepare('INSERT INTO retired_issuer VALUES (?)').run(issuer);
+      db.prepare('DELETE FROM issuer_pin WHERE domain=?').run(domain);
+      db.prepare('UPDATE qualification SET handle=NULL,status=NULL,checked=NULL,issuer=NULL,expires=NULL WHERE issuer=?').run(issuer);
+      if (successor !== null) this.#pin(domain, successor);
+      return true;
+    });
+  }
+
+  rotateIssuer(product, successor) {
+    requireValid(successor instanceof Uint8Array);
+    return this.#replace(product, successor);
+  }
+
+  retireIssuer(product) {
+    return this.#replace(product, null);
+  }
+
+  // A trusted operator can run this even when nobody is opening a new challenge.
+  // Keep only the product digest and revision once fresh status is lost.
+  prune() {
+    const now = this.#now();
+    requireValid(validTime(now));
+    const db = this.#db;
+    writeCredentialState(db, () => {
+      db.prepare('DELETE FROM pilot_pending WHERE expires<=?').run(now);
+      db.prepare('DELETE FROM challenge WHERE expires<=?').run(now);
+      db.prepare(`
+        UPDATE qualification SET handle=NULL,status=NULL,checked=NULL,issuer=NULL,expires=NULL
+          WHERE checked<=? OR expires<=?
+      `).run(now - 300, now);
+    });
   }
 
   // Reserve the operator's revision before calling the BBS signer. A crash burns
@@ -114,59 +225,78 @@ export class Verifier {
     const now = this.#now();
     requireValid(exact(product, fields) && Number.isSafeInteger(revision) && revision > 0 &&
       validTime(now) && validTime(checked) && checked <= now && checked > now - 300);
+    const domain = trustDomain(product);
     return this.#db.prepare(`
       INSERT INTO issuance_claim(account, revision)
-        SELECT ?, ? WHERE NOT EXISTS (
+        SELECT ?, ? WHERE EXISTS (SELECT 1 FROM issuer_pin WHERE domain=? AND issuer=?) AND NOT EXISTS (
           SELECT 1 FROM qualification WHERE account=? AND (revision>=? OR checked>?)
         )
       ON CONFLICT(account) DO UPDATE SET revision=excluded.revision
         WHERE excluded.revision>issuance_claim.revision
-    `).run(account, revision, account, revision, checked).changes === 1;
+    `).run(account, revision, domain, issuerId(domain, this.#issuer), account, revision, checked).changes === 1;
   }
 
   // Monotonic status updates and key replacement invalidate outstanding proofs.
   // This function is local to the trust boundary and is never an HTTP handler.
-  update(product, handle, revision, status, checked) {
+  update(product, handle, revision, status, checked, cardEnd) {
     const db = this.#db;
+    const now = this.#now();
     requireValid(exact(product, fields) && opaque(handle) && Number.isSafeInteger(revision) &&
-      revision > 0 && validTime(checked) && checked <= this.#now() &&
+      revision > 0 && validTime(now) && validTime(checked) && checked <= now &&
       ['active', 'suspended', 'revoked'].includes(status));
     const account = this.#account(product);
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    const id = handleId(handle);
+    writeCredentialState(db, () => {
+      const issuer = this.#trusted(product);
       const row = db.prepare('SELECT * FROM qualification WHERE account=?').get(account);
       requireValid(!row || (revision > row.revision && checked >= row.checked));
-      requireValid(!db.prepare('SELECT 1 FROM retired WHERE handle=?').get(handle));
-      const retire = db.prepare('INSERT OR IGNORE INTO retired VALUES (?)');
-      if (row && row.handle !== handle) retire.run(row.handle);
-      if (status === 'revoked') retire.run(handle);
-      db.prepare('INSERT OR REPLACE INTO qualification VALUES (?,?,?,?,?)')
-        .run(account, handle, revision, status, checked);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+      requireValid(!db.prepare('SELECT 1 FROM retired WHERE handle=?').get(id));
+      const save = db.prepare(`
+        INSERT INTO qualification VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(account) DO UPDATE SET handle=excluded.handle,revision=excluded.revision,
+          status=excluded.status,checked=excluded.checked,issuer=excluded.issuer,expires=excluded.expires
+      `);
+      if (status === 'revoked') {
+        save.run(account, null, revision, null, null, null, null);
+        db.prepare('INSERT OR IGNORE INTO retired VALUES (?)').run(id);
+      } else {
+        const sameHandle = row?.handle === id;
+        const expires = sameHandle ? row.expires : cardEnd ?? checked + 3600;
+        requireValid(checked > now - 300 && (!sameHandle || row.checked > now - 300) &&
+          validTime(expires) && expires > now && expires <= now + 3600);
+        save.run(account, id, revision, status, checked, issuer, expires);
+      }
+    });
   }
 
   challenge(request) {
     const target = targetDigest(request);
+    const issuer = this.#trusted(request);
     const account = this.#account(request);
     const nonce = token();
     const time = this.#now();
     requireValid(validTime(time));
     const db = this.#db;
-    db.prepare('DELETE FROM challenge WHERE expires <= ?').run(time);
-    const revision = db.prepare('SELECT revision FROM qualification WHERE account=?').get(account)?.revision ?? 0;
-    db.prepare('INSERT INTO challenge VALUES (?,?,?,?,?,?)').run(nonce, account, target, revision, time, time + 60);
+    const active = db.prepare(`
+      SELECT revision, checked, expires FROM qualification WHERE account=? AND issuer=?
+        AND status='active' AND checked<=? AND checked>? AND expires>?
+    `).get(account, issuer, time, time - 300, time);
+    requireValid(active);
+    const { revision } = active;
+    const expires = Math.min(time + 60, active.checked + 300, active.expires);
+    db.prepare('DELETE FROM pilot_pending WHERE expires<=?').run(time);
+    db.prepare('DELETE FROM challenge WHERE expires<=?').run(time);
+    db.prepare('INSERT INTO challenge VALUES (?,?,?,?,?,?,NULL)')
+      .run(challengeId(nonce), account, target, revision, time, expires);
     return { target, nonce, revision };
   }
 
-  async #prepare(request, presentation) {
+  async #prepare(request, presentation, cancel = false) {
     try {
       // Copy only scalar wire fields before asynchronous proof validation.
       const p = {...presentation};
       const target = targetDigest(request);
+      const issuer = this.#trusted(request);
       const account = this.#account(request);
       const domain = digest(scope(request));
       if (!exact(p, ['handle', 'holder', 'start', 'end', 'nonce', 'proof', 'binding']) ||
@@ -175,18 +305,18 @@ export class Verifier {
           typeof p.holder !== 'string' || !/^[0-9a-f]{88}$/.test(p.holder) ||
           typeof p.binding !== 'string' || !/^[0-9a-f]{128}$/.test(p.binding)) return null;
       const db = this.#db;
-      const q = db.prepare('SELECT revision FROM challenge WHERE account=? AND nonce=? AND target=?')
-        .get(account, p.nonce, target);
+      const q = db.prepare('SELECT revision,pair FROM challenge WHERE account=? AND nonce=? AND target=?')
+        .get(account, challengeId(p.nonce), target);
       if (!q) return null;
       const key = createPublicKey({key: Buffer.from(p.holder, 'hex'), format: 'der', type: 'spki'});
-      const presentationHeader = context(target, p.nonce, q.revision);
+      const presentationHeader = context(target, p.nonce, q.revision, cancel);
       if (key.asymmetricKeyType !== 'ed25519' ||
           !verify(null, binding(presentationHeader, p.proof), key, Buffer.from(p.binding, 'hex'))) return null;
       if (!await bbs.verifyProof({
         publicKey: this.#issuer, header, proof: Buffer.from(p.proof, 'hex'), ciphersuite,
         presentationHeader, disclosedMessageIndexes: exposed, disclosedMessages: disclosed({...p, domain}),
       })) return null;
-      return { p, target, account, revision: q.revision };
+      return { p, target, account, issuer, revision: q.revision, pair: q.pair };
     } catch {
       return null;
     }
@@ -194,26 +324,47 @@ export class Verifier {
 
   // After all async verification, recheck status, expiry, revision and nonce
   // together. No network or asynchronous work is allowed during consumption.
-  #consume({ p, target, account, revision }) {
+  #consume({ p, target, account, issuer, revision }) {
     const now = this.#now();
     if (!validTime(now) || now < p.start || now >= p.end) return false;
     const result = this.#db.prepare(`
       DELETE FROM challenge WHERE nonce=? AND target=? AND account=? AND revision=?
         AND issued <= ? AND expires > ? AND EXISTS (
-          SELECT 1 FROM qualification AS s WHERE s.account=challenge.account AND s.handle=?
-            AND s.revision=challenge.revision AND s.status='active' AND s.checked<=? AND s.checked>?
+          SELECT 1 FROM qualification AS s WHERE s.account=challenge.account AND s.handle=? AND s.issuer=?
+            AND s.revision=challenge.revision AND s.status='active' AND s.checked<=? AND s.checked>? AND s.expires>?
         )
-    `).run(p.nonce, target, account, revision, now, now, p.handle, now, now - 300);
+    `).run(challengeId(p.nonce), target, account, revision, now, now, handleId(p.handle), issuer, now, now - 300, now);
     return result.changes === 1;
   }
 
   async check(request, presentation) {
     try {
       const item = await this.#prepare(request, presentation);
-      return item && this.#consume(item)
+      return item && item.pair === null && this.#consume(item)
         ? { eligible: true, revision: item.revision, transactionAuthorized: false } : denied;
     } catch {
       return denied;
+    }
+  }
+
+  // Withdrawal binds a different presentation header. A party may withdraw its
+  // own pending approval offline, without receiving the other party's proof.
+  async withdrawPair(request, cancellation, pair) {
+    try {
+      const item = await this.#prepare(request, cancellation, true);
+      if (!item || !opaque(pair) || item.pair !== pair) return false;
+      const db = this.#db;
+      return writeCredentialState(db, () => {
+        const pending = db.prepare('SELECT grant_slot,slot FROM pilot_pending WHERE pair=? AND expires>?')
+          .get(pair, this.#now());
+        requireValid(pending && this.#consume(item));
+        const cleared = db.prepare('DELETE FROM pilot_pending WHERE grant_slot=? AND slot=?')
+          .run(pending.grant_slot, pending.slot);
+        requireValid(cleared.changes > 0);
+        return true;
+      });
+    } catch {
+      return false;
     }
   }
 
@@ -228,16 +379,19 @@ export class Verifier {
       const [left, right] = await Promise.all([
         this.#prepare(from, payer.proof), this.#prepare(to, recipient.proof),
       ]);
-      if (!left || !right || await gate.preflight() !== true) return denied;
-      this.#db.exec('BEGIN IMMEDIATE');
+      if (!left || !right || left.pair !== right.pair || left.p.holder === right.p.holder ||
+          left.p.handle === right.p.handle) return denied;
+      // An asynchronous health check may cross the expiry boundary. Commit the
+      // cleanup separately so a failed consumption cannot roll it back.
       try {
-        requireValid(this.#consume(left) && this.#consume(right) && gate.reserve() === true);
-        this.#db.exec('COMMIT');
-        return { eligible: true, transactionAuthorized: false };
-      } catch {
-        this.#db.exec('ROLLBACK');
-        return denied;
+        if (await gate.preflight() !== true) return denied;
+      } finally {
+        this.prune();
       }
+      return writeCredentialState(this.#db, () => {
+        requireValid(this.#consume(left) && this.#consume(right) && gate.reserve() === true);
+        return { eligible: true, transactionAuthorized: false };
+      });
     } catch {
       return denied;
     }
