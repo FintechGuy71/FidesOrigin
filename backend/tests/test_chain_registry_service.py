@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -341,6 +343,130 @@ async def test_same_block_conflict_arriving_during_the_archive_read_is_preserved
         await first
 
 
+def direct(flag: bool) -> dict[str, object]:
+    return {"jsonrpc": "2.0", "id": 1, "result": "0x" + f"{int(flag):064x}"}
+
+
+@pytest.mark.parametrize(("address", "expected"), [(ADDRESS, False), (MEMBER, True)])
+async def test_late_matching_direct_response_cannot_erase_a_concurrent_conflict(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, address: str, expected: bool
+) -> None:
+    service = ChainRegistryService()
+    nodes.update(stall_once="primary", entered=asyncio.Event(), resume=asyncio.Event())
+    slow = asyncio.create_task(
+        service.observe(address, "sepolia", block_hash=BLOCK, confirmed=confirmed, refresh=True)
+    )
+    await asyncio.wait_for(nodes["entered"].wait(), 2)
+    nodes["primary"] = direct(not expected)
+    first = await service.observe(
+        address.lower(), "sepolia", block_hash=BLOCK, confirmed=confirmed, refresh=True
+    )
+    assert first[0] is not expected
+    nodes["primary"] = direct(expected)
+    nodes["resume"].set()
+    with pytest.raises(module.ChainRegistryConflictError):
+        await slow
+    for _ in range(service.CIRCUIT_FAILURE_THRESHOLD):
+        with pytest.raises(module.ChainRegistryConflictError):
+            await service.observe(
+                address, "sepolia", block_hash=BLOCK, confirmed=confirmed, refresh=True
+            )
+    # A local conflict must not trip the transport circuit for an unrelated release.
+    new = replace(confirmed, block_hash="0x" + "b2" * 32)
+    fresh, _ = await service.observe(address, "sepolia", block_hash=new.block_hash, confirmed=new)
+    assert fresh is expected
+
+
+async def test_conflict_outlives_cache_eviction_and_matching_unverified_reads(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "_MAX_CACHE_ENTRIES", 1)
+    service = ChainRegistryService()
+    pruned = nodes["primary"]
+    nodes["primary"] = direct(True)
+    assert (await service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed))[0]
+    # Reading an unrelated member evicts the previous ordinary cache entry.
+    assert (await service.observe(MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed))[0]
+    nodes["primary"] = pruned
+    with pytest.raises(module.ChainRegistryConflictError):
+        await service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    assert nodes["calls"] == ["primary"] * 3
+    nodes["primary"] = direct(False)
+    assert (await service.observe(ADDRESS, "sepolia"))[0] is False
+    assert (await service.observe(ADDRESS, "sepolia", block_hash=BLOCK))[0] is False
+    with pytest.raises(module.ChainRegistryConflictError):
+        await service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    assert nodes["calls"] == ["primary"] * 5
+
+
+async def test_conflict_retained_until_release_expiration(
+    nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = ChainRegistryService()
+    nodes["primary"] = direct(False)
+    first, _ = await service.observe(ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    assert first is False
+    nodes["primary"] = direct(True)
+    contrary, _ = await service.observe(
+        ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed, refresh=True
+    )
+    assert contrary is True
+    clock = Mock(wraps=datetime)
+    monkeypatch.setattr(module, "datetime", clock)
+    nodes["primary"] = direct(False)
+    clock.now.return_value = confirmed.expires_at - timedelta(microseconds=1)
+    with pytest.raises(module.ChainRegistryConflictError):
+        await service.observe(
+            ADDRESS, "sepolia", block_hash=BLOCK, confirmed=confirmed, refresh=True
+        )
+    clock.now.return_value = confirmed.expires_at
+    renewed = replace(confirmed, expires_at=confirmed.expires_at + timedelta(hours=1))
+    fresh = await service.observe(
+        ADDRESS, "sepolia", block_hash=BLOCK, confirmed=renewed, refresh=True
+    )
+    assert fresh[0] is False
+
+
+async def test_conflict_capacity_seals_instead_of_evicting_until_expiry(
+    nodes: dict[str, Any],
+    confirmed: module.ConfirmedRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(module, "_MAX_CONFLICT_ADDRESSES", 1)
+    monkeypatch.setattr(module, "_MAX_CONFLICT_BLOCKS", 1)
+    service = ChainRegistryService()
+    nodes["primary"] = direct(True)
+    for address in [ADDRESS, "0x" + "01" * 20]:
+        assert (await service.observe(address, "sepolia", block_hash=BLOCK, confirmed=confirmed))[0]
+    with pytest.raises(module.ChainRegistryConflictError):
+        await service.observe(MEMBER, "sepolia", block_hash=BLOCK, confirmed=confirmed)
+    second = replace(
+        confirmed, block_hash="0x" + "b2" * 32, expires_at=confirmed.expires_at + timedelta(hours=1)
+    )
+    for address in [MEMBER, ADDRESS]:
+        observed, _ = await service.observe(
+            address, "sepolia", block_hash=second.block_hash, confirmed=second
+        )
+        assert observed is True
+    assert "chain_registry_conflict_address_limit" in caplog.messages
+    assert "chain_registry_conflict_block_limit" in caplog.messages
+    assert ADDRESS.lower() not in caplog.text.lower() and MEMBER not in caplog.text.lower()
+    clock = Mock(wraps=datetime)
+    monkeypatch.setattr(module, "datetime", clock)
+    clock.now.return_value = confirmed.expires_at
+    with pytest.raises(module.ChainRegistryConflictError):
+        await service.observe(MEMBER, "sepolia", block_hash=second.block_hash, confirmed=second)
+    clock.now.return_value = second.expires_at
+    third = replace(
+        confirmed, block_hash="0x" + "c3" * 32, expires_at=second.expires_at + timedelta(hours=1)
+    )
+    fresh, _ = await service.observe(
+        MEMBER, "sepolia", block_hash=third.block_hash, confirmed=third
+    )
+    assert fresh is True
+
+
 async def test_pruned_reads_share_total_deadline_but_not_another_callers_timeout(
     nodes: dict[str, Any], confirmed: module.ConfirmedRegistry, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -380,8 +506,6 @@ async def test_public_archive_is_disabled_outside_verified_default_scope(
     confirmed: module.ConfirmedRegistry,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from dataclasses import replace
-
     if case == "custom_url":
         monkeypatch.setattr(module.settings, "SEPOLIA_RPC_URL", "https://rpc.example.test")
     if case == "explicit_urls":
