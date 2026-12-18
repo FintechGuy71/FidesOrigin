@@ -28,7 +28,32 @@ test('late schedule reports lag against 07:17 UTC, never borrows the next day', 
   for (const CREATED_AT of ['', '2026-12-17T07:16:59Z', '2026-12-17T16:00:00Z']) {
     assert.throws(() => slot({ ...env, CREATED_AT }, clock));
   }
-  assert.deepEqual(slot(manual, clock), { day: null, lagSeconds: null });
+});
+
+test('manual dispatches cannot claim or close a release even with the former live flag', async () => {
+  for (const MANUAL_LIVE of ['true', 'false', undefined]) {
+    const caller = { ...manual, MANUAL_LIVE };
+    const { client, operations } = db();
+    assert.throws(() => slot(caller, clock), /Unexpected daily run/);
+    await assert.rejects(admission(client, caller), /Unexpected daily run/);
+    await assert.rejects(finish(client, caller, false), /Unexpected daily run/);
+    await assert.rejects(finish(client, caller, true), /Unexpected daily run/);
+    assert.deepEqual(operations, []);
+  }
+});
+
+test('later wakes cannot claim early and share the 07:17 UTC publication target', () => {
+  for (const [DAILY_CRON, due, early, lagSeconds] of [
+    ['41 7 * * *', '07:41:00', '07:40:59', 1440],
+    ['23 8 * * *', '08:23:00', '08:22:59', 3960],
+  ]) {
+    const at = time => '2026-12-17T' + time + 'Z';
+    const wake = { ...scheduled, DAILY_CRON, CREATED_AT: at(due) };
+    assert.deepEqual(slot(wake, at(due)), { day: '2026-12-17', lagSeconds });
+    assert.throws(() => slot(wake, at(early)));
+    assert.throws(() => slot({ ...wake, CREATED_AT: at(early) }, clock));
+    assert.throws(() => slot(wake, '2026-12-18T08:23:00Z'));
+  }
 });
 
 test('preview, fork, different workflow, wrong cron and retries cannot reserve a live attempt', () => {
@@ -60,7 +85,7 @@ function db({ duplicate, active, changed = 1, prior = false, writable = true } =
     }
     if (sql.includes('clock_timestamp()')) return { rows: [{ stamp: new Date(clock) }] };
     if (key === 'INSERT') {
-      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17', new Date(clock)]);
+      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17T00:00:00Z', new Date(clock)]);
       assert.match(sql, /'started', \$5::timestamptz/);
       assert.match(sql, /ON CONFLICT DO NOTHING/);
       assert.equal(operations.includes('LOCK'), true);
@@ -71,7 +96,11 @@ function db({ duplicate, active, changed = 1, prior = false, writable = true } =
       assert.equal(operations.includes('LOCK'), true);
       return { rowCount: changed };
     }
-    if (sql.includes('FROM daily_sync_attempts')) return { rows: duplicate === 'published' ? [{ status: duplicate }] : [] };
+    if (sql.includes('FROM daily_sync_attempts')) {
+      const manifest = { chain: 'sepolia', run_id: '12345', commit: 'b'.repeat(40) };
+      return { rows: duplicate === 'published'
+        ? [{ run_id: manifest.run_id, manifest, version: digest(manifest) }] : [] };
+    }
     if (sql.includes('JOIN daily_sync_outbox')) return { rows: active ? [active] : [] };
     return { rows: [] };
   } };
@@ -117,11 +146,16 @@ test('the admission and close steps cannot access the signing key, previews bypa
   const run = find('Run daily sync');
   assert.ok(claim && close && steps.indexOf(claim) < steps.indexOf(run) && steps.indexOf(run) < steps.indexOf(close));
   for (const s of [claim, close]) assert.doesNotMatch(s, /PRIVATE_KEY|SIGNER|CHAIN_WRITE|SEPOLIA_RPC/);
-  assert.match(claim, /github.event.inputs.dry_run == 'false'/);
+  assert.match(claim, /if: github\.event_name == 'schedule'\s*$/m);
+  assert.doesNotMatch(workflow, /MANUAL_LIVE|dry_run\s*==\s*'false'/);
   assert.match(run, /if:.*steps\.claim\.outputs\.admitted == 'true'.*inputs\.dry_run == true/);
   assert.match(close, /always\(\).*steps\.claim\.outputs\.admitted == 'true'/);
   assert.match(close, /steps\.activate\.outcome == 'success'/);
   assert.match(run, /CHAINALYSIS_CACHE_SHA256: .*vars\.CHAINALYSIS_CACHE_SHA256/);
   assert.ok(workflow.includes('queue: max'));
-  for (const [, cron] of workflow.matchAll(/- cron: '([^']+)'/g)) assert.ok(slot({ ...env, DAILY_CRON: cron }, clock).day);
+  const wakes = Array.from(workflow.matchAll(/- cron: '([^']+)'/g), match => match[1]);
+  assert.deepEqual(wakes, ['17 7 * * *', '41 7 * * *', '23 8 * * *']);
+  for (const DAILY_CRON of wakes) {
+    assert.equal(slot({ ...env, DAILY_CRON, CREATED_AT: clock }, clock).day, '2026-12-17');
+  }
 });
