@@ -9,6 +9,7 @@ import secrets
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any, Literal, NotRequired, TypedDict, TypeVar
 
 import redis.asyncio as redis
@@ -49,16 +50,28 @@ class CacheService:
     - 序列化:仅 JSON（pickle 已移除，见 [AUDIT FIX 2026-09-22]）
     """
 
+    _PING_TIMEOUT = 2.0
+    _FAILED_POOL_CLOSE_TIMEOUT = 0.25
+    _MAX_BACKOFF = 30.0
+
     def __init__(self) -> None:
         self._redis: Redis | None = None
+        self._lifecycle = asyncio.Lock()
+        self._readiness: asyncio.Task[bool] | None = None
+        self._retry_at: float | None = None
+        self._backoff = 1.0
         self._local_cache: OrderedDict[str, str] = OrderedDict()
         self._local_ttl: dict[str, float] = {}
         self._local_max_entries = 10_000
 
     async def connect(self) -> None:
-        """建立并验证 Redis 连接；失败时不得留下“已连接”的假象。"""
-        if self._redis is not None:
-            return
+        """显式启动。容器会记录异常文本，所以不向上传递连接配置或原始错误。"""
+        async with self._lifecycle:
+            if self._redis is None and not await self._probe():
+                raise ConnectionError("Redis connection failed")
+
+    @staticmethod
+    def _new_client() -> Redis:
         _settings = get_settings()
         common: _ConnectionOptions = {
             "max_connections": _settings.REDIS_POOL_SIZE,
@@ -73,28 +86,72 @@ class CacheService:
             common["ssl"] = True
             common["ssl_cert_reqs"] = "required"
         if _settings.REDIS_URL:
-            self._redis = redis.from_url(_settings.REDIS_URL, **common)
-        else:
-            self._redis = redis.Redis(
-                host=_settings.REDIS_HOST,
-                port=_settings.REDIS_PORT,
-                password=_settings.REDIS_PASSWORD,
-                db=_settings.REDIS_DB,
-                **common,
-            )
+            return redis.from_url(_settings.REDIS_URL, **common)
+        return redis.Redis(
+            host=_settings.REDIS_HOST,
+            port=_settings.REDIS_PORT,
+            password=_settings.REDIS_PASSWORD,
+            db=_settings.REDIS_DB,
+            **common,
+        )
+
+    async def _probe(self) -> bool:
+        """仅在生命周期锁内执行。失败后由下一次探针触发退避重试，不重放业务命令。"""
+        if self._retry_at is not None and monotonic() < self._retry_at:
+            return False
+        client = self._redis
         try:
-            await self._redis.ping()
-        except Exception:
-            await self._redis.aclose()
-            self._redis = None
-            raise
-        logger.info("cache_service_connected", host=_settings.REDIS_HOST, port=_settings.REDIS_PORT)
+            async with asyncio.timeout(self._PING_TIMEOUT):
+                if client is None:
+                    client = self._new_client()
+                if await client.ping() is not True:
+                    raise ConnectionError("Invalid Redis PING response")
+        except (Exception, asyncio.CancelledError) as exc:
+            # 已发布的连接池可能仍有在途请求，由 redis-py 负责其后续连接。
+            if self._redis is None and client is not None:
+                try:
+                    async with asyncio.timeout(self._FAILED_POOL_CLOSE_TIMEOUT):
+                        await client.aclose()
+                except Exception:
+                    logger.warning("cache_failed_pool_close_failed")
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            self._retry_at = monotonic() + self._backoff
+            self._backoff = min(self._backoff * 2, self._MAX_BACKOFF)
+            logger.warning("cache_ping_failed", error_type=type(exc).__name__)
+            return False
+        self._retry_at = None
+        self._backoff = 1.0
+        if self._redis is None:
+            # 断连期的本地写入未提交到 Redis，恢复后不能继续遮蔽共享值。
+            self._local_cache.clear()
+            self._local_ttl.clear()
+            self._redis = client
+            logger.info("cache_service_connected")
+        return True
+
+    async def _check_ready(self) -> bool:
+        async with self._lifecycle:
+            if self._redis is None and self._retry_at is None:
+                # 从未启动或已经关闭，探针不能主动启动服务。
+                return False
+            return await self._probe()
+
+    async def check_ready(self) -> bool:
+        """同一进程的并发探针共享一次真实 PING，后续请求不复用历史成功结果。"""
+        if self._readiness is None or self._readiness.done():
+            self._readiness = asyncio.create_task(self._check_ready())
+        return await asyncio.shield(self._readiness) and self.is_connected
 
     async def close(self) -> None:
         """关闭 Redis 连接"""
-        if self._redis:
-            await self._redis.aclose()
+        async with self._lifecycle:
+            client = self._redis
             self._redis = None
+            self._retry_at = None
+            self._backoff = 1.0
+        if client is not None:
+            await client.aclose()
             logger.info("cache_service_disconnected")
 
     @property
