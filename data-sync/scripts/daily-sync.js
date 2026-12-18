@@ -123,9 +123,6 @@ function saveSanctionsSnapshot(file, rows) {
   }
 }
 
-// Load environment variables from .env file
-require('dotenv').config({ path: path.join(__dirname, '../.env') });
-
 /**
  * @title DailySyncService
  * @notice 每日风险数据同步服务
@@ -138,7 +135,7 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
  * 环境变量:
  *   - OFAC_ADVANCED_URL: OFAC SDN_ADVANCED.XML 主源（fetchOFAC 内读取）
  *   - RPC_URL: 链节点
- *   - PRIVATE_KEY: 部署/更新钱包私钥
+ *   - 预演只读取显式进程环境，不载入项目 .env。签名器仅在正式准入后解析。
  *   - RISK_REGISTRY_ADDRESS: RiskRegistry 合约地址
  */
 
@@ -146,7 +143,6 @@ const CONFIG = {
   rpcUrl: process.env.RPC_URL || 'https://rpc.sepolia.org',
   // [FIX 2026-12-09 P2] chain id 走 env（默认 Sepolia 11155111），init() 会向节点实取并断言。
   chainId: Number(process.env.CHAIN_ID) || 11155111,
-  privateKey: process.env.SYNC_PRIVATE_KEY || process.env.PRIVATE_KEY,
   riskRegistryAddress: process.env.RISK_REGISTRY_ADDRESS || process.env.RISK_REGISTRY_CONTRACT,
   // MerkleRiskRegistry（v3.1.0 现役）：管道建树后推根上链
   merkleRegistryAddress: process.env.MERKLE_REGISTRY_ADDRESS || '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B',
@@ -240,11 +236,12 @@ class DailySyncService {
     if (this.signerFactory) {
       return this.signerFactory({ providerInstance: this.provider });
     }
-    if (CONFIG.privateKey) {
+    const key = process.env.SYNC_PRIVATE_KEY || process.env.PRIVATE_KEY;
+    if (key) {
       if (process.env.NODE_ENV === 'production') {
         throw new Error('Plaintext private keys are forbidden in production; configure AWS KMS instead');
       }
-      return new ethers.Wallet(CONFIG.privateKey, this.provider);
+      return new ethers.Wallet(key, this.provider);
     }
     if (process.env.KMS_PROVIDER === 'aws' || process.env.AWS_KMS_KEY_ID) {
       const { createSigner } = require('../../packages/shared/dist/index.js');
@@ -1385,6 +1382,7 @@ class DailySyncService {
               provider: this.provider, currentRoot: await this.merkleContract.merkleRoot(), batchSize: CONFIG.batchSize,
               evidenceAt: new Date().toISOString(), initialProfiles: profiles, review,
               corroboration: this.chainalysisCache,
+              corroborationMatches: chainalysisData.map(row => row.address),
               observed: Object.fromEntries(Object.entries(this.lastProvenanceSummary)
                 .map(([id, source]) => [id, source.fetchedAt])),
               riskOnly: scamSnifferData.map(row => row.address),
@@ -1551,7 +1549,8 @@ class DailySyncService {
     const sanitized = require('../src/dailyEvidence').syncReport(summary);
     summary.chainalysisCache = sanitized.chainalysisCache;
     summary.sourceHealth.chainalysis = sanitized.sourceHealth.chainalysis;
-    const { sendAlert } = require('../src/alertManager');
+    summary.stats.chainalysis = sanitized.stats.chainalysis;
+    const sendAlert = dryRun ? async () => {} : require('../src/alertManager').sendAlert;
     const unhealthySources = Object.entries(summary.sourceHealth)
       .filter(([, healthy]) => !healthy).map(([name]) => name);
     if (chainResult.ok === false) {

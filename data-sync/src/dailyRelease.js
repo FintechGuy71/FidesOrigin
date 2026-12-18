@@ -106,8 +106,8 @@ function checkCorroboration(manifest) {
     r.positive === r.matched && r.gap === (r.matched === 0) &&
     r.status === (r.matched ? 'ok' : 'no-match') &&
     hex(r.documentSha256) && r.scopeSha256 === digest(members) && hex(r.matchedSha256) &&
-    (r.matched !== 0 || r.matchedSha256 === digest([])) &&
-    (r.matched !== r.eligible || r.matchedSha256 === r.scopeSha256),
+    (r.matched === 0) === (r.matchedSha256 === digest([])) &&
+    (r.matched === r.eligible) === (r.matchedSha256 === r.scopeSha256),
   'invalid corroboration proof');
 }
 
@@ -200,6 +200,12 @@ function planDailyRelease(input) {
   };
   const receipt = input.corroboration;
   if (receipt?.coverageComplete === true && now - Date.parse(receipt.fetchedAt) <= corroborationWindow) {
+    // Verify the ephemeral positives before discarding their identities. A
+    // plausible count and an arbitrary subset hash are insufficient.
+    insist(Array.isArray(input.corroborationMatches), 'missing corroboration matches');
+    const matches = addresses(input.corroborationMatches);
+    insist(matches.length === receipt.matched && matches.every(a => Object.hasOwn(members, a)) &&
+      digest(matches) === receipt.matchedSha256, 'invalid corroboration matches');
     manifest.corroboration = Object.fromEntries(corroborationFields.map(k => [k, receipt[k]]));
     checkCorroboration(manifest);
   }

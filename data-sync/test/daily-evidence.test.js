@@ -155,7 +155,7 @@ test('the public report does not infer complete screening from a positive or exp
     matchedSha256: 'c'.repeat(64), addresses: ['0x' + 'd'.repeat(40)],
   };
   const input = {
-    timestamp: '2026-12-17T07:17:00.000Z', stats: { chainalysis: 1 },
+    timestamp: '2026-12-17T07:17:00.000Z', stats: { merged: 2, chainalysis: 1 },
     chainalysisCache: cache, sourceHealth: { chainalysis: true },
   };
   const report = syncReport(input);
@@ -177,9 +177,22 @@ test('the public report does not infer complete screening from a positive or exp
     assert.equal(rejected.sourceHealth.chainalysis, false);
     assert.deepEqual(syncReport(rejected), rejected);
   }
-  assert.equal(syncReport({ ...input, stats: { chainalysis: 0 } }).chainalysisCache.gap, true);
+  assert.equal(syncReport({ ...input, stats: { merged: 2, chainalysis: 0 } }).chainalysisCache.gap, true);
+  for (const [update, status] of [
+    [{ stats: { merged: 3, chainalysis: 1 } }, 'scope-mismatch'],
+    [{ timestamp: '2026-12-19T07:00:00.001Z' }, 'stale'],
+    [{ timestamp: '2026-12-17T06:59:59.999Z' }, 'future'],
+  ]) {
+    const invalid = syncReport({ ...input, ...update });
+    assert.equal(invalid.chainalysisCache.status, status);
+    assert.equal(invalid.chainalysisCache.coverageComplete, false);
+    assert.equal(invalid.chainalysisCache.matched, 0);
+    assert.equal(invalid.stats.chainalysis, 0);
+    assert.equal(invalid.sourceHealth.chainalysis, false);
+    assert.deepEqual(syncReport(invalid), invalid);
+  }
   for (const status of ['no-eligible', 'scope-mismatch', 'partial-coverage', 'no-match']) {
-    const result = syncReport({ ...input, sourceHealth: { chainalysis: false }, stats: { chainalysis: 0 },
+    const result = syncReport({ ...input, sourceHealth: { chainalysis: false }, stats: { merged: 2, chainalysis: 0 },
       chainalysisCache: { ...cache, status, matched: 0, positive: 0, gap: true } });
     assert.equal(result.chainalysisCache.status, status);
     assert.equal(result.chainalysisCache.gap, true);

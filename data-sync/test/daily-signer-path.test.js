@@ -46,6 +46,19 @@ function runInChild(source, env) {
   });
 }
 
+test('daily preview startup cannot import dotenv or inspect private keys', async () => {
+  const source = [
+    "require('dotenv').config = () => { throw Error('unexpected dotenv import'); };",
+    "process.env = new Proxy({ DRY_RUN: 'true' }, { get(target, key) {",
+    "  if (['PRIVATE_KEY','SYNC_PRIVATE_KEY'].includes(key)) throw Error('unexpected key access');",
+    "  return target[key]; } });",
+    "require('./scripts/daily-sync.js');",
+    "process.stdout.write('PREVIEW');",
+  ].join('\n');
+  const { stdout } = await runInChild(source, { DRY_RUN: 'true' });
+  assert.equal(lastLine(stdout), 'PREVIEW');
+});
+
 test('daily sync resolves the injected signer and hands it the provider', async () => {
   const { DailySyncService } = require('../scripts/daily-sync.js');
   const calls = [];

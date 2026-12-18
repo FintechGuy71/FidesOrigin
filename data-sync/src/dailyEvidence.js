@@ -19,7 +19,7 @@ const iso = value => typeof value === 'string' && Number.isFinite(Date.parse(val
 // reports both pass through this boundary. Private scope digests stay out.
 function publicScreening(summary) {
   const cache = summary.chainalysisCache ?? {};
-  const status = allowed(cache.status, [
+  let status = allowed(cache.status, [
     'ok', 'missing', 'unverified', 'unreadable', 'digest-mismatch', 'invalid', 'future', 'stale',
     'no-eligible', 'scope-mismatch', 'partial-coverage', 'no-match',
   ]);
@@ -27,6 +27,12 @@ function publicScreening(summary) {
   const { screened, positive, matched, eligible, covered, missing, extra } = counts;
   const fetchedAt = iso(cache.fetchedAt);
   const age = Date.parse(iso(summary.timestamp)) - Date.parse(fetchedAt);
+  if (status === 'ok' || (status === 'no-match' && cache.coverageComplete === true)) {
+    if (!Number.isFinite(age) || fetchedAt !== cache.fetchedAt) status = 'invalid';
+    else if (age < 0) status = 'future';
+    else if (age > screeningWindow) status = 'stale';
+    else if (summary.stats?.merged !== eligible) status = 'scope-mismatch';
+  }
   const coverageComplete = cache.coverageComplete === true && cache.digestVerified === true &&
     fetchedAt === cache.fetchedAt && age >= 0 && age <= screeningWindow &&
     eligible > 0 && screened === eligible && covered === eligible && missing === 0 && extra === 0 &&
@@ -34,7 +40,12 @@ function publicScreening(summary) {
     ((status === 'ok' && matched > 0) || (status === 'no-match' && matched === 0));
   const gap = !coverageComplete || status !== 'ok' || cache.gap !== false ||
     summary.stats?.chainalysis !== matched || summary.sourceHealth?.chainalysis !== true;
-  return { status, fetchedAt, digestVerified: flag(cache.digestVerified), coverageComplete, gap, ...counts };
+  if (gap && status === 'ok') status = 'invalid';
+  if (gap && counts.matched !== null) counts.matched = 0;
+  return {
+    status, fetchedAt, digestVerified: flag(cache.digestVerified),
+    coverageComplete: coverageComplete && (status === 'ok' || status === 'no-match'), gap, ...counts,
+  };
 }
 
 // Only these fields may enter the Actions artifact. Do not copy arbitrary
@@ -54,11 +65,13 @@ function syncReport(summary) {
     return check;
   });
   const chainalysisCache = publicScreening(summary);
+  const stats = fields(summary.stats, [...sources, 'local', 'chainalysis', 'merged', 'unique']);
+  if (chainalysisCache.gap && stats.chainalysis !== null) stats.chainalysis = 0;
   const sourceHealth = fields(summary.sourceHealth, [...sources, 'chainalysis', 'localCache'], flag);
   if (sourceHealth.chainalysis === true && chainalysisCache.gap) sourceHealth.chainalysis = false;
   return {
     timestamp: iso(summary.timestamp), dryRun: flag(summary.dryRun),
-    stats: fields(summary.stats, [...sources, 'local', 'chainalysis', 'merged', 'unique']),
+    stats,
     sources: fields(summary.sources, sources),
     sourceIntegrity: Object.fromEntries(['ofac', 'hmt', 'openSanctions'].map(id =>
       [id, publicIntegrity(id, summary.sourceIntegrity?.[id])])),

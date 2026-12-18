@@ -28,7 +28,8 @@ function fixture(t) {
     fs.writeFileSync(file, bytes);
     process.env.CHAINALYSIS_CACHE_SHA256 = createHash('sha256').update(bytes).digest('hex');
   }
-  t.mock.method(require('../src/alertManager'), 'sendAlert', async () => {});
+  const alerts = t.mock.method(require('../src/alertManager'), 'sendAlert', async () => {});
+  t.after(() => assert.equal(alerts.mock.callCount(), 0, 'preview must not send alerts'));
   const inputs = { ofac: [[a, ofac]], hmt: [[b, uk]], openSanctions: [[a, open], [c, open]] };
   for (const source of SOURCE_REGISTRY) {
     service[source.method] = async () => (inputs[source.id] || []).map(([address, name]) => ({
@@ -135,11 +136,11 @@ test('the private receipt binds the exact admitted addresses without changing au
   const { service, write } = fixture(t);
   write([a,b], [b]);
   await service.run(true);
-  const make = (receipt, entries = service.list) => planDailyRelease({
+  const make = (receipt, entries = service.list, matches = [b]) => planDailyRelease({
     entries, root: buildMerkleTree(entries).root, evidenceAt: new Date().toISOString(),
     runId: '1', commit: 'a'.repeat(40), initialProfiles: new Map(), review:[c],
     removed:[], pending:[], riskOnly:[], online:{ ofac:true, hmt:true, openSanctions:true },
-    corroboration: receipt,
+    corroboration: receipt, corroborationMatches: matches,
   });
   const receipt = service.chainalysisCache;
   const release = make(receipt);
@@ -158,6 +159,16 @@ test('the private receipt binds the exact admitted addresses without changing au
     assert.ok(!visible.includes(receipt[key]));
   }
   assert.throws(() => make({ ...receipt, scopeSha256:digest([a,c]) }), /corroboration/);
+  for (const matches of [[], [c], [a], [b,b]]) {
+    assert.throws(() => make(receipt, service.list, matches), /corroboration|duplicate/);
+  }
+  assert.throws(() => make({ ...receipt, matchedSha256: digest([c]) }, service.list, [c]), /corroboration/);
+  for (const impossible of [digest([]), digest([a,b])]) {
+    const invalid = structuredClone(release);
+    invalid.manifest.corroboration.matchedSha256 = impossible;
+    invalid.version = digest(invalid.manifest);
+    assert.throws(() => checkRelease(invalid), /corroboration/);
+  }
   const tampered = structuredClone(release);
   tampered.manifest.corroboration.covered = 1;
   tampered.version = digest(tampered.manifest);
