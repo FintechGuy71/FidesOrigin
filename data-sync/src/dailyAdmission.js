@@ -3,6 +3,8 @@
 const repo = 'FintechGuy71/FidesOrigin';
 const main = 'refs/heads/main';
 const approved = new Set(['17 7 * * *', '41 7 * * *', '23 8 * * *']);
+const connectionFailures = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', '08006']);
+const retryRead = Symbol('connection interrupted during admission read');
 
 // Shared with handoff and finality. Only the signing step receives CREATED_AT.
 function isDailySchedule(env) {
@@ -11,6 +13,28 @@ function isDailySchedule(env) {
     env.GITHUB_WORKFLOW_REF === repo + '/.github/workflows/daily-sanctions-sync.yml@' + main &&
     env.GITHUB_EVENT_NAME === 'schedule' && env.GITHUB_RUN_ATTEMPT === '1' &&
     approved.has(env.DAILY_CRON);
+}
+
+async function readClaim(run) {
+  const { withBackend } = require('../scripts/push-to-backend-db');
+  const text = `
+    SELECT chain, run_id, to_char(schedule_day, 'YYYY-MM-DD') AS day,
+           started_at, status, finished_at, version, clock_timestamp() AS stamp
+    FROM daily_sync_attempts WHERE chain = $1 AND run_id = $2
+  `;
+  const values = ['sepolia', run];
+  // Only the SELECT can signal a reconnect. The wrapper sanitizes errors
+  // from opening or closing a connection, which are never safe to classify.
+  const result = await withBackend(async db => {
+    try {
+      return await db.query(text, values);
+    } catch (error) {
+      if (connectionFailures.has(error?.code)) return retryRead;
+      throw error;
+    }
+  });
+  if (result !== retryRead) return result;
+  return withBackend(db => db.query({ text, values, query_timeout: 5000 }));
 }
 
 // Reuse the claimant's UTC boundaries. A failed lookup never creates a
@@ -26,24 +50,17 @@ async function assertDailyAdmission(env = process.env) {
   // Load only in the live path. Handoff and finality require neither this
   // database connection nor a second copy of the GitHub creation timestamp.
   const { slot } = require('../scripts/daily-attempt');
-  const { withBackend } = require('../scripts/push-to-backend-db');
   const run = env.GITHUB_RUN_ID;
   const expected = slot(env, created);
   if (!expected.day) denied();
-  const admitted = await withBackend(async db => {
-    const { rows } = await db.query(`
-      SELECT chain, run_id, to_char(schedule_day, 'YYYY-MM-DD') AS day,
-             started_at, status, finished_at, version, clock_timestamp() AS stamp
-      FROM daily_sync_attempts WHERE chain = $1 AND run_id = $2
-    `, ['sepolia', run]);
-    if (rows.length !== 1) return false;
-    const row = rows[0];
-    return row.chain === 'sepolia' && row.run_id === run && row.day === expected.day &&
-      row.status === 'started' && row.finished_at === null && row.version === null &&
-      row.started_at instanceof Date && row.stamp instanceof Date &&
-      created <= row.started_at && row.started_at <= row.stamp &&
-      slot(env, row.stamp).day === row.day;
-  });
+  const rows = (await readClaim(run))?.rows;
+  if (!Array.isArray(rows) || rows.length !== 1 || !rows[0]) denied();
+  const row = rows[0];
+  const admitted = row.chain === 'sepolia' && row.run_id === run && row.day === expected.day &&
+    row.status === 'started' && row.finished_at === null && row.version === null &&
+    row.started_at instanceof Date && row.stamp instanceof Date &&
+    created <= row.started_at && row.started_at <= row.stamp &&
+    slot(env, row.stamp).day === row.day;
   if (admitted !== true) denied();
 }
 
