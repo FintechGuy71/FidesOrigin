@@ -7,12 +7,14 @@ const assert = require('node:assert/strict');
 const { Client } = require('pg');
 const { digest } = require('../src/dailyRelease');
 const { admission, finish } = require('./daily-attempt');
+const { assertDailyAdmission } = require('../src/dailyAdmission');
+const backend = require('./push-to-backend-db');
 
 async function exercise(left, right) {
   const schema = 'attempt_test_' + randomBytes(10).toString('hex');
   const repo = 'FintechGuy71/FidesOrigin';
   const run = (n, day = 17) => ({
-    CREATED_AT: when(day),
+    CREATED_AT: when(day), GITHUB_ACTIONS: 'true', DRY_RUN: 'false',
     GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
     GITHUB_WORKFLOW_REF: repo + '/.github/workflows/daily-sanctions-sync.yml@refs/heads/main',
     GITHUB_EVENT_NAME: 'schedule', GITHUB_SHA: 'b'.repeat(40), GITHUB_RUN_ATTEMPT: '1',
@@ -23,8 +25,21 @@ async function exercise(left, right) {
   const at = (db, day) => ({
     query: (sql, params) => sql === 'SELECT clock_timestamp() AS stamp'
       ? db.query('SELECT $1::timestamptz AS stamp', [when(day)])
-      : db.query(sql.replaceAll('statement_timestamp()', "TIMESTAMPTZ '" + when(day) + "'"), params),
+      : db.query(sql.replaceAll('statement_timestamp()', "TIMESTAMPTZ '" + when(day) + "'")
+        .replaceAll('clock_timestamp()', "TIMESTAMPTZ '" + when(day) + "'"), params),
   });
+
+  // Use a second connection to read back the committed claim, as the
+  // key-bearing step does. No database URL or key is passed to that step.
+  async function verifyClaim(env, day) {
+    const original = backend.withBackend;
+    try {
+      backend.withBackend = read => read(at(right, day));
+      await assertDailyAdmission(env);
+    } finally {
+      backend.withBackend = original;
+    }
+  }
 
   await left.query('CREATE SCHEMA ' + schema);
   try {
@@ -53,6 +68,9 @@ async function exercise(left, right) {
     assert.equal(arrivals.filter(a => a.status === 'fulfilled' && a.value.admitted).length, 1);
     const winner = candidates[arrivals.findIndex(a => a.status === 'fulfilled')];
     const lastWake = { ...run(13), DAILY_CRON: '23 8 * * *' };
+    await verifyClaim(winner, 17);
+    await assert.rejects(verifyClaim(lastWake, 17), /No current daily signing admission/);
+    await assert.rejects(verifyClaim(winner, 18), /creation date/);
     await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
     const { rows } = await left.query('SELECT schedule_day::text AS day, run_id FROM daily_sync_attempts');
     assert.deepEqual(rows, [{ day: '2026-12-17', run_id: winner.GITHUB_RUN_ID }]);
@@ -64,6 +82,7 @@ async function exercise(left, right) {
     await left.query("INSERT INTO daily_sync_outbox VALUES ('sepolia', $1)", [version]);
     assert.equal(await finish(at(right,17),winner,true), 'published');
     await assert.rejects(finish(at(left,17),winner,false), /Ambiguous/);
+    await assert.rejects(verifyClaim(winner, 17), /No current daily signing admission/);
     assert.equal((await admission(at(left,17),lastWake)).admitted, false);
     await left.query("UPDATE daily_sync_releases SET manifest = $1", [{ ...manifest, commit: 'a'.repeat(40) }]);
     await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
@@ -102,6 +121,9 @@ async function exercise(left, right) {
     const finalWake = { ...run(22,22), DAILY_CRON: '23 8 * * *' };
     assert.equal((await admission(at(right,22),finalWake)).admitted, true);
     await assert.rejects(admission(at(left,22),run(23,22)), /unresolved/);
+    await verifyClaim(finalWake, 22);
+    assert.equal(await finish(at(left,22), finalWake, false), 'failed');
+    await assert.rejects(verifyClaim(finalWake, 22), /No current daily signing admission/);
   } finally {
     await left.query('DROP SCHEMA ' + schema + ' CASCADE');
   }

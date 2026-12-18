@@ -254,6 +254,7 @@ class DailySyncService {
   }
 
   async init(dryRun = false) {
+    if (!dryRun) await require('../src/dailyAdmission').assertDailyAdmission();
     console.log('🚀 DailySync initializing...');
     
     const rpcUrls = (process.env.RPC_URLS || CONFIG.rpcUrl)
@@ -848,16 +849,43 @@ class DailySyncService {
   loadChainalysisCache(sanctionSources = [], file) {
     const { matches, summary } = corroborate(sanctionSources, file, {
       expectedSha256: process.env.CHAINALYSIS_CACHE_SHA256,
-      requireDigest: process.env.GITHUB_ACTIONS === 'true',
     });
     this.chainalysisCache = summary;
     this.chainalysisOk = matches.length > 0;
-    if (this.chainalysisOk) {
-      console.log(`   🔗 Chainalysis cache: ${summary.matched} matched / ${summary.screened} screened`);
-    } else {
-      console.warn(`   ⚠️ Chainalysis cache ${summary.status} — screening coverage reduced`);
-    }
     return matches;
+  }
+
+  // Restrict optional corroboration to the independent, post-review membership.
+  // Never reintroduce a restored vendor file, or a preview's private input, on Actions.
+  corroborateListings(sources, listings, dryRun) {
+    const env = process.env;
+    const actions = env.GITHUB_ACTIONS === 'true';
+    const live = actions && !dryRun && env.DRY_RUN === 'false' && this.permissions &&
+      require('../src/dailyAdmission').isDailySchedule(env);
+    const staged = live && env.CHAINALYSIS_BATCH_STATUS === 'staged' && env.RUNNER_TEMP &&
+      env.CHAINALYSIS_BATCH_FILE === path.join(env.RUNNER_TEMP, 'fidesorigin-chainalysis', 'chainalysis-sanctions.json');
+    const file = actions ? (staged ? env.CHAINALYSIS_BATCH_FILE : null) :
+      env.CHAINALYSIS_BATCH_FILE || undefined;
+    const members = new Set(listings.map(row => row.address.toLowerCase()));
+    const scope = sources.map(rows => rows.filter(row => members.has(row.address.toLowerCase())));
+    const hits = this.loadChainalysisCache(scope, members.size ? file : null);
+    const batch = this.chainalysisCache;
+    if (!batch) return [];
+    if (live && !staged) {
+      batch.status = ['missing', 'unverified', 'invalid', 'digest-mismatch'].includes(env.CHAINALYSIS_BATCH_STATUS)
+        ? env.CHAINALYSIS_BATCH_STATUS : 'invalid';
+    }
+    // Refuse to count a verified subset when a row lacked trustworthy provenance.
+    if (batch.coverageComplete && batch.eligible !== members.size) {
+      Object.assign(batch, { status: 'scope-mismatch', coverageComplete: false, gap: true, matched: 0 });
+      this.chainalysisOk = false;
+    }
+    if (!this.chainalysisOk) {
+      console.warn(`   ⚠️ Chainalysis ${batch.status} — screening coverage reduced`);
+      return [];
+    }
+    console.log(`   🔗 Chainalysis: ${batch.matched} matched / ${batch.screened} screened`);
+    return hits;
   }
 
   // ========== 4. 合并数据 ==========
@@ -967,7 +995,7 @@ class DailySyncService {
    *   2. 字段不一致 —— 本地/后端库存有 sources 多源归因，链上 tags 却是空数组，
    *      「上链字段与本地存储一致」不成立。
    * 现委托 chainProfileSync：先读链上现状做 diff，只写状态不一致的地址；
-   * 仍受 OFAC 制裁的档案保留 FATF 周标签。批次失败时按指数退避重试。
+   * 仍受 OFAC 制裁的档案保留 FATF 周标签。正式发布失败即停，禁止重签。
    */
   async syncToChain(addresses, dryRun = false, onPlan) {
     if (!this.contract || (!dryRun && !this.wallet)) {
@@ -984,7 +1012,7 @@ class DailySyncService {
       failClosed: Boolean(this.permissions),
       wallet: this.wallet,
       retry: {
-        attempts: CONFIG.retryAttempts,
+        attempts: this.permissions ? 1 : CONFIG.retryAttempts,
         baseDelayMs: CONFIG.retryBaseDelayMs,
         maxDelayMs: CONFIG.retryMaxDelayMs,
       },
@@ -1290,8 +1318,10 @@ class DailySyncService {
       .filter((s) => s.category === 'sanction' && s.mergeIntoChain)
       .map((s) => withoutChainalysis(fetched[s.id] || []));
     // Chainalysis 仅补充本轮名单的交叉核验归因，不能单独增加地址或提高分数。
-    const chainalysisData = this.loadChainalysisCache(sanctionSources);
-    let merged = this.mergeData([...sanctionSources, localData, chainalysisData]);
+    this.chainalysisOk = false;
+    this.chainalysisCache = undefined;
+    let chainalysisData = [];
+    let merged = this.mergeData([...sanctionSources, localData]);
     // A later risk-only upsert must never replace a sanction or its attribution.
     const sanctioned = new Set(merged.map(row => row.address.toLowerCase()));
     const scamSnifferData = this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk
@@ -1323,6 +1353,9 @@ class DailySyncService {
         reviewCandidates = partition.review.length;
       }
     }
+    if (dryRun) {
+      chainalysisData = this.corroborateListings(sanctionSources, reviewCandidates === null ? [] : merged, true);
+    }
     // 3. 构建 Merkle Tree
     let tree = this.permissions ? null : this.buildMerkleTree(merged, dryRun);
     
@@ -1339,6 +1372,7 @@ class DailySyncService {
           await checkContracts(this.provider);
           onchain = await this.contract.getSanctionedAddresses();
           ({ listings: merged, review } = partitionListings(merged, onchain));
+          chainalysisData = this.corroborateListings(sanctionSources, merged, false);
           if (review.length) console.warn(`::warning::${review.length} aggregation-only discoveries await review`);
         }
         if (this.permissions) tree = this.buildMerkleTree(merged, dryRun);
@@ -1350,6 +1384,7 @@ class DailySyncService {
               contract: this.contract, sanctioned: onchain, entries: merged, root: tree.root,
               provider: this.provider, currentRoot: await this.merkleContract.merkleRoot(), batchSize: CONFIG.batchSize,
               evidenceAt: new Date().toISOString(), initialProfiles: profiles, review,
+              corroboration: this.chainalysisCache,
               observed: Object.fromEntries(Object.entries(this.lastProvenanceSummary)
                 .map(([id, source]) => [id, source.fetchedAt])),
               riskOnly: scamSnifferData.map(row => row.address),
@@ -1512,6 +1547,10 @@ class DailySyncService {
       duration: Date.now() - startTime,
     };
 
+    // Only the private manifest can carry digests of the vendor batch and address sets.
+    const sanitized = require('../src/dailyEvidence').syncReport(summary);
+    summary.chainalysisCache = sanitized.chainalysisCache;
+    summary.sourceHealth.chainalysis = sanitized.sourceHealth.chainalysis;
     const { sendAlert } = require('../src/alertManager');
     const unhealthySources = Object.entries(summary.sourceHealth)
       .filter(([, healthy]) => !healthy).map(([name]) => name);

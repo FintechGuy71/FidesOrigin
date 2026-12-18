@@ -99,9 +99,9 @@ node sanctions-sync.js
 node scripts/daily-sync.js --dry-run
 ```
 
-正式日更入口是主分支的 [Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml)。手动触发默认预演。预演不签名、不连写锁、不写后端库，允许使用缓存。三源在线且可读取链上名单时，预演与正式发布采用相同的待复核筛选规则。降级预演的 `review_candidates` 为 `null`，不能据此推断待复核地址为零。
+正式日更入口是主分支的 [Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml)。手动触发只允许预演。预演不签名、不连写锁、不写后端库，允许使用缓存。三源在线且可读取链上名单时，预演与正式发布采用相同的待复核筛选规则。降级预演的 `review_candidates` 为 `null`，不能据此推断待复核地址为零。
 
-独立的非 Actions 本地写入命令保留原行为。在 Actions 外执行 `node scripts/daily-sync.js` 仍可能真实签名和写库，不受下述迁移 009 门禁、签名前后 PostgreSQL 日志确认、分步终局和版本激活保障约束。恢复时不可用它重放已提交交易。
+本地运行必须加 `--dry-run`。正式发布只接受[主分支三次计划唤醒](../docs/DAILY_FRESHNESS.md)中第一个通过认领的任务。迁移 009 至 011、首轮执行号、数据库当日认领状态、签名前后日志和独立终局核对均须满足。正式运行在签名及广播前重新核对认领。恢复只能核对原哈希，禁止重新签署。
 
 ### 4b. 管道行为说明（来源注册表 / 校验 / 增量写入）
 
@@ -130,7 +130,7 @@ node scripts/daily-sync.js --dry-run
 
 上游未提供摘要时，`upstream_algorithm` 与 `upstream_checksum` 为空。只有 HTTP SHA-256 核验成功时 `http_sha256_verified` 才为真。显式镜像标记为 `mirror`，已有官方版本后禁止降级到镜像。本地基线可用于预演，正式发布还会比对数据库活动版本。没有既往版本的首次下载只能核验当前发布信息。
 
-Chainalysis 是可选交叉核验。Actions 中如有获授权的完整离线批次，应用独立可信渠道交付的 64 位十六进制 SHA-256 设置 `CHAINALYSIS_CACHE_SHA256`，与原始文件字节逐一对应。不可从恢复出来的同一缓存自算可信值。批次只能包含完整的查询结果和原始 UTC 时间，最大 16 MiB，最长 48 小时。缺文件、缺摘要、摘要不符、重复字段、过期或无交集均保留覆盖缺口。只给本轮已独立确认的名单地址补充归因，禁止单独增加地址、抬分或据此放行。
+Chainalysis 是可选的独立交叉核验。仅在授权范围内交付[完整筛查批次和独立摘要](CHAINALYSIS_API_GUIDE.md)。仅已认领的正式任务可接收批次。校验原始字节、48 小时时限和本轮实际成员，任何漏项或多项均保留覆盖缺口。结果不改变名单、标签或评分。未接入与明确全阴性须分别检查。
 
 `complete` 仅表示制裁名单的撤销是否处理完毕。社区风险另看 `community.healthy`、成员数、成员摘要与观察时间。Scam Sniffer 失联、空列表、校验失败、数据过期或数量骤降至少一半时，保留历史风险和原观察时间，不刷新旧风险行。此时仍可核对官方来源，社区状态未知，不得据此放行。
 
@@ -308,13 +308,14 @@ node chainlink-automation.js --check [requestId]
 
 ## 定时任务配置
 
+本地调度和自建 cron 二选一，均为预演用途。本地调度器默认按本机时区 03:37 执行一次，不重跑失败批次。可用 `DAILY_SYNC_PREVIEW_LOG_FILE` 指定预演日志，默认文件为 `daily-sync-preview.log`。
+
 ### 使用 cron
 
 ```bash
-# 现役：GitHub Actions 每日 03:47 UTC 自动执行（.github/workflows/daily-sanctions-sync.yml）
-# 无需自建 cron/PM2；手动触发：Actions → Daily Sanctions Sync → Run workflow
-# 以下为历史参考（本地 cron 写法，已不推荐）：
-# 0 2 * * * cd /path/to/repo && node data-sync/scripts/daily-sync.js >> /var/log/fidesorigin-sync.log 2>&1
+# 正式日更由 GitHub Actions 在 UTC 07:17、07:41 和 08:23 唤醒
+# 同一 UTC 日期只认领一次，认领后失败禁止重签。手工与本地只允许预演。
+# node data-sync/scripts/daily-sync.js --dry-run
 
 # 每4小时检查一次待处理的 Chainlink 请求
 0 */4 * * * cd /path/to/fidesorigin-demo && node data-sync/chainlink-automation.js --check >> /var/log/fidesorigin-check.log 2>&1
@@ -332,7 +333,7 @@ module.exports = {
   apps: [{
     name: 'fidesorigin-sync',
     script: './data-sync/scripts/daily-sync.js',
-    args: '--full',
+    args: '--dry-run',
     cron_restart: '0 2 * * *',
     autorestart: false,
     log_file: './logs/sync.log',
