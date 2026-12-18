@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { StudioImage } from "@/components/art/StudioImage";
+import PublicationStatus, { EvidenceTime } from "@/components/PublicationStatus";
 import HeroScreen from "@/components/HeroScreen";
 import type { Dict } from "@/i18n/dictionaries/en";
 import type { Locale } from "@/i18n/locales";
@@ -58,11 +59,6 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
     { name: "PolicyEngine", address: POLICY_ENGINE_ADDRESS, role: d.policyEngineRole },
     { name: "ComplianceEngine", address: COMPLIANCE_ENGINE_ADDRESS, role: d.complianceEngineRole },
   ];
-  const statusLabel = metrics.status === "live"
-    ? hero.metricsLive
-    : metrics.status === "cached"
-      ? hero.metricsCached
-      : hero.metricsSnapshot;
 
   return (
     <>
@@ -100,16 +96,11 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
                   </div>
                 ))}
               </div>
-              <div
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 border border-t-0 px-5 py-3 font-mono text-xs"
-                style={{ borderColor: "var(--border)", color: "var(--text-muted)" }}
-                role="status"
-                aria-live="polite"
-                data-metrics-status={metrics.status}
-              >
-                <span style={{ color: metrics.status === "live" ? "var(--success)" : undefined }}>{statusLabel}</span>
-                {metrics.updatedAt && <time dateTime={metrics.updatedAt}>{metrics.updatedAt.slice(0, 16).replace("T", " ")} UTC</time>}
-              </div>
+              <PublicationStatus
+                metrics={metrics}
+                d={hero}
+                className="verification-status flex flex-wrap items-center gap-x-3 gap-y-1 border border-t-0 px-5 py-3 font-mono text-xs"
+              />
             </div>
 
             <div className="reveal">
@@ -124,23 +115,45 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
               <div>
                 <p>{d.countBody}</p>
                 <p>{d.sourceNote}</p>
+                <p data-release-expiry>{d.expiryLabel} <EvidenceTime value={metrics.expiresAt} /></p>
                 <code>{metrics.methodology}</code>
               </div>
-              <dl>
+              <dl data-release-counts="">
                 {[
-                  [d.sanctionsLabel, metrics.sanctionsAddresses],
                   ["OFAC", metrics.sources.ofac],
                   ["UKSL", metrics.sources.uksl],
                   ["OpenSanctions", metrics.sources.opensanctions],
-                  [d.phishingLabel + " · Scam Sniffer", metrics.phishingAddresses],
-                  [d.overlapLabel, metrics.overlapAddresses],
                   [d.uniqueLabel, metrics.riskAddresses],
-                ].map(([name, amount], i) => (
-                  <div key={name} className={i > 0 && i < 4 ? "intelligence-source" : undefined}>
+                ].map(([name, amount]) => (
+                  <div key={name}>
                     <dt>{name}</dt>
                     <dd>{amount}</dd>
                   </div>
                 ))}
+              </dl>
+            </div>
+            <div className="intelligence-breakdown intelligence-archive">
+              <div>
+                <h3>Scam Sniffer · {d.archiveTitle}</h3>
+                <p>{d.archiveNote}</p>
+                <div className="flex flex-wrap gap-x-5">
+                  <a className="py-3 underline" target="_blank" rel="noopener noreferrer" href="https://github.com/scamsniffer/scam-database#phishing-domain-list">{d.archivePolicy}</a>
+                  <a className="py-3 underline" target="_blank" rel="noopener noreferrer" href="https://github.com/scamsniffer/scam-database/blob/main/blacklist/address.json">{d.archiveFile}</a>
+                </div>
+              </div>
+              <dl>
+                <div data-archive-updated="">
+                  <dt>{d.archiveUpdated}</dt>
+                  <dd><EvidenceTime value={metrics.archive.updatedAt} /></dd>
+                </div>
+                <div data-archive-checked="">
+                  <dt>{d.archiveChecked}</dt>
+                  <dd>{metrics.archive.checkedAt ? <EvidenceTime value={metrics.archive.checkedAt} /> : d.archiveUnavailable}</dd>
+                </div>
+                <div>
+                  <dt>{d.archiveCount}</dt>
+                  <dd data-archive-count="">{metrics.archive.addressCount}</dd>
+                </div>
               </dl>
             </div>
             <div className="mt-2 flex flex-wrap gap-x-5">

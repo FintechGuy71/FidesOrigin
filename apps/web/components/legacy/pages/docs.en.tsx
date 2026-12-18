@@ -184,7 +184,7 @@ export default function ContentDocsEN() {
           <div className="docs-arch-icon"><svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg></div>
           <div>
             <h3>RiskRegistry</h3>
-            <p>The Sepolia subgraph counts indexed RiskRegistry profiles in <code>onchain_profiles_total</code>. For off-chain data, <code>risk_addresses_total</code> now counts distinct Sepolia addresses with confirmed source and category tags. Unmatched lookups are excluded. <Link href="/verification" prefetch={false}>Verification</Link></p>
+            <p>The Sepolia subgraph counts indexed RiskRegistry profiles in <code>onchain_profiles_total</code>. For off-chain data, <code>risk_addresses_total</code> counts distinct addresses in the latest Sepolia screening release, including those awaiting review. The count excludes historical lists and unmatched lookups. <Link href="/verification" prefetch={false}>Verification</Link></p>
           </div>
         </div>
         <div className="docs-arch-item">

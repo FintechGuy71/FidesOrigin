@@ -1,5 +1,5 @@
 // Build, browser, production verification and session cache share one definition.
-export const METHODOLOGY = 'sepolia-tagged-v1';
+export const METHODOLOGY = 'sepolia-attributed-v2';
 
 /** @returns {number} */
 function count(value) {
@@ -7,13 +7,34 @@ function count(value) {
   return value;
 }
 
-export function parsePublicStats(data) {
-  if (data?.methodology !== METHODOLOGY) throw new Error('Unexpected statistics methodology');
-  const time = data.generated_at;
+/** @returns {string} */
+function utc(time) {
   if (typeof time !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(time)
       || !Number.isFinite(Date.parse(time))
       || !new Date(time.slice(0, 19) + 'Z').toISOString().startsWith(time.slice(0, 19))) {
     throw new Error('Invalid statistics observation time');
+  }
+  return /(?:Z|\+00:00)$/.test(time) ? time : new Date(time).toISOString();
+}
+
+export function parsePublicStats(data) {
+  if (data?.methodology !== METHODOLOGY) throw new Error('Unexpected statistics methodology');
+  const generated = utc(data.generated_at);
+  const evidence = utc(data.evidence_at);
+  const expiry = utc(data.expires_at);
+  const archive = data.archive;
+  if (archive?.source !== 'scam_sniffer' || archive.status !== 'historical'
+      || typeof archive.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(archive.sha256)) {
+    throw new Error('Invalid archive attribution');
+  }
+  const archivedCount = count(archive.address_count);
+  if (archivedCount === 0) throw new Error('Empty archive');
+  const updated = utc(archive.updated_at);
+  const checked = archive.checked_at === null ? null : utc(archive.checked_at);
+  if (Date.parse(evidence) > Date.parse(generated) || Date.parse(expiry) <= Date.parse(evidence)
+      || Date.parse(updated) > Date.parse(checked ?? evidence)
+      || (checked && Date.parse(checked) > Date.parse(evidence))) {
+    throw new Error('Inconsistent source timestamps');
   }
   const total = count(data.risk_addresses_total);
   const high = count(data.risk_addresses_high);
@@ -24,9 +45,8 @@ export function parsePublicStats(data) {
   const uksl = count(data.sources?.uksl);
   const opensanctions = count(data.sources?.opensanctions);
   const scam = count(data.sources?.scam_sniffer);
-  // An address may occur on several sanctions feeds and also on the phishing list.
-  if (high > total || overlap > Math.min(sanctions, phishing)
-      || total - sanctions !== phishing - overlap || phishing !== scam
+  // v2 discloses the frozen address list separately, never as a live feed.
+  if (high > total || overlap !== 0 || phishing !== 0 || scam !== 0 || total !== sanctions
       || Math.max(ofac, uksl, opensanctions) > sanctions || sanctions > ofac + uksl + opensanctions) {
     throw new Error('Public counts do not reconcile');
   }
@@ -40,7 +60,17 @@ export function parsePublicStats(data) {
     sources: { ofac, uksl, opensanctions, scam_sniffer: scam },
     monitored_transactions: count(data.monitored_transactions),
     blocked_today: count(data.blocked_today),
-    generated_at: /(?:Z|\+00:00)$/.test(time) ? time : new Date(time).toISOString(),
+    archive: {
+      source: archive.source,
+      status: archive.status,
+      address_count: archivedCount,
+      updated_at: updated,
+      checked_at: checked,
+      sha256: archive.sha256,
+    },
+    evidence_at: evidence,
+    expires_at: expiry,
+    generated_at: generated,
   };
 }
 
@@ -61,6 +91,16 @@ export function formatMetrics(data, profiles) {
       opensanctions: fmt(stats.sources.opensanctions),
       scam_sniffer: fmt(stats.sources.scam_sniffer),
     },
+    archive: {
+      source: stats.archive.source,
+      status: stats.archive.status,
+      addressCount: fmt(stats.archive.address_count),
+      updatedAt: stats.archive.updated_at,
+      checkedAt: stats.archive.checked_at,
+      sha256: stats.archive.sha256,
+    },
+    evidenceAt: stats.evidence_at,
+    expiresAt: stats.expires_at,
     onchainProfiles: fmt(profiles),
     txMonitored: fmt(stats.monitored_transactions),
     alertsToday: fmt(stats.blocked_today),
@@ -90,6 +130,16 @@ export function parseMetricsSnapshot(value) {
       opensanctions: readCount(value.sources.opensanctions),
       scam_sniffer: readCount(value.sources.scam_sniffer),
     },
+    archive: {
+      source: value.archive.source,
+      status: value.archive.status,
+      address_count: readCount(value.archive.addressCount),
+      updated_at: value.archive.updatedAt,
+      checked_at: value.archive.checkedAt,
+      sha256: value.archive.sha256,
+    },
+    evidence_at: value.evidenceAt,
+    expires_at: value.expiresAt,
     monitored_transactions: readCount(value.txMonitored),
     blocked_today: readCount(value.alertsToday),
     generated_at: value.generatedAt,
@@ -104,6 +154,9 @@ export const unavailableMetrics = {
   phishingAddresses: '—',
   overlapAddresses: '—',
   sources: { ofac: '—', uksl: '—', opensanctions: '—', scam_sniffer: '—' },
+  archive: { source: '', status: '', addressCount: '—', updatedAt: '', checkedAt: null, sha256: '' },
+  evidenceAt: '',
+  expiresAt: '',
   onchainProfiles: '—',
   txMonitored: '—',
   alertsToday: '—',

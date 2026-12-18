@@ -60,6 +60,7 @@ it('keeps the evidence timestamp distinct from the retrieval timestamp', async (
     ...screening,
     list_status: 'no_match',
     action: 'allow',
+    community_listed: false,
     quality: 'valid',
     sources: [],
     covered_sources: ['ofac', 'hmt', 'opensanctions'],
@@ -71,6 +72,12 @@ it('keeps the evidence timestamp distinct from the retrieval timestamp', async (
   };
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...low, screening: current })));
   expect(await fetchPublicRisk(address, 'cn')).toMatchObject({ ...low, screening: current });
+  for (const community_listed of [true, null, undefined, 'false']) {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      ...low, screening: { ...current, community_listed },
+    })));
+    expect(await fetchPublicRisk(address, 'cn')).toBeNull();
+  }
 });
 it.each([
   { reason_codes: ['registry_risk_signal'] },
@@ -84,6 +91,7 @@ it.each([
     ...screening,
     list_status: 'no_match',
     action: 'allow',
+    community_listed: false,
     quality: 'valid',
     sources: [],
     covered_sources: ['ofac', 'hmt', 'openSanctions'],

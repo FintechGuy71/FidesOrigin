@@ -181,7 +181,7 @@ export default function ContentDocsJP() {
           <div className="docs-arch-icon"><svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg></div>
           <div>
             <h3>RiskRegistry</h3>
-            <p>Sepolia のサブグラフが索引化したオンチェーンのプロファイル数は <code>onchain_profiles_total</code> で確認できます。オフチェーンの <code>risk_addresses_total</code> は、情報源と分類のタグが一致する確認済みの Sepolia アドレスを集計します。重複や該当情報のない照会は除外します。 <Link href="/jp/verification" prefetch={false}>公開検証</Link></p>
+            <p>Sepolia のサブグラフが索引化したオンチェーンのプロファイル数は <code>onchain_profiles_total</code> で確認できます。オフチェーンの <code>risk_addresses_total</code> は直近の Sepolia 審査データに含まれるアドレスを、要確認のものも含めて重複なく集計します。過去のリストと該当情報のない照会は除外します。 <Link href="/jp/verification" prefetch={false}>公開検証</Link></p>
           </div>
         </div>
         <div className="docs-arch-item">

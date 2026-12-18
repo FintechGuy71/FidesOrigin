@@ -214,3 +214,25 @@ test('a preview, missing cache and absent checks are explicitly unverified', () 
   assert.equal(report.chainDiff.finalStateReadErrors, null);
   assert.equal(syncReport({ chainalysisCache: { status: 'database password' } }).chainalysisCache.status, 'unknown');
 });
+
+test('previews distinguish the file revision from the check time and export no addresses', () => {
+  const { pinned } = require('../src/adapters/scamSniffer');
+  const checked_at = '2026-12-17T14:24:30.648Z';
+  const summary = {
+    timestamp: checked_at, dryRun: true, sourceHealth: { scamSniffer: true },
+    sources: { scamSniffer: pinned.address_count },
+    archive: { ...pinned, checked_at, private: 'omit' },
+  };
+  const report = syncReport(summary);
+  assert.equal(report.archive.scope, 'historical_only');
+  assert.equal(report.archive.checked_at, checked_at);
+  assert.equal(report.archive.updated_at, '2024-02-28T16:32:49.000Z');
+  assert.equal(report.archive.sha256, pinned.sha256);
+  assert.equal(report.archive.private, undefined);
+  assert.deepEqual(syncReport(report).archive, report.archive);
+  for (const bad of [{ document_sha256: 'redacted' }, { checked_at: '2027-01-01T00:00:00.000Z' },
+    { updated_at: 'later' }, { address_count: 5 }, { commit: 'malformed' }]) {
+    assert.equal(syncReport({ ...summary, archive: { ...summary.archive, ...bad } }).archive, null);
+  }
+  assert.equal(syncReport({ ...summary, sourceHealth: { scamSniffer: false } }).archive, null);
+});

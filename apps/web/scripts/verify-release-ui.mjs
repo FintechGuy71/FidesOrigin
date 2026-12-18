@@ -66,7 +66,9 @@ async function readMetrics(page) {
   const updatedAt = await metric.locator('time').getAttribute('datetime');
   assert.ok(updatedAt && Number.isFinite(Date.parse(updatedAt)), `${page.url()} has no valid metrics timestamp`);
   if (status === 'live') liveMetricsSeen = true;
-  result.metrics[page.url()] = { status, updatedAt };
+  const generatedAt = await metric.getAttribute('data-generated-at');
+  const releaseStatus = await metric.getAttribute('data-release-status');
+  result.metrics[page.url()] = { status, updatedAt, generatedAt, releaseStatus };
   return status;
 }
 
@@ -101,7 +103,11 @@ function observePublicStats(page) {
     assert.equal(status, 'live', `${page.url()} did not obtain live metrics`);
     const observed = parsePublicStats(await stats);
     const recorded = result.metrics[page.url()];
-    assert.equal(recorded.updatedAt, observed.generated_at, 'Statistics timestamp differs from its source');
+    assert.equal(recorded.generatedAt, observed.generated_at, 'Statistics timestamp differs from its source');
+    assert.equal(recorded.updatedAt, observed.evidence_at, 'Screening evidence time differs from the release');
+    if (Date.parse(observed.expires_at) < Date.now() - 1000) {
+      assert.equal(recorded.releaseStatus, 'expired', 'An expired release appears current');
+    }
     recorded.evidence = observed;
     return observed.risk_addresses_total;
   };
@@ -165,6 +171,13 @@ async function openVerification(browser, name, locale, viewport, expected, image
   const expectedCount = (await readTotal()).toLocaleString('en-US');
   const counter = page.locator('.verification-panels .fio-num').first();
   assert.equal((await counter.textContent())?.trim(), expectedCount, `${name} has an incorrect sourced count`);
+  const { archive } = result.metrics[page.url()].evidence;
+  const archiveCount = await page.locator('[data-archive-count]').textContent();
+  assert.equal(archiveCount?.trim(), archive.address_count.toLocaleString('en-US'), 'Archive count differs');
+  assert.equal(await page.locator('[data-archive-updated] time').getAttribute('datetime'), archive.updated_at);
+  const checkTime = page.locator('[data-archive-checked] time');
+  if (archive.checked_at) assert.equal(await checkTime.getAttribute('datetime'), archive.checked_at);
+  else assert.equal(await checkTime.count(), 0, 'Unverified archive shows a check time');
   for (const address of Object.values(CONTRACTS)) {
     const href = `https://sepolia.etherscan.io/address/${address}`;
     assert.strictEqual(await page.locator(`a[href="${href}"]`).count(), 1, `${name} missing current contract ${address}`);
@@ -250,9 +263,12 @@ async function verifyLiveQuery(browser) {
   assert.ok(payload.screening && decision.matchesScope(payload, reference, {
     chain: 'sepolia', fields: { operation: 'screen' },
   }), 'The live page did not receive a scoped decision');
-  if (payload.screening.community_listed === true) {
-    assert.ok(payload.risk_factors.some(factor => factor.name === 'scam_list') ||
-      payload.screening.action === 'block', 'Community evidence was ignored');
+  const s = payload.screening;
+  if (s.community_listed === true || s.reason_codes.includes('scam_sniffer_historical')) {
+    assert.equal(s.community_scope, 'historical_only', 'Incorrect community scope');
+    assert.ok(['review', 'block'].includes(s.action), 'Historical signal was ignored');
+    await page.locator('#hero-screen-result').getByText('Scam Sniffer archive', { exact: false })
+      .first().waitFor({ state: 'visible' });
   }
   await page.getByText(`${payload.risk_score}/100`, { exact: false }).waitFor({ state: 'visible' });
   await screenshot(page, 'live-query.jpg');
@@ -306,10 +322,10 @@ const browser = await chromium.launch({
   ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 try {
-  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Risk-tagged addresses', 'On-chain profiles · Sepolia', 'Automated verification cycle'], 'desktop-en.jpg');
-  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['有来源的风险地址', '链上档案 · Sepolia', '自动验证周期'], 'mobile-cn.jpg');
-  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['有來源的風險地址', '鏈上檔案 · Sepolia', '自動驗證週期']);
-  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['出典付きリスクアドレス', 'オンチェーンプロファイル · Sepolia', '自動検証サイクル']);
+  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Addresses in screening data', 'On-chain profiles · Sepolia', 'Automated verification cycle'], 'desktop-en.jpg');
+  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['筛查名单收录地址', '链上档案 · Sepolia', '自动验证周期'], 'mobile-cn.jpg');
+  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['篩查名單收錄地址', '鏈上檔案 · Sepolia', '自動驗證週期']);
+  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['審査リストのアドレス数', 'オンチェーンプロファイル · Sepolia', '自動検証サイクル']);
 
   await openVerification(browser, 'verification-en', '/verification', { width: 1440, height: 1000 }, ['Public Verification', 'Current Sepolia deployments', 'Download evidence bundle'], 'verification-en.jpg');
   await openVerification(browser, 'verification-cn', '/cn/verification', { width: 1280, height: 900 }, ['公开验证中心', '当前 Sepolia 合约部署', '下载验证证据包'], 'verification-cn.jpg');

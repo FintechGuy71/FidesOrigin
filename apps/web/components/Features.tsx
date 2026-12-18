@@ -15,7 +15,7 @@ type Feature = {
 
 export default function Features({ d, lang }: { d: Dict["home"]["features"]; lang: Locale }) {
   const features: Feature[] = [
-    { number: "01", subject: "signals", title: d.f1Title, subtitle: d.f1Sub, description: d.f1Desc, tags: ["OFAC", "UKSL", "OpenSanctions", "Scam Sniffer"] },
+    { number: "01", subject: "signals", title: d.f1Title, subtitle: d.f1Sub, description: d.f1Desc, tags: ["OFAC", "UKSL", "OpenSanctions"] },
     { number: "02", subject: "gates", title: d.f2Title, subtitle: d.f2Sub, description: d.f2Desc, tags: ["KYC/AML", "Tx Limits", "Timelock"] },
     { number: "03", subject: "proof", title: d.f3Title, subtitle: d.f3Sub, description: d.f3Desc, tags: ["Receipts", "Merkle Proofs", "Final State"], evidence: true },
   ];

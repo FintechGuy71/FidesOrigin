@@ -59,7 +59,7 @@ export interface SyncState {
     }>;
     /** Addresses that failed on-chain publication (will be retried on next sync) */
     failed?: string[];
-    /** Last HTTP ETag for conditional GET (e.g. ScamSniffer) */
+    /** Last HTTP ETag for conditional GET. */
     lastEtag?: string;
   }>;
 }
@@ -115,15 +115,11 @@ const OFAC_SOURCE: SourceData = {
 
 const OFAC_DELTA_URL = 'https://data.opensanctions.org/datasets/latest/us_ofac_sdn/entities.delta.json';
 
-const SCAM_SOURCE: SourceData = {
-  id: 'scamsniffer',
-  name: 'ScamSniffer Phishing Addresses',
-  url: 'https://raw.githubusercontent.com/ScamSniffer/scam-database/main/blacklist/address.json',
-  riskScore: 75,
-  tier: 2,        // MEDIUM
-  sanctioned: false,
-  tag: 'scamsniffer-phishing',
-};
+// The upstream retired address.json in February 2024. Pin the last revision
+// for explicit historical comparisons only. It has no publication settings.
+const SCAM_SNIFFER_ARCHIVE =
+  'https://raw.githubusercontent.com/scamsniffer/scam-database/6765d64f3f573ad45949d1c97046d7bf2302395c/blacklist/address.json';
+const ARCHIVED_TAGS = new Set(['scamsniffer-phishing', 'scamsniffer', 'scam_sniffer', 'scam_sniffer_static']);
 
 const BATCH_MAX = 100; // Contract limit (RiskRegistry.BATCH_MAX_SIZE)
 /** 单笔交易 gas 上限（5M）。超过则对半缩小批次后重试。 */
@@ -583,12 +579,8 @@ export interface ScamSnifferFetchOptions {
 }
 
 /**
- * 拉取 ScamSniffer 钓鱼地址列表（含重试）。
- *
- * [AUDIT FIX 2026-12-08 P1] 原实现只发一次请求，且对任何非数组响应都直接
- * 返回空数组 —— 上游 404 / 500 / 返回错误页都会被记成「本次没有新地址」，
- * runBatchSync 随后照常推进 state.lastSync，故障被彻底掩盖。
- * 现在：只接受 HTTP 200 + 数组响应，其余一律当作故障重试并向上抛出。
+ * @deprecated Historical audit only. Scam Sniffer stopped updating the public
+ * address list on 2024-02-28. These records cannot establish current risk.
  */
 export async function fetchScamSnifferAddresses(
   options: ScamSnifferFetchOptions = {}
@@ -620,9 +612,9 @@ export async function fetchScamSnifferAddresses(
  * 任何异常都必须抛出 —— 调用方据此判定「源故障」，绝不能当成空结果。
  */
 async function fetchScamSnifferOnce(): Promise<EnrichedAddress[]> {
-  logger.info(`Fetching ScamSniffer from ${SCAM_SOURCE.url}`);
+  logger.info(`Reading historical Scam Sniffer archive from ${SCAM_SNIFFER_ARCHIVE}`);
   // [Audit 2026-12-07 #08 P2] 之前是裸 axios.get：没有响应体上限，重定向不复检。
-  const resp = await safeAxiosGetRaw(SCAM_SOURCE.url, {
+  const resp = await safeAxiosGetRaw(SCAM_SNIFFER_ARCHIVE, {
     timeout: 30000,
     maxContentLength: MAX_UPSTREAM_BYTES,
     // [AUDIT FIX 2026-12-08 P1] 显式只接受 200：上游返回 404/500 时不能把
@@ -917,6 +909,12 @@ export async function publishBatches(
   failedAddresses: string[];
 }> {
   if (config.fatf.only) throw new Error('Batch writes disabled in FATF-only mode');
+  // Check the entire input before sending any chunk of a replayed legacy batch.
+  if (batch.tags.some(tags => tags?.some(tag =>
+    typeof tag === 'string' && ARCHIVED_TAGS.has(tag.trim().toLowerCase())
+  ))) {
+    throw new Error('Cannot publish historical Scam Sniffer records');
+  }
   const total = batch.addresses.length;
   if (total === 0) {
     return { success: 0, failed: 0, succeededAddresses: [], failedAddresses: [] };
@@ -1021,7 +1019,7 @@ export function buildCountryTag(country: string): string {
 // ─── Main Sync ───────────────────────────────────────────────────────────────
 
 /**
- * Run a full or incremental delta sync of all data sources.
+ * Run a full or incremental OFAC SDN sync.
  *
  * @param options.incremental — if true, only fetch entities updated in the last N days
  * @param options.days — lookback window for incremental mode (default 7)
@@ -1065,7 +1063,7 @@ export async function runBatchSync(options: BatchSyncOptions = {}): Promise<{
   );
 
   // Verify role (use walletAddress, not wallet.address — wallet may be a wrapped Signer)
-  const ORACLE_ROLE = '0x68e79a7bf1e0bc45d0a330c573bc367f9cf464fd326078812f301165fbda4ef1';
+  const ORACLE_ROLE = ethers.id('ORACLE_ROLE');
   if (!(await registry.hasRole(ORACLE_ROLE, walletAddress))) {
     throw new Error('Account does not have ORACLE_ROLE');
   }
@@ -1075,7 +1073,7 @@ export async function runBatchSync(options: BatchSyncOptions = {}): Promise<{
   let totalPublished = 0;
   let totalFailed = 0;
 
-  // ─── Source 1: OFAC SDN (with country enrichment) ─────────────────────────
+  // ─── OFAC SDN (with country enrichment) ──────────────────────────────────
   const ofacEnriched = await fetchOfacAddresses({ incremental, days, retryFailed });
   // [Audit-Fix #15] Use Set for O(1) membership checks instead of Array.includes() which is O(n).
   // For large datasets (10k+ addresses), Array.includes causes significant performance degradation.
@@ -1100,8 +1098,8 @@ export async function runBatchSync(options: BatchSyncOptions = {}): Promise<{
       tags: ofacCandidates.map(e => [OFAC_SOURCE.tag, buildCountryTag(e.country)]),
     };
     const { success, failed, succeededAddresses, failedAddresses } = await publishBatches(wallet, registry, batch, dryRun, provider);
-    totalPublished += success;
-    totalFailed += failed;
+    totalPublished = success;
+    totalFailed = failed;
     results[OFAC_SOURCE.id] = success;
 
     // Only mark SUCCESSFULLY published addresses as synced
@@ -1133,54 +1131,14 @@ export async function runBatchSync(options: BatchSyncOptions = {}): Promise<{
       enriched: existingEnriched,
       failed: Array.from(ofacFailed),
     };
-    if (!dryRun) saveState(state);
   } else {
     logger.info('No new OFAC addresses to sync');
     results[OFAC_SOURCE.id] = 0;
   }
 
-  // ─── Source 2: ScamSniffer ─────────────────────────────────────────────────
-  const scamEnriched = await fetchScamSnifferAddresses();
-  const scamSynced = new Set(state.sources[SCAM_SOURCE.id]?.addresses || []);
-  const scamFailed = new Set(state.sources[SCAM_SOURCE.id]?.failed || []);
-
-  const scamCandidates = scamEnriched.filter(e => {
-    if (scamSynced.has(e.address)) return false;
-    if (scamFailed.has(e.address) && !retryFailed) return false;
-    return true;
-  });
-
-  if (scamCandidates.length > 0) {
-    const batch: AddressBatch = {
-      addresses: scamCandidates.map(e => e.address),
-      riskScores: scamCandidates.map(() => SCAM_SOURCE.riskScore),
-      tiers: scamCandidates.map(() => SCAM_SOURCE.tier),
-      sanctioned: scamCandidates.map(() => SCAM_SOURCE.sanctioned),
-      tags: scamCandidates.map(() => [SCAM_SOURCE.tag]),
-    };
-    const { success, failed, succeededAddresses, failedAddresses } = await publishBatches(wallet, registry, batch, dryRun, provider);
-    totalPublished += success;
-    totalFailed += failed;
-    results[SCAM_SOURCE.id] = success;
-
-    for (const addr of succeededAddresses) {
-      scamSynced.add(addr);
-      scamFailed.delete(addr);
-    }
-    for (const addr of failedAddresses) {
-      scamFailed.add(addr);
-    }
-
-    state.sources[SCAM_SOURCE.id] = {
-      count: scamSynced.size,
-      addresses: Array.from(scamSynced),
-      failed: Array.from(scamFailed),
-    };
-    if (!dryRun) saveState(state);
-  } else {
-    logger.info('No new ScamSniffer addresses to sync');
-    results[SCAM_SOURCE.id] = 0;
-  }
+  // Keep the legacy publication count for callers. Leave old synced and failed
+  // entries untouched, including when the operator requests --retry-failed.
+  results.scamsniffer = 0;
 
   state.lastSync = now;
   if (incremental) {
@@ -1190,12 +1148,12 @@ export async function runBatchSync(options: BatchSyncOptions = {}): Promise<{
   if (!dryRun) saveState(state);
 
   logger.info(
-    `=== Batch sync complete: ${ofacCandidates.length + scamCandidates.length} new, ${totalPublished} published, ${totalFailed} failed ===`,
-    { totalNew: ofacCandidates.length + scamCandidates.length, published: totalPublished, failed: totalFailed }
+    `=== Batch sync complete: ${ofacCandidates.length} new, ${totalPublished} published, ${totalFailed} failed ===`,
+    { totalNew: ofacCandidates.length, published: totalPublished, failed: totalFailed }
   );
 
   return {
-    totalNew: ofacCandidates.length + scamCandidates.length,
+    totalNew: ofacCandidates.length,
     published: totalPublished,
     failed: totalFailed,
     sources: results,

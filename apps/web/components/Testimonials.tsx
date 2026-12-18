@@ -1,11 +1,6 @@
 import type { Dict } from "@/i18n/dictionaries/en";
 
-/* detail 里的「·」是分隔符，断行只允许落在它的**后面**：
-   · 项内空格换成 U+00A0 —— 否则第 02 列（可用宽 264px，首尾列 297px，整串
-     46 字符放不下）会把 Scam / Sniffer 从中间劈开；
-   · 「·」前面的空格也换成 U+00A0 —— 否则日本首页（字体度量不同，断点落在
-     最后一个「·」之前）第二行会以「· Scam Sniffer」开头。
-   两处都不可断之后，断行点只剩「·」之后的空格，行尾永远是「·」，行首永远不是。 */
+/* Keep each label together and allow line breaks after the middle dot. */
 const unbreakableTerms = (s: string) =>
   s
     .split(" · ")

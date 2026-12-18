@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ================================================================
-   fetch-metrics.mjs — 构建期拉取真实数据库指标与 Sepolia 链上档案数。
+   fetch-metrics.mjs — 构建期拉取已发布的筛查指标与 Sepolia 链上档案数。
 
    - 数据库指标：公开统计 API；优先自定义域名，失败后直连同一 Render 后端。
    - 链上档案数：Subgraph riskProfiles 的 keyset 分页全集。
@@ -17,7 +17,7 @@ const STATS_ENDPOINTS = process.env.FIO_METRICS_URL
   ? [process.env.FIO_METRICS_URL]
   : [
       "https://fidesorigin.com/api/v1/public/stats",
-      "https://fidesorigin-backend.onrender.com/api/v1/public/stats",
+      "https://fidesorigin-backend.onrender.com/api/v1/public/stats?methodology=sepolia-attributed-v2",
     ];
 const SUBGRAPH_ENDPOINT =
   process.env.FIO_SUBGRAPH_URL ??
@@ -84,7 +84,7 @@ async function fetchOnchainProfileCount() {
 }
 
 function render(metrics) {
-  return `/* ⚠ 由 scripts/fetch-metrics.mjs 生成。Sepolia 有来源标签的去重地址及链上档案快照。 */
+  return `/* ⚠ 由 scripts/fetch-metrics.mjs 生成。Sepolia 筛查地址及链上档案快照，历史地址另列。 */
 export const siteMetrics = ${JSON.stringify(metrics, null, 2)} as const;
 `;
 }
@@ -109,7 +109,7 @@ async function main() {
     if (previous && Date.parse(previous.generatedAt) > Date.parse(snapshot.generatedAt)) {
       throw new Error("Statistics endpoint returned an older observation");
     }
-    console.log(`[fetch-metrics] updated: tagged=${snapshot.riskAddresses} onchain=${snapshot.onchainProfiles} asOf=${snapshot.generatedAt}`);
+    console.log(`[fetch-metrics] updated: attributed=${snapshot.riskAddresses} onchain=${snapshot.onchainProfiles} asOf=${snapshot.generatedAt}`);
   } catch (error) {
     if (previous) {
       console.warn(`[fetch-metrics] ${error.message} — keeping validated snapshot from ${previous.generatedAt}`);

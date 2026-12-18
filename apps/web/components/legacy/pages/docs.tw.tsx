@@ -181,7 +181,7 @@ export default function ContentDocsTW() {
           <div className="docs-arch-icon"><svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg></div>
           <div>
             <h3>RiskRegistry</h3>
-            <p>Sepolia 子圖以 <code>onchain_profiles_total</code> 統計已索引的鏈上風險檔案。鏈下指標 <code>risk_addresses_total</code> 現僅計算已確認且來源與類別標籤相符的 Sepolia 地址，排除重複地址及查無相符資料的查詢。 <Link href="/tw/verification" prefetch={false}>公開驗證</Link></p>
+            <p>Sepolia 子圖以 <code>onchain_profiles_total</code> 統計已索引的鏈上風險檔案。鏈下指標 <code>risk_addresses_total</code> 計算最近一期 Sepolia 篩查資料中不重複的地址，含待複核的地址，不計入歷史名單和查無相符資料的查詢。 <Link href="/tw/verification" prefetch={false}>公開驗證</Link></p>
           </div>
         </div>
         <div className="docs-arch-item">

@@ -16,7 +16,9 @@ describe('public risk intelligence counts', () => {
     expect(audit.sync.version).toMatch(/^[a-f0-9]{64}$/);
     expect(audit.sync.review_required).toBeLessThanOrEqual(counts.sanctions_addresses);
     for (const [key, source] of Object.entries(audit.sync.source_evidence)) {
-      expect(source.count).toBe(audit.sources[key as keyof typeof audit.sources]);
+      expect(source.count).toBe(
+        key === 'scam_sniffer' ? counts.archive.address_count : counts.sources[key as keyof typeof counts.sources]
+      );
       expect(source.membership_sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(Date.parse(source.observed_at)).toBeLessThanOrEqual(
         Date.parse(audit.sync.activated_at)
@@ -32,6 +34,17 @@ describe('public risk intelligence counts', () => {
     expect(JSON.stringify(audit)).not.toMatch(/0x[a-f0-9]{40}/i);
   });
 
+  it('refuses tagged v1 counts and sessions that include archived phishing addresses', () => {
+    const prior = {
+      ...stats,
+      methodology: 'sepolia-tagged-v1',
+      risk_addresses_total: 2674,
+      phishing_addresses: 2530,
+      sources: { ...stats.sources, scam_sniffer: 2530 },
+    };
+    expect(() => parsePublicStats(prior)).toThrow();
+  });
+
   it('rejects the legacy unfiltered table count even if it has a timestamp', () => {
     expect(() =>
       parsePublicStats({
@@ -44,29 +57,50 @@ describe('public risk intelligence counts', () => {
     ).toThrow();
   });
 
-  it('displays the union, overlapping sources and the original observation time', () => {
-    const result = formatMetrics(
-      { ...stats, risk_addresses_total: 2670, overlap_addresses: 4 },
-      147
-    );
+  it('shows the archive separately from attributed addresses and keeps the dates distinct', () => {
+    const result = formatMetrics(stats, 147);
     expect(result).toMatchObject({
-      riskAddresses: '2,670',
+      riskAddresses: '144',
       onchainProfiles: '147',
       sanctionsAddresses: '144',
-      phishingAddresses: '2,530',
-      overlapAddresses: '4',
-      sources: { ofac: '127', uksl: '5', opensanctions: '144', scam_sniffer: '2,530' },
+      phishingAddresses: '0',
+      overlapAddresses: '0',
+      sources: { ofac: '127', uksl: '6', opensanctions: '144', scam_sniffer: '0' },
+      archive: {
+        addressCount: '2,530',
+        updatedAt: stats.archive.updated_at,
+        checkedAt: stats.archive.checked_at,
+        sha256: stats.archive.sha256,
+      },
+      evidenceAt: stats.evidence_at,
+      expiresAt: stats.expires_at,
       generatedAt: stats.generated_at,
     });
+    expect(formatMetrics({ ...stats, archive: { ...stats.archive, checked_at: null } }, 0)
+      .archive.checkedAt).toBeNull();
   });
 
   it('normalizes an offset timestamp before the website labels it UTC', () => {
-    const result = formatMetrics({ ...stats, generated_at: '2026-12-17T00:38:00+08:00' }, 147);
-    expect(result.generatedAt).toBe('2026-12-16T16:38:00.000Z');
+    const result = formatMetrics({ ...stats, generated_at: '2026-12-18T00:38:00+08:00' }, 147);
+    expect(result.generatedAt).toBe('2026-12-17T16:38:00.000Z');
   });
 
   it.each([
     { methodology: 'legacy' },
+    { archive: undefined },
+    { archive: { ...stats.archive, source: 'unknown' } },
+    { archive: { ...stats.archive, status: 'current' } },
+    { archive: { ...stats.archive, updated_at: '2024-02-31T00:00:00Z' } },
+    { archive: { ...stats.archive, checked_at: '2023-12-31T00:00:00Z' } },
+    { archive: { ...stats.archive, address_count: 0 } },
+    { archive: { ...stats.archive, address_count: -1 } },
+    { archive: { ...stats.archive, checked_at: stats.generated_at } },
+    { archive: { ...stats.archive, checked_at: null, updated_at: stats.generated_at } },
+    { archive: { ...stats.archive, sha256: 'invalid' } },
+    { evidence_at: undefined },
+    { expires_at: stats.evidence_at },
+    { generated_at: stats.archive.updated_at },
+    { risk_addresses_total: 2674, phishing_addresses: 2530, sources: { ...stats.sources, scam_sniffer: 2530 } },
     { generated_at: undefined },
     { generated_at: '2026-02-31T00:00:00Z' },
     { generated_at: '2026-12-16' },
@@ -88,6 +122,9 @@ describe('public risk intelligence counts', () => {
   it('rechecks the methodology and all counts before reusing cached or exported figures', () => {
     const snapshot = formatMetrics(stats, 147);
     expect(parseMetricsSnapshot(snapshot)).toEqual(snapshot);
+    expect(() => parseMetricsSnapshot({ ...snapshot, methodology: 'sepolia-tagged-v1' })).toThrow();
+    expect(() => parseMetricsSnapshot({ ...snapshot, archive: undefined })).toThrow();
+    expect(() => parseMetricsSnapshot({ ...snapshot, archive: { ...snapshot.archive, addressCount: '2.530' } })).toThrow();
     expect(() => parseMetricsSnapshot({ ...snapshot, riskAddresses: '5,364' })).toThrow();
     expect(() => parseMetricsSnapshot({ ...snapshot, methodology: undefined })).toThrow();
     expect(() => parseMetricsSnapshot({ ...snapshot, onchainProfiles: '147.5' })).toThrow();

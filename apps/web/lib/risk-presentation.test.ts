@@ -35,9 +35,15 @@ describe('risk presentation safety', () => {
     }
   });
 
+  it('keeps the archive attribution and removes its duplicated scam category', () => {
+    expect(formatRiskTags('en', ['scam', 'SCAM_SNIFFER', 'customer-note'])).toBe(
+      'Scam Sniffer archive, customer-note'
+    );
+  });
+
   it('preserves unrelated tags and custom descriptions even when they mention a source', () => {
     for (const tag of [
-      'SCAM_SNIFFER',
+      'scam',
       'entity:OFAC',
       'country:IR',
       'customer-ofac-review',

@@ -8,15 +8,15 @@ const messages = {
     protected: 'Authenticated requests',
     admin: 'Administrator dashboard',
     intro:
-      'These public endpoints require no API key. The examples use fictional data to show the response format.',
+      'These public endpoints require no API key. The examples show response formats. For current counts, request /public/stats.',
     stats:
-      'Earlier releases counted every database row. With sepolia-tagged-v1, risk_addresses_total counts each Sepolia address once, ignoring case. A record must be CONFIRMED, have a score above 0 and at most 100 and a known risk level, and carry matching source and category tags. Unmatched lookups and static fallback tags do not qualify.',
+      'In sepolia-attributed-v2, risk_addresses_total counts distinct addresses in the last activated Sepolia release. It includes candidates for review and excludes pending removals, unmatched lookups and historical lists. An entry alone does not establish a sanctions match.',
     statsNotes:
-      'The sources field counts stored tags. A sanctions-related tag alone does not confirm a sanctions match. Community fraud reports count independently. Lists may have changed since import, and one address can match several lists. Add sanctions_addresses and phishing_addresses, then subtract overlap_addresses. risk_addresses_high counts HIGH or CRITICAL addresses in that union. blocked_today counts HIGH or CRITICAL events since midnight UTC.',
+      'Source counts can overlap. risk_addresses_high counts published members scoring 80 or above. blocked_today counts HIGH and CRITICAL events since midnight UTC. Check evidence_at and expires_at to assess the release. generated_at dates the API response. The separate archive reports when Scam Sniffer changed the file and when we checked it. A null checked_at means the check could not be confirmed.',
     profiles:
       'Number of Sepolia RiskRegistry profiles indexed by the subgraph. Indexing can lag the latest block.',
     lookup:
-      'Supply an address. The optional lang parameter (en, cn, tw, jp) localizes built-in factor descriptions. UNKNOWN means there is insufficient evidence to assign a risk level. A score of zero does not clear a transfer.',
+      'Supply an address. The optional lang parameter (en, cn, tw, jp) localizes built-in factor descriptions. UNKNOWN means there is insufficient evidence to assign a risk level. A score of zero does not clear a transfer. The scam_sniffer_historical reason code calls for review of a historical record. It adds no risk points.',
     network:
       'For a single lookup, use chain=sepolia or chainId=11155111. Omit both to use Sepolia. Conflicting values return 400. The optional amount is reserved.',
     detail: 'Retrieve the address record and its available risk evidence.',
@@ -41,14 +41,14 @@ const messages = {
     public: '公开数据',
     protected: '需密钥的接口',
     admin: '管理员看板',
-    intro: '以下公开接口无需密钥。示例使用虚构数据说明返回格式。',
+    intro: '以下公开接口无需密钥。示例用于说明返回格式，最新统计请查询 /public/stats。',
     stats:
-      '旧版统计数据库全表行数。采用 sepolia-tagged-v1 后，risk_addresses_total 仅统计 Sepolia 地址，统一转为小写后去重。记录须为 CONFIRMED、评分大于零且不超过 100、风险等级已知，且来源与类别标签相符。未命中查询和仅带静态备用来源标签的记录均不计入。',
+      '采用 sepolia-attributed-v2 后，risk_addresses_total 统计最近生效的 Sepolia 筛查数据中的去重地址，含待复核地址，排除待移除地址、未命中查询和历史名单。收录本身不能证明已受制裁。',
     statsNotes:
-      'sources 汇总库内标签。制裁相关标签不能单独证明制裁命中，社区诈骗来源独立计入。同一地址可能出现在多份名单中，名单也可能在导入后更新。总数等于带制裁相关标签的地址数加上钓鱼地址数，再减去两类重叠地址数。risk_addresses_high 统计其中评级为 HIGH 或 CRITICAL 的地址。blocked_today 统计自 UTC 零点以来这两级的风险事件数。',
+      '来源计数可重叠。risk_addresses_high 统计已列入名单且评分至少为 80 的地址，blocked_today 统计 UTC 零点以来的 HIGH 和 CRITICAL 事件。请根据 evidence_at 和 expires_at 判断数据时效，generated_at 仅表示接口生成响应的时间。archive 单独记录 Scam Sniffer 文件的修改时间与本站核验时间，checked_at 为空表示未能核验。',
     profiles: '子图已索引的 Sepolia RiskRegistry 链上档案数。索引进度可能滞后于最新区块。',
     lookup:
-      '传入 address 查询地址。可用 lang（en、cn、tw、jp）指定内置风险因子说明的语言。UNKNOWN 表示证据不足，无法确定风险等级。零分不代表转账获准。',
+      '传入 address 查询地址。可用 lang（en、cn、tw、jp）指定内置风险因子说明的语言。UNKNOWN 表示证据不足，无法确定风险等级。零分不代表转账获准。原因码 scam_sniffer_historical 提示复核历史记录，本身不增加风险分。',
     network:
       '单地址查询可传 chain=sepolia 或 chainId=11155111，省略时默认使用 Sepolia。两者冲突时返回 400。amount 是预留参数。',
     detail: '获取地址记录及现有风险依据。',
@@ -73,14 +73,14 @@ const messages = {
     public: '公開資料',
     protected: '需金鑰的介面',
     admin: '管理員儀表板',
-    intro: '以下公開介面無需金鑰。範例使用虛構資料說明回應格式。',
+    intro: '以下公開介面無需金鑰。範例用於說明回應格式，最新統計請查詢 /public/stats。',
     stats:
-      '舊版統計資料表的所有紀錄。採用 sepolia-tagged-v1 後，risk_addresses_total 僅計算 Sepolia 地址，統一轉為小寫後排除重複項目。紀錄須為 CONFIRMED、評分大於零且不超過 100、風險等級已知，且來源與類別標籤相符。查無相符資料的查詢及僅帶有靜態備援來源標籤的紀錄均不列入。',
+      '採用 sepolia-attributed-v2 後，risk_addresses_total 計算最近生效的 Sepolia 篩查資料中不重複的地址，含待複核的地址，排除待移除的地址、查無相符資料的查詢及歷史名單。收錄本身無法證明已受制裁。',
     statsNotes:
-      'sources 彙整資料庫中的標籤。單憑制裁相關標籤無法確認制裁命中，社群詐騙通報獨立計入。同一地址可能出現在多份名單中，名單也可能在匯入後更新。總數為帶有制裁相關標籤的地址數加上釣魚地址數，再扣除兩類重複的地址數。risk_addresses_high 計算其中評級為 HIGH 或 CRITICAL 的地址。blocked_today 統計自 UTC 零時以來這兩級的風險事件數。',
+      '各來源的計數可能重疊。risk_addresses_high 計算已列入名單且評分至少為 80 的地址，blocked_today 統計自 UTC 零時以來的 HIGH 和 CRITICAL 事件。請依 evidence_at 和 expires_at 判斷資料時效，generated_at 僅表示 API 產生回應的時間。archive 另列 Scam Sniffer 檔案的修改時間與本站查核時間，checked_at 為空表示未能查核。',
     profiles: '子圖已索引的 Sepolia RiskRegistry 鏈上檔案數。索引進度可能落後於最新區塊。',
     lookup:
-      '傳入 address 查詢地址。可用 lang（en、cn、tw、jp）指定內建風險因子說明的語言。UNKNOWN 表示證據不足，無法確定風險等級。零分不代表轉帳獲准。',
+      '傳入 address 查詢地址。可用 lang（en、cn、tw、jp）指定內建風險因子說明的語言。UNKNOWN 表示證據不足，無法確定風險等級。零分不代表轉帳獲准。原因碼 scam_sniffer_historical 提示複核歷史紀錄，本身不增加風險分數。',
     network:
       '單一地址查詢可傳入 chain=sepolia 或 chainId=11155111，省略時預設使用 Sepolia。兩者衝突時回傳 400。amount 為預留參數。',
     detail: '取得地址紀錄及現有風險依據。',
@@ -106,15 +106,15 @@ const messages = {
     protected: 'API キーが必要なリクエスト',
     admin: '管理者ダッシュボード',
     intro:
-      '以下の公開 API はキーなしで利用できます。レスポンスの形式を架空のデータで示します。',
+      '以下の公開 API はキーなしで利用できます。応答形式の例を示します。最新の集計は /public/stats で確認してください。',
     stats:
-      '旧版ではデータベースの全行を集計していました。sepolia-tagged-v1 の risk_addresses_total は、Sepolia のアドレスを小文字に統一し、重複を除いて集計します。対象は CONFIRMED で、スコアが 0 を超え 100 以下で、リスク区分が判明し、情報源と分類のタグが一致する記録です。該当情報のない照会や静的な予備データのみの記録は含みません。',
+      'sepolia-attributed-v2 では、直近の Sepolia 審査データに含まれるアドレスを重複なく集計し、risk_addresses_total で返します。要確認のアドレスも含め、削除待ちのアドレス、該当情報のない照会、過去のリストは除外します。掲載だけでは制裁対象と確定できません。',
     statsNotes:
-      'sources は保存されたタグの集計です。制裁関連タグだけで制裁対象と確定することはできません。詐欺の通報は別途集計します。複数のリストに同じアドレスが載ることがあり、取り込み後にリストが更新される場合もあります。制裁関連タグとフィッシングの件数を足し、両方に該当する件数を引くと総数になります。risk_addresses_high はこのうち HIGH または CRITICAL のアドレス数、blocked_today は UTC 0 時以降の両区分のリスクイベント数です。',
+      '情報源の間でアドレスが重複することがあります。risk_addresses_high は掲載済みでスコアが 80 以上のアドレス数、blocked_today は UTC 0 時以降の HIGH と CRITICAL のイベント数です。データの有効期間は evidence_at と expires_at で確認します。generated_at は応答の生成時刻です。archive には Scam Sniffer のファイルの更新時刻と当サイトの確認時刻を別々に示します。checked_at が null の場合は未確認です。',
     profiles:
       'サブグラフが索引化した Sepolia RiskRegistry のプロファイル数です。最新ブロックの反映には時間がかかる場合があります。',
     lookup:
-      'address でアドレスを指定します。lang（en、cn、tw、jp）で組み込みリスク要因の説明言語を選択できます。UNKNOWN はリスクを判定する証拠が不足している状態です。スコアが 0 でも送金が承認されたとは限りません。',
+      'address でアドレスを指定します。lang（en、cn、tw、jp）で組み込みリスク要因の説明言語を選択できます。UNKNOWN はリスクを判定する証拠が不足している状態です。スコアが 0 でも送金が承認されたとは限りません。理由コード scam_sniffer_historical は過去の記録の再確認を促すもので、スコアに加算されません。',
     network:
       '単一アドレスの照会には chain=sepolia または chainId=11155111 を指定します。省略時は Sepolia、両者の指定が矛盾する場合は 400 が返ります。amount は予約済みです。',
     detail: 'アドレスの記録とリスク評価の根拠を取得します。',
@@ -199,16 +199,26 @@ export function DocsEndpoints({ lang }: { lang: keyof typeof messages }) {
           {
             label: t.response,
             value: {
-              methodology: 'sepolia-tagged-v1',
-              risk_addresses_total: 24,
-              risk_addresses_high: 4,
-              sanctions_addresses: 4,
-              phishing_addresses: 22,
-              overlap_addresses: 2,
-              sources: { ofac: 3, uksl: 1, opensanctions: 4, scam_sniffer: 22 },
-              monitored_transactions: 8,
-              blocked_today: 1,
-              generated_at: '2026-01-01T12:00:00Z',
+              methodology: 'sepolia-attributed-v2',
+              risk_addresses_total: 144,
+              risk_addresses_high: 144,
+              sanctions_addresses: 144,
+              phishing_addresses: 0,
+              overlap_addresses: 0,
+              sources: { ofac: 127, uksl: 6, opensanctions: 144, scam_sniffer: 0 },
+              archive: {
+                source: 'scam_sniffer',
+                status: 'historical',
+                address_count: 2530,
+                updated_at: '2024-02-28T16:32:49Z',
+                checked_at: '2026-12-17T14:24:30.648Z',
+                sha256: 'f98357d00bce95aaedcd0585449571b868da8775b5af36bca3284464265d5226',
+              },
+              evidence_at: '2026-12-17T14:24:32.958Z',
+              expires_at: '2026-12-18T16:24:26.898Z',
+              monitored_transactions: 0,
+              blocked_today: 0,
+              generated_at: '2026-12-18T12:35:28.449287+00:00',
             },
           },
         ]}

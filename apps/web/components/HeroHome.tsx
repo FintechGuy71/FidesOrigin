@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import PublicationStatus from "@/components/PublicationStatus";
 import CountUp from "@/components/CountUp";
 import HeroScreen from "@/components/HeroScreen";
 import OriginField from "@/components/OriginField";
@@ -69,23 +70,7 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
             })}
           </dl>
 
-          <div
-            className="origin-metrics-status"
-            role="status"
-            aria-live="polite"
-            data-metrics-status={liveMetrics.status}
-          >
-            <span>
-              {liveMetrics.status === "live"
-                ? d.metricsLive
-                : liveMetrics.status === "cached"
-                  ? d.metricsCached
-                  : d.metricsSnapshot}
-            </span>
-            {liveMetrics.updatedAt && <time dateTime={liveMetrics.updatedAt}>
-              {liveMetrics.updatedAt.slice(0, 16).replace("T", " ")} UTC
-            </time>}
-          </div>
+          <PublicationStatus metrics={liveMetrics} d={d} className="origin-metrics-status" />
         </div>
       </section>
       <div className="screening-strip">

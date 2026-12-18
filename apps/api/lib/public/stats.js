@@ -14,17 +14,35 @@ const PUBLIC_LIMIT = { max: 20, window: 60, prefix: 'ratelimit:public-stats' };
 
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-// A stale all-row count would reintroduce unmatched lookups and duplicate networks.
-// Validate before caching and expose only the versioned aggregate fields.
-function publicStatistics(data) {
-  if (data?.methodology !== 'sepolia-tagged-v1' || typeof data.generated_at !== 'string'
-      || !ISO_INSTANT.test(data.generated_at) || !Number.isFinite(Date.parse(data.generated_at))
+function instant(value) {
+  if (typeof value !== 'string' || !ISO_INSTANT.test(value) || !Number.isFinite(Date.parse(value))
       // Date.parse normalizes invalid days such as February 30. Check the local calendar fields too.
-      || !new Date(data.generated_at.slice(0, 19) + 'Z').toISOString().startsWith(data.generated_at.slice(0, 19))) {
-    throw new Error('Missing statistics methodology or timestamp');
+      || !new Date(value.slice(0, 19) + 'Z').toISOString().startsWith(value.slice(0, 19))) {
+    throw new Error('Invalid statistics timestamp');
   }
+  return Date.parse(value);
+}
+
+// v1 included the frozen archive in the total. Validate v2 before caching
+// and explicitly select public fields at each level.
+function publicStatistics(data) {
+  if (data?.methodology !== 'sepolia-attributed-v2') throw new Error('Unexpected statistics methodology');
   const { ofac, uksl, opensanctions, scam_sniffer } = data.sources ?? {};
   const sources = { ofac, uksl, opensanctions, scam_sniffer };
+  const { source, status, address_count, updated_at, checked_at, sha256 } = data.archive ?? {};
+  if (source !== 'scam_sniffer' || status !== 'historical' || !Number.isSafeInteger(address_count) || address_count < 1
+      || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) {
+    throw new Error('Invalid archive attribution');
+  }
+  const archive = { source, status, address_count, updated_at, checked_at, sha256 };
+  const { evidence_at, expires_at, generated_at } = data;
+  const generated = instant(generated_at);
+  const evidence = instant(evidence_at);
+  const checked = checked_at === null ? null : instant(checked_at);
+  if (evidence > generated || instant(expires_at) <= evidence || instant(updated_at) > (checked ?? evidence)
+      || (checked !== null && checked > evidence)) {
+    throw new Error('Inconsistent statistics timestamps');
+  }
   const counts = {
     risk_addresses_total: data.risk_addresses_total,
     risk_addresses_high: data.risk_addresses_high,
@@ -37,19 +55,19 @@ function publicStatistics(data) {
   if (![...Object.values(counts), ...Object.values(sources)].every(n => Number.isSafeInteger(n) && n >= 0)) {
     throw new Error('Invalid statistics counts');
   }
-  const { sanctions_addresses: sanctions, phishing_addresses: phishing, overlap_addresses: overlap } = counts;
+  const { sanctions_addresses: sanctions } = counts;
   if (Math.max(ofac, uksl, opensanctions) > sanctions || sanctions > ofac + uksl + opensanctions
-      || phishing !== scam_sniffer || overlap > Math.min(sanctions, phishing)
-      || counts.risk_addresses_total !== sanctions - overlap + phishing
+      || counts.phishing_addresses !== 0 || scam_sniffer !== 0 || counts.overlap_addresses !== 0
+      || counts.risk_addresses_total !== sanctions
       || counts.risk_addresses_high > counts.risk_addresses_total) {
     throw new Error('Inconsistent statistics counts');
   }
-  return { methodology: data.methodology, ...counts, sources, generated_at: data.generated_at };
+  return { methodology: data.methodology, ...counts, sources, archive, evidence_at, expires_at, generated_at };
 }
 
 const readStats = aggregateCache(async () => {
   // A 28s cold start used to interrupt the first request. Keep the 51s total budget.
-  const response = await proxyToBackend('/api/v1/public/stats', {
+  const response = await proxyToBackend('/api/v1/public/stats?methodology=sepolia-attributed-v2', {
     timeoutMs: 35000,
     retries: 1,
     retryDelayMs: 1000,

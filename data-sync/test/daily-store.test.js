@@ -110,12 +110,12 @@ test('activation retains the finalized proof and actual row counts with the rele
   assert.deepEqual(JSON.parse(record), [{ phase: 'activated', proof, database: receipt }]);
 });
 
-test('same-size community replacement retires only its own projection before activation, never on outage', async () => {
+test('retire the old scored projection once, never accept a skipped cleanup or write on outage', async () => {
   const [old, retained, added, listed, cooling, removed] = [1, 2, 3, 4, 5, 6].map(i => '0x' + String(i).repeat(40));
   const priorRisk = [old, retained, listed, cooling, removed];
   const prior = { ...manifest, risk_only: priorRisk,
     community: { ...manifest.community, healthy: true, count: priorRisk.length, digest: digest(priorRisk) } };
-  for (const mode of ['replacement', 'failure', 'outage']) {
+  for (const mode of ['replacement', 'failure', 'skipped', 'outage']) {
     const risk = mode === 'outage' ? [old, retained] : [retained, added];
     const m = { ...manifest, previous_version: digest(prior), members: { [listed]: {} },
       removed: [removed], pending_removals: [cooling], risk_only: risk,
@@ -128,19 +128,22 @@ test('same-size community replacement retires only its own projection before act
       ] };
       if (sql.includes('UPDATE address_risks')) {
         events.push('retire');
-        assert.deepEqual(params, ['sepolia', [old]]);
+        assert.deepEqual(params, ['sepolia', [old, retained]]);
         assert.match(sql, /SCAM_SNIFFER/);
         assert.match(sql, /report_count/);
-        return { rowCount: 1, rows: [{ address: old, tags: mode === 'failure' ? ['SCAM_SNIFFER'] : [] }] };
+        assert.match(sql, /risk_factors/);
+        assert.match(sql, /lower\(address\)/);
+        return { rowCount: 1, rows: [{ expected: 2, retired: mode === 'skipped' ? 0 : 2,
+          clean: mode !== 'failure' }] };
       }
       if (sql.includes("SET status = 'active'")) {
         events.push('activate');
-        assert.equal(JSON.parse(params[3])[0].database.communityRetired ?? 0, mode === 'outage' ? 0 : 1);
+        assert.equal(JSON.parse(params[3])[0].database.communityRetired ?? 0, mode === 'outage' ? 0 : 2);
       }
       return { rowCount: 1 };
     } };
     const result = activate(db, next, [], { snapshot }, { upserted: 3, delisted: 1 });
-    if (mode === 'failure') {
+    if (mode === 'failure' || mode === 'skipped') {
       await assert.rejects(result, /community/);
       assert.deepEqual(events, ['retire']);
     } else {

@@ -6,7 +6,7 @@ import logger from './logger';
 
 /**
  * Batch Risk Data Scheduler
- * Runs daily delta sync of OFAC + ScamSniffer using batchUpdateRiskProfiles.
+ * Runs daily OFAC delta sync using batchUpdateRiskProfiles.
  * Replaces the slow per-address sync with 100-address batches (~2 min vs 9 hours).
  */
 export class BatchScheduler {
@@ -34,7 +34,7 @@ export class BatchScheduler {
       this.isRunning = true;
       try {
         if (usesDailyRegistry(config.publisher, this.syncOptions.dryRun)) {
-          throw new Error('Scheduled OFAC and ScamSniffer writes belong to the Sepolia daily workflow');
+          throw new Error('Scheduled OFAC writes belong to the Sepolia daily workflow');
         }
         const result = await runBatchSync(this.syncOptions);
         logger.info(

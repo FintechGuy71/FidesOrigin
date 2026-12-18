@@ -72,6 +72,24 @@ async function checkChain(summary, initialProfiles) {
   };
 }
 
+function publishedStatsMatch(stats, m) {
+  const proof = m.community.archive;
+  const a = stats.archive;
+  const total = Object.keys(m.members).length + m.review_candidates.length;
+  const checked = m.community.healthy
+    ? Date.parse(a?.checked_at) === Date.parse(m.community.observed_at) : a?.checked_at === null;
+  return stats.methodology === 'sepolia-attributed-v2' &&
+    Date.parse(stats.evidence_at) === Date.parse(m.evidence_at) &&
+    Date.parse(stats.expires_at) === Date.parse(m.expires_at) &&
+    Date.parse(stats.generated_at) >= Date.parse(m.evidence_at) &&
+    stats.risk_addresses_total === total && stats.sanctions_addresses === total &&
+    stats.risk_addresses_high === Object.values(m.members).filter(row => row.score >= 80).length &&
+    stats.phishing_addresses === 0 && stats.overlap_addresses === 0 && stats.sources?.scam_sniffer === 0 &&
+    a?.source === 'scam_sniffer' && a.status === 'historical' && checked && !!proof &&
+    a.address_count === proof.address_count && a.sha256 === proof.sha256 &&
+    Date.parse(a.updated_at) === Date.parse(proof.updated_at);
+}
+
 async function checkPublic(context = {}) {
   const base = process.env.PUBLIC_API_BASE || 'https://fidesorigin.com/api/v1/public';
   const m = context.release?.manifest;
@@ -88,9 +106,15 @@ async function checkPublic(context = {}) {
   ]));
   let pass = verifySamples(rows, context);
   if (pass && m && !context.preflight) {
-    const stats = await fetchJson(`${base}/stats`);
-    pass = [stats.risk_addresses_total, stats.risk_addresses_high].every(n => Number.isSafeInteger(n) && n >= 0) &&
-      stats.risk_addresses_high <= stats.risk_addresses_total && Number.isFinite(Date.parse(stats.generated_at));
+    // Redis and the gateway can briefly hold the prior version after COMMIT.
+    // Allow one bounded cache rollover. Invalid counts on this version fail immediately.
+    const url = base + '/stats?release=' + context.release.version;
+    let stats = await fetchJson(url);
+    if (Date.parse(stats.evidence_at) < Date.parse(m.evidence_at)) {
+      await require('node:timers/promises').setTimeout(95000);
+      stats = await fetchJson(url + '&recheck=1');
+    }
+    pass = publishedStatsMatch(stats, m);
   }
   return { pass, details: { samples: rows.length, version: context.release?.version ?? null } };
 }
@@ -103,8 +127,11 @@ async function legacyLocalSamples() {
     ...[SANCTIONED, SCAM, ZERO].map(address => fetchJson(`${base}/risk-check?address=${address}&chainId=${CHAIN_ID}`)),
     fetchJson(`${base}/stats`),
   ]);
-  const pass = sanctioned.risk_score === 100 && scam.risk_score === 75 && zero.risk_score === 0 &&
-    stats.risk_addresses_total >= 132 && stats.risk_addresses_high >= 0;
+  const s = scam.screening;
+  const pass = sanctioned.risk_score === 100 && zero.risk_score === 0 &&
+    s?.community_scope === 'historical_only' && typeof s.community_listed === 'boolean' &&
+    (!s.community_listed || (s.reason_codes?.includes('scam_sniffer_historical') && s.action !== 'allow')) &&
+    stats.risk_addresses_total > 0 && stats.risk_addresses_high >= 0;
   return { pass, details: { legacyLocal: true, samples: 3 } };
 }
 

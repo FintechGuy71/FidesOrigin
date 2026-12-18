@@ -276,9 +276,11 @@ paths:
     get:
       summary: Public Aggregate Statistics (keyless)
       description: |
-        The website uses sepolia-tagged-v1. Older, unversioned results counted
-        database rows across all networks, including unmatched queries. Do not
-        compare those totals directly with the new, deduplicated address counts.
+        sepolia-attributed-v2 counts distinct addresses in the latest activated
+        sanctions-related release, including candidates awaiting review. Earlier
+        sepolia-tagged-v1 totals included the historical Scam Sniffer archive.
+        A response can describe an expired release. Check expires_at before
+        relying on its freshness. Without a verified snapshot the API returns 503.
 
         GET only. Global limit 60/min/IP and endpoint limit 20/min/IP. The gateway
         validates the upstream aggregates before caching and returns no addresses
@@ -1177,7 +1179,19 @@ components:
         address: { type: string }
         degraded: { type: boolean }
         registry_flag: { type: boolean, nullable: true }
-        community_listed: { type: boolean, nullable: true }
+        community_scope:
+          type: string
+          enum: [historical_only]
+          description: The public Scam Sniffer address list is an archive.
+        community_listed:
+          type: boolean
+          nullable: true
+          description: |
+            Membership in the release's verified historical set. Null means
+            membership is unavailable. A hit adds scam_sniffer_historical to
+            reason_codes and requires review. Independent evidence may still
+            trigger a block. An expired record may carry the warning with null
+            membership. A miss provides no assurance about current phishing.
         registry_read_at: { type: string, format: date-time, nullable: true }
         expires_at: { type: string, format: date-time, nullable: true }
         decision_digest:
@@ -1254,7 +1268,7 @@ components:
           type: array
           items:
             type: string
-          description: Risk-list markers, e.g. OFAC, sanctioned, scam, SCAM_SNIFFER.
+          description: Stored risk markers. A legacy SCAM_SNIFFER tag carries historical context only.
         report_count:
           type: integer
           description: Number of community reports filed against this address.
@@ -1518,14 +1532,11 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Count each valid Sepolia address (0x plus 40 hexadecimal digits) once
-        after lowercasing. Eligible rows have status CONFIRMED, a score greater
-        than 0 and at most 100, a level of LOW, MEDIUM, HIGH or CRITICAL, and
-        a matching source and category tag. Unmatched lookups and static fallback
-        tags do not qualify. Counts reflect tags stored in the database. Source
-        lists can change independently of the latest import. A sanctions-related
-        tag alone cannot establish a sanctions match. A separate community
-        signal may count even without a sanctions list match.
+        Each lowercased address in the latest activated Sepolia release counts
+        once across covered sources. The total includes candidates awaiting
+        review. Inclusion alone does not establish a sanctions match. Visitor
+        queries, old database tags and archived phishing reports never add
+        addresses to this total.
       required:
         - methodology
         - risk_addresses_total
@@ -1534,33 +1545,36 @@ components:
         - phishing_addresses
         - overlap_addresses
         - sources
+        - archive
+        - evidence_at
+        - expires_at
         - monitored_transactions
         - blocked_today
         - generated_at
       properties:
         methodology:
           type: string
-          enum: [sepolia-tagged-v1]
+          enum: [sepolia-attributed-v2]
         risk_addresses_total:
           type: integer
           minimum: 0
-          description: sanctions_addresses + phishing_addresses - overlap_addresses.
+          description: Distinct addresses with sanctions-related attribution. Equal to sanctions_addresses.
         risk_addresses_high:
           type: integer
           minimum: 0
-          description: Eligible addresses rated HIGH or CRITICAL, a subset of risk_addresses_total.
+          description: Release members scoring at least 80, a subset of risk_addresses_total.
         sanctions_addresses:
           type: integer
           minimum: 0
-          description: Distinct addresses tagged sanctioned and at least one of OFAC_SDN_ADVANCED, HMT_OFSI or OPEN_SANCTIONS.
+          description: Distinct addresses from OFAC, UKSL and OpenSanctions, including candidates under review.
         phishing_addresses:
           type: integer
-          minimum: 0
-          description: Distinct addresses tagged scam and SCAM_SNIFFER.
+          enum: [0]
+          description: No live phishing address feed is included in this methodology.
         overlap_addresses:
           type: integer
-          minimum: 0
-          description: Addresses counted in both sanctions_addresses and phishing_addresses.
+          enum: [0]
+          description: The archive is excluded from the union and its overlap count.
         sources:
           type: object
           additionalProperties: false
@@ -1581,8 +1595,48 @@ components:
               description: OPEN_SANCTIONS.
             scam_sniffer:
               type: integer
-              minimum: 0
-              description: SCAM_SNIFFER. Equal to phishing_addresses.
+              enum: [0]
+              description: The historical list is reported separately under archive.
+        archive:
+          type: object
+          additionalProperties: false
+          description: |
+            Historical address file from https://github.com/scamsniffer/scam-database/blob/main/blacklist/address.json.
+            The publisher stopped updating addresses in February 2024. Its daily
+            domain list is a different dataset.
+          required: [source, status, address_count, updated_at, checked_at, sha256]
+          properties:
+            source:
+              type: string
+              enum: [scam_sniffer]
+            status:
+              type: string
+              enum: [historical]
+            address_count:
+              type: integer
+              minimum: 1
+              description: Distinct addresses in the full archive, including any overlaps with other sources.
+            updated_at:
+              type: string
+              format: date-time
+              description: Upstream revision time of the address file.
+            checked_at:
+              type: string
+              format: date-time
+              nullable: true
+              description: When this release checked the file. Null if that check was unavailable.
+            sha256:
+              type: string
+              pattern: '^[0-9a-f]{64}$'
+              description: SHA-256 of the unique lowercase addresses including 0x, sorted in ASCII order and joined by LF with no trailing LF.
+        evidence_at:
+          type: string
+          format: date-time
+          description: Evidence time of the latest activated release.
+        expires_at:
+          type: string
+          format: date-time
+          description: Exclusive end of that release's validity window.
         monitored_transactions:
           type: integer
           minimum: 0
@@ -1594,7 +1648,7 @@ components:
         generated_at:
           type: string
           format: date-time
-          description: Time the database statistics were aggregated. Each feed has its own collection schedule.
+          description: Statistics aggregation time. It does not refresh the evidence or the address file.
 
     PublicOnchainProfiles:
       type: object

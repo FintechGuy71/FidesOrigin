@@ -16,10 +16,16 @@ from app.core.exceptions import ConflictException, RiskCalculationException, Val
 from app.core.logging import get_logger
 from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
 from app.policy import executable_condition
-from app.repositories.address_repository import AddressRepository
+from app.repositories.address_repository import ARCHIVE_SOURCES, AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
-from app.schemas import BatchRiskCheckResultItem, RiskFactor, ScreeningDecision, ScreeningEvidence
+from app.schemas import (
+    AddressRiskResponse,
+    BatchRiskCheckResultItem,
+    RiskFactor,
+    ScreeningDecision,
+    ScreeningEvidence,
+)
 from app.services import risk_metrics
 from app.services.alert_service import AlertService
 from app.services.blockscout_service import BlockscoutService
@@ -28,7 +34,7 @@ from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
 from app.services.daily_evidence import DailyEvidence
 from app.services.registry_conflicts import check_registry_conflicts
-from app.services.screening import ScreeningPolicy, digest
+from app.services.screening import HISTORICAL_REASON, ScreeningPolicy, digest
 from app.validators import validate_address
 
 logger = get_logger(__name__)
@@ -179,19 +185,53 @@ class SanctionedListStrategy(RiskRuleStrategy):
 
 
 class RiskListStrategy(RiskRuleStrategy):
-    """链上风险名单策略（钓鱼/诈骗/恶意地址等风险情报）
+    """Score independent fraud signals. Scam Sniffer was a historical import."""
 
-    与 SanctionedListStrategy 的本质区别：
-    - 数据来源是安全团队/社区维护的风险黑名单（如 Scam Sniffer），非官方制裁。
-    - 命中给【中档分数】（rule.risk_score_impact，seed 为 75 = MEDIUM，
-      2026-10-02 展示阈值对齐链上前曾为 HIGH），
-      **不是**满分/CRITICAL——避免"举报当制裁误封"（D-2 决策）。
-    - 数据由 data-sync 日更管道写入 address_risks.tags（含 scam 标记），
-      【不写链上 RiskRegistry】，只进后端库。
-    """
+    @staticmethod
+    def visible_tags(tags: list[str] | None) -> list[str]:
+        if not tags or not any(source in tags for source in ARCHIVE_SOURCES):
+            return tags or []
+        return [tag for tag in tags if tag not in ARCHIVE_SOURCES and tag != "scam"]
 
-    # 风险标记（与 SanctionedListStrategy 的 MARKERS 严格隔离，勿混用）
-    MARKERS = ("scam", "phishing", "SCAM_SNIFFER", "fraud", "hack")
+    @classmethod
+    def archive_only(cls, row: AddressRisk) -> bool:
+        """Recognize only the uncorroborated score written by the former importer."""
+        tags = getattr(row, "tags", None)
+        if not tags or cls.visible_tags(tags) or row.risk_score != 75 or row.report_count:
+            return False
+        factors = row.risk_factors
+        return factors is None or factors == [] or (
+            isinstance(factors, list) and len(factors) == 1
+            and isinstance(factors[0], dict) and factors[0].get("name") == "scam_list"
+        )
+
+    @classmethod
+    def visible_record(cls, row: AddressRisk) -> AddressRiskResponse:
+        archived = cls.archive_only(row)
+        return AddressRiskResponse.model_validate({
+            **vars(row),
+            "tags": cls.visible_tags(row.tags),
+            "risk_score": 0 if archived else row.risk_score,
+            "risk_level": RiskLevel.UNKNOWN.value if archived else row.risk_level,
+            "risk_factors": [] if archived else row.risk_factors or [],
+            "report_count": row.report_count or 0,
+        })
+
+    @staticmethod
+    async def signals(address: str, chain: str, db: AsyncSession) -> tuple[bool, bool]:
+        result = await db.execute(
+            select(AddressRisk.tags).where(
+                AddressRisk.address == address,
+                AddressRisk.chain == chain,
+            )
+        )
+        markers = {tag for tag in result.scalar() or [] if isinstance(tag, str)}
+        historical = bool(markers.intersection(ARCHIVE_SOURCES))
+        # The importer wrote "scam" alongside its source, not as corroboration.
+        independent = bool(markers & {"phishing", "fraud", "hack"}) or (
+            "scam" in markers and not historical
+        )
+        return historical, independent
 
     @typing_extensions.override
     async def evaluate(
@@ -202,23 +242,8 @@ class RiskListStrategy(RiskRuleStrategy):
         db: AsyncSession,
         blockscout: BlockscoutService
     ) -> tuple[float, str]:
-        result = await db.execute(
-            select(AddressRisk.tags).where(
-                AddressRisk.address == address,
-                AddressRisk.chain == chain,
-            )
-        )
-        tags = result.scalar()
-        hit = False
-        if tags:
-            for t in tags:
-                ts = str(t)
-                # [R3-L7] 精确匹配防子串误判（"anti-phishing" 等）
-                if any(m == ts for m in self.MARKERS):
-                    hit = True
-                    break
-
-        return self.score_for(rule, hit)
+        _, independent = await self.signals(address, chain, db)
+        return self.score_for(rule, independent)
 
     @staticmethod
     def score_for(rule: RiskRule, hit: bool) -> tuple[float, str]:
@@ -534,13 +559,20 @@ class RiskEngineService:
         principal: str, policy: ScreeningPolicy, evidence: ScreeningEvidence, force_refresh: bool,
         read_only: bool = False,
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
+        independent = False
+        if any(rule.name == "scam_list" for rule in policy.rules):
+            historical, independent = await RiskListStrategy.signals(address, chain, self.db)
+            # A verified withdrawal overrides any leftover tag. Without a
+            # verified list, preserve only a historical review warning.
+            if historical and evidence.community_listed is None and HISTORICAL_REASON not in evidence.reason_codes:
+                evidence.reason_codes.append(HISTORICAL_REASON)
         scope = digest([policy.version, evidence.data_version, evidence.block_hash, operation, asset, principal,
-                        evidence.registry_flag, evidence.quality, evidence.community_listed])
+                        evidence.registry_flag, evidence.quality, evidence.community_listed, independent])
         namespace = "v3-ofac" if policy.ofac_scoped else "v2"
         cache_key = f"{self.cache.risk_key(address, chain)}:{namespace}:{scope}"
         score, level, factors, evaluated_at = await self._score(
             address, chain, policy, cache_key, force_refresh or operation == "transfer" or read_only,
-            evidence, read_only,
+            evidence, read_only, independent,
         )
         return score, level, factors, policy.decide(
             address, chain, asset, operation, evidence, score, factors, evaluated_at
@@ -651,7 +683,7 @@ class RiskEngineService:
     async def _score(
         self, address: str, chain: str, policy: ScreeningPolicy, cache_key: str, force_refresh: bool,
         evidence: ScreeningEvidence,
-        read_only: bool,
+        read_only: bool, independent: bool,
     ) -> tuple[float, RiskLevel, list[RiskFactor], datetime]:
 
         # 检查缓存（非强制刷新）
@@ -661,7 +693,7 @@ class RiskEngineService:
         )
         if not force_refresh and cacheable:
             cached = await self.cache.get_optional_json(cache_key)
-            if isinstance(cached, dict):
+            if isinstance(cached, dict) and cached.get("community_scope") == evidence.community_scope:
                 logger.info("risk_cache_hit", address=address, chain=chain)
                 # [AUDIT FIX 2026-09-18 R3-L6] 缓存条目形状校验：异版本/残缺条目
                 # （缺键/非法 level）原直接 KeyError/ValueError → 500。失败则回退重算。
@@ -694,8 +726,8 @@ class RiskEngineService:
                         stored = await self.address_repo.get_by_address(address, chain)
                         tags = stored.tags if stored else None
                     score, description = SanctionedListStrategy.score_for(rule, evidence.registry_flag, tags)
-                elif rule.name == "scam_list" and evidence.community_listed is not None:
-                    score, description = RiskListStrategy.score_for(rule, evidence.community_listed)
+                elif rule.name == "scam_list":
+                    score, description = RiskListStrategy.score_for(rule, independent)
                 else:
                     score, description = await self._evaluate_rule(address, chain, rule)
                     if rule.name == "new_address" and description == "address_history_unavailable":
@@ -762,6 +794,7 @@ class RiskEngineService:
             # 缓存结果
             evaluated_at = datetime.now(UTC)
             cache_data = {
+                "community_scope": evidence.community_scope,
                 "evaluated_at": evaluated_at.isoformat(),
                 "score": total_score,
                 "level": risk_level.value,
@@ -820,7 +853,7 @@ class RiskEngineService:
         - 缓存 Blockscout 查询结果
         - 累加关联地址风险
         """
-        cache_key = self.cache.tx_key(tx_hash, chain)
+        cache_key = self.cache.tx_key(tx_hash, chain) + ":historical-only"
 
         # 检查缓存
         cached = await self.cache.get_optional_json(cache_key)

@@ -96,7 +96,7 @@ const SOURCE_REGISTRY = Object.freeze([
   },
   {
     id: 'scamSniffer',
-    name: 'Scam Sniffer phishing/scam blacklist',
+    name: 'Scam Sniffer historical address archive',
     category: 'risk',
     authority: 'security-vendor',
     method: 'fetchScamSniffer',
