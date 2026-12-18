@@ -16,6 +16,13 @@ const notCancelled = Object.freeze({ cancelled: false, transactionAuthorized: fa
 const proofFields = ['handle', 'holder', 'start', 'end', 'nonce', 'proof', 'binding'];
 const challengeFields = ['target', 'nonce', 'revision'];
 
+function approvalScope({ policy_version: policy, data_version: data, root, block_hash: block }) {
+  if (![root, block].every(value => typeof value === 'string' && /^0x(?!0{64}$)[0-9a-f]{64}$/.test(value))) {
+    throw new Error('Invalid local snapshot');
+  }
+  return Object.freeze({ policy, data, snapshot: hash(['pilot-snapshot-v1', root, block]) });
+}
+
 function unsignedIntent(call, rules, now) {
   if (!checkPilotCall(call, rules, now).matches) return null;
   const [body, payerSignature, issuerSignature] = abi.decodeFunctionData('executeTransfer', call.data);
@@ -34,7 +41,7 @@ function wire(value, keys) {
 export function credentialHolder({ product, role, card, key, limits, release, clock, confirm }) {
   const rules = Object.freeze({ ...limits });
   const owner = Object.freeze({ ...product });
-  const versions = Object.freeze({ policy: release.policy_version, data: release.data_version });
+  const versions = approvalScope(release);
   if (!['payer', 'recipient'].includes(role) || rules.chainId !== 11155111 || owner.chainId !== rules.chainId ||
       owner.wallet !== rules[role].toLowerCase() || owner.asset !== rules.verifyingContract.toLowerCase() ||
       productDigest(owner) !== card.domain) throw new Error('Wrong local credential scope');
@@ -70,6 +77,7 @@ export function delegatedWallet({ db, clock, tenant, audience, issuerKey, limits
   const verifier = new Verifier(db, issuerKey, time);
   const rules = Object.freeze({ ...limits });
   const pins = Object.freeze({ ...release });
+  const versions = approvalScope(pins);
   if (rules.chainId !== 11155111) throw new Error('Synthetic Sepolia context required');
   const product = wallet => ({
     tenant, audience, chainId: rules.chainId, asset: rules.verifyingContract.toLowerCase(),
@@ -99,7 +107,7 @@ export function delegatedWallet({ db, clock, tenant, audience, issuerKey, limits
     // PilotAsset.nonceUsed is scoped to the asset and payer, even across tenants.
     const slot = hash(['pilot-nonce-v1', rules.chainId, sender.asset, sender.wallet, message.nonce]);
     if (closed.get(slot)) return null;
-    const target = { policy: pins.policy_version, data: pins.data_version, intent: digest };
+    const target = { ...versions, intent: digest };
     return {
       slot, digest, expires: Number(message.deadline) * 1000,
       payer: { ...sender, ...target }, recipient: { ...receiver, ...target },
