@@ -27,6 +27,7 @@ from app.services.cache_publication import cache_after_commit
 from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
 from app.services.daily_evidence import DailyEvidence
+from app.services.registry_conflicts import check_registry_conflicts
 from app.services.screening import ScreeningPolicy, digest
 from app.validators import validate_address
 
@@ -520,6 +521,7 @@ class RiskEngineService:
             ),
             refresh=force_refresh or operation == "transfer",
         )
+        await check_registry_conflicts(self.cache, chain, {address: evidence})
         await daily.lock_projection(self.db, chain)
         if policy is None:
             policy = await self._read_policy(protect=True)
@@ -588,6 +590,7 @@ class RiskEngineService:
                     for address in dict.fromkeys(validated):
                         if address is not None:
                             group.create_task(observe(address))
+                await check_registry_conflicts(self.cache, chain, observed)
                 await daily.lock_projection(self.db, chain)
                 if daily.manifest is not None:
                     policy = await self._read_policy(protect=True)
