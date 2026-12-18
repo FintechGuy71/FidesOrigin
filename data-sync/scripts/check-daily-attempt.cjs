@@ -41,46 +41,67 @@ async function exercise(left, right) {
         PRIMARY KEY (chain,run_id), UNIQUE (chain,schedule_day)
       );
       CREATE TABLE daily_sync_releases (
-        chain text, version text, manifest jsonb, status text, activated_at timestamptz
+        chain text, version text, manifest jsonb, status text, activated_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (chain, version)
       );
       CREATE TABLE daily_sync_outbox (chain text, version text);`);
     const earlyManual = { ...run(10), GITHUB_EVENT_NAME: 'workflow_dispatch', DAILY_CRON: '', MANUAL_LIVE: 'true' };
-    await assert.rejects(admission(at(left,17),earlyManual), /unresolved/);
-    const arrivals = await Promise.allSettled([left,right].map((db, i) => admission(at(db, 17), run(11 + i))));
+    await assert.rejects(admission(at(left,17),earlyManual), /Unexpected daily run/);
+    const candidates = [run(11), { ...run(12), DAILY_CRON: '41 7 * * *' }];
+    const arrivals = await Promise.allSettled([left,right].map((db, i) => admission(at(db, 17), candidates[i])));
     if (arrivals.every(a => a.status === 'rejected')) throw arrivals[0].reason;
     assert.equal(arrivals.filter(a => a.status === 'fulfilled' && a.value.admitted).length, 1);
-    const winner = run(11 + arrivals.findIndex(a => a.status === 'fulfilled'));
+    const winner = candidates[arrivals.findIndex(a => a.status === 'fulfilled')];
+    const lastWake = { ...run(13), DAILY_CRON: '23 8 * * *' };
+    await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
     const { rows } = await left.query('SELECT schedule_day::text AS day, run_id FROM daily_sync_attempts');
     assert.deepEqual(rows, [{ day: '2026-12-17', run_id: winner.GITHUB_RUN_ID }]);
     const manifest = { chain: 'sepolia', run_id: winner.GITHUB_RUN_ID, commit: winner.GITHUB_SHA };
     const version = digest(manifest);
-    await at(left,17).query("INSERT INTO daily_sync_releases VALUES ('sepolia', $1, $2, 'active', statement_timestamp())",
+    await at(left,17).query("INSERT INTO daily_sync_releases VALUES ('sepolia', $1, $2, 'active', statement_timestamp(), statement_timestamp())",
       [version,manifest]);
     await assert.rejects(finish(at(left,17),winner,true), /Publication not verified/);
     await left.query("INSERT INTO daily_sync_outbox VALUES ('sepolia', $1)", [version]);
     assert.equal(await finish(at(right,17),winner,true), 'published');
     await assert.rejects(finish(at(left,17),winner,false), /Ambiguous/);
-    assert.equal((await admission(at(left,17),run(13))).admitted, false);
-    // An explicitly tracked manual release begun yesterday can finish over
-    // the UTC boundary. It cannot consume today's independent reservation.
+    assert.equal((await admission(at(left,17),lastWake)).admitted, false);
+    await left.query("UPDATE daily_sync_releases SET manifest = $1", [{ ...manifest, commit: 'a'.repeat(40) }]);
+    await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
+    await left.query("UPDATE daily_sync_releases SET manifest = $1", [manifest]);
+    // Earlier publishers could perform a manual live run before 07:17.
+    // If today's version was already activated, no wake may publish again.
     await left.query("UPDATE daily_sync_releases SET status = 'superseded'");
     const manualManifest = { ...manifest, run_id:'37' };
     const manualVersion = digest(manualManifest);
     await left.query(`
-      INSERT INTO daily_sync_releases VALUES ('sepolia',$1,$2,'active','2026-12-18 07:31Z')`,
+      INSERT INTO daily_sync_releases VALUES ('sepolia',$1,$2,'active','2026-12-18 07:31Z','2026-12-18 07:11Z')`,
     [manualVersion,manualManifest]);
     await assert.rejects(admission(at(left,18),run(14,18)), /unresolved/);
     await left.query(`INSERT INTO daily_sync_attempts VALUES
       ('sepolia','37',NULL,'2026-12-18 07:10Z','2026-12-18 07:32Z','published',$1)`,
     [manualVersion]);
     await left.query("INSERT INTO daily_sync_outbox VALUES ('sepolia', $1)", [manualVersion]);
-    assert.equal((await admission(at(left,18),run(14,18))).admitted, true);
-    assert.equal(await finish(at(right,18),run(14,18),false), 'failed');
-    await assert.rejects(admission(at(right,18),run(15,18)), /unresolved/);
+    assert.equal((await admission(at(left,18),run(14,18))).admitted, false);
+    const fallback = { ...run(15,19), DAILY_CRON: '41 7 * * *' };
+    assert.equal((await admission(at(left,19),fallback)).admitted, true);
+    assert.equal(await finish(at(right,19),fallback,false), 'failed');
+    await assert.rejects(admission(at(right,19),{ ...run(17,19), DAILY_CRON: '23 8 * * *' }), /unresolved/);
     const manual = { ...run(16,18), GITHUB_EVENT_NAME: 'workflow_dispatch', DAILY_CRON: '', MANUAL_LIVE: 'true' };
-    await assert.rejects(admission(at(left,18),manual), /unresolved/);
+    await assert.rejects(admission(at(left,18),manual), /Unexpected daily run/);
     const states = await left.query('SELECT status, version FROM daily_sync_attempts WHERE schedule_day IS NOT NULL ORDER BY schedule_day');
     assert.deepEqual(states.rows, [{status:'published',version},{status:'failed',version:null}]);
+    // A pre-011 plan may already have signed a transaction. A rollback may
+    // leave that plan without an activation, attempt record or outbox.
+    const orphan = { ...manifest, run_id:'38' };
+    await left.query(`INSERT INTO daily_sync_releases
+      VALUES ('sepolia',$1,$2,'prepared',NULL,'2026-12-20 00:01Z')`, [digest(orphan), orphan]);
+    await assert.rejects(admission(at(left,20),run(20,20)), /unresolved/);
+    await left.query(`INSERT INTO daily_sync_attempts VALUES
+      ('sepolia','39',NULL,'2026-12-21 00:01Z','2026-12-21 00:02Z','failed',NULL)`);
+    await assert.rejects(admission(at(left,21),run(21,21)), /unresolved/);
+    const finalWake = { ...run(22,22), DAILY_CRON: '23 8 * * *' };
+    assert.equal((await admission(at(right,22),finalWake)).admitted, true);
+    await assert.rejects(admission(at(left,22),run(23,22)), /unresolved/);
   } finally {
     await left.query('DROP SCHEMA ' + schema + ' CASCADE');
   }
