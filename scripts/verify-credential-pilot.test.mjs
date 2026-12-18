@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fork } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
 import { existsSync, mkdtempSync, rmdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { rehearse, scenario } from './rehearse-credential-pilot.mjs';
 import { instant, release, responseFor } from './credential-pilot/synthetic-health.mjs';
 import { authority } from './credential-pilot/credential.mjs';
@@ -78,17 +80,17 @@ test('separate SQLite connections race one grant, then a cold reopen retains cla
     };
     const left = demo.wallet({ read });
     const right = demo.wallet({ db: peer, read });
-    const proofs = await demo.present(left.open(call));
+    const proofs = await demo.present(call, left.open(call));
     const checks = await Promise.all([left.check(call, proofs), right.check(call, proofs)]);
     assert.equal(reads, 2);
     assert.equal(checks.filter(item => item.eligible).length, 1);
     assert.ok(checks.every(item => item.transactionAuthorized === false));
     assert.equal(peer.prepare('SELECT count(*) AS n FROM challenge').get().n, 0);
     const later = demo.call({ nonce: '4' });
-    const pending = await demo.present(right.open(later));
+    const pending = await demo.present(later, right.open(later));
     const tables = peer.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all();
     const allowedTables = [
-      'challenge', 'issuance_claim', 'pilot_closed', 'pilot_pending', 'qualification', 'retired',
+      'challenge', 'issuance_claim', 'issuer_pin', 'pilot_closed', 'pilot_pending', 'qualification', 'retired', 'retired_issuer',
     ];
     assert.deepEqual(tables.map(item => item.name), allowedTables);
     for (const name of allowedTables) {
@@ -97,7 +99,7 @@ test('separate SQLite connections race one grant, then a cold reopen retains cla
           if (key === 'status') assert.equal(value, 'active');
           else if (['revision', 'issued', 'expires', 'checked'].includes(key)) assert.ok(Number.isSafeInteger(value));
           else {
-            assert.ok(['nonce', 'account', 'target', 'handle', 'pair', 'slot'].includes(key));
+            assert.ok(['nonce', 'account', 'target', 'handle', 'pair', 'slot', 'issuer', 'domain', 'grant_slot'].includes(key));
             assert.ok(typeof value === 'string' && /^[0-9a-f]{64}$/.test(value));
           }
         }
@@ -110,7 +112,7 @@ test('separate SQLite connections race one grant, then a cold reopen retains cla
     assert.equal(await demo.retryGrant(), false);
     assert.deepEqual(await demo.wallet().check(later, pending), allowed);
     const fresh = demo.call({ nonce: '5' });
-    const awaiting = await demo.present(demo.wallet().open(fresh));
+    const awaiting = await demo.present(fresh, demo.wallet().open(fresh));
     demo.withdraw();
     demo.restart();
     assert.equal(demo.connect().prepare('SELECT count(*) AS n FROM retired').get().n, 1);
@@ -147,13 +149,29 @@ test('rehearsal exposes only fixed case names and advisory outcomes', async () =
   });
 });
 
+test('lifecycle CLI prints fixed offline checks only and never grants transaction authority', async () => {
+  const script = fileURLToPath(new URL('./rehearse-credential-pilot.mjs', import.meta.url));
+  const { stdout } = await promisify(execFile)(process.execPath, [script, '--lifecycle'], {
+    env: {}, windowsHide: true, timeout: 45_000,
+  });
+  assert.deepEqual(JSON.parse(stdout), {
+    synthetic: true, transactionAuthorized: false,
+    checks: {
+      noSubdelegation: true, unsignedOnly: true, intentBound: true, separateConsent: true,
+      payerWithdrawal: true, recipientWithdrawal: true, freshConsent: true,
+      inFlightRotation: true, oldIssuerRetired: true, spentNoncePreserved: true, replacementAccepted: true,
+      expiredPairErased: true, onePartyStale: true, oldProofBlocked: true, delegationClosed: true,
+    },
+  });
+});
+
 test('a canonical PilotAsset request consumes two independent proofs and one local payer nonce', async t => {
   const demo = await scenario();
   t.after(demo.close);
   const wallet = demo.wallet();
   const call = demo.call();
   assert.equal(call.data.slice(0, 10), '0x643cc0f7');
-  const proofs = await demo.present(wallet.open(call));
+  const proofs = await demo.present(call, wallet.open(call));
   const checks = await Promise.all([wallet.check(call, proofs), wallet.check(call, proofs)]);
   assert.equal(checks.filter(result => result.eligible).length, 1);
   assert.ok(checks.every(result => result.transactionAuthorized === false));
@@ -161,7 +179,92 @@ test('a canonical PilotAsset request consumes two independent proofs and one loc
   assert.deepEqual(await restarted.check(call, proofs), denied);
   assert.equal(restarted.open(demo.call({ amount: '99' })), null);
   const next = demo.call({ nonce: '1' });
-  assert.deepEqual(await restarted.check(next, await demo.present(restarted.open(next))), allowed);
+  assert.deepEqual(await restarted.check(next, await demo.present(next, restarted.open(next))), allowed);
+});
+
+test('a local proposal may not carry a transaction signature or an extra delegation', async t => {
+  const demo = await scenario();
+  t.after(demo.close);
+  const wallet = demo.wallet();
+  for (const signed of [demo.call({ payerSignature: '0xab' }), demo.call({ issuerSignature: '0xcd' })]) {
+    assert.equal(wallet.open(signed), null);
+  }
+  const call = demo.call();
+  const pair = await demo.present(call, wallet.open(call));
+  assert.deepEqual(await wallet.check(call, { ...pair, delegate: true }), denied);
+  assert.deepEqual(await wallet.check(call, pair), allowed);
+});
+
+test('holders independently confirm their own exact terms and can withhold consent', async t => {
+  const reviewed = [];
+  let payerAllows = false;
+  let recipientAllows = false;
+  const demo = await scenario({ approvals: {
+    payer: terms => { reviewed.push(terms); return payerAllows; },
+    recipient: terms => { reviewed.push(terms); return recipientAllows; },
+  } });
+  t.after(demo.close);
+  const wallet = demo.wallet();
+  const call = demo.call();
+  const pair = wallet.open(call);
+  assert.equal(await demo.payer(demo.call({ amount: '99' }), pair.payer), null);
+  assert.equal(await demo.recipient(call, pair.payer), null);
+  assert.equal(await demo.payer(call, { ...pair.payer, delegate: true }), null);
+  assert.equal(reviewed.length, 0);
+  assert.equal(await demo.payer(call, pair.payer), null);
+  assert.equal(await demo.recipient(call, pair.recipient), null);
+  assert.deepEqual(reviewed.map(item => item.role), ['payer', 'recipient']);
+  for (const terms of reviewed) {
+    assert.equal(Object.isFrozen(terms), true);
+    assert.equal(terms.amount, '100');
+    assert.equal(terms.to, '0x' + '3'.repeat(40));
+    assert.equal(terms.executor, '0x' + '4'.repeat(40));
+    assert.equal(terms.deadline, String(instant / 1000 + 240));
+    assert.equal(terms.transactionAuthorized, false);
+    for (const key of ['handle', 'subject', 'holder', 'signature', 'proof']) assert.equal(key in terms, false);
+  }
+  payerAllows = true;
+  const payer = await demo.payer(call, pair.payer);
+  assert.deepEqual(await wallet.check(call, { payer }), denied);
+  recipientAllows = true;
+  const recipient = await demo.recipient(call, pair.recipient);
+  assert.deepEqual(await wallet.check(call, { payer, recipient }), allowed);
+});
+
+test('either holder can withdraw pending consent without granting execution or changing another tenant', async t => {
+  for (const role of ['payer', 'recipient']) {
+    const demo = await scenario({ temporaryFile: true });
+    t.after(demo.close);
+    const other = await demo.enrolTenant('other', 'wallet_B');
+    const call = demo.call();
+    const wallet = demo.wallet();
+    const pair = wallet.open(call);
+    const approved = await demo.present(call, pair);
+    const competing = await demo.present(call, wallet.open(call));
+    const independentlyApproved = await other.present(call, other.wallet().open(call));
+    const withdrawal = await demo.cancel(role, call, pair[role]);
+    const refused = { cancelled: false, transactionAuthorized: false };
+    assert.deepEqual(await wallet.cancel(call, pair, role, approved[role]), refused);
+    const substituted = { ...pair, [role]: { ...pair[role], revision: pair[role].revision + 1 } };
+    assert.deepEqual(await wallet.cancel(call, substituted, role, withdrawal), refused);
+    assert.deepEqual(await wallet.cancel(demo.call({ amount: '99' }), pair, role, withdrawal), refused);
+    assert.deepEqual(await other.wallet().cancel(call, pair, role, withdrawal), refused);
+    assert.deepEqual(await wallet.check(call, { ...approved, [role]: withdrawal }), denied);
+    let cancelled;
+    const checking = demo.wallet({ async read(request) {
+      cancelled = await wallet.cancel(call, pair, role, withdrawal);
+      return responseFor(request);
+    } });
+    assert.deepEqual(await checking.check(call, approved), denied);
+    assert.deepEqual(cancelled, { cancelled: true, transactionAuthorized: false });
+    demo.restart();
+    assert.deepEqual(await demo.wallet().check(call, approved), denied);
+    assert.deepEqual(await demo.wallet().check(call, competing), denied);
+    assert.deepEqual(await demo.wallet().cancel(call, pair, role, withdrawal), refused);
+    assert.deepEqual(await other.wallet().check(call, independentlyApproved), allowed);
+    const fresh = demo.call({ nonce: '1' });
+    assert.deepEqual(await demo.wallet().check(fresh, await demo.present(fresh, demo.wallet().open(fresh))), allowed);
+  }
 });
 
 test('an unchanged intent cannot combine presentations from separate challenges', async t => {
@@ -169,8 +272,8 @@ test('an unchanged intent cannot combine presentations from separate challenges'
   t.after(demo.close);
   const wallet = demo.wallet();
   const call = demo.call();
-  const first = await demo.present(wallet.open(call));
-  const second = await demo.present(wallet.open(call));
+  const first = await demo.present(call, wallet.open(call));
+  const second = await demo.present(call, wallet.open(call));
   assert.deepEqual(await wallet.check(call, { payer: first.payer, recipient: second.recipient }), denied);
   assert.deepEqual(await wallet.check(call, first), allowed);
 });
@@ -182,15 +285,90 @@ test('two approved tenants stay isolated but cannot independently spend the same
   const a = first.wallet();
   const b = second.wallet();
   const call = first.call();
-  const left = await first.present(a.open(call));
-  const right = await second.present(b.open(call));
+  const left = await first.present(call, a.open(call));
+  const right = await second.present(call, b.open(call));
   assert.deepEqual(await b.check(call, left), denied);
   assert.deepEqual(await a.check(call, right), denied);
   assert.deepEqual(await a.check(call, left), allowed);
   assert.deepEqual(await b.check(call, right), denied);
   a.revoke();
   const next = first.call({ nonce: '2' });
-  assert.deepEqual(await b.check(next, await second.present(b.open(next))), allowed);
+  assert.deepEqual(await b.check(next, await second.present(next, b.open(next))), allowed);
+});
+
+test('cleanup erases expired sessions, preserves tombstones and cannot revive a spent nonce', async t => {
+  const demo = await scenario({ temporaryFile: true });
+  t.after(demo.close);
+  const db = demo.connect();
+  const wallet = demo.wallet();
+  const call = demo.call();
+  const count = () => [
+    db.prepare('SELECT count(*) AS n FROM challenge').get().n,
+    db.prepare('SELECT count(*) AS n FROM pilot_pending').get().n,
+  ];
+  const pair = wallet.open(call);
+  const proofs = await demo.present(call, pair);
+  for (const side of ['payer', 'recipient']) {
+    assert.equal(db.prepare('SELECT 1 FROM challenge WHERE nonce=?').get(pair[side].nonce), undefined);
+    assert.equal(db.prepare('SELECT 1 FROM qualification WHERE handle=?').get(proofs[side].handle), undefined);
+  }
+  assert.ok(wallet.open(demo.call({ amount: '99' })));
+  assert.deepEqual(count(), [4, 2]);
+  assert.deepEqual(await wallet.check(call, proofs), allowed);
+  assert.deepEqual(count(), [0, 0]);
+  const next = demo.call({ nonce: '1' });
+  const pending = await demo.present(next, wallet.open(next));
+  assert.ok(wallet.open(demo.call({ nonce: '2', deadline: instant / 1000 + 10 })));
+  demo.advance(10);
+  wallet.prune();
+  assert.deepEqual(count(), [2, 1]);
+  demo.advance(50);
+  wallet.prune();
+  assert.deepEqual(count(), [0, 0]);
+  assert.deepEqual(await wallet.check(next, pending), denied);
+  demo.advance(240);
+  wallet.prune();
+  assert.equal(db.prepare('SELECT count(*) AS n FROM qualification WHERE handle IS NOT NULL').get().n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM retired').get().n, 2);
+  demo.restart();
+  assert.deepEqual(await demo.wallet({ clock: () => instant }).check(next, pending), denied);
+  assert.equal(await demo.retryGrant(), false);
+  const rotated = await demo.rotateIssuer();
+  const validAfter = instant / 1000 + 300;
+  const fresh = { validAfter, deadline: validAfter + 240 };
+  assert.equal(rotated.wallet().open(demo.call(fresh)), null);
+  const newCall = demo.call({ ...fresh, nonce: '2' });
+  assert.deepEqual(await rotated.wallet().check(newCall, await rotated.present(newCall, rotated.wallet().open(newCall))), allowed);
+});
+
+test('in-flight issuer rotation denies old connections and cannot reset trust after restart', async t => {
+  const demo = await scenario({ temporaryFile: true });
+  t.after(demo.close);
+  const independent = await demo.enrolTenant('issuer_B', 'wallet_B');
+  const peer = demo.wallet({ db: demo.connect() });
+  const call = demo.call();
+  const old = await demo.present(call, peer.open(call));
+  const other = demo.call({ nonce: '2' });
+  const valid = await independent.present(other, independent.wallet().open(other));
+  let successor;
+  const rotating = demo.wallet({ async read(request) {
+    successor = await demo.rotateIssuer();
+    return responseFor(request);
+  } });
+  assert.deepEqual(await rotating.check(call, old), denied);
+  assert.equal(peer.open(call), null);
+  assert.deepEqual(await peer.check(call, old), denied);
+  demo.restart();
+  assert.equal(demo.wallet().open(call), null);
+  assert.equal(await demo.retryGrant(10), false);
+  assert.deepEqual(await successor.wallet().check(call, old), denied);
+  const fresh = await successor.present(call, successor.wallet().open(call));
+  assert.deepEqual(await successor.wallet().check(call, fresh), allowed);
+  successor.retireIssuer();
+  demo.restart();
+  assert.equal(successor.wallet().open(other), null);
+  assert.equal(await successor.retryGrant(11), false);
+  assert.deepEqual(await independent.wallet().check(other, valid), allowed);
 });
 
 test('the holder cannot change the tenant, audience, issuer, versions, call envelope or named parties', async t => {
@@ -198,7 +376,7 @@ test('the holder cannot change the tenant, audience, issuer, versions, call enve
   t.after(demo.close);
   const wallet = demo.wallet();
   const call = demo.call();
-  const proofs = await demo.present(wallet.open(call));
+  const proofs = await demo.present(call, wallet.open(call));
   const other = '0x' + '8'.repeat(40);
   for (const request of [
     { ...call, chainId: 1 }, { ...call, value: 1 }, { ...call, from: other }, { ...call, to: other },
@@ -229,9 +407,9 @@ test('a prior good health receipt, partial collection, timeout or changed call c
     return old.clone();
   } });
   const call = demo.call();
-  assert.deepEqual(await original.check(call, await demo.present(original.open(call))), allowed);
+  assert.deepEqual(await original.check(call, await demo.present(call, original.open(call))), allowed);
   const next = demo.call({ nonce: '1' });
-  const proofs = await demo.present(original.open(next));
+  const proofs = await demo.present(next, original.open(next));
   let reads = 0;
   for (const read of [
     () => old.clone(),
@@ -267,13 +445,13 @@ test('withdrawal of the recipient or delegation during the live check survives r
       withdrawn = true;
       return responseFor(request);
     } });
-    const proofs = await demo.present(wallet.open(call));
+    const proofs = await demo.present(call, wallet.open(call));
     assert.deepEqual(await wallet.check(call, proofs), denied);
     assert.equal(withdrawn, true);
     assert.deepEqual(await demo.wallet().check(call, proofs), denied);
     const fresh = demo.wallet();
     if (mode === 'delegation') assert.equal(fresh.open(demo.call({ nonce: '2' })), null);
-    else assert.deepEqual(await fresh.check(call, await demo.present(fresh.open(call))), denied);
+    else assert.deepEqual(await fresh.check(call, await demo.present(call, fresh.open(call))), denied);
   }
 });
 
@@ -286,8 +464,10 @@ test('both challenges must remain fresh until the source check completes', async
     now += 1000;
     return responseFor(request, { checked_at: new Date(now).toISOString() });
   } });
-  const proofs = await demo.present(wallet.open(call));
+  const proofs = await demo.present(call, wallet.open(call));
   now += 59_000;
   assert.deepEqual(await wallet.check(call, proofs), denied);
   assert.equal(now, instant + 60_000);
+  // The source check crossed the retention deadline. An old clock cannot recover this pair.
+  assert.deepEqual(await demo.wallet().check(call, proofs), denied);
 });

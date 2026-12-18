@@ -46,6 +46,7 @@ const wallet = (issuerKey, adapter = read) => delegatedWallet({ ...scope, db, is
 
 async function setup() {
   const keys = await authority();
+  new Verifier(db, keys.publicKey, () => start).pinIssuer(product(limits.payer));
   async function enrol(account) {
     const holder = generateKeyPairSync('ed25519');
     const grant = () => ({
