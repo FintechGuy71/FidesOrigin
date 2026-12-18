@@ -8,7 +8,7 @@
 
 ## 查询
 
-社区风险单独检查 `community` 来源健康、非零计数、排序地址摘要、观察时间和 26 小时时效。缺失、无效或已过期时 `community_listed` 为 null，`community_unavailable` 限制筛查通过，并保留同链数据库已有的社区风险标签。有效的官方名单证据仍按其自身状态返回。
+公开 Scam Sniffer 地址文件自 2024 年 2 月停更。`community_scope` 为 `historical_only`。在有效版本中，`community_listed` 表示档案成员资格。命中只产生 `scam_sniffer_historical` 复核提示，不加分、不单独阻断。缺失、无效或过期时该字段为 null，不能放行。完整的旧证据仍可提供历史提示。独立风险和制裁证据按各自状态处理。
 
 Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务中获取每链共享事务锁，并重新核对活动版本、行修订和待发布状态。日更写入方在同一数据库用 `pg_advisory_xact_lock(hashtext('fidesorigin.daily.release'), hashtext(chain))` 保护准备、投影、切换和 outbox 写入。两端应配套部署。未取得共享锁或版本已变化时，单查返回 HTTP 409，批量对应项返回 `evaluation_failed` 和 `release_changed`，不写回旧分数。调用方可在发布完成后重新请求。
 
@@ -86,7 +86,7 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 | --- | --- |
 | `evidence_age_seconds` | 检查时间减清单证据时间，无法核实时为 null |
 | `publication_delay_seconds` | 同版激活时间减证据时间，无法核实时为 null |
-| `source_status` | 记录可用时分列 `ofac`、`hmt`、`openSanctions` 和 `community`，无法核对清单时可为空对象 |
+| `source_status` | 历史地址档案通过完整性核验时标为 `historical_only`。其余记录可用时分列 `ofac`、`hmt`、`openSanctions` 和 `community`，无法核对清单时可为空对象 |
 | `alert_level` | 可用时为 `normal`，距数据到期或下次自然任务不足或等于 1 小时时为 `warning`，未通过检查时为 `critical` |
 
 检查按请求运行。告警或临期时写入 `daily_evidence_alert`，只含级别和固定原因码。值班系统需另行轮询和配置通知。应将超时、非成功响应、没有数据或连续收不到检查结果视为不可用。该接口不会主动联系来源网站或重新执行链上查询。

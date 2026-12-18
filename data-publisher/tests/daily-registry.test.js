@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 
 test.each([registry, registry.toLowerCase(), registry.slice(2), getIcapAddress(registry), '0xinvalid'])(
-  'automatic OFAC / ScamSniffer batch refuses reserved or invalid Sepolia target %s',
+  'automatic OFAC batch refuses reserved or invalid Sepolia target %s',
   async riskRegistryAddress => {
     mockPublisherConfig.riskRegistryAddress = riskRegistryAddress;
     new BatchScheduler().start();

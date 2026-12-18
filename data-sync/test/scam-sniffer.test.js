@@ -16,6 +16,15 @@ const ofacCount = getSource('ofac').expectMin;
 const raw = 'https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json';
 const api = 'https://api.github.com/repos/scamsniffer/scam-database/contents/blacklist/address.json?ref=main';
 
+// An upstream revision is checked against the immutable blob, even in preview tests.
+const commit = '3'.repeat(40);
+const revision = (url, data) => {
+  if (url.includes('/commits?')) return { status: 200, data: JSON.stringify([{
+    sha: commit, commit: { committer: { date: '2026-01-01T00:00:00Z' } },
+  }]) };
+  return { status: 200, data };
+};
+
 function isolatedService(t) {
   const { join } = path;
   const cache = path.resolve(__dirname, '../cache');
@@ -63,14 +72,16 @@ function daily(t, service) {
 test('live and cached sanctions both keep priority over matching phishing records', async t => {
   const { service } = isolatedService(t);
   const batches = daily(t, service);
-  t.mock.method(axios, 'get', async () => ({ status: 200, data: JSON.stringify(list) }));
+  t.mock.method(axios, 'get', async url => revision(url, JSON.stringify(list)));
   const result = await service.run(false);
   assert.equal(result.backendDb.status, 'success');
   assert.equal(result.sourceHealth.scamSniffer, true);
   assert.equal(batches.length, 1, 'one atomic database publication');
-  assert.deepEqual(batches[0].map(row => row.address), list);
+  assert.deepEqual(batches[0].map(row => row.address), list.slice(0, ofacCount + 1));
   assert.ok(batches[0].slice(0, ofacCount + 1).every(row => row.riskScore === 100));
-  assert.ok(batches[0].slice(ofacCount + 1).every(row => row.riskScore === 75));
+  assert.equal(service.scamSnifferArchive.address_count, list.length);
+  assert.equal(service.scamSnifferArchive.commit, commit);
+  assert.equal(service.scamSnifferArchive.updated_at, '2026-01-01T00:00:00Z');
 });
 
 test('a cooldown keeps the sanction in the backend despite a matching risk-only record', async t => {
@@ -78,7 +89,7 @@ test('a cooldown keeps the sanction in the backend despite a matching risk-only 
   const batches = daily(t, service);
   const pending = list[ofacCount + 2];
   service.syncDelisted = async () => ({ addresses: [], rateLimited: [{ address: pending }] });
-  t.mock.method(axios, 'get', async () => ({ status: 200, data: JSON.stringify(list) }));
+  t.mock.method(axios, 'get', async url => revision(url, JSON.stringify(list)));
   await service.run(false);
   assert.ok(!batches.flat().some(row => row.address === pending));
 });
@@ -87,14 +98,16 @@ test('the same official GitHub file can supply risk data during a raw content ou
   const { service } = isolatedService(t);
   t.mock.method(axios, 'get', async (url, options) => {
     if (url === raw) throw Error('read ECONNRESET');
-    assert.equal(url, api);
+    const data = JSON.stringify(list.slice(0, rules.expectMin));
+    if (url.includes('/commits?')) return revision(url, data);
+    assert.ok(url === api || url.endsWith('?ref=' + commit));
     assert.equal(options.headers.Accept, 'application/vnd.github.raw+json');
-    return { status: 200, data: JSON.stringify([...list.slice(0, rules.expectMin), address]) };
+    return revision(url, data);
   });
   const rows = service.validateSource(rules.id, await service.fetchScamSniffer());
   assert.equal(rows.length, rules.expectMin);
   assert.equal(rows[0].address, address);
-  assert.equal(rows[0].riskScore, 75);
+  assert.equal(rows[0].riskScore, 0);
   assert.deepEqual(rows[0].sources, ['SCAM_SNIFFER']);
   assert.equal(service.scamSnifferOk, true);
 });
@@ -103,11 +116,12 @@ test('invalid lists and failed downloads never retain live status or overwrite t
   const { service, snapshot, baseline } = isolatedService(t);
   const batches = daily(t, service);
   let reply = { status: 200, data: JSON.stringify(list) };
-  t.mock.method(axios, 'get', async () => reply);
+  t.mock.method(axios, 'get', async url => reply.status === 200 ? revision(url, reply.data) : reply);
   assert.equal((await service.run(false)).sourceHealth.scamSniffer, true);
   const previous = fs.readFileSync(snapshot, 'utf8');
   const history = fs.readFileSync(baseline, 'utf8');
   for (reply of [
+    { status: 200, data: JSON.stringify([...list, address]) },
     { status: 206, data: JSON.stringify(['0x' + 'b'.repeat(40)]) },
     { status: 200, data: JSON.stringify([address, '0x' + 'b'.repeat(64)]) },
     { status: 200, data: `<html>error ${address}</html>` },
@@ -159,7 +173,7 @@ test('a truncated first fetch cannot bootstrap a snapshot or baseline', async t 
 
 test('a delayed or undated online batch cannot be redated on validation', async t => {
   const { service, snapshot } = isolatedService(t);
-  t.mock.method(axios, 'get', async () => ({ status: 200, data: JSON.stringify(list) }));
+  t.mock.method(axios, 'get', async url => revision(url, JSON.stringify(list)));
   const rows = await service.fetchScamSniffer();
   const later = Date.now() + (rules.maxAgeHours + 1) * 3600000;
   t.mock.method(Date, 'now', () => later);
@@ -170,7 +184,7 @@ test('a delayed or undated online batch cannot be redated on validation', async 
   assert.equal(fs.existsSync(snapshot), false);
 });
 
-test('a configured data endpoint does not fail over to a different endpoint', async t => {
+test('an arbitrary URL cannot be relabelled as Scam Sniffer', async t => {
   const { service } = isolatedService(t);
   const url = 'https://example.test/approved.json';
   process.env.SCAM_SNIFFER_URL = url;
@@ -178,6 +192,13 @@ test('a configured data endpoint does not fail over to a different endpoint', as
   const requests = [];
   t.mock.method(axios, 'get', async endpoint => { requests.push(endpoint); throw Error('offline'); });
   assert.deepEqual(await service.fetchScamSniffer(), []);
-  assert.deepEqual(requests, [url]);
+  assert.deepEqual(requests, []);
   assert.equal(service.scamSnifferOk, false);
+});
+
+test('a modified main file must agree byte-for-byte with the latest path commit', async t => {
+  const { service } = isolatedService(t);
+  t.mock.method(axios, 'get', async url => revision(url, JSON.stringify(url.endsWith(commit) ? list.slice(1) : list)));
+  assert.deepEqual(await service.fetchScamSniffer(), []);
+  assert.equal(service.scamSnifferArchive, null);
 });

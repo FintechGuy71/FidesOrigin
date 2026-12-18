@@ -208,14 +208,22 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 | `BATCH_SYNC_DAYS` | 增量窗口天数，默认 `7` |
 | `BATCH_SYNC_DRY_RUN` | `=true` 走干运行 |
 
+#### 批处理来源
+
+`src/batch-collector.ts` 的定时、手动、增量和失败重试路径只同步 OFAC SDN。
+Scam Sniffer 已[说明公开地址文件在 2024 年 2 月停更](https://github.com/scamsniffer/scam-database/blob/f97e2d52c4600d8fbf5a7c7bd06e2d073e8c719f/README.md#L16)。
+旧读取函数仅供核对[最后一次地址快照](https://github.com/scamsniffer/scam-database/blob/6765d64f3f573ad45949d1c97046d7bf2302395c/blacklist/address.json)。
+批处理保留原有历史状态，返回值 `sources.scamsniffer` 固定为 0，表示这次没有发布该来源。
+手动重放携带该来源标签的批次会在第一笔写入前整批拒绝。已存在的链上数据保持原样。
+
 #### Sepolia 自动名单发布的边界
 
 仅在目标链为 `11155111`、登记地址经 ethers 规范化后为 `0x953f985f38f94d6159c0600d1f15D543895cE896` 且本次需要实发时，以下自动入口将重叠的名单更新留给[日更工作流](../.github/workflows/daily-sanctions-sync.yml)。
 
-- `BatchScheduler` 的自动批处理只涉及 OFAC 和 ScamSniffer，触发时直接拒绝，记录错误，不启动批量发布。
+- `BatchScheduler` 的 OFAC 自动批处理触发时直接拒绝，记录错误，不启动批量发布。
 - `JobScheduler` 的定时全量、增量任务和 Kubernetes 的 `scripts/batch-sync.ts` 会在发布前排除含 `OFAC-SDN` 或 `OpenSanctions` 的档案。同一地址有多个来源时，排除整条合并档案，保留其他地址的独立更新。全部待写档案被排除时，任务明确失败，不提交空批次，也不将被排除的档案送入重试队列。
 
-预演、实时队列、人工直接调用和独立 FATF 周任务保留原有行为。此保护只覆盖使用新版代码的自动入口。Kubernetes 模板固定镜像摘要，实际链和地址取决于部署配置。仓库改动不会替换已部署镜像，也无法限制此前运行的旧实例。
+Sepolia 自动名单的排他保护不适用于预演、实时队列、人工直接调用和独立 FATF 周任务。上文的历史来源限制仍适用于批处理。Kubernetes 模板固定镜像摘要，实际链和地址取决于部署配置。仓库改动不会替换已部署镜像，也无法限制此前运行的旧实例。
 
 ### FATF
 

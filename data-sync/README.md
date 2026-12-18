@@ -114,9 +114,9 @@ node scripts/daily-sync.js --dry-run
 | 采集 | 独立抓取各源。正式日更要求三份制裁资料均为本轮在线取得。文件结构、摘要或发布信息校验失败时停止，静态名单只可提供降级覆盖 |
 | 校验 | 逐条检查地址、分数、来源标识、`fetchedAt` 时间戳、风险等级和标签。**不合格条目不入库**。正式运行将拒绝计数和最多 10 条样本写入 `cache/provenance/rejected-<源>.json`。排查时核对文件时间和当次日志 |
 | 一致性比对 | 正式日更要求 OFAC、英国名单和 OpenSanctions 在线且校验通过。低于 `expectMin` 或比缓存基线、数据库活动版本骤降 ≥50% 时停止。全新且仅见于聚合源的地址进入待复核集合。已在链上的限制保留，直至取得足够的撤销依据 |
-| 分级 | 链上 tier `30/50/80/95`（`src/riskGrading.js` RISK_TIERS，进 Merkle leaf、被 PolicyEngine 阻断逻辑消费）。展示 level 已于 2026-10-02 **对齐链上**（50/80/95，无 UNKNOWN 共 4 档，链上 UNKNOWN+LOW 并入展示 LOW），单一事实源在 `packages/shared` RISK_THRESHOLDS，后端两引擎与前端均已对齐。对齐后同一 score 两端同档（scam 75 → 链上 MEDIUM / 展示 MEDIUM）。⚠️ 改展示阈值需同步 `packages/shared` + `backend/app/services/risk_engine*.py` + `apps/web` 硬编码 + 本文件 `SHARED_RISK_THRESHOLDS` 四处 |
+| 分级 | 链上 tier `30/50/80/95`（`src/riskGrading.js` RISK_TIERS，进 Merkle leaf、被 PolicyEngine 阻断逻辑消费）。展示 level 已于 2026-10-02 **对齐链上**（50/80/95，无 UNKNOWN 共 4 档，链上 UNKNOWN+LOW 并入展示 LOW），单一事实源在 `packages/shared` RISK_THRESHOLDS，后端两引擎与前端均已对齐。对齐后同一 score 两端同档。⚠️ 改展示阈值需同步 `packages/shared` + `backend/app/services/risk_engine*.py` + `apps/web` 硬编码 + 本文件 `SHARED_RISK_THRESHOLDS` 四处 |
 | 写链 | 按链上差异预估整轮费用并固定调用摘要和 nonce。无变化时零交易。每笔先记意图，再持久化签名哈希，然后广播。提交结果不明时停止，只查原哈希 |
-| 写库 | 双节点确认终局后，独立的无签名密钥步骤分批写入制裁、下架和风险数据。风险源只入库。所有批次、版本切换、回执及 outbox 在同一事务中提交，实际返回记录不匹配即回滚 |
+| 写库 | 双节点确认终局后，独立的无签名密钥步骤写入制裁及下架记录。历史社区名单只保存在版本清单中，不生成评分行。所有批次、版本切换、回执及 outbox 在同一事务中提交，实际返回记录不匹配即回滚 |
 
 正式清单以递归排序键的 UTF-8 JSON 的 SHA-256 为版本号。清单保存源文件摘要、观察时间、记录引用、成员增减、待复核地址、冷却期内待撤销地址和原交易计划。来源未声明生效时间时该值为空。证据从最早观察时间起有效 26 小时。Merkle 根只覆盖地址、分数和等级，不能单独证明来源、标签或未命中。
 
@@ -134,7 +134,13 @@ node scripts/daily-sync.js --dry-run
 
 Chainalysis 是可选的独立交叉核验。仅在授权范围内交付[完整筛查批次和独立摘要](CHAINALYSIS_API_GUIDE.md)。仅已认领的正式任务可接收批次。校验原始字节、48 小时时限和本轮实际成员，任何漏项或多项均保留覆盖缺口。结果不改变名单、标签或评分。未接入与明确全阴性须分别检查。
 
-`complete` 仅表示制裁名单的撤销是否处理完毕。社区风险另看 `community.healthy`、成员数、成员摘要与观察时间。Scam Sniffer 失联、空列表、校验失败、数据过期或数量骤降至少一半时，保留历史风险和原观察时间，不刷新旧风险行。此时仍可核对官方来源，社区状态未知，不得据此放行。
+**Scam Sniffer 历史档案**
+
+[上游说明](https://github.com/scamsniffer/scam-database#phishing-domain-list)明确日更的是域名。[地址文件](https://github.com/scamsniffer/scam-database/blob/6765d64f3f573ad45949d1c97046d7bf2302395c/blacklist/address.json)最后修订于 2024-02-28 UTC。2023-12-02 首版 2,531 条，末版撤回 1 条。文件没有每个地址的案件证据或复核时间。当前没有持续更新的诈骗地址订阅。
+
+每日获准的正式任务核对完整文件。原文变化时，取该文件最近一次提交并按不可变版本重读核对。发布清单的 `community.scope` 为 `historical_only`，`healthy` 仅指本轮核验成功。分别查 `archive.updated_at`、`observed_at`、`archive.document_sha256` 和 `archive.sha256`，最后一项对小写、去重、排序后的地址以 LF 连接并计算 SHA-256，末行不补 LF。
+
+核对 `daily-publication.json` 的 `community.added` 和 `withdrawn` 可识别同量换址。0 表示比对无变化，null 表示没有可比的两版。先比较全文件再排除注册表重叠项。空表、重复地址、不明版本、回退、单边变化超过上次总量 10%（至少允许 1 条）时暂停采纳，保留原证据与核验时间并告警。先核对路径提交与完整文件，确认原因后再由代码审查调整基线。首次发布没有可验证基线时在签名前退出。制裁撤销的 `complete` 与社区档案的核验结果独立。
 
 正式预检从数据库读取当前活动版本并确认写入能力。所有公开筛查样本须返回一致的 SHA-256 策略版本。策略读取失败、必需规则缺失、规则超限、条件或权重不可执行、返回未知原因时，均在签名前停止。首次没有数据版本时，同样核验策略，并要求筛查结果明确报告尚未确认。数据过期或有未完成版本时，公开结果须准确报告降级原因且不能放行，才可继续刷新。
 
@@ -177,13 +183,9 @@ Chainalysis 是可选的独立交叉核验。仅在授权范围内交付[完整�
 - 首次回填 tags 后，`Diff` 应长期为 `0 to write`；若每日都非 0，说明有字段抖动
 - 交易结果不明、Merkle 推送失败或下架异常都会令工作流失败。按原哈希排查，避免重复签名。
 
-**四端一致性抽查**（制裁地址应为 100/CRITICAL、tags 三源；scam 地址应为 75/**MEDIUM**、tags 含 `scam` 不含 `sanctioned`、链上 `sanctioned=false`）。
+**四端一致性抽查**
 
-> ⚠️ **scam 展示档位已从 HIGH 降为 MEDIUM**（2026-10-02 展示阈值对齐链上：75 落在链上 MEDIUM 档 50-79，故展示同为 MEDIUM）。
-> 这是「展示对齐链上、不升合约」决策的直接后果：链上阻断行为**未变**（scam 本就不写链、PolicyEngine 阻断线在 80），仅 UI/后端的展示档位随之调整。
-> 后端 API 端点需**重新部署**后返回值才从 `HIGH` 变为 `MEDIUM`（部署前仍是旧值 HIGH）。
-
-以下历史样本仅供说明，核验前请确认本轮名单归属。
+按本版成员核对。历史地址单独命中应提示复核，独立制裁和举报仍按各自证据处理。档案不加分，不写链。若示例已被移除，须按新版本核验其归属。
 
 ```bash
 # ① 链上（getRiskProfile；0xbaf1e57f = keccak("getRiskProfile(address)")[:4]）
@@ -197,7 +199,7 @@ curl -s 'https://fidesorigin-api.vercel.app/v1/public/risk-check?address=0x252a8
 
 # ② 后端端点（scam 地址 —— 独立通道，不应被当制裁）
 curl -s 'https://fidesorigin-api.vercel.app/v1/public/risk-check?address=0x101ce0cedd142f199c9ef61739ae59b6611a0fc0&chainId=11155111'
-# 期望 risk_score:75, risk_level:"MEDIUM", tags:["SCAM_SNIFFER","scam"]（不含 sanctioned）
+# 仅命中档案时，community_scope 为 historical_only，原因含 scam_sniffer_historical，action 为 review，档案贡献 0 分
 #   （后端重新部署前旧值为 "HIGH"，部署后为 "MEDIUM"）
 
 # ③ subgraph（必须用 version/latest：固定版本号会随重新部署失效并返回 Not found）

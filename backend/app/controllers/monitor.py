@@ -23,6 +23,7 @@ from app.services.evidence_health import (
     check_issuance,
     evidence_health,
 )
+from app.services.risk_engine_service import RiskListStrategy
 from app.services.websocket_manager import WebSocketManager
 from app.validators import validate_address
 
@@ -272,6 +273,7 @@ async def monitor_stream(
             addr_risk = await addr_repo.get_by_address(address)
             if not addr_risk:
                 continue
+            archived = RiskListStrategy.archive_only(addr_risk)
             delivered = await manager.send_message(
                 client_id,
                 MonitorStreamMessage(
@@ -279,8 +281,8 @@ async def monitor_stream(
                     data={
                         "event": "initial_risk",
                         "address": address,
-                        "risk_score": addr_risk.risk_score,
-                        "risk_level": getattr(
+                        "risk_score": 0 if archived else addr_risk.risk_score,
+                        "risk_level": "UNKNOWN" if archived else getattr(
                             addr_risk.risk_level, "value", addr_risk.risk_level
                         ),
                         "status": getattr(addr_risk.status, "value", addr_risk.status),
