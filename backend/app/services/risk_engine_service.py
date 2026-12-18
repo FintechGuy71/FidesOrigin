@@ -34,7 +34,6 @@ from app.services.cache_service import CacheService
 from app.services.chain_registry_service import chain_registry_service
 from app.services.daily_evidence import DailyEvidence
 from app.services.registry_conflicts import check_registry_conflicts
-from app.services.screening import ScreeningPolicy, digest
 from app.services.screening import HISTORICAL_REASON, ScreeningPolicy, digest
 from app.validators import validate_address
 
