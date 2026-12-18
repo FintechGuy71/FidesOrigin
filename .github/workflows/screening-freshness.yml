@@ -37,6 +37,8 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - name: Check the public release on both routes
+        env:
+          SCREENING_CRON: ${{ github.event.schedule }}
         run: node scripts/screening-observations.cjs --watch screening-observation.json
       - name: Preserve the sanitized sample on success or failure
         if: always() && hashFiles('screening-observation.json') != ''

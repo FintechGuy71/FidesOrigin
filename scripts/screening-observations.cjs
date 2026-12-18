@@ -1,13 +1,19 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
-const { readFileSync, writeFileSync } = require('node:fs');
+const { randomUUID, createHash } = require('node:crypto');
+const fs = require('node:fs');
 const { verify } = require('./verify-screening-release.cjs');
 
 const routes = ['fidesorigin.com', 'fidesorigin-api.vercel.app'];
 const operations = ['screen', 'transfer'];
 const caches = ['HIT', 'MISS', 'STALE', 'BYPASS', 'unknown'];
+const repository = 'FintechGuy71/FidesOrigin';
+const workflow = '.github/workflows/screening-freshness.yml';
+const slots = [
+  { cron: '53 7 * * *', start: '07:53', end: '08:47' },
+  { cron: '47 8 * * *', start: '08:47', end: '09:17' },
+];
 
 // A sample can establish the age of the active release, not which publisher
 // ran. Retain the stricter, authenticated issuance decision in the backend.
@@ -32,9 +38,10 @@ async function sample(request) {
   };
   try {
     const report = await verify(request);
-    const readings = report.observations.map(({ path, operation, cache, ms, ageSeconds }) => ({
-      path, operation, cache: caches.includes(cache) ? cache : 'unknown', ms, ageSeconds,
-    }));
+    const readings = report.observations.map(({ path, operation, cache, ms, ageSeconds }) => {
+      const state = cache?.trim().toUpperCase();
+      return { path, operation, cache: caches.includes(state) ? state : 'unknown', ms, ageSeconds };
+    });
     const first = report.observations[0];
     const window = report.releaseReady || report.releaseExpired
       ? releaseWindow(first.evidenceMs, first.expiryMs, Date.now()) : undefined;
@@ -45,9 +52,25 @@ async function sample(request) {
   }
 }
 
+// A delayed first wake must never fill the second wake's slot.
+async function watch(request, env = process.env) {
+  if (env.GITHUB_ACTIONS !== 'true') return sample(request);
+  assert.ok(env.GITHUB_REPOSITORY === repository && env.GITHUB_REF === 'refs/heads/main' &&
+    env.GITHUB_WORKFLOW_REF === repository + '/' + workflow + '@refs/heads/main' &&
+    env.GITHUB_EVENT_NAME === 'schedule' && env.GITHUB_RUN_ATTEMPT === '1' &&
+    /^[1-9]\d*$/.test(env.GITHUB_RUN_ID) && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA) &&
+    slots.some(slot => slot.cron === env.SCREENING_CRON), 'Unexpected watch context');
+  const result = await sample(request);
+  result.watch = {
+    runId: env.GITHUB_RUN_ID, sha: env.GITHUB_SHA, cron: env.SCREENING_CRON, finishedAt: new Date().toISOString(),
+  };
+  return result;
+}
+
 function summarize(records) {
   assert.ok(records.length, 'No observations');
   const seen = new Set();
+  const runs = new Set();
   let protocolReady = 0, releaseReady = 0;
   let late = 0, expired = 0, expiryWarnings = 0, windowUnknown = 0;
   const buckets = new Map();
@@ -57,18 +80,31 @@ function summarize(records) {
     seen.add(record.id);
     assert.ok(new Date(record.at).toISOString() === record.at);
     dates.push(record.at);
+    if (record.watch !== undefined) {
+      const { runId, sha, cron, finishedAt } = record.watch;
+      assert.ok(typeof runId === 'string' && /^[1-9]\d*$/.test(runId) && !runs.has(runId));
+      assert.ok(typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha) && slots.some(slot => slot.cron === cron));
+      assert.ok(new Date(finishedAt).toISOString() === finishedAt && finishedAt >= record.at);
+      runs.add(runId);
+    }
     assert.ok(typeof record.protocolReady === 'boolean' && typeof record.releaseReady === 'boolean');
     assert.ok(!record.releaseReady || record.protocolReady);
     const window = record.window;
-    if (!window || window.state === 'unknown') windowUnknown++;
-    else {
+    if (window === undefined) windowUnknown++; // Pre-window samples remain useful as raw observations.
+    else if (window.state === 'unknown') {
+      assert.ok(!record.releaseReady && window.secondsRemaining === null);
+      windowUnknown++;
+    } else {
       assert.ok(['current', 'awaiting', 'late', 'expired'].includes(window.state));
+      assert.ok(record.protocolReady && record.releaseReady === (window.state !== 'expired'));
+      if (window.state === 'expired') assert.equal(window.secondsRemaining, 0);
       assert.ok(Number.isSafeInteger(window.secondsRemaining) && window.secondsRemaining >= 0);
       late += Number(window.state === 'late');
       if (window.state === 'expired') expired++;
       else if (window.secondsRemaining < 7200) expiryWarnings++;
     }
     const pairs = new Set();
+    assert.ok(Array.isArray(record.readings));
     assert.equal(record.readings.length, record.protocolReady ? 4 : 0);
     protocolReady += Number(record.protocolReady);
     releaseReady += Number(record.releaseReady);
@@ -103,9 +139,17 @@ function summarize(records) {
 
 // Deployment may precede the first release. The scheduled watch also checks
 // that a usable snapshot was observed in the current UTC collection window.
-function probeStatus({ protocolReady, releaseReady, window }, mode) {
-  if (!protocolReady) return { exitCode: 1, warnings: ['Public screening probe failed.'] };
+function probeStatus({ protocolReady, releaseReady, window, watch, at }, mode) {
   const warnings = [];
+  if (mode === '--watch' && watch) {
+    const slot = slots.find(s => s.cron === watch.cron);
+    const day = at.slice(0, 10) + 'T';
+    if (!slot || Date.parse(at) < Date.parse(day + slot.start + ':00Z') ||
+        Date.parse(watch.finishedAt) >= Date.parse(day + slot.end + ':00Z')) {
+      warnings.push('This check missed its scheduled observation window.');
+    }
+  }
+  if (!protocolReady) return { exitCode: 1, warnings: [...warnings, 'Public screening probe failed.'] };
   if (window?.state === 'expired') warnings.push('Public screening evidence has expired.');
   else if (!releaseReady || !window) warnings.push('Public screening has no consistent current release.');
   else {
@@ -117,20 +161,48 @@ function probeStatus({ protocolReady, releaseReady, window }, mode) {
   return { exitCode: missed ? 2 : 0, warnings };
 }
 
-module.exports = { sample, summarize, releaseWindow, probeStatus };
+// Only offline readers need this parser. The watch checks out no data-sync files.
+function readEvidence(file, limit = 8192) {
+  const { parseEvidenceJson } = require('../data-sync/src/services/evidenceJson');
+  const info = fs.lstatSync(file);
+  assert.ok(info.isFile() && info.nlink === 1 && info.size <= limit);
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    const actual = fs.fstatSync(fd);
+    assert.ok(actual.dev === info.dev && actual.ino === info.ino && actual.size === info.size);
+    const buffer = Buffer.alloc(info.size + 1);
+    assert.equal(fs.readSync(fd, buffer, 0, buffer.length, 0), info.size);
+    const bytes = buffer.subarray(0, info.size);
+    return {
+      data: parseEvidenceJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+  } finally { fs.closeSync(fd); }
+}
+
+module.exports = { sample, watch, summarize, releaseWindow, probeStatus, slots, repository, workflow, readEvidence };
 if (require.main === module) {
   const [mode, ...files] = process.argv.slice(2);
   if ((mode === '--capture' || mode === '--watch') && files.length === 1) {
-    sample().then(record => {
-      writeFileSync(files[0], JSON.stringify(record) + '\n', {flag: 'wx'});
+    (mode === '--watch' ? watch() : sample()).then(record => {
+      fs.writeFileSync(files[0], JSON.stringify(record) + '\n', {flag: 'wx'});
       console.log(JSON.stringify(summarize([record]), null, 2));
       const { exitCode, warnings } = probeStatus(record, mode);
       for (const warning of warnings) console.log('::warning::' + warning);
       process.exitCode = exitCode;
+    }).catch(() => {
+      console.error('Screening probe could not write valid evidence.');
+      process.exitCode = 1;
     });
   } else if (mode === '--summary' && files.length) {
-    console.log(JSON.stringify(summarize(files.map(f => JSON.parse(readFileSync(f, 'utf8')))), null, 2));
+    try {
+      console.log(JSON.stringify(summarize(files.map(file => readEvidence(file).data)), null, 2));
+    } catch {
+      console.error('Invalid, duplicate or unreadable screening observations.');
+      process.exitCode = 1;
+    }
   } else {
-    throw Error('Use --capture OUTPUT, --watch OUTPUT or --summary INPUT [INPUT ...]');
+    console.error('Use --capture OUTPUT, --watch OUTPUT or --summary INPUT [INPUT ...]');
+    process.exitCode = 1;
   }
 }
