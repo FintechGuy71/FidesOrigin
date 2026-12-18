@@ -69,18 +69,73 @@ def read(command: ReviewCommand, action: str = "pending") -> ReviewCommand:
     )
 
 
-async def corrected(db: AsyncSession, command: ReviewCommand) -> ReviewReceipt:
+async def request_correction(db: AsyncSession, command: ReviewCommand) -> ReviewReceipt:
     first = await record(db, command)
     appeal = await record(db, transition(command, "appeal", first.event_id))
-    await record(db, transition(command, "request_correction", appeal.event_id))
+    return await record(db, transition(command, "request_correction", appeal.event_id))
+
+
+async def observe_version(db: AsyncSession, command: ReviewCommand, version: str) -> ReviewReceipt:
     assert command.observation
     changed = command.observation.model_copy(
-        update={"credential_checked_at": datetime.now(UTC), "credential_version": "d" * 64}
+        update={"credential_checked_at": datetime.now(UTC), "credential_version": version}
     )
-    observed = await record(
+    return await record(
         db, command.model_copy(update={"request_id": uuid4(), "observation": changed})
     )
+
+
+async def corrected(db: AsyncSession, command: ReviewCommand) -> ReviewReceipt:
+    await request_correction(db, command)
+    observed = await observe_version(db, command, "d" * 64)
     return await record(db, transition(command, "confirm_correction", observed.event_id))
+
+
+@pytest.mark.parametrize("reverted", [False, True], ids=["repeat", "rollback"])
+async def test_confirmation_compares_to_the_request_not_the_latest_poll(
+    db_session: AsyncSession, reverted: bool
+) -> None:
+    cmd = observation_command()
+    request = await request_correction(db_session, cmd)
+    changed = await observe_version(db_session, cmd, "d" * 64)
+    latest = await observe_version(
+        db_session, cmd, request.credential_version if reverted else changed.credential_version
+    )
+    confirm = transition(cmd, "confirm_correction", latest.event_id)
+    if reverted:
+        assert latest.triggers == ["credential_changed"]
+        with pytest.raises(ConflictException, match="updated evidence"):
+            await record(db_session, confirm)
+        assert (await execute(db_session, read(cmd)))["pending"]["notice"] is None
+    else:
+        assert latest.triggers == ["periodic_review"]
+        receipt = await record(db_session, confirm)
+        assert receipt.status == "corrected" and receipt.notice
+        assert receipt.notice.notice_id == receipt.event_id
+
+
+async def test_new_request_in_the_same_case_resets_baseline_and_escalation_keeps_it(
+    db_session: AsyncSession,
+) -> None:
+    cmd = observation_command()
+    assert cmd.observation
+    due = cmd.observation.model_copy(update={"review_due_at": datetime.now(UTC)})
+    cmd = cmd.model_copy(update={"observation": due})
+    first = await corrected(db_session, cmd)
+    received = await record(db_session, transition(cmd, "acknowledge_notice", first.event_id))
+    appeal = await record(db_session, transition(cmd, "appeal", received.event_id))
+    second = await record(db_session, transition(cmd, "request_correction", appeal.event_id))
+    assert second.case_id == first.case_id and second.correction_baseline
+    await observe_version(db_session, cmd, "e" * 64)
+    reverted = await observe_version(db_session, cmd, first.credential_version)
+    escalated = await record(db_session, transition(cmd, "escalate_due", reverted.event_id))
+    assert escalated.correction_baseline == second.correction_baseline
+    with pytest.raises(ConflictException, match="updated evidence"):
+        await record(db_session, transition(cmd, "confirm_correction", escalated.event_id))
+    fresh = await observe_version(db_session, cmd, "e" * 64)
+    confirmed = await record(db_session, transition(cmd, "confirm_correction", fresh.event_id))
+    assert confirmed.notice and confirmed.notice != first.notice
+    assert confirmed.overdue_event_id == escalated.event_id
 
 
 async def test_pending_is_private_and_receipt_bound_until_acknowledged(
@@ -217,25 +272,49 @@ async def test_damaged_review_chain_cannot_issue_or_accept_a_notice(
         await record(db_session, transition(cmd, "acknowledge_notice", original.event_id))
 
 
-async def test_legacy_confirmation_is_read_without_rewriting_its_v1_hmac(
-    db_session: AsyncSession,
-) -> None:
-    cmd = observation_command()
-    original = await corrected(db_session, cmd)
+async def legacy_latest(db_session: AsyncSession) -> dict[str, Any]:
     tenant = await verify_api_key_record(TENANT, db_session)
     event = await db_session.scalar(
         select(MonitorReviewEvent).order_by(MonitorReviewEvent.sequence.desc())
     )
     assert event and tenant
-    # Produce the pre-notice wire format under a synthetic tenant-scoped key.
+    # Produce the previous wire format under a synthetic tenant-scoped key.
     legacy = {
-        k: v for k, v in event.receipt.items() if k not in {"notice", "overdue_event_id", "digest"}
+        k: v
+        for k, v in event.receipt.items()
+        if k not in {"notice", "overdue_event_id", "correction_baseline", "digest"}
     }
     key = hmac.digest(TEST_SECRET.encode(), f"monitor.v1:{tenant.id}".encode(), "sha256")
     checksum_input = checksum([event.scope_id, legacy]).encode()
     signed = {**legacy, "digest": hmac.digest(key, checksum_input, "sha256").hex()}
     event.receipt = signed
     await db_session.flush()
+    return signed
+
+
+async def test_legacy_pending_request_recovers_its_own_baseline_without_rewriting(
+    db_session: AsyncSession,
+) -> None:
+    cmd = observation_command()
+    await request_correction(db_session, cmd)
+    legacy = await legacy_latest(db_session)
+    first = await observe_version(db_session, cmd, "d" * 64)
+    assert first.correction_baseline and first.previous_digest == legacy["digest"]
+    # An issuer may already have polled before the upgrade, too.
+    prior = await legacy_latest(db_session)
+    confirmed = await record(db_session, transition(cmd, "confirm_correction", first.event_id))
+    assert confirmed.previous_digest == prior["digest"]
+    assert "correction_baseline" not in confirmed.model_dump(mode="json")
+    history = (await execute(db_session, read(cmd, "history")))["history"]
+    assert history[1:3] == [prior, legacy]
+
+
+async def test_legacy_confirmation_is_read_without_rewriting_its_v1_hmac(
+    db_session: AsyncSession,
+) -> None:
+    cmd = observation_command()
+    original = await corrected(db_session, cmd)
+    signed = await legacy_latest(db_session)
     pending = (await execute(db_session, read(cmd)))["pending"]
     assert pending["notice"]["notice_id"] == str(original.event_id)
     assert pending["notice"]["correction_digest"] == original.evidence_digest

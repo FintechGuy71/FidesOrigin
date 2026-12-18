@@ -141,6 +141,9 @@ class ReviewReceipt(BaseModel):
     operator_digest: _Digest
     previous_digest: _Digest | None
     # Absent fields must stay absent when re-verifying existing v1 HMACs.
+    correction_baseline: _Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     notice: CorrectionNotice | None = Field(default=None, exclude_if=lambda value: value is None)
     overdue_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     digest: str = ""
@@ -204,6 +207,39 @@ class MonitorReviews:
         ):
             raise ConflictException("Missing receipt in monitoring history")
         return receipts[:limit]
+
+    def _correction_facts(self, receipt: ReviewReceipt) -> str:
+        # Bind the case and substantive facts, excluding poll times, event IDs
+        # and block progression. Equivalent UTC instants have the same digest.
+        return self._private_digest(
+            [
+                "correction.v1",
+                str(receipt.case_id),
+                receipt.balance_digest,
+                receipt.credential_version,
+                receipt.credential_status,
+                receipt.credential_valid_until.astimezone(UTC).isoformat(),
+                receipt.data_version,
+                receipt.policy_version,
+                receipt.risk_level,
+            ]
+        )
+
+    async def _correction_baseline(
+        self, command: ReviewCommand, current: ReviewReceipt
+    ) -> str | None:
+        if current.status != "correction_pending":
+            return None
+        if current.correction_baseline:
+            return current.correction_baseline
+        # Never infer a pre-upgrade baseline from the latest change, or
+        # borrow one from an earlier appeal in the same case.
+        for event in await self.history(command):
+            if event.case_id != current.case_id or event.status != "correction_pending":
+                break
+            if event.triggers == ["request_correction"]:
+                return self._correction_facts(event)
+        raise ConflictException("Missing correction request")
 
     async def _notice(
         self, command: ReviewCommand, current: ReviewReceipt
@@ -322,16 +358,13 @@ class MonitorReviews:
             if not transition or previous.status not in transition[0]:
                 raise ConflictException("Invalid review transition")
             status = transition[1]
-        if command.action == "confirm_correction" and not set(previous.triggers).intersection(
-            {
-                "credential_changed",
-                "policy_changed",
-                "release_changed",
-                "risk_changed",
-                "balance_changed",
-            }
-        ):
-            raise ConflictException("A correction requires updated evidence")
+        baseline = await self._correction_baseline(command, previous)
+        if command.action == "request_correction":
+            baseline = self._correction_facts(previous)
+        elif command.action == "confirm_correction":
+            if not baseline or hmac.compare_digest(baseline, self._correction_facts(previous)):
+                raise ConflictException("A correction requires updated evidence")
+            baseline = None
         if command.action in {"review", "confirm_correction", "close"}:
             await self._check_current(command, previous)
         event_id, now = uuid4(), datetime.now(UTC)
@@ -346,6 +379,7 @@ class MonitorReviews:
         return previous.model_copy(
             update={
                 "event_id": event_id,
+                "correction_baseline": baseline,
                 "notice": notice,
                 "previous_digest": previous.digest,
                 "status": status,
@@ -456,6 +490,9 @@ class MonitorReviews:
         open_case = previous if previous and previous.status != "closed" else None
         return ReviewReceipt(
             case_id=open_case.case_id if open_case else uuid4(),
+            correction_baseline=await self._correction_baseline(command, open_case)
+            if open_case
+            else None,
             notice=await self._notice(command, open_case) if open_case else None,
             overdue_event_id=open_case.overdue_event_id if open_case else None,
             status=open_case.status
