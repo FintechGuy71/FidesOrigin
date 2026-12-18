@@ -1,57 +1,51 @@
 {
-  "methodology": "sepolia-tagged-v1",
-  "observed_at": "2026-12-17T16:17:01.624782+00:00",
+  "methodology": "sepolia-attributed-v2",
+  "observed_at": "2026-12-18T12:35:28.449287+00:00",
+  "evidence_at": "2026-12-17T14:24:32.958Z",
+  "expires_at": "2026-12-18T16:24:26.898Z",
   "network": "sepolia",
-  "unit": "Unique lowercase EVM addresses in the off-chain store",
+  "unit": "Unique EVM addresses in the last activated screening release",
   "inclusion": {
-    "status": "CONFIRMED",
-    "risk_score": "0 < score <= 100",
-    "risk_level": [
-      "LOW",
-      "MEDIUM",
-      "HIGH",
-      "CRITICAL"
+    "release": "active",
+    "groups": [
+      "members",
+      "review_candidates"
     ],
-    "required_tags": {
-      "ofac": [
-        "OFAC_SDN_ADVANCED",
-        "sanctioned"
-      ],
-      "uksl": [
-        "HMT_OFSI",
-        "sanctioned"
-      ],
-      "opensanctions": [
-        "OPEN_SANCTIONS",
-        "sanctioned"
-      ],
-      "scam_sniffer": [
-        "SCAM_SNIFFER",
-        "scam"
-      ]
-    }
+    "excluded": [
+      "historical-only Scam Sniffer archive",
+      "pending removals",
+      "unmatched queries"
+    ]
   },
-  "deduplication": "Require both tags on one eligible record before grouping by address. Count distinct addresses in the union of sanctions and phishing. An address may have multiple source tags.",
-  "risk_addresses_total": 2674,
+  "deduplication": "Count each address once across published members and review candidates. Source counts can overlap. A review flag is not proof of sanctions.",
+  "risk_addresses_total": 144,
   "risk_addresses_high": 144,
   "sanctions_addresses": 144,
-  "phishing_addresses": 2530,
+  "phishing_addresses": 0,
   "overlap_addresses": 0,
   "sources": {
     "ofac": 127,
     "uksl": 6,
     "opensanctions": 144,
-    "scam_sniffer": 2530
+    "scam_sniffer": 0
   },
-  "digest_format": "For each set, lowercase addresses including 0x, deduplicate, sort in ascending ASCII order, join with LF without a trailing LF and SHA-256 the UTF-8 bytes.",
+  "archive": {
+    "source": "scam_sniffer",
+    "status": "historical",
+    "address_count": 2530,
+    "updated_at": "2024-02-28T16:32:49Z",
+    "checked_at": "2026-12-17T14:24:30.648Z",
+    "sha256": "f98357d00bce95aaedcd0585449571b868da8775b5af36bca3284464265d5226"
+  },
   "sha256": {
     "ofac": "6ec2fbc563843e93a197e132d867979385caaa29f1397fbbe534817c2964ed31",
     "opensanctions": "06e70b1d0e6c921fc2f510a0c6bd7280d2b4922520a2984027ef0dafb7b61d99",
     "sanctions": "06e70b1d0e6c921fc2f510a0c6bd7280d2b4922520a2984027ef0dafb7b61d99",
-    "scam_sniffer": "f98357d00bce95aaedcd0585449571b868da8775b5af36bca3284464265d5226",
+    "scam_sniffer": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "uksl": "3d51604413c248f4b811e8044eb295e2fb4bea234d873bd11b54ecbe9ce4ea5a",
-    "union": "81c0af98f561910b349c292e240689ad8c4d37a16e3e29799fd70cc3e30fa356"
+    "union": "06e70b1d0e6c921fc2f510a0c6bd7280d2b4922520a2984027ef0dafb7b61d99"
   },
+  "digest_format": "For each set, lowercase addresses including 0x, deduplicate, sort in ascending ASCII order, join with LF without a trailing LF and SHA-256 the UTF-8 bytes.",
   "sync": {
     "run": "https://github.com/FintechGuy71/FidesOrigin/actions/runs/50074693863",
     "version": "df940455378bca2972cef859eeca4985e07d767aee627d6e53920128fd369138",
@@ -86,16 +80,24 @@
       "scam_sniffer": {
         "count": 2530,
         "observed_at": "2026-12-17T14:24:30.648Z",
-        "membership_sha256": "5ca1e61b34d5b9958e931c78e176d6caff1a7d40df91ffb0866b434e9232711e"
+        "membership_sha256": "5ca1e61b34d5b9958e931c78e176d6caff1a7d40df91ffb0866b434e9232711e",
+        "scope": "historical_only",
+        "commit": "6765d64f3f573ad45949d1c97046d7bf2302395c",
+        "blob": "1e33f8bf7ac672571a2013aff6c714d49cd81569",
+        "document_sha256": "5f5e5fcb1c20015d4a00466dda2ca924b0341bf833fc095d683fe1e80150b012",
+        "upstream_file": "https://github.com/scamsniffer/scam-database/blob/6765d64f3f573ad45949d1c97046d7bf2302395c/blacklist/address.json",
+        "upstream_notice": "https://github.com/scamsniffer/scam-database#phishing-domain-list",
+        "provenance": "The file and last change were matched independently to the membership digest after publication."
       }
     },
     "membership_digest_format": "The release uses SHA-256 of the compact UTF-8 JSON array of sorted lowercase addresses. The sha256 field above uses the LF-delimited format. Both were recomputed independently."
   },
-  "scope": "Point-in-time reconciliation of stored tags. Not a claim about current external list coverage. No searched addresses or personal data are published.",
+  "scope": "Evidence times refer to the screening release. A repeat download of the discontinued address file only checks the archive. The daily domain list is outside this measure.",
   "previous": {
-    "snapshot": "/studio/intelligence-snapshot-20261216.json",
-    "observed_at": "2026-12-16T16:21:39.496744+00:00",
-    "uksl": 5,
-    "union_unchanged": true
+    "snapshot": "/studio/intelligence-snapshot-20261217.json",
+    "methodology": "sepolia-tagged-v1",
+    "observed_at": "2026-12-17T16:17:01.624782+00:00",
+    "risk_addresses_total": 2674,
+    "change": "The same release now excludes the historical archive. No delisting is implied."
   }
 }

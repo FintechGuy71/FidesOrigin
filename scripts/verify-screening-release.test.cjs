@@ -220,6 +220,7 @@ test('only the main schedule can run the two read-only freshness probes and reta
   for (const line of workflow.match(/uses: .*/g)) assert.match(line, /@[a-f0-9]{40}(?:\s|$)/);
   assert.deepEqual([...workflow.matchAll(/run: (.*)/g)].map(m => m[1]), [
     'node scripts/screening-observations.cjs --watch screening-observation.json',
+    'node scripts/verify-scam-archive.cjs',
   ]);
   assert.match(workflow, /if: always\(\)[\s\S]+actions\/upload-artifact@[\s\S]+path: screening-observation\.json/);
 });
@@ -498,4 +499,32 @@ test('a main deployment waits for the matching production API before performing 
     await assert.rejects(waitForGateway({...opts, attempts: 1, request: async () => reply}));
   }
   await assert.rejects(waitForGateway({...opts, sha: 'main'}));
+});
+
+test('an independent archive check detects changed membership even at equal counts and rejects stale evidence', async () => {
+  const { verifyArchive } = require('./verify-scam-archive.cjs');
+  const values = ['0x' + 'a'.repeat(40), '0x' + 'b'.repeat(40)];
+  const now = Date.now();
+  const at = ms => new Date(now + ms).toISOString();
+  const stats = {
+    methodology: 'sepolia-attributed-v2', risk_addresses_total: 1, sanctions_addresses: 1,
+    phishing_addresses: 0, overlap_addresses: 0, sources: { scam_sniffer: 0 },
+    archive: {
+      source: 'scam_sniffer', status: 'historical', checked_at: at(-2000), updated_at: '2024-02-28T16:32:49Z',
+      sha256: require('node:crypto').createHash('sha256').update(values.join('\n')).digest('hex'), address_count: 2,
+    },
+    evidence_at: at(-1000), expires_at: at(3600000),
+  };
+  let rows = [...values].reverse();
+  const get = async url => Response.json(url.includes('fidesorigin.com') ? stats : rows);
+  const result = await verifyArchive(get, now);
+  assert.equal(result.archive_count, 2);
+  assert.equal(JSON.stringify(result).includes(values[0]), false);
+  for (rows of [[values[0], '0x' + 'c'.repeat(40)], [values[0], values[0]], [], ['invalid']]) {
+    await assert.rejects(verifyArchive(get, now));
+  }
+  rows = values;
+  await assert.rejects(verifyArchive(get, now + 3600001));
+  stats.archive.checked_at = null;
+  await assert.rejects(verifyArchive(get, now));
 });

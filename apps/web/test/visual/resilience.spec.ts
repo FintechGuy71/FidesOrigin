@@ -149,7 +149,7 @@ test("an unfiltered response and a fresh v1 session cannot replace the tagged sn
   }));
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  await expect(page.locator('[data-metrics-status="cached"] time')).toHaveAttribute("datetime", siteMetrics.generatedAt);
+  await expect(page.locator('[data-metrics-status="cached"] time')).toHaveAttribute("datetime", siteMetrics.evidenceAt);
   await expect(page.locator(".origin-metric .fio-num").first()).toHaveText(siteMetrics.riskAddresses);
 });
 
@@ -158,7 +158,7 @@ test("verified metrics are reused across client-side navigation", async ({ page 
   let onchainRequests = 0;
   await page.route("**/api/v1/public/stats*", route => {
     statsRequests += 1;
-    return route.fulfill({ json: { ...publicStats, overlap_addresses: 4, risk_addresses_total: 2670 } });
+    return route.fulfill({ json: { ...publicStats, risk_addresses_total: 150, sanctions_addresses: 150 } });
   });
   await page.route("**/api/v1/public/onchain-profiles*", route => {
     onchainRequests += 1;
@@ -166,13 +166,13 @@ test("verified metrics are reused across client-side navigation", async ({ page 
   });
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
-  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("2,670");
+  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("150");
   await page.getByRole("link", { name: "Pricing", exact: true }).first().click();
   await expect(page).toHaveURL(/\/pricing$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
-  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("2,670");
+  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("150");
   expect(statsRequests).toBe(1);
   expect(onchainRequests).toBe(1);
 });

@@ -35,30 +35,84 @@ function response() {
 }
 
 const statsExample = {
-  methodology: 'sepolia-tagged-v1',
-  risk_addresses_total: 24,
+  methodology: 'sepolia-attributed-v2',
+  risk_addresses_total: 4,
   risk_addresses_high: 4,
   sanctions_addresses: 4,
-  phishing_addresses: 22,
-  overlap_addresses: 2,
-  sources: { ofac: 3, uksl: 1, opensanctions: 4, scam_sniffer: 22 },
+  phishing_addresses: 0,
+  overlap_addresses: 0,
+  sources: { ofac: 3, uksl: 1, opensanctions: 4, scam_sniffer: 0 },
+  archive: {
+    source: 'scam_sniffer', status: 'historical', address_count: 2530,
+    updated_at: '2024-02-28T16:32:49Z', checked_at: '2026-12-17T14:24:30.648Z',
+    sha256: 'f98357d00bce95aaedcd0585449571b868da8775b5af36bca3284464265d5226',
+  },
+  evidence_at: '2026-12-17T14:24:32.958Z',
+  expires_at: '2026-12-18T16:24:26.898Z',
   monitored_transactions: 0,
   blocked_today: 0,
-  generated_at: '2026-11-30T07:23:40.900717+00:00',
+  generated_at: '2026-12-19T07:23:40.900717+00:00',
 };
 
-test('public statistics return only documented counts and metadata, including for overlapping feeds', async t => {
+test('public statistics keep historical addresses separate and preserve expired snapshot times', async t => {
   const upstream = {
     ...statsExample,
     address: 'private query',
     sources: { ...statsExample.sources, rows: ['private match'] },
+    archive: { ...statsExample.archive, addresses: ['private match'] },
   };
   const fetchMock = t.mock.method(global, 'fetch', async () => Response.json(upstream));
   const res = response();
   await publicHandler(request('GET', { action: 'stats' }), res);
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body, statsExample);
-  assert.equal(fetchMock.mock.calls[0].arguments[0], 'https://backend.example.com/api/v1/public/stats');
+  assert.equal(fetchMock.mock.calls[0].arguments[0], 'https://backend.example.com/api/v1/public/stats?methodology=sepolia-attributed-v2');
+});
+
+test('the gateway rejects stale statistics contracts and archive rows presented as active', async t => {
+  const file = require.resolve('../lib/public/stats');
+  delete require.cache[file];
+  const stats = require(file);
+  const inflated = {
+    ...statsExample,
+    risk_addresses_total: 2534, phishing_addresses: 2530,
+    sources: { ...statsExample.sources, scam_sniffer: 2530 },
+  };
+  const valid = { ...statsExample, archive: { ...statsExample.archive, checked_at: null } };
+  const req = request('GET');
+  req.socket.remoteAddress = '127.0.0.2';
+  let payload;
+  t.mock.method(global, 'fetch', async () => Response.json(payload));
+  for (payload of [
+    { ...inflated, methodology: 'sepolia-tagged-v1' },
+    inflated,
+    { ...statsExample, overlap_addresses: 1 },
+    { ...statsExample, archive: undefined },
+    { ...statsExample, archive: { ...statsExample.archive, source: 'unverified' } },
+    { ...statsExample, archive: { ...statsExample.archive, status: 'live' } },
+    { ...statsExample, archive: { ...statsExample.archive, address_count: -1 } },
+    { ...statsExample, archive: { ...statsExample.archive, sha256: 'invalid' } },
+    { ...statsExample, evidence_at: undefined },
+    { ...statsExample, evidence_at: '2026-12-20T07:23:40Z', expires_at: '2026-12-21T07:23:40Z' },
+    { ...statsExample, expires_at: '2026-12-17T22:24:32.958+08:00' },
+    { ...statsExample, archive: { ...statsExample.archive, updated_at: '2024-02-30T00:00:00Z' } },
+    { ...statsExample, archive: { ...statsExample.archive, checked_at: undefined } },
+    { ...statsExample, archive: { ...statsExample.archive, checked_at: '2023-12-17T00:00:00Z' } },
+    { ...statsExample, archive: { ...statsExample.archive, checked_at: '2026-12-20T00:00:00Z' } },
+    { ...statsExample, archive: { ...statsExample.archive, address_count: 0 } },
+    { ...statsExample, archive: { ...statsExample.archive, checked_at: '2026-12-17T16:00:00Z' } },
+    { ...valid, archive: { ...valid.archive, updated_at: '2026-12-17T16:00:00Z' } },
+  ]) {
+    const res = response();
+    await stats(req, res);
+    assert.equal(res.statusCode, 502);
+    assert.equal(res.headers['cache-control'], 'no-store');
+  }
+  payload = valid;
+  const restored = response();
+  await stats(req, restored);
+  assert.equal(restored.statusCode, 200);
+  assert.deepEqual(restored.body, valid);
 });
 
 test('concurrent statistics readers share one request and never cache bad payloads', async t => {

@@ -39,6 +39,19 @@ function completeNoMatch(s, data) {
     Number.isSafeInteger(s.block_number) && s.block_number > 0 && hash(s.block_hash) && hash(s.root);
 }
 
+// A hit in the archived set is a review signal. A degraded read can retain
+// that warning without claiming verified membership in the current release.
+function validArchiveScope(s, score) {
+  const historical = Array.isArray(s.reason_codes) && s.reason_codes.includes('scam_sniffer_historical');
+  if (s.community_scope === undefined) return !historical && [undefined, false, null].includes(s.community_listed);
+  if (s.community_scope !== 'historical_only' || ![true, false, null].includes(s.community_listed)) return false;
+  if (!historical) return s.community_listed !== true;
+  if (s.community_listed === false || (s.community_listed === null && s.degraded !== true)) return false;
+  if (s.list_status === 'match' || s.registry_flag === true) return s.action === 'block';
+  const high = score >= 80;
+  return s.reason_codes.includes('high_risk_score') === high && s.action === (high ? 'block' : 'review');
+}
+
 // During a rolling deployment the previous backend can answer unscoped reads.
 // Require the echoed scope for any request that depends on the new protocol.
 function matchesScope(data, address, context) {
@@ -46,7 +59,7 @@ function matchesScope(data, address, context) {
       (data.chain !== undefined && data.chain !== context.chain)) return false;
   const s = data.screening;
   if (s === undefined) return Object.keys(context.fields).length === 0;
-  if (!validDecision(s, data.risk_score)) return false;
+  if (!validDecision(s, data.risk_score) || !validArchiveScope(s, data.risk_score)) return false;
   return data.chain === context.chain && s?.chain === context.chain &&
     (s.address === undefined || (typeof s.address === 'string' && s.address.toLowerCase() === address.toLowerCase())) &&
     s.operation === (context.fields.operation ?? 'screen') &&

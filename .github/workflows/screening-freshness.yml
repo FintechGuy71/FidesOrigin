@@ -21,7 +21,7 @@ jobs:
       github.event_name == 'schedule' && github.repository == 'FintechGuy71/FidesOrigin' &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1'
     runs-on: ubuntu-latest
-    # One pass with eight HTTP deadlines of 65 seconds, plus setup and archive.
+    # Eight 65-second deadlines, a separate archive check and setup.
     timeout-minutes: 13
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
@@ -31,6 +31,7 @@ jobs:
           sparse-checkout: |
             /apps/api/lib/decision.js
             /scripts/verify-screening-release.cjs
+            /scripts/verify-scam-archive.cjs
             /scripts/screening-observations.cjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
         with:
@@ -40,6 +41,9 @@ jobs:
         env:
           SCREENING_CRON: ${{ github.event.schedule }}
         run: node scripts/screening-observations.cjs --watch screening-observation.json
+      - name: Compare the complete public archive with the production release
+        if: ${{ !cancelled() }}
+        run: node scripts/verify-scam-archive.cjs
       - name: Preserve the sanitized sample on success or failure
         if: always() && hashFiles('screening-observation.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 [pin]

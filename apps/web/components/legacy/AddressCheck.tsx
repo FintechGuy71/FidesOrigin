@@ -314,7 +314,7 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
         <div className="container" style={{ maxWidth: '800px' }}>
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
           <div className="ac-sources">
-            {dict.sourcesLabel} · OFAC · UKSL · OpenSanctions · Scam&nbsp;Sniffer
+            {dict.sourcesLabel} · OFAC · UKSL · OpenSanctions
           </div>
 
           <div className="ac-search" aria-busy={!ready}>

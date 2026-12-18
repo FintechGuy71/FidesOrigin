@@ -114,12 +114,6 @@ async function checkPublic(context = {}) {
       await require('node:timers/promises').setTimeout(95000);
       stats = await fetchJson(url + '&recheck=1');
     }
-    // During the rolling deployment the compact v1 gateway cannot expose
-    // archive metadata. Also verify the complete release at the public origin.
-    if (stats.methodology === 'sepolia-tagged-v1' && stats.phishing_addresses === 0 &&
-        stats.risk_addresses_total === Object.keys(m.members).length + m.review_candidates.length) {
-      stats = await fetchJson('https://fidesorigin-backend.onrender.com/api/v1/public/stats?methodology=sepolia-attributed-v2');
-    }
     pass = publishedStatsMatch(stats, m);
   }
   return { pass, details: { samples: rows.length, version: context.release?.version ?? null } };

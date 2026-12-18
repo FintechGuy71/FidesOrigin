@@ -1229,10 +1229,11 @@ class DailySyncService {
     const report = process.env.GITHUB_ACTIONS === 'true'
       ? require('../src/dailyEvidence').writeSyncReport(summary) : null;
     if (summary.dryRun) {
+      const preview = report || require('../src/dailyEvidence').syncReport(summary);
       writeJsonAtomic(path.join(CONFIG.logDir, 'daily-preview.json'), {
         status: 'preview', dryRun: true, timestamp: summary.timestamp,
         stats: (report || summary).stats, sourceHealth: (report || summary).sourceHealth, merkle: summary.merkle,
-        sourceIntegrity: (report || require('../src/dailyEvidence').syncReport(summary)).sourceIntegrity,
+        sourceIntegrity: preview.sourceIntegrity, archive: preview.archive,
         review_candidates: summary.reviewCandidates,
         candidates: summary.chainDiff.candidateCount, readErrors: summary.chainDiff.readErrors,
       });
@@ -1490,6 +1491,8 @@ class DailySyncService {
         unique: merged.length,
       },
       sources: perSourceStats,
+      archive: this.scamSnifferOk && this.scamSnifferArchive
+        ? { ...this.scamSnifferArchive, checked_at: this.scamSnifferFetchedAt } : null,
       sourceIntegrity: this.sourceIntegrity,
       chainalysisCache: this.chainalysisCache,
       merkle: {

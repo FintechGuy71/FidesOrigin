@@ -216,6 +216,46 @@ test('only explicit inactive drafts can store an unsupported single condition', 
   assert.equal(JSON.parse(String(call.mock.calls[0].arguments[1].body)).is_active, false);
 });
 
+test('public screening preserves archive review and rejects conflicting archive claims', async t => {
+  const review = {
+    operation: 'screen', chain: 'sepolia', asset: null, action: 'review', transaction_authorized: false,
+    quality: 'valid', list_status: 'no_match', degraded: false, registry_flag: false,
+    community_scope: 'historical_only', community_listed: true, reason_codes: ['scam_sniffer_historical'],
+  };
+  const fallback = {
+    ...review, quality: 'stale', list_status: 'unknown', degraded: true, community_listed: null,
+    reason_codes: ['evidence_outside_window', 'scam_sniffer_historical'],
+  };
+  let upstream;
+  t.mock.method(global, 'fetch', async () => Response.json(upstream));
+  async function check(fields, score = 0) {
+    upstream = { address: ADDRESS, chain: 'sepolia', risk_score: score, screening: checked(fields, score) };
+    const output = res();
+    const request = req('GET', undefined, { operation: 'screen', address: ADDRESS, lang: 'cn' });
+    request.socket.remoteAddress = '127.0.0.2';
+    await publicCheck(request, output);
+    return output;
+  }
+  for (const { record, score } of [
+    { record: review, score: 0 },
+    { record: fallback, score: 0 },
+    { record: { ...review, action: 'block', list_status: 'match', registry_flag: true }, score: 100 },
+    { record: { ...review, action: 'block', reason_codes: [...review.reason_codes, 'high_risk_score'] }, score: 85 },
+  ]) {
+    const output = await check(record, score);
+    assert.equal(output.statusCode, 200);
+    assert.deepEqual(output.body.screening, checked(record, score));
+  }
+  for (const change of [
+    { action: 'allow' }, { action: 'block' }, { community_scope: 'live' }, { community_scope: undefined },
+    { reason_codes: [] }, { community_listed: false }, { community_listed: null }, { community_listed: 'true' },
+    { registry_flag: true }, { action: 'block', reason_codes: ['scam_sniffer_historical', 'high_risk_score'] },
+  ]) {
+    assert.equal((await check({ ...review, ...change })).statusCode, 502);
+  }
+  assert.equal((await check(review, 85)).statusCode, 502);
+});
+
 test('only a current, complete read-only no-match can be shown as allow', async t => {
   const now = Date.now();
   const assessment = {

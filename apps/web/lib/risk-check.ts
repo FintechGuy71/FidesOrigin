@@ -18,6 +18,8 @@ export type Screening = {
   read_at: string | null;
   sources: string[];
   covered_sources?: string[];
+  community_scope?: 'historical_only';
+  community_listed?: boolean | null;
   expires_at?: string | null;
   degraded?: boolean;
   address?: string;
@@ -51,6 +53,7 @@ function validScreening(s: Screening): boolean {
         Date.now() < Date.parse(s.expires_at) &&
         s.sources?.length === 0 &&
         s.reason_codes?.length === 0 &&
+        s.community_listed === false &&
         (s.covered_sources?.length ?? 0) > 0)) &&
     [s.sources, s.reason_codes, s.covered_sources ?? []].every(
       (list) => Array.isArray(list) && list.every((v) => typeof v === 'string')

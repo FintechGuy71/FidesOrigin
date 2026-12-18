@@ -58,6 +58,57 @@ describe.each([
     jp: '過去のリスクタグ（リスト掲載の証拠にはなりません）',
   }[lang];
 
+  it('presents a zero-score archive match as a review on the compact and full result', async () => {
+    const address = '0x' + '34'.repeat(20);
+    const dict = getDictionary(lang);
+    const response = {
+      address,
+      chain: 'sepolia',
+      risk_level: 'UNKNOWN',
+      risk_score: 0,
+      known_address: true,
+      tags: ['scam', 'SCAM_SNIFFER'],
+      risk_factors: [],
+      screening: {
+        ...screening,
+        action: 'review',
+        quality: 'valid',
+        list_status: 'no_match',
+        community_scope: 'historical_only',
+        community_listed: true,
+        reason_codes: ['scam_sniffer_historical'],
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      Response.json(url.includes('risk-check') ? response : { data: { protocolStats: null } })
+    ));
+    const home = render(<HeroScreen lang={lang} d={dict.home.hero.screen} />, {
+      container: document.createElement('div'),
+    });
+    fireEvent.change(home.getByRole('textbox'), { target: { value: address } });
+    fireEvent.submit(home.getByRole('textbox').closest('form')!);
+    const checker = render(<AddressCheck lang={lang} dict={dict.addressCheck} />, {
+      container: document.createElement('div'),
+    });
+    fireEvent.change(checker.getByRole('textbox'), { target: { value: address } });
+    fireEvent.click(checker.getByRole('button', { name: dict.addressCheck.checkBtn }));
+    const note = {
+      en: 'Scam Sniffer archive',
+      cn: 'Scam Sniffer 历史记录',
+      tw: 'Scam Sniffer 歷史紀錄',
+      jp: 'Scam Sniffer の過去の記録',
+    }[lang];
+    for (const result of [home.getByRole('status'), checker.container.querySelector('.ac-result')]) {
+      await waitFor(() => expect(result?.textContent).toContain('UNKNOWN'));
+      expect(result?.textContent).toContain(note);
+      expect(result?.textContent).toContain(
+        { en: 'Review required', cn: '需要复核', tw: '需要複核', jp: '要確認' }[lang]
+      );
+      expect(result?.textContent).not.toContain(dict.addressCheck.notInDatabase);
+      expect(result?.textContent).not.toMatch(/SCAM_SNIFFER|No match|未命中|一致なし|\bscam\b(?! Sniffer)/);
+    }
+  });
+
   it('shows only the historical meaning of a stored tag on the compact home screen', async () => {
     const address = '0x' + '11'.repeat(20);
     vi.stubGlobal(

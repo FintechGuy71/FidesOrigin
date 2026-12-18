@@ -184,7 +184,7 @@ export default function ContentDocsCN() {
           <div className="docs-arch-icon"><svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg></div>
           <div>
             <h3>RiskRegistry</h3>
-            <p>Sepolia 子图以 <code>onchain_profiles_total</code> 统计已索引的链上风险档案。链下指标 <code>risk_addresses_total</code> 现仅统计已确认且来源与类别标签相符的 Sepolia 地址，按地址去重，排除未命中的查询。 <Link href="/cn/verification" prefetch={false}>公开验证</Link></p>
+            <p>Sepolia 子图以 <code>onchain_profiles_total</code> 统计已索引的链上风险档案。链下指标 <code>risk_addresses_total</code> 统计最近一期 Sepolia 筛查数据中的去重地址，含待复核地址，不计入历史名单和未命中的查询。 <Link href="/cn/verification" prefetch={false}>公开验证</Link></p>
           </div>
         </div>
         <div className="docs-arch-item">

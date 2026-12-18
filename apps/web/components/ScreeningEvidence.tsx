@@ -24,7 +24,8 @@ const copy = {
     database:
       'Database risk tag used because the on-chain check was unavailable. The source remains unverified.',
     ofacCoverage: 'OFAC SDN coverage is incomplete. Manual review is required.',
-    community: 'Community evidence is incomplete. Review the available signals.',
+    community: 'The historical address list could not be verified.',
+    history: 'This address appears in the Scam Sniffer archive. The entry alone cannot establish current risk.',
     unconfirmed: 'Index freshness unverified. Review required.',
   },
   cn: {
@@ -48,7 +49,8 @@ const copy = {
     registry: 'Sepolia 注册表风险标记已触发，是否列入名单需另行核实。',
     database: '链上查询不可用，已采用数据库风险标签，来源待核实。',
     ofacCoverage: 'OFAC SDN 名单覆盖不完整，需要人工复核。',
-    community: '社区风险来源不可用或证据不完整，已保留可核实信号，请人工复核。',
+    community: '历史地址名单暂时无法核验。',
+    history: '该地址出现在 Scam Sniffer 历史记录中，仅凭这条记录无法判断当前风险。',
     unconfirmed: '索引时效未核实，需要复核。',
   },
   tw: {
@@ -72,7 +74,8 @@ const copy = {
     registry: 'Sepolia 登錄檔風險標記已觸發，是否列入名單需另行核實。',
     database: '無法查詢鏈上狀態，已採用資料庫風險標籤，來源待核實。',
     ofacCoverage: 'OFAC SDN 名單涵蓋不完整，需要人工複核。',
-    community: '社群風險證據不完整，請人工複核現有資訊。',
+    community: '歷史地址名單暫時無法核驗。',
+    history: '此地址出現在 Scam Sniffer 歷史紀錄中，單憑這筆紀錄無法判定目前風險。',
     unconfirmed: '索引時效未核實，需要複核。',
   },
   jp: {
@@ -98,7 +101,8 @@ const copy = {
     database:
       'オンチェーンで確認できないため、データベースのリスクタグを使用しました。情報源は未確認です。',
     ofacCoverage: 'OFAC SDN リストの取得が不完全です。手動で確認してください。',
-    community: 'コミュニティの情報が不完全です。取得済みの情報を再確認してください。',
+    community: '過去のアドレスリストを検証できませんでした。',
+    history: 'Scam Sniffer の過去の記録に掲載されたアドレスです。この記録だけでは現在のリスクを判断できません。',
     unconfirmed: 'インデックスの鮮度は未確認です。再確認が必要です。',
   },
 };
@@ -116,11 +120,15 @@ export default function ScreeningEvidence({
 }) {
   const d = copy[lang];
   if (!s) return unconfirmed ? <span>{d.unconfirmed}</span> : null;
-  const summary = [d[s.list_status], d[s.quality], d[s.action]].join(' · ');
+  const archived = s.reason_codes.includes('scam_sniffer_historical') || s.community_listed === true;
+  const summary = archived && s.list_status === 'no_match'
+    ? d[s.action]
+    : [d[s.list_status], d[s.quality], d[s.action]].join(' · ');
   const notes = [
     s.reason_codes.includes('registry_risk_signal') && d.registry,
     s.reason_codes.includes('database_tag_fallback') && d.database,
     s.reason_codes.includes('ofac_coverage_unavailable') && d.ofacCoverage,
+    archived && d.history,
     s.reason_codes.includes('community_unavailable') && d.community,
   ].filter((note): note is string => typeof note === 'string');
   if (compact) return <span>{[summary, ...notes, d.note].join(' · ')}</span>;

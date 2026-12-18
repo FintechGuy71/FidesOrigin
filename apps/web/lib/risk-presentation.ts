@@ -47,20 +47,38 @@ const historicalLabel: Record<Locale, string> = {
   jp: '過去のリスクタグ（リスト掲載の証拠にはなりません）',
 };
 
+const archiveLabel: Record<Locale, string> = {
+  en: 'Scam Sniffer archive',
+  cn: 'Scam Sniffer 历史记录',
+  tw: 'Scam Sniffer 歷史紀錄',
+  jp: 'Scam Sniffer の過去の記録',
+};
+
+const archiveMarker = (tag: string) => /^SCAM_SNIFFER(?:_STATIC)?$/i.test(tag.trim());
+
+function displayTags(tags: readonly string[]) {
+  // The legacy import wrote the category and attribution on the same row.
+  return tags.some(archiveMarker) ? tags.filter(tag => tag.trim().toLowerCase() !== 'scam') : tags;
+}
+
 export function riskTagLabel(lang: Locale, tag: string): string {
+  if (archiveMarker(tag)) return archiveLabel[lang];
   if (historicalListTags.has(tag.trim().toUpperCase())) return historicalLabel[lang];
   return isRiskSignal(tag) ? signalLabels[lang][tag] : tag;
 }
 
 export function formatRiskTags(lang: Locale, tags: readonly string[]): string {
-  const labels = tags.map((tag) => riskTagLabel(lang, tag));
+  const labels = displayTags(tags).map((tag) => riskTagLabel(lang, tag));
   return [...new Set(labels)].join(', ') || '—';
 }
 
 /** The home page and the first demo tab have no separate risk factor row. */
 export function riskSummaryTags(risk: PublicRisk): string[] {
   const signals = risk.risk_factors.map(factorSignal).filter(isRiskSignal);
-  return [...signals, ...risk.tags];
+  const tags = displayTags(risk.tags);
+  return [...signals, ...tags.filter(tag =>
+    !archiveMarker(tag) || !risk.screening?.reason_codes.includes('scam_sniffer_historical')
+  )];
 }
 
 /** These signals describe where the flag came from. A list match needs its own evidence. */

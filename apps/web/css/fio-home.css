@@ -105,7 +105,7 @@
   .origin-metrics-status { font-size: .76rem; color: var(--p-muted); display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1rem; margin-top: 1.4rem; }
   .origin-metrics-status span { display: inline-flex; gap: .5rem; align-items: center; }
   .origin-metrics-status span::before { content: ""; width: .44rem; height: .44rem; background: currentColor; border-radius: 50%; }
-  .origin-metrics-status[data-metrics-status=live] span::before { background: var(--p-green); }
+  .origin-metrics-status[data-metrics-status=live][data-release-status=current] span::before { background: var(--p-green); }
   .origin-metrics-status time { font-variant-numeric: tabular-nums; }
   .screening-strip { background: var(--surface-ink); color: var(--on-ink); padding-block: clamp(2rem,4vw,4rem); }
   .origin-screen { display: grid; grid-template-columns: minmax(0,1fr); gap: 1rem; }

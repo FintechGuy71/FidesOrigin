@@ -10,7 +10,7 @@ type VerifiedMetrics = ReturnType<typeof formatMetrics>;
 
 export type RuntimeMetricState = VerifiedMetrics & {
   status: MetricStatus;
-  updatedAt: string;
+  releaseStatus: "unverified" | "current" | "expired";
 };
 
 const snapshot = snapshotOrUnknown(siteMetrics);
@@ -100,23 +100,30 @@ async function getVerifiedMetrics(): Promise<VerifiedMetrics> {
   }
 }
 
+// Transport freshness is separate from the validity of the last release.
+function releaseStatus(metrics: VerifiedMetrics): RuntimeMetricState["releaseStatus"] {
+  const now = Date.now();
+  if (!(Date.parse(metrics.evidenceAt) <= now)) return "unverified";
+  return now < Date.parse(metrics.expiresAt) ? "current" : "expired";
+}
+
 export function useLiveMetrics(): RuntimeMetricState {
   const [state, setState] = useState<RuntimeMetricState>({
     ...snapshot,
     status: "snapshot",
-    updatedAt: snapshot.generatedAt,
+    releaseStatus: "unverified",
   });
 
   useEffect(() => {
     let active = true;
-    setState(current => ({ ...current, status: "updating" }));
+    setState(current => ({ ...current, status: "updating", releaseStatus: releaseStatus(current) }));
 
     getVerifiedMetrics().then(value => {
       if (!active) return;
       setState({
         ...value,
         status: "live",
-        updatedAt: value.generatedAt,
+        releaseStatus: releaseStatus(value),
       });
     }).catch(() => {
       if (active) setState(current => ({ ...current, status: "cached" }));
@@ -124,6 +131,15 @@ export function useLiveMetrics(): RuntimeMetricState {
 
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (state.releaseStatus !== "current") return;
+    const wait = Math.max(0, Date.parse(state.expiresAt) - Date.now());
+    const timer = setTimeout(() => {
+      setState(current => ({ ...current, releaseStatus: releaseStatus(current) }));
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [state.expiresAt, state.releaseStatus]);
 
   return state;
 }

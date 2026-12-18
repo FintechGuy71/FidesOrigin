@@ -57,10 +57,10 @@ const boundary = {
 };
 
 const inputs = {
-  en: ["US sanctions", "UK sanctions", "Sanctions", "Phishing"],
-  cn: ["美国制裁名单", "英国制裁名单", "全球制裁数据", "钓鱼风险"],
-  tw: ["美國制裁名單", "英國制裁名單", "全球制裁資料", "釣魚風險"],
-  jp: ["米国制裁リスト", "英国制裁リスト", "各国の制裁情報", "フィッシング"],
+  en: ["US sanctions", "UK sanctions", "Sanctions", "Archived"],
+  cn: ["美国制裁名单", "英国制裁名单", "全球制裁数据", "历史档案"],
+  tw: ["美國制裁名單", "英國制裁名單", "全球制裁資料", "歷史檔案"],
+  jp: ["米国制裁リスト", "英国制裁リスト", "各国の制裁情報", "過去の記録"],
 };
 
 const { ofac, uksl, openSanctions } = snapshot.sanctions.sources;

@@ -1,12 +1,22 @@
 {
-  "methodology": "sepolia-tagged-v1",
-  "risk_addresses_total": 2674,
+  "methodology": "sepolia-attributed-v2",
+  "risk_addresses_total": 144,
   "risk_addresses_high": 144,
   "sanctions_addresses": 144,
-  "phishing_addresses": 2530,
+  "phishing_addresses": 0,
   "overlap_addresses": 0,
-  "sources": { "ofac": 127, "uksl": 5, "opensanctions": 144, "scam_sniffer": 2530 },
+  "sources": { "ofac": 127, "uksl": 6, "opensanctions": 144, "scam_sniffer": 0 },
+  "archive": {
+    "source": "scam_sniffer",
+    "status": "historical",
+    "address_count": 2530,
+    "updated_at": "2024-02-28T16:32:49Z",
+    "checked_at": "2026-12-17T14:24:30.648Z",
+    "sha256": "f98357d00bce95aaedcd0585449571b868da8775b5af36bca3284464265d5226"
+  },
+  "evidence_at": "2026-12-17T14:24:32.958Z",
+  "expires_at": "2026-12-18T16:24:26.898Z",
   "monitored_transactions": 0,
   "blocked_today": 0,
-  "generated_at": "2026-11-28T10:00:00+00:00"
+  "generated_at": "2026-12-17T16:18:21.779320+00:00"
 }

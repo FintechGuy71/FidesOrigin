@@ -48,6 +48,23 @@ function publicScreening(summary) {
   };
 }
 
+// A successful preview checks the file without publishing a release. Keep
+// both timestamps and the checksums, including across the sealed handoff.
+function archiveReceipt(summary) {
+  const a = summary.archive;
+  if (!a || summary.sourceHealth?.scamSniffer !== true ||
+      !count(a.address_count) || a.address_count !== summary.sources?.scamSniffer ||
+      ![a.document_sha256, a.sha256].every(h => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)) ||
+      typeof a.commit !== 'string' || !/^[0-9a-f]{40}$/.test(a.commit)) return null;
+  const updated_at = iso(a.updated_at), checked_at = iso(a.checked_at);
+  if (!(Date.parse(updated_at) <= Date.parse(checked_at) &&
+      Date.parse(checked_at) <= Date.parse(iso(summary.timestamp)))) return null;
+  return {
+    scope: 'historical_only', updated_at, checked_at, commit: a.commit,
+    address_count: a.address_count, sha256: a.sha256, document_sha256: a.document_sha256,
+  };
+}
+
 // Only these fields may enter the Actions artifact. Do not copy arbitrary
 // source, provider, sample, transaction, SQL or exception data into it.
 function syncReport(summary) {
@@ -73,6 +90,7 @@ function syncReport(summary) {
     timestamp: iso(summary.timestamp), dryRun: flag(summary.dryRun),
     stats,
     sources: fields(summary.sources, sources),
+    archive: archiveReceipt(summary),
     sourceIntegrity: Object.fromEntries(['ofac', 'hmt', 'openSanctions'].map(id =>
       [id, publicIntegrity(id, summary.sourceIntegrity?.[id])])),
     sourceHealth,
@@ -133,6 +151,8 @@ function dailyEvidence(result, event) {
     ['Mode', live ? 'live' : 'dry run'],
     ['OFAC primary feed', onlineOfac ? 'online' : 'unverified'],
     ['Merged addresses', count(result.stats?.merged)],
+    ['Scam Sniffer historical file', archiveReceipt(result)?.updated_at ?? 'unverified'],
+    ['Archive checked', archiveReceipt(result)?.checked_at ?? 'unverified'],
     ['Backend database', database],
     ['Chain verification', checked('chain') ? 'passed' : 'unverified'],
     ['Public API verification', checked('public') ? 'passed' : 'unverified'],
