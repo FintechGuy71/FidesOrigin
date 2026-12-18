@@ -25,14 +25,13 @@ from app.schemas import (
     AddressRiskDetailResponse,
     AddressRiskReportRequest,
     AddressRiskReportResponse,
-    AddressRiskResponse,
     BatchRiskCheckRequestModel,
     BatchRiskCheckResponseModel,
     ErrorResponse,
     PaginatedResponse,
     RiskEventResponse,
 )
-from app.services.risk_engine_service import RiskEngineService
+from app.services.risk_engine_service import RiskEngineService, RiskListStrategy
 from app.services.screening import validate_asset
 from app.validators import validate_address
 
@@ -163,6 +162,7 @@ async def get_address_risk(
 
     if address_risk.status is None:
         raise RuntimeError("Stored address risk is missing its status")
+    tags = RiskListStrategy.visible_tags(address_risk.tags)
     return AddressRiskDetailResponse(
         id=address_risk.id,
         address=address_risk.address,
@@ -170,10 +170,10 @@ async def get_address_risk(
         risk_score=risk_score,
         risk_level=risk_level.value,
         risk_factors=risk_factors,
-        known_address=screening.known_address or bool(address_risk.tags),
+        known_address=screening.known_address or bool(tags),
         confidence=None,
         status=address_risk.status,
-        tags=address_risk.tags or [],
+        tags=tags,
         report_count=address_risk.report_count or 0,
         first_seen_at=address_risk.first_seen_at,
         last_updated_at=address_risk.last_updated_at,
@@ -351,7 +351,7 @@ async def search_addresses(
         page=page,
         page_size=page_size,
         pages=pages,
-        items=[AddressRiskResponse.model_validate(item) for item in items]
+        items=[RiskListStrategy.visible_record(item) for item in items]
     )
 
 

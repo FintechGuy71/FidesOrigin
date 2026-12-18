@@ -11,9 +11,10 @@ const exactSet = (actual, expected) => Array.isArray(actual) &&
 const scoringReasons = ['address_history_unavailable', 'high_risk_score', 'registry_risk_signal'];
 const readFallbacks = ['rpc_unavailable', 'database_tag_fallback'];
 const databaseMarkers = new Set(['OFAC', 'sanctioned', 'sdn', 'STATIC_SNAPSHOT']);
-const bootstrapReasons = new Set([...scoringReasons, ...readFallbacks, 'no_confirmed_version']);
+const archiveReason = 'scam_sniffer_historical';
+const bootstrapReasons = new Set([...scoringReasons, ...readFallbacks, 'no_confirmed_version', archiveReason]);
 const publishedReasons = new Set([
-  ...scoringReasons, 'risk_signals', 'community_unavailable', 'incomplete_release',
+  ...scoringReasons, archiveReason, 'risk_signals', 'community_unavailable', 'incomplete_release',
   'pending_removal', 'source_review_required',
 ]);
 const refreshReasons = new Set([
@@ -123,14 +124,17 @@ function matchesDecision(data, address, { release, snapshot, pending, preflight 
       (!expired && has('community_unavailable') === community) ||
       ((quality !== 'valid' || !community) && !s.degraded)) return false;
 
-  if (!preflight && ((member && data.risk_score < member.score) ||
-      (communityHit && data.risk_score < 75))) return false;
+  if (s.community_scope !== 'historical_only' ||
+      (communityHit !== null && communityHit !== has(archiveReason)) ||
+      (has(archiveReason) && s.action === 'allow')) return false;
+  if (communityHit && data.risk_score > 0 && !validFactors(data, false)) return false;
+  if (!preflight && member && data.risk_score < member.score) return false;
   if (s.registry_flag === true || status === 'match') return s.action === 'block';
   if (data.risk_score >= 80) return s.action === 'block' && has('high_risk_score');
   if (s.action === 'allow') return status === 'no_match' && quality === 'valid' && !s.degraded &&
     !s.reason_codes.length && s.registry_flag === false && communityHit === false;
   return s.action === 'review' && s.reason_codes.length > 0 &&
-    (s.degraded || has('risk_signals') || has('source_review_required'));
+    (s.degraded || has(archiveReason) || has('risk_signals') || has('source_review_required'));
 }
 
 function verifySamples(rows, context, now = Date.now()) {

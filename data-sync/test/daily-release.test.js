@@ -22,12 +22,20 @@ test('aggregate-only discoveries await review without clearing historical restri
 });
 
 const observedAt = '2026-12-16T10:00:00.000Z';
+const { membershipHash } = require('../src/adapters/scamSniffer');
+function proof(list, date = 1) {
+  return {
+    address_count: list.length, sha256: membershipHash(list),
+    commit: String(date).repeat(40), document_sha256: String(date).repeat(64),
+    blob: String(date).repeat(40), updated_at: '2026-01-0' + date + 'T00:00:00Z',
+  };
+}
 function plan(entries, options = {}) {
   return planDailyRelease({
     entries, root: buildMerkleTree(entries).root,
     evidenceAt: observedAt, runId: '1234', commit: 'a'.repeat(40),
     changed: [], initialProfiles: new Map(), review: [], removed: [], pending: [],
-    riskOnly: [], communityObservedAt: observedAt,
+    riskOnly: [], communityObservedAt: observedAt, archive: proof(options.riskOnly ?? [], options.previous ? 2 : 1),
     online: { ofac: true, hmt: true, openSanctions: true, scamSniffer: true }, ...options,
   });
 }
@@ -103,8 +111,8 @@ test('a verified on-chain removal missing in the database is repaired without an
   assert.deepEqual(release.manifest.pending_removals, [d]);
   const db = databaseChanges(release.manifest);
   assert.deepEqual(db.removed, [c]);
-  assert.deepEqual(db.entries.map(r => r.address), [a, b, e]);
-  assert.deepEqual(db.entries[2].tags, ['SCAM_SNIFFER', 'scam']);
+  assert.deepEqual(db.entries.map(r => r.address), [a, b]);
+  assert.deepEqual(release.manifest.community.excluded, [d]);
   const relisted = await planRemovals(contract, [...entries, row(c, ofac)], [a, b], [c], now);
   assert.deepEqual(relisted, { removed: [], pending: [], repair: [] });
 });
@@ -195,6 +203,7 @@ test('community failures, empty batches and sudden drops cannot erase or refresh
   const previous = plan(entries, { riskOnly: [d, c] });
   assert.deepEqual(previous.manifest.community, {
     healthy: true, count: 2, digest: digest([c, d]), observed_at: observedAt,
+    scope: 'historical_only', archive: proof([c, d]), excluded: [], added: null, withdrawn: null,
   });
   const next = '2026-12-17T10:00:00.000Z';
   for (const invalid of [
@@ -233,4 +242,45 @@ test('a community outage cannot supersede sanctions or pending removals', () => 
   bad.manifest.community.digest = digest([]);
   bad.version = digest(bad.manifest);
   assert.throws(() => checkRelease(bad, Date.parse(observedAt)), /community/);
+});
+
+test('full archive deltas are independent from registry overlap, reviews and overall size', () => {
+  const entries = [row(a, ofac), row(b, hmt, open)];
+  const list = [a, c, d, ...Array.from({ length: 2527 }, (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0'))];
+  const previous = plan(entries, { riskOnly: list, review: [c] });
+  assert.ok(previous.manifest.risk_only.includes(c));
+  assert.ok(!previous.manifest.risk_only.includes(a));
+  const changed = list.map(x => x === d ? e : x);
+  for (const [riskOnly, added, withdrawn] of [
+    [list, [], []], [changed, [e], [d]], [list.concat(e), [e], []], [list.slice(1), [], [a]],
+  ]) {
+    const next = plan(entries, { previous, review: [c], riskOnly });
+    const { community } = next.manifest;
+    assert.equal(community.healthy, true);
+    assert.deepEqual(community.added, added);
+    assert.deepEqual(community.withdrawn, withdrawn);
+    assert.deepEqual(databaseChanges(next.manifest).entries.map(r => r.address), [a, b]);
+    const report = publicEvidence(next, 'active').community;
+    assert.equal(report.scope, 'historical_only');
+    assert.equal(report.archive.sha256, membershipHash(riskOnly));
+    assert.equal(report.added, added.length);
+    assert.equal(report.withdrawn, withdrawn.length);
+    assert.equal(JSON.stringify(report).includes(e), false);
+    checkRelease(next, Date.parse(observedAt));
+  }
+  for (const opts of [
+    {riskOnly: list.slice(1239)},
+    {riskOnly: list.map(x => '0xff' + x.slice(4))},
+    {riskOnly: changed, archive: proof(list, 2)},
+    {riskOnly: changed, archive: proof(changed, 1)},
+    {riskOnly: changed, archive: undefined},
+    {riskOnly: changed, archive: {...proof(changed, 2), updated_at: '2027-01-01T00:00:00Z'}},
+  ]) {
+    const next = plan(entries, { previous, review: [c], ...opts });
+    assert.equal(next.manifest.community.healthy, false);
+    assert.deepEqual(next.manifest.risk_only, previous.manifest.risk_only);
+    assert.deepEqual(next.manifest.community.archive, previous.manifest.community.archive);
+    assert.equal(next.manifest.community.added, null);
+    assert.equal(next.manifest.community.withdrawn, null);
+  }
 });

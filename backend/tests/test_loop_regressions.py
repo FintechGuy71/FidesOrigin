@@ -472,6 +472,37 @@ async def test_websocket_event_type_filtering() -> None:
 
 
 @pytest.mark.asyncio
+async def test_legacy_stream_never_alerts_on_the_imported_archive_score(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.controllers import monitor
+    from app.core import security
+    from app.models import AddressRisk, APIKey
+    from app.services.websocket_manager import WebSocketManager
+
+    row = AddressRisk(
+        address=VALID_ADDRESS,
+        chain="ethereum",
+        tags=["SCAM_SNIFFER", "scam"],
+        risk_score=75,
+        risk_level="MEDIUM",
+        status="CONFIRMED",
+    )
+    container = MagicMock()
+    container.get_address_repository.return_value.get_by_address = AsyncMock(return_value=row)
+    monkeypatch.setattr(monitor, "get_container", lambda: container)
+    monkeypatch.setattr(security, "verify_api_key_record", AsyncMock(return_value=APIKey(id=701)))
+    ws = FakeWebSocket([json.dumps({"type": "auth", "api_key": "synthetic"})])
+    await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, AsyncSession(), WebSocketManager())
+    first = ws.sent[1]["data"]
+    assert isinstance(first, dict) and first["event"] == "initial_risk"
+    assert first["risk_score"] == 0 and first["risk_level"] == "UNKNOWN"
+    assert row.risk_score == 75
+
+
+@pytest.mark.asyncio
 async def test_subscribe_and_partial_update_preserve_protocol_state(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.controllers import monitor
     from app.core import security

@@ -97,36 +97,42 @@ function recoveryRef(row) {
   return { version: row.version, journal: digest(row.journal) };
 }
 
-// A healthy replacement can retract community evidence without a registry
-// transaction. Only retire addresses attributable to the preceding snapshot.
-// Reports, operator decisions, other tags and independent scores survive.
+// Supersede the old scored projection in the activation transaction. The
+// journal retains membership and deltas, including any inactive source.
+// Never change a separate report, an operator decision or another score.
 async function retireCommunity(client, prior, current) {
   if (!prior?.risk_only?.length || !current.community.healthy) return 0;
-  const keep = new Set([...current.risk_only, ...current.pending_removals, ...current.removed,
-    ...Object.keys(current.members)]);
+  const keep = new Set([...current.pending_removals, ...current.removed, ...Object.keys(current.members)]);
   const stale = prior.risk_only.filter(address => !keep.has(address));
   if (!stale.length) return 0;
-  const result = await client.query(`
+  const { rows: [result] } = await client.query(`
     WITH affected AS (
       SELECT address, chain, tags::jsonb - 'SCAM_SNIFFER' - 'scam' AS remaining,
-        risk_score = 75 AND status = 'CONFIRMED' AND COALESCE(report_count, 0) = 0 AS managed
+        risk_score = 75 AND status = 'CONFIRMED' AND COALESCE(report_count, 0) = 0
+        AND (risk_factors IS NULL OR risk_factors::jsonb IN ('null'::jsonb, '[]'::jsonb)
+          OR (jsonb_typeof(risk_factors::jsonb) = 'array' AND risk_factors::jsonb->0->>'name' = 'scam_list'
+              AND risk_factors::jsonb->1 IS NULL)) AS managed
       FROM address_risks
-      WHERE chain = $1 AND address = ANY($2::text[])
+      WHERE chain = $1 AND lower(address) = ANY($2::text[]) AND status = 'CONFIRMED'
         AND jsonb_typeof(tags::jsonb) = 'array' AND tags::jsonb ? 'SCAM_SNIFFER'
       ORDER BY address FOR UPDATE
+    ), retired AS (
+      UPDATE address_risks AS p SET
+        tags = a.remaining,
+        risk_score = CASE WHEN a.managed AND a.remaining = '[]'::jsonb THEN 0 ELSE p.risk_score END,
+        risk_level = CASE WHEN a.managed AND a.remaining = '[]'::jsonb THEN 'UNKNOWN' ELSE p.risk_level END,
+        risk_factors = CASE WHEN a.managed AND a.remaining = '[]'::jsonb THEN '[]'::json ELSE p.risk_factors END,
+        last_updated_at = clock_timestamp()
+      FROM affected AS a WHERE p.chain = a.chain AND p.address = a.address
+      RETURNING p.tags::jsonb = a.remaining AND
+        (NOT a.managed OR a.remaining <> '[]'::jsonb OR
+          (p.risk_score = 0 AND p.risk_level = 'UNKNOWN' AND p.risk_factors::jsonb = '[]'::jsonb)) AS clean
     )
-    UPDATE address_risks AS p SET
-      tags = a.remaining,
-      risk_score = CASE WHEN a.managed AND a.remaining = '[]'::jsonb THEN 0 ELSE p.risk_score END,
-      risk_level = CASE WHEN a.managed AND a.remaining = '[]'::jsonb THEN 'UNKNOWN' ELSE p.risk_level END,
-      last_updated_at = clock_timestamp()
-    FROM affected AS a WHERE p.chain = a.chain AND p.address = a.address
-    RETURNING p.address, p.tags`, [current.chain, stale]);
-  const candidates = new Set(stale);
-  requireState(result.rows.length === result.rowCount && result.rows.every(row =>
-    candidates.delete(row.address) && Array.isArray(row.tags) && !row.tags.includes('SCAM_SNIFFER') &&
-    !row.tags.includes('scam')), 'community retirement failed');
-  return result.rowCount;
+    SELECT (SELECT count(*)::int FROM affected) AS expected, count(*)::int AS retired,
+      count(*) FILTER (WHERE clean IS NOT TRUE) = 0 AS clean FROM retired`, [current.chain, stale]);
+  requireState(result?.clean === true && Number.isSafeInteger(result.retired) &&
+    result.retired === result.expected, 'community retirement failed');
+  return result.retired;
 }
 
 // Called on the same connection and transaction as all address_risks writes.

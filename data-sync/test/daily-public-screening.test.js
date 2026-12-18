@@ -14,7 +14,8 @@ function context({ expired = false, unhealthy = false, promoted = false, pending
   const manifest = {
     chain: 'sepolia', chain_id: 11155111, root: '0x' + 'a'.repeat(64),
     members: { [member]: detail, ...(promoted ? { [SCAM]: detail } : {}) },
-    risk_only: [risky], community: { healthy: !unhealthy }, complete: true,
+    risk_only: [risky], community: { healthy: !unhealthy, scope: 'historical_only', observed_at: stamp(-3700),
+      archive: { address_count: 1, sha256: '4'.repeat(64), updated_at: '2024-02-28T16:32:49Z' } }, complete: true,
     sources: { ofac: {}, hmt: {}, openSanctions: {} }, review_candidates: [], pending_removals: [],
     evidence_at: stamp(-3600), expires_at: stamp(expired ? -5 : 3600),
   };
@@ -29,9 +30,19 @@ function responses(t, ctx, mutate = () => {}) {
   const seen = new Set();
   t.mock.method(global, 'fetch', async url => {
     const { pathname, searchParams } = new URL(url);
-    if (pathname.endsWith('/stats')) return Response.json({
-      generated_at: stamp(-10), risk_addresses_total: 3, risk_addresses_high: 1,
-    });
+    if (pathname.endsWith('/stats')) {
+      const m = ctx.release.manifest;
+      const total = Object.keys(m.members).length + m.review_candidates.length;
+      return Response.json({
+        methodology: 'sepolia-attributed-v2', generated_at: stamp(-10), risk_addresses_total: total,
+        sanctions_addresses: total, risk_addresses_high: Object.values(m.members).filter(r => r.score >= 80).length,
+        phishing_addresses: 0, overlap_addresses: 0, sources: { scam_sniffer: 0 },
+        evidence_at: m.evidence_at, expires_at: m.expires_at,
+        archive: { source: 'scam_sniffer', status: 'historical', ...m.community.archive,
+          checked_at: m.community.healthy ? m.community.observed_at : null },
+        ...ctx.stats,
+      });
+    }
     assert.equal(searchParams.get('operation'), 'screen');
     assert.equal(searchParams.get('chainId'), '11155111');
     const address = searchParams.get('address');
@@ -43,15 +54,16 @@ function responses(t, ctx, mutate = () => {}) {
     const listed = m?.community.healthy && !stale ? m.risk_only.includes(address) : null;
     const flags = !m ? ['no_confirmed_version'] : stale ? ['evidence_outside_window'] :
       pending ? ['release_in_progress'] : !m.community.healthy ? ['community_unavailable'] :
-        listed ? ['risk_signals'] : [];
-    const score = hit ? 100 : listed ? 75 : 0;
+        [];
+    if (listed) flags.push('scam_sniffer_historical');
+    const score = hit ? 100 : 0;
     const result = { address, chain: 'sepolia', risk_score: score, screening: {
       schema_version: 'screening.v1', chain: 'sepolia', address, operation: 'screen', asset: null,
       transaction_authorized: false, risk_score: String(score) + '.0',
       action: hit ? 'block' : flags.length ? 'review' : 'allow', reason_codes: flags,
       list_status: !m || stale || pending ? 'unknown' : hit ? 'match' : 'no_match',
       quality: !m || pending ? 'unavailable' : stale ? 'stale' : 'valid',
-      registry_flag: Boolean(hit), community_listed: listed,
+      registry_flag: Boolean(hit), community_listed: listed, community_scope: 'historical_only',
       sources: [...(hit?.sources ?? [])].sort(), covered_sources: Object.keys(m?.sources ?? {}).sort(),
       degraded: Boolean(!m || pending || stale || !m.community.healthy),
       data_version: release?.version ?? null, policy_version: '3'.repeat(64),
@@ -101,10 +113,22 @@ test('valid-looking old scores and a recomputed digest cannot hide a different v
     (_, s) => { if (s.address === ZERO) s.reason_codes = ['community_unavailable']; },
     (_, s) => { if (s.address === member) s.sources = ['ofac']; },
     (_, s) => { if (s.address === risky) s.community_listed = false; },
+    (_, s) => { if (s.address === risky) s.community_scope = 'daily'; },
+    (r, s) => { if (s.address === risky) { r.risk_score = 75; s.risk_score = '75'; } },
+    (_, s) => { if (s.address === risky) s.reason_codes = ['risk_signals']; },
   ]) {
     const report = await verifyDailyRuntime({ dryRun: false }, { ...ctx, chain: async () => ({ pass: true }) });
     assert.equal(report.pass, false, mutate.toString());
     assert.equal(report.checks[1].pass, false);
+  }
+});
+
+test('post-publication stats cannot mix archive membership into the current total', async t => {
+  const ctx = context();
+  responses(t, ctx);
+  for (ctx.stats of [{ phishing_addresses: 1 }, { risk_addresses_total: 2 },
+    { archive: { status: 'live' } }, { sources: { scam_sniffer: 1 } }]) {
+    assert.equal((await checkPublic(ctx)).pass, false);
   }
 });
 
@@ -317,7 +341,9 @@ test('a legacy local diagnostic cannot serve as publication proof in Actions', a
     const { pathname, searchParams } = new URL(url);
     if (pathname.endsWith('/stats')) return Response.json({ risk_addresses_total: 139, risk_addresses_high: 139 });
     const address = searchParams.get('address');
-    return Response.json({ risk_score: address === SANCTIONED ? 100 : address === SCAM ? 75 : 0 });
+    return Response.json({ risk_score: address === SANCTIONED ? 100 : 0,
+      screening: { community_scope: 'historical_only', community_listed: address === SCAM, action: 'review',
+        reason_codes: ['scam_sniffer_historical'] } });
   });
   const opts = { legacyLocal: true, chain: async () => ({ pass: true }) };
   assert.equal((await verifyDailyRuntime({ dryRun: false }, opts)).pass, false);

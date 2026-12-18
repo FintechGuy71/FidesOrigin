@@ -141,7 +141,7 @@ async def test_default_rule_seed_cannot_overflow_an_existing_policy(
     assert total == 50
 
 
-def test_legacy_source_read_exception_is_exact_and_keeps_the_stored_policy_digest() -> None:
+def test_legacy_source_read_exception_is_exact_and_binds_historical_scope_to_policy() -> None:
     from decimal import Decimal
 
     from app.services.screening import ScreeningPolicy
@@ -167,7 +167,8 @@ def test_legacy_source_read_exception_is_exact_and_keeps_the_stored_policy_diges
     policy = ScreeningPolicy.from_active([rule, community])
     assert not policy.issues
     assert rule.condition == {"source": "OFAC SDN"}
-    assert policy.version == "3e5d0bb7fc5a6cd10d9dfb575e482e662703854e79ae1c03977af08f9c5c875d"
+    # The exact stored OFAC condition is hashed along with the new community scope.
+    assert policy.version == "f92e4719bae1074b995c5e3c4200e3403939012edcf4d9a428569d3f4898946f"
     invalid_conditions: list[dict[str, object] | None] = [
         None,
         {"source": "ofac sdn"},

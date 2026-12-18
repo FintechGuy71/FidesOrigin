@@ -251,7 +251,9 @@ async function verifyLiveQuery(browser) {
     chain: 'sepolia', fields: { operation: 'screen' },
   }), 'The live page did not receive a scoped decision');
   if (payload.screening.community_listed === true) {
-    assert.ok(payload.risk_factors.some(factor => factor.name === 'scam_list') ||
+    const archived = payload.screening.community_scope === 'historical_only' &&
+      payload.screening.reason_codes.includes('scam_sniffer_historical') && payload.screening.action === 'review';
+    assert.ok(archived || payload.risk_factors.some(factor => factor.name === 'scam_list') ||
       payload.screening.action === 'block', 'Community evidence was ignored');
   }
   await page.getByText(`${payload.risk_score}/100`, { exact: false }).waitFor({ state: 'visible' });

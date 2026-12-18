@@ -23,6 +23,12 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 _Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 _WINDOW = timedelta(hours=26)
+_VERIFIED_SOURCES = {
+    "ofac": "recorded",
+    "hmt": "recorded",
+    "openSanctions": "recorded",
+    "community": "historical_only",
+}
 
 
 class IssuanceCheck(BaseModel):
@@ -100,7 +106,7 @@ def _source_status(daily: DailyEvidence, latest: DailySyncAttempt | None) -> dic
     if not manifest:
         return {}
     results = {}
-    for name in ("ofac", "hmt", "openSanctions", "community"):
+    for name, verified_status in _VERIFIED_SOURCES.items():
         source = manifest.sources.get(name)
         if source is not None:
             if not source.healthy:
@@ -135,7 +141,7 @@ def _source_status(daily: DailyEvidence, latest: DailySyncAttempt | None) -> dic
         except ValueError:
             results[name] = "invalid_observation"
             continue
-        results[name] = "recorded"
+        results[name] = verified_status
     return results
 
 
@@ -189,7 +195,7 @@ async def _read(db: AsyncSession) -> EvidenceHealth:
     scheduled = next_sync - timedelta(days=1)
     reasons = list(base.reason_codes)
     sources = _source_status(daily, latest)
-    if not sources or any(value != "recorded" for value in sources.values()):
+    if sources != _VERIFIED_SOURCES:
         reasons.append("source_evidence_incomplete")
     if not base.evidence_at or not base.expires_at or not base.evidence_at <= now < base.expires_at:
         reasons.append("evidence_outside_window")

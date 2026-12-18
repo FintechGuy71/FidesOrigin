@@ -112,7 +112,11 @@ class ScreeningEvidence(BaseModel):
     block_hash: str | None = None
     root: str | None = None
     registry_flag: bool | None = None
-    community_listed: bool | None = None
+    community_scope: Literal["historical_only"] = "historical_only"
+    community_listed: bool | None = Field(
+        default=None,
+        description="Membership in the verified historical snapshot. Null when unavailable.",
+    )
     registry_read_at: datetime | None = None
     degraded: bool = False
 
