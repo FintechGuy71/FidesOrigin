@@ -62,21 +62,30 @@ async def check_registry_conflicts(
         return
 
     try:
-        # No L1 negative caching. One command per address, no clean-read writes.
+        # Never turn a simple GET miss on a read-only replica into clearance.
+        # XX cannot create a key. GET reports the original string and KEEPTTL
+        # prevents a match from extending it. A write denial is not a miss.
         async with asyncio.timeout(1), cache.redis.pipeline(transaction=False) as pipe:
             for key, evidence, conflict in checks:
                 if conflict:
                     assert evidence.expires_at is not None
-                    pipe.set(key, "1", exat=math.ceil(evidence.expires_at.timestamp()))
+                    expiry = math.ceil(evidence.expires_at.timestamp())
+                    pipe.set(key, "1", nx=True, exat=expiry)
+                    # The same block can be observed under overlapping releases.
+                    pipe.expireat(key, expiry, gt=True)
                 else:
-                    pipe.get(key)
+                    pipe.set(key, "1", xx=True, get=True, keepttl=True)
             replies = await pipe.execute()
-        if len(replies) != len(checks):
+        if len(replies) != len(checks) + sum(int(row[2]) for row in checks):
             raise ValueError("Incomplete conflict checks")
-        for (_, evidence, conflict), value in zip(checks, replies, strict=True):
-            if conflict and value is not True:
-                raise ValueError("Conflict marker not persisted")
-            if not conflict and value is not None:
+        responses = iter(replies)
+        for _, evidence, conflict in checks:
+            value = next(responses)
+            if conflict:
+                extended = next(responses)
+                if (value is not None and value is not True) or not isinstance(extended, bool):
+                    raise ValueError("Unexpected conflict write result")
+            elif value is not None:
                 _deny_clearance(evidence, conflict=True)
     except Exception as exc:
         logger.warning("registry_conflict_store_unavailable", category=type(exc).__name__)

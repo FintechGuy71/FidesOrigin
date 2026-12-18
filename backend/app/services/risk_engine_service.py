@@ -569,9 +569,13 @@ class RiskEngineService:
         async def observe(address: str) -> None:
             try:
                 async with asyncio.timeout_at(rpc_deadline):
-                    observed[address] = await daily.for_address(
+                    observation = await daily.for_address(
                         address, chain, read_registry=read_registry, refresh=operation == "transfer"
                     )
+                    # Do not wait for an unrelated slow RPC before sharing a conflict.
+                    if observation.quality == "conflict":
+                        await check_registry_conflicts(self.cache, chain, {address: observation})
+                    observed[address] = observation
             except TimeoutError:
                 errors[address] = "timeout"
             except Exception as exc:
@@ -590,7 +594,9 @@ class RiskEngineService:
                     for address in dict.fromkeys(validated):
                         if address is not None:
                             group.create_task(observe(address))
-                await check_registry_conflicts(self.cache, chain, observed)
+                await check_registry_conflicts(
+                    self.cache, chain, {k: v for k, v in observed.items() if v.quality == "valid"}
+                )
                 await daily.lock_projection(self.db, chain)
                 if daily.manifest is not None:
                     policy = await self._read_policy(protect=True)
