@@ -113,6 +113,8 @@ def rpc(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
     monkeypatch.setattr(registry.settings, "CHAIN_READ_FALLBACK_ENABLED", True)
     monkeypatch.setattr(registry.chain_registry_service, "_cache", {})
+    monkeypatch.setattr(registry.chain_registry_service, "_conflicts", {})
+    monkeypatch.setattr(registry.chain_registry_service, "_overflow_until", None)
     monkeypatch.setattr(registry.settings, "SEPOLIA_RPC_URLS", "https://rpc.example.test")
     return state
 
@@ -155,6 +157,8 @@ def archive_rpc(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         registry.settings, "RISK_REGISTRY_ADDRESS", "0x953f985f38f94d6159c0600d1f15D543895cE896"
     )
     monkeypatch.setattr(registry.chain_registry_service, "_cache", {})
+    monkeypatch.setattr(registry.chain_registry_service, "_conflicts", {})
+    monkeypatch.setattr(registry.chain_registry_service, "_overflow_until", None)
     monkeypatch.setattr(registry.chain_registry_service, "_circuit_opened_at", None)
     monkeypatch.setattr(registry.chain_registry_service, "_failure_count", 0)
     return state
@@ -191,6 +195,23 @@ async def test_pruned_confirmed_read_verifies_the_public_set_without_a_user_quer
                 {"blockHash": BLOCK, "requireCanonical": True},
             ]
         assert MISS[2:] not in request.content.decode() and HIT[2:] not in request.content.decode()
+
+
+async def test_same_block_direct_refresh_cannot_turn_a_conflict_into_clearance(
+    client: httpx.AsyncClient, db_session: AsyncSession, archive_rpc: dict[str, Any]
+) -> None:
+    await activate_legacy_ofac(db_session, manifest())
+    url = f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true"
+    archive_rpc.update(direct_conflict=MISS[2:], flag=1)
+    first = (await client.get(url)).json()["screening"]
+    assert first["quality"] == "conflict" and first["action"] == "block"
+    archive_rpc["flag"] = 0
+    second = (await client.get(url)).json()["screening"]
+    assert second["block_hash"] == first["block_hash"]
+    assert second["action"] != "allow"
+    assert second["list_status"] == "unknown" and second["quality"] == "conflict"
+    assert "registry_conflict" in second["reason_codes"]
+    assert len(archive_rpc["primary"]) == 2 and not archive_rpc["archive"]
 
 
 @pytest.mark.parametrize("address", [HIT, MISS])
