@@ -152,7 +152,6 @@ jobs:
             data-sync/cache/ofac-eth-source.txt
             data-sync/cache/ofac-crypto-sanctions.json
             data-sync/cache/risk-database.json
-            data-sync/cache/chainalysis-sanctions.json
           key: ${{ github.event_name == 'schedule' && 'sanctions-cache' || 'sanctions-preview' }}-${{ github.run_id }}
           restore-keys: |
             sanctions-cache-
@@ -177,13 +176,28 @@ jobs:
           BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
         run: node scripts/check-live-readiness.js
 
+      # Only this step receives the encoded secret. Hand off a private file on success.
+      - name: Stage optional Chainalysis batch
+        id: batch
+        if: github.event_name == 'schedule' && github.run_attempt == '1' && steps.claim.outcome == 'success' && steps.claim.outputs.admitted == 'true' && steps.preflight.outcome == 'success'
+        continue-on-error: true
+        working-directory: data-sync
+        env:
+          BATCH_ADMITTED: ${{ steps.claim.outputs.admitted }}
+          DRY_RUN: ${{ github.event_name != 'schedule' || steps.claim.outputs.admitted != 'true' }}
+          CHAINALYSIS_CACHE_SHA256: ${{ vars.CHAINALYSIS_CACHE_SHA256 }}
+          CHAINALYSIS_BATCH_BASE64: ${{ secrets.CHAINALYSIS_BATCH_BASE64 }}
+        run: node scripts/stage-chainalysis-batch.js >> "$GITHUB_OUTPUT"
+
       - name: Run daily sync
         id: daily
         if: (github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         timeout-minutes: 27
         working-directory: data-sync
         env:
-          CHAINALYSIS_CACHE_SHA256: ${{ vars.CHAINALYSIS_CACHE_SHA256 }}
+          CHAINALYSIS_BATCH_STATUS: ${{ github.event_name != 'schedule' && 'missing' || steps.batch.outcome == 'success' && steps.batch.outputs.status || 'invalid' }}
+          CHAINALYSIS_BATCH_FILE: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && steps.batch.outcome == 'success' && steps.batch.outputs.status == 'staged' && format('{0}/fidesorigin-chainalysis/chainalysis-sanctions.json', runner.temp) || '' }}
+          CHAINALYSIS_CACHE_SHA256: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && steps.batch.outcome == 'success' && steps.batch.outputs.status == 'staged' && vars.CHAINALYSIS_CACHE_SHA256 || '' }}
           CREATED_AT: ${{ steps.clock.outputs.created }}
           # Only this live step receives the existing signer.
           BACKEND_SYNC_REQUIRED: 'true'
