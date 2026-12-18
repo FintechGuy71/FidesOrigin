@@ -66,7 +66,7 @@ test('preview, fork, different workflow, wrong cron and retries cannot reserve a
   assert.throws(() => slot({ ...manual, MANUAL_LIVE: '' }, clock));
 });
 
-function db({ duplicate, active, changed = 1, prior = false, writable = true } = {}) {
+function db({ at = clock, duplicate, active, changed = 1, prior = false, writable = true } = {}) {
   const operations = [];
   const client = { async query(sql, args) {
     const key = sql.trim().split(/\s+/)[0];
@@ -83,9 +83,9 @@ function db({ duplicate, active, changed = 1, prior = false, writable = true } =
       }
       return { rows: [{ writable }] };
     }
-    if (sql.includes('clock_timestamp()')) return { rows: [{ stamp: new Date(clock) }] };
+    if (sql.includes('clock_timestamp()')) return { rows: [{ stamp: new Date(at) }] };
     if (key === 'INSERT') {
-      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17T00:00:00Z', new Date(clock)]);
+      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17T00:00:00Z', new Date(at)]);
       assert.match(sql, /'started', \$5::timestamptz/);
       assert.match(sql, /ON CONFLICT DO NOTHING/);
       assert.equal(operations.includes('LOCK'), true);
@@ -117,6 +117,20 @@ test('one claimant, no silent retry after a failed, incomplete or unrecognized p
     await assert.rejects(admission(b.client, env));
     assert.equal(b.operations.at(-1), 'ROLLBACK');
   }
+});
+
+test('reserve a full workflow timeout before UTC midnight without blocking a verified skip', async () => {
+  const timeout = Number(workflow.match(/^    timeout-minutes: (\d+)/m)[1]);
+  assert.equal(timeout, 86);
+  const boundary = Date.parse('2026-12-18T00:00:00Z') - timeout * 60000;
+  const late = { at: new Date(boundary).toISOString() };
+  const prior = { at: new Date(boundary - 1).toISOString() };
+  assert.equal((await admission(db(prior).client, env)).admitted, true);
+  const unclaimed = db(late);
+  await assert.rejects(admission(unclaimed.client, env), /UTC midnight/);
+  assert.ok(!unclaimed.operations.includes('INSERT'));
+  assert.equal((await admission(db({ ...late, duplicate: 'published' }).client, env)).admitted, false);
+  assert.equal(slot(env, late.at).day, '2026-12-17');
 });
 
 test('missing completion privileges prevent the first reservation before signing', async () => {

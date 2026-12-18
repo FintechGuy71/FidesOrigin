@@ -67,7 +67,11 @@ async function admission(db, env) {
     // A former manual attempt had a NULL schedule_day. Older publishers
     // could also prepare or activate a release without any attempt row.
     // Both count from UTC midnight, even before the first scheduled wake.
-    const { rowCount } = await db.query(`
+    // Reserve enough time to close before UTC midnight. A previously
+    // published wake can still be verified and skipped after the cutoff.
+    const cutoff = Date.parse(midnight) + (24 * 60 - 86) * 60000;
+    const tooLate = row.stamp.getTime() >= cutoff;
+    const { rowCount } = tooLate ? { rowCount: 0 } : await db.query(`
       INSERT INTO daily_sync_attempts (chain, run_id, schedule_day, status, started_at)
       SELECT $1::varchar(50), $2::text, $3::date, 'started', $5::timestamptz
       WHERE NOT EXISTS (
@@ -91,6 +95,7 @@ async function admission(db, env) {
       [chain, timing.day, midnight]);
       if (rows.length === 1 && verifiedRelease(rows[0], rows[0].run_id)) return { ...timing, admitted: false };
     }
+    if (tooLate) throw Error('Insufficient time before UTC midnight. Do not replay.');
     throw Error('Existing or unresolved attempt. Reconcile without replay.');
   });
 }
