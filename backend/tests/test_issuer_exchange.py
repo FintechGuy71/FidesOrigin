@@ -118,7 +118,7 @@ async def test_issuer_consumes_authenticated_gate_result(
         str(worker),
         # Windows needs SystemRoot for the OS random provider. Never pass database
         # credentials, alert settings, or Node loader overrides to the issuer.
-        env={"SystemRoot": os.environ["SystemRoot"]} if os.name == "nt" else {},
+        env={"SystemRoot": os.environ["SYSTEMROOT"]} if os.name == "nt" else {},
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -153,7 +153,14 @@ async def test_issuer_consumes_authenticated_gate_result(
             process.stdin.close()
             outcome = json.loads(await process.stdout.readline())
             assert await process.wait() == 0
-            assert outcome == {"issued": mode == "healthy", "reserved": mode == "healthy"}
+            accepted = mode == "healthy"
+            assert outcome == {
+                "issued": accepted,
+                "reserved": accepted,
+                "verified": accepted,
+                "replayed": False,
+                "authorized": False,
+            }
     finally:
         if process.returncode is None:
             process.kill()

@@ -186,3 +186,4 @@ jobs:
       - run: pnpm --filter @fintechguy71/on-chain-sdk... install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false
       - run: pnpm --filter @fintechguy71/on-chain-sdk run build
       - run: node --test scripts/verify-credential-pilot.test.mjs
+      - run: node scripts/rehearse-credential-pilot.mjs --lifecycle
