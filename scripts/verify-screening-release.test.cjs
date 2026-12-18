@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { verify } = require('./verify-screening-release.cjs');
 
-function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, authorized, removed, wrongTransfer, conflictingAdvice, reviewOnly, down } = {}) {
+function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, authorized, removed, wrongTransfer, conflictingAdvice, reviewOnly, down, limited, limitedQuery } = {}) {
   const now = Date.now();
   return async raw => {
     if (down) throw Error('literal request URL ' + raw);
@@ -12,8 +12,10 @@ function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, auth
     if (url.pathname === '/health') return Response.json({ status: 'healthy' });
     const q = url.searchParams;
     if (q.get('operation') === 'transfer' && !q.has('asset')) {
+      if (limited) return Response.json({ error: 'Too many requests' }, { status: 429 });
       return Response.json({ code: 'MISSING_CONTEXT' }, { status: 400 });
     }
+    if (limitedQuery) return Response.json({ error: 'Too many requests' }, { status: 429 });
     const s = {
       action: 'review', address: q.get('address'), asset: q.get('asset'), chain: 'sepolia',
       block_hash: '0x' + '1'.repeat(64), block_number: 12345,
@@ -69,6 +71,15 @@ test('old routes, changed scores and unauthorized transfer responses fail deploy
 test('a legitimately delisted fixture stays usable while transfers remain restricted', async () => {
   assert.equal((await verify(mock({ removed: true }))).releaseReady, true);
   await assert.rejects(verify(mock({ wrongTransfer: true })));
+});
+
+test('a rate-limited probe fails with its own cause and never looks like a gateway defect', async () => {
+  await assert.rejects(verify(mock({ limited: true })), /rate limited this probe/);
+  await assert.rejects(verify(mock({ limitedQuery: true })), /rate limited this probe/);
+  await assert.rejects(verify(mock({ limited: true })), (error) => {
+    assert.ok(!/accepts unscoped/.test(error.message));
+    return true;
+  });
 });
 
 const { sample, summarize, releaseWindow, probeStatus } = require('./screening-observations.cjs');

@@ -26,15 +26,19 @@ async function verify(request = fetch) {
   for (const base of routes) {
     const params = new URLSearchParams({ address, chainId: '11155111', operation: 'transfer' });
     const missing = await get(base + '?' + params);
+    // A rate-limited probe is a failed probe. Name that cause instead of
+    // reporting a gateway defect that was never observed.
     assert.ok(missing.status === 400 && (await missing.json()).code === 'MISSING_CONTEXT',
-      'Gateway accepts unscoped transfer screening');
+      missing.status === 429 ? 'Public screening gateway rate limited this probe'
+        : 'Gateway accepts unscoped transfer screening');
     for (const operation of ['transfer', 'screen']) {
       const started = performance.now();
       params.set('operation', operation);
       if (operation === 'transfer') params.set('asset', 'native');
       else params.delete('asset');
       const response = await get(base + '?' + params);
-      assert.equal(response.status, 200, 'Screening unavailable');
+      assert.equal(response.status, 200,
+        response.status === 429 ? 'Public screening gateway rate limited this probe' : 'Screening unavailable');
       const body = await response.json();
       const s = body.screening;
       const fields = operation === 'transfer' ? { operation, asset: 'native' } : { operation };
