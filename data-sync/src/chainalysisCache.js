@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { isAddress, ZeroAddress } = require('ethers');
-const { SOURCE_AUTHORITY } = require('./riskGrading');
+const { SOURCE_AUTHORITY, isLowConfidence } = require('./riskGrading');
 const { parseEvidenceJson } = require('./services/evidenceJson');
 
 const defaultFile = path.join(__dirname, '../cache/chainalysis-sanctions.json');
@@ -17,7 +17,9 @@ function readCache(file = defaultFile, expectedSha256, requireDigest = false) {
   try {
     const info = fs.lstatSync(file);
     if (!info.isFile() || info.size > MAX_BYTES) return { status: 'invalid' };
-    if (requireDigest && !expectedSha256) return { status: 'unverified' };
+    if (requireDigest && (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(expectedSha256))) {
+      return { status: 'unverified' };
+    }
     bytes = fs.readFileSync(file);
     if (bytes.length !== info.size) return { status: 'invalid' };
     if (expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== expectedSha256.toLowerCase()) {
@@ -43,8 +45,8 @@ function readCache(file = defaultFile, expectedSha256, requireDigest = false) {
   if (age > MAX_AGE_MS) return { status: 'stale', fetchedAt };
 
   // 一条未完成、歧义或重复的查询就使整批失效，不能只挑成功部分。
-  const seen = new Set();
-  const addresses = new Set();
+  const addresses = new Map();
+  let positive = 0;
   for (const row of data.results) {
     if (typeof row?.isSanctioned !== 'boolean' || typeof row.address !== 'string' ||
         Object.keys(row).length !== 2 || !row.address.startsWith('0x') ||
@@ -52,36 +54,83 @@ function readCache(file = defaultFile, expectedSha256, requireDigest = false) {
       return { status: 'invalid' };
     }
     const address = row.address.toLowerCase();
-    if (seen.has(address)) return { status: 'invalid' };
-    seen.add(address);
-    if (row.isSanctioned) addresses.add(address);
+    if (addresses.has(address)) return { status: 'invalid' };
+    // Explicit negatives count toward coverage. Missing results never do.
+    addresses.set(address, row.isSanctioned);
+    if (row.isSanctioned) positive++;
   }
   return {
     status: 'ok', fetchedAt, screened: data.results.length,
-    positive: addresses.size, addresses,
+    positive, addresses,
     ...(expectedSha256 ? { bytes } : {}),
   };
 }
 
-function corroborate(sanctionSources, file, { expectedSha256, requireDigest } = {}) {
-  const { addresses, bytes, ...summary } = readCache(file, expectedSha256, requireDigest);
-  if (requireDigest || expectedSha256) summary.digestVerified = Boolean(bytes);
+const liveSources = new Set(['OFAC_SDN_ADVANCED', 'HMT_OFSI', 'OPEN_SANCTIONS']);
+
+function independentListings(sources) {
+  const listings = new Map();
+  if (!Array.isArray(sources)) return listings;
+  for (const row of sources.flat()) {
+    const { address, provenance, riskScore } = row ?? {};
+    // The fetchers emit source, validateBatch emits sources. Require one
+    // independent origin before any merged history or vendor labels enter.
+    const source = row?.source ?? row?.sources?.[0];
+    if (row?.sources !== undefined &&
+        (!Array.isArray(row.sources) || row.sources.length !== 1 || row.sources[0] !== source)) continue;
+    if (!liveSources.has(source) || provenance?.authority !== SOURCE_AUTHORITY[source] ||
+        provenance.category !== 'sanction' || provenance.degraded !== false || row.degraded ||
+        provenance.lowConfidence || isLowConfidence(provenance) || isLowConfidence(row) ||
+        (row.tags !== undefined && (!Array.isArray(row.tags) || row.tags.includes('low_confidence'))) ||
+        !Number.isSafeInteger(riskScore) || riskScore < 0 || riskScore > 100 ||
+        typeof address !== 'string' || !address.startsWith('0x') || !isAddress(address) || address === ZeroAddress) continue;
+    const key = address.toLowerCase();
+    if (!listings.has(key)) listings.set(key, riskScore);
+  }
+  return listings;
+}
+
+function scopeDigest(addresses) {
+  return createHash('sha256').update(JSON.stringify([...addresses].sort())).digest('hex');
+}
+
+function corroborate(sanctionSources, file, { expectedSha256 } = {}) {
+  // Structure-only inspection is confined to the offline CLI on every host.
+  // The caller explicitly passes null when no authorized delivery exists.
+  const { addresses, bytes, ...summary } = file === null
+    ? { status: 'missing' } : readCache(file, expectedSha256, true);
+  const listings = independentListings(sanctionSources);
   const matches = [];
+  summary.digestVerified = Boolean(bytes);
+  summary.eligible = listings.size;
+  summary.scopeSha256 = scopeDigest(listings.keys());
+  summary.coverageComplete = false;
   if (addresses) {
-    for (const { address, riskScore, provenance } of sanctionSources.flat()) {
-      if (provenance?.category !== 'sanction' || provenance.degraded !== false ||
-          provenance.lowConfidence || !['official', 'aggregator'].includes(provenance.authority)) {
-        continue;
+    summary.documentSha256 = expectedSha256.toLowerCase();
+    summary.covered = 0;
+    for (const address of listings.keys()) if (addresses.has(address)) summary.covered++;
+    summary.missing = listings.size - summary.covered;
+    summary.extra = addresses.size - summary.covered;
+    // A trusted file attests to its own batch only. Accept the entire
+    // current scope or none of it, including when counts happen to match.
+    if (!listings.size) summary.status = 'no-eligible';
+    else if (summary.extra) summary.status = 'scope-mismatch';
+    else if (summary.missing) summary.status = 'partial-coverage';
+    else {
+      summary.coverageComplete = true;
+      for (const [address, riskScore] of listings) {
+        if (addresses.get(address) !== true) continue;
+        matches.push({
+          address, riskScore, source: 'Chainalysis', reason: 'Chainalysis screening',
+          provenance: { fetchedAt: summary.fetchedAt, authority: SOURCE_AUTHORITY.Chainalysis },
+        });
       }
-      if (!addresses.delete(address)) continue;
-      matches.push({
-        address, riskScore, source: 'Chainalysis', reason: 'Chainalysis screening',
-        provenance: { fetchedAt: summary.fetchedAt, authority: SOURCE_AUTHORITY.Chainalysis },
-      });
+      if (!matches.length) summary.status = 'no-match';
     }
-    if (!matches.length) summary.status = 'no-match';
   }
   summary.matched = matches.length;
+  summary.matchedSha256 = scopeDigest(matches.map(row => row.address));
+  summary.gap = !summary.coverageComplete || !matches.length;
   return { matches, summary };
 }
 
@@ -103,7 +152,7 @@ function withoutChainalysis(records) {
   });
 }
 
-module.exports = { corroborate, withoutChainalysis };
+module.exports = { corroborate, withoutChainalysis, MAX_AGE_MS };
 
 // 交接仅接受来自独立可信通道的摘要，原样保存已验证的字节和原始时间。
 // 使用新目录，杜绝覆盖已有批次。正式缓存和工作流均不在此处更新。
