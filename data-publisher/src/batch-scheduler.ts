@@ -1,5 +1,7 @@
 import cron, { ScheduledTask } from 'node-cron';
 import { runBatchSync, BatchSyncOptions } from './batch-collector';
+import { config } from './config';
+import { usesDailyRegistry } from './daily-registry';
 import logger from './logger';
 
 /**
@@ -31,6 +33,9 @@ export class BatchScheduler {
       }
       this.isRunning = true;
       try {
+        if (usesDailyRegistry(config.publisher, this.syncOptions.dryRun)) {
+          throw new Error('Scheduled OFAC and ScamSniffer writes belong to the Sepolia daily workflow');
+        }
         const result = await runBatchSync(this.syncOptions);
         logger.info(
           `Batch sync finished: ${result.published} published, ${result.failed} failed`,

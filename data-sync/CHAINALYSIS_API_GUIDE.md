@@ -1,10 +1,10 @@
 # Chainalysis 逐址筛查缓存
 
-每日同步只读取 `data-sync/cache/chainalysis-sanctions.json`。缺少文件时，`sourceHealth.chainalysis` 为 `false`，日志会记录覆盖不足。其他制裁源照常运行。设置 `CHAINALYSIS_API_KEY` 不会生成这个文件。
+每日同步只接受经过独立摘要校验的授权批次。缺少文件时，`sourceHealth.chainalysis` 为 `false`，日志会记录覆盖不足。其他制裁源照常运行。设置 `CHAINALYSIS_API_KEY` 不会生成这个文件。
 
 [Chainalysis 的免费工具公告](https://www.chainalysis.com/blog/sanctions-screening-tools/)介绍的是按地址查询的 API 和预言机。[原申请页面](https://www.chainalysis.com/free-cryptocurrency-sanctions-screening-tools/)现转到 [Address Screening](https://www.chainalysis.com/product/address-screening/)。截至 2026-12-16，未从这些官方资料确认可匿名下载且持续更新的全量地址清单。
 
-[每日工作流](../.github/workflows/daily-sanctions-sync.yml)只负责恢复和保存缓存。[独立筛查脚本](scripts/fetchChainalysisData.js)查询一组固定样本后写入 Prisma，不提供每日缓存。不要用 OFAC、其他供应商的结果或测试地址填补缺口。
+[每日工作流](../.github/workflows/daily-sanctions-sync.yml)通过独立的受控交接步骤处理可选批次。[独立筛查脚本](scripts/fetchChainalysisData.js)查询一组固定样本后写入 Prisma，不提供每日缓存。不要用 OFAC、其他供应商的结果或测试地址填补缺口。
 
 ## 数据来源与授权
 
@@ -66,10 +66,31 @@ node src/chainalysisCache.js --stage /path/to/authorized-snapshot.json "$TRUSTED
 - `results` 至少包含一条记录。地址必须为非零、带 `0x` 前缀的有效 EVM 地址，忽略大小写后不得重复。只有明确命中制裁的结果才可写 `true`。无法确定的状态不得写成 `false`。
 - 任意一条记录不合格都会使整批失效。旧版地址数组、按链分组的对象、附加字段和外部风险分值均不接受。
 
+## 受控交付与正式核验
+
+[日更工作流](../.github/workflows/daily-sanctions-sync.yml)仅在已认领的首次自然运行中允许交付。两个输入各有独立用途。
+
+| 输入 | 用途 |
+|---|---|
+| `CHAINALYSIS_BATCH_BASE64` | 可选的 Actions 机密。授权交付方提供原始 UTF-8 JSON 的标准 Base64，保留所需填充，不插入空白。此处限制为 48,000 个 ASCII 字节，解码后最多 36,000 字节。超出限制必须换用另行审查的受控交付方式，不要裁剪名单。 |
+| `CHAINALYSIS_CACHE_SHA256` | 独立可信渠道核实的原始 JSON 字节 SHA-256，由已有 Actions 变量入口提供。核对的是解码后的原始文件。 |
+
+[GitHub 机密大小限制](https://docs.github.com/en/actions/reference/security/secrets)适用于编码后的内容。只有具备授权的数据交付方和复核方才应配置这两个值。两个字段本身无法证明角色分离或数据来源。若使用授权不涵盖在托管运行器暂存结果，不得配置交付。不要把真实批次提交到版本库、工件、命令行或共享缓存。
+
+交接步骤仅将校验通过的字节以独占方式落在本次运行的私有临时目录。读取时再验摘要、原始时点、结构和本轮范围。工作流不会从共享缓存恢复这一批次。手工预演没有交付权限，预演显示 `missing` 不能用于证明正式配置缺失。离线核验可指定 `CHAINALYSIS_BATCH_FILE` 及独立的 `CHAINALYSIS_CACHE_SHA256`，未指定文件才使用本地默认路径。离线文件读取上限为 16 MiB。
+
 ## 每日同步如何使用
 
-[每日同步](scripts/daily-sync.js)仅对同轮合格的官方或聚合制裁源已确认、且本批 `isSanctioned` 为 `true` 的地址附加 `Chainalysis` 来源标签和筛查时间。静态兜底、低置信度记录、风险情报和历史合并库无法建立交叉确认。该缓存不会单独新增制裁地址、提分或解除制裁。
+[每日同步](scripts/daily-sync.js)先确定本轮三源名单，排除仍待复核的新增地址，再与辅助批次逐一比对。只有独立的实时来源才可纳入范围。低置信、降级及静态记录不能证明本轮覆盖。历史合并库不保留原 Chainalysis 归因。辅助结果不参与成员判定、风险分、链上标签、Merkle 根、交易决策或制裁解除。
 
-从静态 JSON 导入的 OFAC 地址标记为 `STATIC_CACHE`，明确仅来自其他来源的记录会被排除。下载失败后使用的本地 XML 标记为 `OFAC_SDN_ADVANCED_STATIC`，并暂停下架检查。昨日合并库的实时来源也会转为对应的后备标签。这些记录不能单独保留链上的 FATF 周标签。
+| 结果 | 解读 |
+|---|---|
+| `missing`、`unverified`、`digest-mismatch` | 未交付、无独立摘要或原文不符。缺证据不推断为阴性。 |
+| `no-eligible` | 缺少可交叉核验的当前名单。空集不能证明覆盖。 |
+| `partial-coverage`、`scope-mismatch` | 缺地址、含额外地址或范围不可确认。即使两个集合大小相同，成员不同时也拒绝整批。 |
+| `no-match` | 完整范围均有明确阴性，保留 `coverageComplete=true` 及 `gap=true`，不放行或清除名单。 |
+| `ok` | 运行中的批次只有在逐一覆盖本轮所有适用地址、身份与时点检查通过且有正交集时，才可以清除缺口。离线 CLI 的同名状态只证明结构和时效。 |
 
-`summary.chainalysisCache` 区分本批筛查数 `screened`、阳性数 `positive` 和去重后交叉确认数 `matched`。`stats.chainalysis` 等于 `matched`。没有可交叉确认的地址时，状态为 `no-match`，健康位保持 `false`。有效批次只要存在交叉确认即会置为 `true`，不能据此推断完整覆盖。
+统计见 `summary.chainalysisCache`。本轮应查、实际筛查、明确覆盖、漏查和范围外数量分别为 `eligible`、`screened`、`covered`、`missing`、`extra`。未核验的计数保留为空。阳性为 `positive`，可用于交叉确认的数量为 `matched`。与三源完整性、社区健康、撤销完成和签发条件分别核对。
+
+当本轮覆盖完整时，私有清单的 `corroboration` 绑定原始文件、应查集合和正交集的摘要以及最早筛查时点。集合由小写去重地址按 ASCII 升序排列，再取 JSON 数组 UTF-8 的 SHA-256。公开核验报告仅保留状态、时间和计数，不导出这些辅助摘要或明细。该记录描述发布时的检查，不会使历史证据自动变为新鲜。

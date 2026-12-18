@@ -79,6 +79,38 @@ async function planRemovals(contract, entries, sanctioned, prior, now) {
   return { removed, pending, repair };
 }
 
+// This optional, private receipt never contributes to a listing, its score,
+// the authoritative source set or the lifetime of the primary evidence.
+const corroborationFields = [
+  'status', 'fetchedAt', 'documentSha256', 'scopeSha256', 'matchedSha256',
+  'eligible', 'covered', 'screened', 'missing', 'extra', 'matched', 'positive',
+  'coverageComplete', 'digestVerified', 'gap',
+];
+const corroborationWindow = 48 * 60 * 60 * 1000;
+
+function checkCorroboration(manifest) {
+  const r = manifest.corroboration;
+  if (r === undefined) return;
+  const members = addresses(Object.keys(manifest.members));
+  const time = Date.parse(r?.fetchedAt);
+  const age = Date.parse(manifest.evidence_at) - time;
+  const hex = hash => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && !/^0+$/.test(hash);
+  insist(r && Object.keys(r).length === corroborationFields.length &&
+    corroborationFields.every(field => Object.hasOwn(r, field)) &&
+    r.digestVerified === true && r.coverageComplete === true &&
+    Number.isFinite(time) && new Date(time).toISOString() === r.fetchedAt &&
+    age >= 0 && age <= corroborationWindow &&
+    members.length && r.eligible === members.length && r.covered === r.eligible &&
+    r.screened === r.eligible && r.missing === 0 && r.extra === 0 &&
+    Number.isSafeInteger(r.matched) && r.matched >= 0 && r.matched <= r.eligible &&
+    r.positive === r.matched && r.gap === (r.matched === 0) &&
+    r.status === (r.matched ? 'ok' : 'no-match') &&
+    hex(r.documentSha256) && r.scopeSha256 === digest(members) && hex(r.matchedSha256) &&
+    (r.matched === 0) === (r.matchedSha256 === digest([])) &&
+    (r.matched === r.eligible) === (r.matchedSha256 === r.scopeSha256),
+  'invalid corroboration proof');
+}
+
 function planDailyRelease(input) {
   const {
     entries, root, evidenceAt, runId, commit, initialProfiles, review,
@@ -94,8 +126,8 @@ function planDailyRelease(input) {
     const current = initialProfiles.get(row.address.toLowerCase());
     if (!current || fingerprint(current) !== fingerprint(target)) changed.push(row.address);
     const ids = sourceIds(row);
-    insist(ids.length && target.sanctioned && row.sources.every(s =>
-      s === 'Chainalysis' || ids.some(id => sources[id].tag === s)), 'unverified source');
+    insist(ids.length && target.sanctioned && !row.tags.includes('Chainalysis') &&
+      row.sources.every(s => ids.some(id => sources[id].tag === s)), 'unverified source');
     members[row.address.toLowerCase()] = {
       sources: ids, score: target.riskScore, tier: target.tier,
       tags: target.tags.filter(tag => !tag.startsWith('entity:')),
@@ -166,6 +198,17 @@ function planDailyRelease(input) {
     repair: addresses(repair), recovered: input.recovered ?? [],
     risk_only: risk, community,
   };
+  const receipt = input.corroboration;
+  if (receipt?.coverageComplete === true && now - Date.parse(receipt.fetchedAt) <= corroborationWindow) {
+    // Verify the ephemeral positives before discarding their identities. A
+    // plausible count and an arbitrary subset hash are insufficient.
+    insist(Array.isArray(input.corroborationMatches), 'missing corroboration matches');
+    const matches = addresses(input.corroborationMatches);
+    insist(matches.length === receipt.matched && matches.every(a => Object.hasOwn(members, a)) &&
+      digest(matches) === receipt.matchedSha256, 'invalid corroboration matches');
+    manifest.corroboration = Object.fromEntries(corroborationFields.map(k => [k, receipt[k]]));
+    checkCorroboration(manifest);
+  }
   return { manifest, version: digest(manifest), storage: manifest.storage };
 }
 
@@ -177,6 +220,7 @@ function checkRelease(release, now = Date.now()) {
   insist(Date.parse(m.evidence_at) <= now && now < Date.parse(m.expires_at), 'future or expired release');
   insist(m.repair.every(a => m.removed.includes(a)), 'unexpected removal repair');
   addresses([...Object.keys(m.members), ...m.removed, ...m.pending_removals, ...m.review_candidates]);
+  checkCorroboration(m);
   const risk = addresses(m.risk_only);
   const evidence = m.community;
   const observed = Date.parse(evidence?.observed_at);

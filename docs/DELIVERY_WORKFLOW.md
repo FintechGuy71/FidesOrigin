@@ -37,7 +37,7 @@ flowchart TD
 | `apps/web`、`packages/ui` | [CI](../.github/workflows/ci.yml)、[视觉](../.github/workflows/visual-regression.yml)、[性能](../.github/workflows/performance.yml)；Vercel 的 `fidesorigin-website` | 生产别名指向目标提交，根域和 www 可用，四语页面、真实指标、下载与公开查询通过 |
 | `apps/api`、共享库 | 网关测试和 Vercel 的 `fidesorigin-api` 预览；同时核对同库的 `repo` 项目 | 官网转发与独立 API 的状态、字段、时间和计数一致。分别查域名绑定，勿凭项目名猜测流量归属 |
 | `backend` | [Python 测试](../.github/workflows/backend-test.yml)、[Dockerfile](../backend/Dockerfile)，Render 服务 `fidesorigin-backend` 跟踪 `main` 的后台目录 | 部署为 live，核对代码树、健康、就绪和业务样本。未变更后台时允许部署 SHA 不同，见第 5 节 |
-| `data-sync` | [数据库兼容](../.github/workflows/sync-databases.yml)；[自然同步](../.github/workflows/daily-sanctions-sync.yml)每日 07:17 UTC，即北京时间 15:17 | 记录实际触发时间、来源、入库、回执、公开抽样、剩余差异和读取错误 |
+| `data-sync` | [数据库兼容](../.github/workflows/sync-databases.yml)；[自然同步](../.github/workflows/daily-sanctions-sync.yml)每日 UTC 07:17、07:41、08:23 唤醒，一日最多一次实发 | 记录实际触发时间、来源、入库、回执、公开抽样、剩余差异和读取错误 |
 | `data-publisher`、本地服务 | [发布器测试](../.github/workflows/data-publisher-test.yml)、[Windows 服务约定](../deployment/windows/SERVICE_ENV.md) | 单独核实运行实例的版本、最近成功周期、失败重试和业务输出。CI 成功不能证明常驻进程已换版 |
 | `apps/contracts`、`packages/config` | [合约测试](../.github/workflows/contracts-test.yml)；[全量部署](../.github/workflows/deploy-contracts.yml)只支持手动 Sepolia | 区分已有部署、全量新部署和治理升级。验收按第 7 节执行 |
 | `apps/subgraph` | [索引发布](../.github/workflows/deploy-subgraph.yml)由 `main` 上子图目录、工作流自身或 `pnpm-lock.yaml` 变化触发 | Studio 版本 `v-<提交前七位>` 对应目标，索引高度覆盖交易区块，无索引错误，实体与日志一致 |
@@ -113,7 +113,7 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 ## 6. 同步、数据库与数据发布器
 
 1. **确定唯一执行者。** 先核对 GitHub Actions、常驻进程、Kubernetes CronJob 的实际启用情况、网络和锁域。每日同步与定时周任务共用 GitHub 仓库内的并发组。多个实例各自使用本地 Redis 时，不能据此认定跨平台互斥。
-2. **演练。** 在隔离的 `data-sync` 环境用 `node scripts/daily-sync.js --dry-run` 验证抓取、合并、建树和链上差异。手工工作流的 `dry_run` 默认为布尔值 `true`。演练不接收签名或后台写库凭据，且与正式运行分开保存缓存。取消勾选会真实写库和写链。
+2. **演练。** 在隔离的 `data-sync` 环境用 `node scripts/daily-sync.js --dry-run` 验证抓取、合并、建树和链上差异。手工工作流的 `dry_run` 默认为布尔值 `true`。演练不接收签名或后台写库凭据，且与正式运行分开保存缓存。取消勾选会被拒绝。手工运行没有实发入口。
 3. **自然运行。** 查 `main`、`event=schedule`、首次尝试、实际运行时间、提交是否包含修复。逐项核对测试、实发前依赖检查、同步、最终确认和日志上传。预检使用真实写入角色检查数据库权限和公开样本，随后还须核对实际入库结果。手工成功、重跑成功和计划时间分别列出。工作流延迟时按运行 ID 去重。
 4. **业务核对。** 在当次归档 `logs/sync-*.json` 中核对 `dryRun`、各来源健康位、输入与去重数、下架、`backendDb`、`chainDiff` 和 `runtimeVerification`。入库计数是成功批次的输入条数。另查样本更新时间和风险分，注明抽样范围。附加来源缺缓存时标记覆盖缺口。
 5. **验收条件。** 真实运行时数据库成功，chain 与 public 均有未跳过的通过记录，最终差异和读取错误均为 0。再从官网与网关读取业务数据。若只知道作业成功，写“门禁通过”，不要虚构统计数字。独立读取交易和索引见下节。
@@ -123,7 +123,7 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 
 每日同步与 FATF 增量由 GitHub Actions 串行实发。本地周任务使用[独立演练配置](../data-publisher/docker-compose.preview.yml)，启动前设置 `COMPOSE_DISABLE_ENV_FILE=1` 并指定已核验的本地镜像。检查 `/health` 的 `mode=fatf-only`、`dryRun=true`、`readOnly=true` 和本机端口绑定。切换前核对消息积压、待确认记录、旧容器、登录自启和失败重试，避免开启第二个发布端。
 
-1. 先核对来源时间和覆盖。静态名单只作降级证据。[Chainalysis 缓存](../data-sync/CHAINALYSIS_API_GUIDE.md)须有原始时间、完整批次和本轮非降级来源交叉确认。记录筛查数、阳性数和命中数。缺失、过期和零匹配分别记录，不能推断地址安全。
+1. 先核对来源时间和覆盖。静态名单只作降级证据。[Chainalysis 批次](../data-sync/CHAINALYSIS_API_GUIDE.md)须有独立可信摘要、原始时间、明确阴性及阳性，精确覆盖本轮审核后的非降级名单范围。记录筛查数、阳性数和命中数。缺失、过期和零匹配分别记录，不能推断地址安全。
 2. 按地址检查周任务合并前后的制裁状态、评分、等级和来源。连续验证每日、周、再每日的结果，保留有效周标签并检查撤销路径。容器内逐条调用的费用配置仅适用于本地程序。云端批次遵守下节的周预算。
 3. 若另行批准启用第二个写入者，先在 GitHub 设置 `CHAIN_WRITE_REDIS_REQUIRED=true` 和受保护的 `CHAIN_WRITE_REDIS_URL`，并按[周任务说明](../data-publisher/README.md)配置同一 Redis 实例、逻辑库和键。只在隔离环境做双向抢锁、续期、失锁与释放测试。生产任一侧无法验证共享锁时停写。每日演练不占共享锁。
 4. 记录实发意图、哈希和逐笔回执。失锁或回执不明时先对账，禁止重新派发原批。周任务的单笔回执与最终确认分开报告，在两个节点的 finalized 区块覆盖原交易后再核对规范区块、事件和档案。
@@ -165,7 +165,7 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 
 ### 每日同步的自动签名范围
 
-[Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml) 每日 07:17 UTC 调度。仅本仓库 `main` 的首次正式运行使用既有 GitHub Actions 签名配置，核对原地址 `0x5F6Ae278e7a62E64F9F467a91B693f372b84a374`、Sepolia 网络 11155111、合约代码和代理实现。OFAC、HMT、OpenSanctions 均须有有效记录且通过一致性检查。
+[Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml) 每日 UTC 07:17、07:41、08:23 错峰唤醒。[同一 UTC 日最多认领一次](DAILY_FRESHNESS.md)，认领后失败停止，重复唤醒不重签。仅本仓库 `main` 的首次正式运行使用既有 GitHub Actions 签名配置，核对原地址 `0x5F6Ae278e7a62E64F9F467a91B693f372b84a374`、Sepolia 网络 11155111、合约代码和代理实现。OFAC、HMT、OpenSanctions 均须有有效记录且通过一致性检查。
 
 | 合约 | 放行方法 | 参数约束 |
 |---|---|---|

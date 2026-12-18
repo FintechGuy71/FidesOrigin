@@ -3,11 +3,16 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Interface, ZeroAddress, ZeroHash, encodeBytes32String, id, Transaction, Wallet } = require('ethers');
 const { checkContext, makePlan } = require('../src/sepoliaPermissions');
+const backend = require('../scripts/push-to-backend-db');
 const owner = '0x5F6Ae278e7a62E64F9F467a91B693f372b84a374';
 const risk = '0x953f985f38f94d6159c0600d1f15D543895cE896';
 const merkle = '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B';
 const config = { chainId: 11155111, riskRegistryAddress: risk, merkleRegistryAddress: merkle };
 const env = {
+  GITHUB_ACTIONS: 'true',
+  DAILY_CRON: '17 7 * * *',
+  DRY_RUN: 'false', CREATED_AT: '2026-12-18T07:17:00Z',
+  GITHUB_RUN_ID: '304', GITHUB_SHA: 'b'.repeat(40),
   GITHUB_REPOSITORY: 'FintechGuy71/FidesOrigin',
   GITHUB_REF: 'refs/heads/main',
   GITHUB_WORKFLOW_REF:
@@ -16,10 +21,26 @@ const env = {
   GITHUB_RUN_ATTEMPT: '1',
 };
 
+const claim = {
+  chain: 'sepolia', run_id: '304', day: '2026-12-18', status: 'started',
+  started_at: new Date('2026-12-18T07:18:00Z'), finished_at: null, version: null,
+  stamp: new Date('2026-12-18T07:19:00Z'),
+};
+test.beforeEach(t => {
+  t.mock.method(backend, 'withBackend', read => read({ query: async () => ({ rows: [claim] }) }));
+});
+
 test('only the first main workflow attempt on Sepolia may use the original operator', () => {
   checkContext(env, config, owner);
-  checkContext({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, config, owner.toLowerCase());
+  for (const cron of ['17 7 * * *', '41 7 * * *', '23 8 * * *']) {
+    checkContext({ ...env, DAILY_CRON: cron }, config, owner.toLowerCase());
+  }
   for (const changes of [
+    { GITHUB_ACTIONS: 'false' },
+    { GITHUB_EVENT_NAME: 'workflow_dispatch', MANUAL_LIVE: 'true' },
+    { DAILY_CRON: undefined },
+    { DAILY_CRON: '17 7 * * * ' },
+    { DAILY_CRON: '17 3 * * 1' },
     { GITHUB_REPOSITORY: 'fork/repo' },
     { GITHUB_REF: 'refs/heads/topic' },
     { GITHUB_WORKFLOW_REF: 'another' },
@@ -154,6 +175,32 @@ test('a lost shared lock between simulation and signature stops the run without 
   assert.deepEqual(op.recorded, []);
 });
 
+test('a settled or expired claim stops signing or broadcast and cannot be retried', async t => {
+  t.mock.getter(Transaction.prototype, 'from', () => owner);
+  for (const phase of ['intent', 'signed']) {
+    const op = mockOperator();
+    let signatures = 0;
+    const sign = op.signer.signTransaction;
+    op.signer.signTransaction = tx => { signatures++; return sign(tx); };
+    backend.withBackend.mock.mockImplementation(read => read({
+      async query() {
+        if (op.recorded.at(-1)?.phase !== phase) return { rows: [claim] };
+        const change = phase === 'intent'
+          ? { status: 'failed', finished_at: claim.stamp }
+          : { stamp: new Date('2026-12-19T00:00:00Z') };
+        return { rows: [{ ...claim, ...change }] };
+      },
+    }));
+    const p = await createDailyRunner(op.signer, env, config, op.record, async () => {});
+    p.setPlan(entries, root);
+    await assert.rejects(p.runner.sendTransaction(publish), { code: 'SEPOLIA_POLICY' });
+    await assert.rejects(p.runner.sendTransaction(publish), /stopped/);
+    assert.equal(signatures, phase === 'intent' ? 0 : 1);
+    assert.equal(op.recorded.at(-1).phase, phase);
+    assert.equal(op.sent.length, 0);
+  }
+});
+
 test('the actual ethers contract runner simulates a zero-value plan, records a public hash and refuses replay', async t => {
   t.mock.getter(Transaction.prototype, 'from', () => owner);
   const { Contract } = require('ethers');
@@ -282,7 +329,45 @@ test('sanctions sources must pass completeness checks before publishing, scam da
   }
 });
 
-test('a failed delisting stops further submissions and never clears backend data', async () => {
+test('live batches cannot retry a lost RPC response or copy provider data into logs', async () => {
+  const { writeBatchWithRetry, normalizeTarget } = require('../src/chainProfileSync');
+  const output = [];
+  let writes = 0;
+  const contract = {
+    async batchUpdateRiskProfiles() {
+      writes++;
+      throw Error('untrusted-provider-body');
+    },
+  };
+  contract.batchUpdateRiskProfiles.estimateGas = async () => 100000n;
+  const result = await writeBatchWithRetry(contract,
+    [{ entry: entries[0], target: normalizeTarget(entries[0]) }],
+    { failClosed: true, retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 1 }, onLog: msg => output.push(msg) });
+  assert.equal(result.ok, false);
+  assert.equal(result.attempts, 1);
+  assert.equal(writes, 1);
+  assert.doesNotMatch(JSON.stringify({ output, result }), /untrusted-provider-body/);
+});
+
+test('daily root and removal errors never forward the provider body', async t => {
+  const { DailySyncService } = require('../scripts/daily-sync');
+  const output = [];
+  t.mock.method(console, 'error', msg => output.push(msg));
+  const service = new DailySyncService();
+  const fail = async () => { throw Error('untrusted-provider-body'); };
+  service.wallet = {};
+  service.permissions = {};
+  service.merkleContract = { merkleRoot: fail };
+  service.contract = { getSanctionedAddresses: fail };
+  service.primarySourceOk = service.hmtSourceOk = service.openSanctionsOk = true;
+  const result = await service.syncMerkleRoot({ root: id('test') });
+  assert.ok(result.error);
+  assert.equal((await service.syncDelisted(entries, false)).reason, 'read-failed');
+  assert.doesNotMatch(JSON.stringify({ output, result }), /untrusted-provider-body/);
+});
+
+test('a failed delisting stops further submissions and never clears backend data', async t => {
+  t.mock.method(require('dotenv'), 'config', () => ({ parsed: {} }));
   const { DailySyncService } = require('../scripts/daily-sync');
   const service = new DailySyncService();
   service.wallet = {};

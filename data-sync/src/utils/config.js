@@ -5,7 +5,7 @@ const joi = require('joi');
  * 使用 Joi 进行严格的配置校验
  *
  * ⚠️ [2026-10-02 标注] 本文件当前【无任何调用方】（全仓 grep 无 require 本模块；
- *   现役管道 daily-sync.js 只 require('dotenv').config() 读 .env，不走此 schema）。
+ *   现役管道 daily-sync.js 只读取显式进程环境，不走此 schema）。
  *   故此处所有默认值（含下方 aggregation.highRiskThreshold=70 / grayRiskThreshold=40）
  *   都是【死配置】，不影响任何实际行为。
  *

@@ -5,6 +5,7 @@ import { BlockchainPublisher } from './publisher';
 import { ClusterCoordinator } from './cluster-coordinator';
 import { SyncJob, RiskProfile, TxResult } from './types';
 import { config } from './config';
+import { scheduledProfiles } from './daily-registry';
 import logger from './logger';
 
 // ─── Lightweight Promise-based Mutex (replaces boolean lock) ─────────────────
@@ -124,7 +125,7 @@ export class JobScheduler {
 
     // Full sync job
     const fullSyncTask = cron.createTask(config.scheduler.fullSync, async () => {
-      await this.runFullSync();
+      await this.runSyncJob('full', 'scheduled');
     }, {
       timezone: 'UTC',
       noOverlap: true,
@@ -135,7 +136,7 @@ export class JobScheduler {
 
     // Incremental sync job
     const incrementalTask = cron.createTask(config.scheduler.incrementalSync, async () => {
-      await this.runIncrementalSync();
+      await this.runSyncJob('incremental', 'scheduled');
     }, {
       timezone: 'UTC',
       noOverlap: true,
@@ -152,20 +153,21 @@ export class JobScheduler {
    * Run full sync immediately
    */
   async runFullSync(): Promise<SyncJob> {
-    return this.runSyncJob('full', 'full');
+    return this.runSyncJob('full', 'direct');
   }
 
   /**
    * Run incremental sync immediately
    */
   async runIncrementalSync(): Promise<SyncJob> {
-    return this.runSyncJob('incremental', 'incremental');
+    return this.runSyncJob('incremental', 'direct');
   }
 
   /**
    * Execute a sync job with cluster locking
    */
-  private async runSyncJob(type: 'full' | 'incremental', jobId: string): Promise<SyncJob> {
+  private async runSyncJob(type: 'full' | 'incremental', origin: 'scheduled' | 'direct'): Promise<SyncJob> {
+    const jobId = type;
     const release = await this.localMutex.acquire();
     const uniqueJobId = `${type}-${Date.now()}`;
     // [M-7 Fix] 限制单个错误消息长度，防止内存无限增长
@@ -291,6 +293,9 @@ export class JobScheduler {
         });
       }
 
+      if (origin === 'scheduled') {
+        profilesToUpdate = scheduledProfiles(config.publisher, profilesToUpdate);
+      }
       if (profilesToUpdate.length === 0) {
         logger.info('No profiles need updating, skipping publish');
         job.status = 'completed';

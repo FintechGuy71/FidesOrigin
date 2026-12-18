@@ -123,9 +123,6 @@ function saveSanctionsSnapshot(file, rows) {
   }
 }
 
-// Load environment variables from .env file
-require('dotenv').config({ path: path.join(__dirname, '../.env') });
-
 /**
  * @title DailySyncService
  * @notice 每日风险数据同步服务
@@ -138,7 +135,7 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
  * 环境变量:
  *   - OFAC_ADVANCED_URL: OFAC SDN_ADVANCED.XML 主源（fetchOFAC 内读取）
  *   - RPC_URL: 链节点
- *   - PRIVATE_KEY: 部署/更新钱包私钥
+ *   - 预演只读取显式进程环境，不载入项目 .env。签名器仅在正式准入后解析。
  *   - RISK_REGISTRY_ADDRESS: RiskRegistry 合约地址
  */
 
@@ -146,7 +143,6 @@ const CONFIG = {
   rpcUrl: process.env.RPC_URL || 'https://rpc.sepolia.org',
   // [FIX 2026-12-09 P2] chain id 走 env（默认 Sepolia 11155111），init() 会向节点实取并断言。
   chainId: Number(process.env.CHAIN_ID) || 11155111,
-  privateKey: process.env.SYNC_PRIVATE_KEY || process.env.PRIVATE_KEY,
   riskRegistryAddress: process.env.RISK_REGISTRY_ADDRESS || process.env.RISK_REGISTRY_CONTRACT,
   // MerkleRiskRegistry（v3.1.0 现役）：管道建树后推根上链
   merkleRegistryAddress: process.env.MERKLE_REGISTRY_ADDRESS || '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B',
@@ -240,11 +236,12 @@ class DailySyncService {
     if (this.signerFactory) {
       return this.signerFactory({ providerInstance: this.provider });
     }
-    if (CONFIG.privateKey) {
+    const key = process.env.SYNC_PRIVATE_KEY || process.env.PRIVATE_KEY;
+    if (key) {
       if (process.env.NODE_ENV === 'production') {
         throw new Error('Plaintext private keys are forbidden in production; configure AWS KMS instead');
       }
-      return new ethers.Wallet(CONFIG.privateKey, this.provider);
+      return new ethers.Wallet(key, this.provider);
     }
     if (process.env.KMS_PROVIDER === 'aws' || process.env.AWS_KMS_KEY_ID) {
       const { createSigner } = require('../../packages/shared/dist/index.js');
@@ -254,6 +251,7 @@ class DailySyncService {
   }
 
   async init(dryRun = false) {
+    if (!dryRun) await require('../src/dailyAdmission').assertDailyAdmission();
     console.log('🚀 DailySync initializing...');
     
     const rpcUrls = (process.env.RPC_URLS || CONFIG.rpcUrl)
@@ -848,16 +846,43 @@ class DailySyncService {
   loadChainalysisCache(sanctionSources = [], file) {
     const { matches, summary } = corroborate(sanctionSources, file, {
       expectedSha256: process.env.CHAINALYSIS_CACHE_SHA256,
-      requireDigest: process.env.GITHUB_ACTIONS === 'true',
     });
     this.chainalysisCache = summary;
     this.chainalysisOk = matches.length > 0;
-    if (this.chainalysisOk) {
-      console.log(`   🔗 Chainalysis cache: ${summary.matched} matched / ${summary.screened} screened`);
-    } else {
-      console.warn(`   ⚠️ Chainalysis cache ${summary.status} — screening coverage reduced`);
-    }
     return matches;
+  }
+
+  // Restrict optional corroboration to the independent, post-review membership.
+  // Never reintroduce a restored vendor file, or a preview's private input, on Actions.
+  corroborateListings(sources, listings, dryRun) {
+    const env = process.env;
+    const actions = env.GITHUB_ACTIONS === 'true';
+    const live = actions && !dryRun && env.DRY_RUN === 'false' && this.permissions &&
+      require('../src/dailyAdmission').isDailySchedule(env);
+    const staged = live && env.CHAINALYSIS_BATCH_STATUS === 'staged' && env.RUNNER_TEMP &&
+      env.CHAINALYSIS_BATCH_FILE === path.join(env.RUNNER_TEMP, 'fidesorigin-chainalysis', 'chainalysis-sanctions.json');
+    const file = actions ? (staged ? env.CHAINALYSIS_BATCH_FILE : null) :
+      env.CHAINALYSIS_BATCH_FILE || undefined;
+    const members = new Set(listings.map(row => row.address.toLowerCase()));
+    const scope = sources.map(rows => rows.filter(row => members.has(row.address.toLowerCase())));
+    const hits = this.loadChainalysisCache(scope, members.size ? file : null);
+    const batch = this.chainalysisCache;
+    if (!batch) return [];
+    if (live && !staged) {
+      batch.status = ['missing', 'unverified', 'invalid', 'digest-mismatch'].includes(env.CHAINALYSIS_BATCH_STATUS)
+        ? env.CHAINALYSIS_BATCH_STATUS : 'invalid';
+    }
+    // Refuse to count a verified subset when a row lacked trustworthy provenance.
+    if (batch.coverageComplete && batch.eligible !== members.size) {
+      Object.assign(batch, { status: 'scope-mismatch', coverageComplete: false, gap: true, matched: 0 });
+      this.chainalysisOk = false;
+    }
+    if (!this.chainalysisOk) {
+      console.warn(`   ⚠️ Chainalysis ${batch.status} — screening coverage reduced`);
+      return [];
+    }
+    console.log(`   🔗 Chainalysis: ${batch.matched} matched / ${batch.screened} screened`);
+    return hits;
   }
 
   // ========== 4. 合并数据 ==========
@@ -967,7 +992,7 @@ class DailySyncService {
    *   2. 字段不一致 —— 本地/后端库存有 sources 多源归因，链上 tags 却是空数组，
    *      「上链字段与本地存储一致」不成立。
    * 现委托 chainProfileSync：先读链上现状做 diff，只写状态不一致的地址；
-   * 仍受 OFAC 制裁的档案保留 FATF 周标签。批次失败时按指数退避重试。
+   * 仍受 OFAC 制裁的档案保留 FATF 周标签。正式发布失败即停，禁止重签。
    */
   async syncToChain(addresses, dryRun = false, onPlan) {
     if (!this.contract || (!dryRun && !this.wallet)) {
@@ -984,7 +1009,7 @@ class DailySyncService {
       failClosed: Boolean(this.permissions),
       wallet: this.wallet,
       retry: {
-        attempts: CONFIG.retryAttempts,
+        attempts: this.permissions ? 1 : CONFIG.retryAttempts,
         baseDelayMs: CONFIG.retryBaseDelayMs,
         maxDelayMs: CONFIG.retryMaxDelayMs,
       },
@@ -1042,9 +1067,10 @@ class DailySyncService {
         block: receipt.blockNumber,
         gasUsed: receipt.gasUsed.toString(),
       };
-    } catch (e) {
-      console.error(`   ❌ Merkle root push failed: ${e.message}`);
-      return { error: e.message, root: tree.root };
+    } catch {
+      const error = 'Merkle root not verified. Reconcile the original journal.';
+      console.error(error);
+      return { error, root: tree.root };
     }
   }
 
@@ -1103,9 +1129,9 @@ class DailySyncService {
     let onchain;
     try {
       onchain = await this.contract.getSanctionedAddresses();
-    } catch (e) {
+    } catch {
       // 读链失败不猜、不删：告警并跳过（下架是破坏性操作，宁缺毋滥）
-      console.error(`   ❌ 读取链上制裁名单失败：${e.message} —— 跳过下架步骤`);
+      console.error('   ❌ 读取链上制裁名单失败，跳过下架步骤');
       return { skipped: true, reason: 'read-failed' };
     }
 
@@ -1163,9 +1189,10 @@ class DailySyncService {
         if (receipt.status !== 1) throw new Error(`Delist transaction reverted: ${receipt.hash}`);
         console.log(`      ✅ Delisted ${addr} (tx ${receipt.hash})`);
         results.push({ address: addr, hash: receipt.hash, status: receipt.status });
-      } catch (e) {
-        console.error(`      ❌ Delist failed ${addr}: ${e.message}`);
-        results.push({ address: addr, error: e.message });
+      } catch {
+        const error = 'Delisting not verified. Reconcile the original journal.';
+        console.error(error);
+        results.push({ address: addr, error });
         if (this.permissions) break;
       }
     }
@@ -1178,8 +1205,8 @@ class DailySyncService {
       const remaining = await this.contract.getSanctionedAddresses();
       const remainingSet = new Set(remaining.map(a => a.toLowerCase()));
       postWriteRemaining = delisted.filter(addr => remainingSet.has(addr) && !rateLimitedSet.has(addr));
-    } catch (e) {
-      verificationError = e.message;
+    } catch {
+      verificationError = 'Unable to verify remaining sanctions';
     }
     return {
       delisted: delisted.length,
@@ -1290,8 +1317,10 @@ class DailySyncService {
       .filter((s) => s.category === 'sanction' && s.mergeIntoChain)
       .map((s) => withoutChainalysis(fetched[s.id] || []));
     // Chainalysis 仅补充本轮名单的交叉核验归因，不能单独增加地址或提高分数。
-    const chainalysisData = this.loadChainalysisCache(sanctionSources);
-    let merged = this.mergeData([...sanctionSources, localData, chainalysisData]);
+    this.chainalysisOk = false;
+    this.chainalysisCache = undefined;
+    let chainalysisData = [];
+    let merged = this.mergeData([...sanctionSources, localData]);
     // A later risk-only upsert must never replace a sanction or its attribution.
     const sanctioned = new Set(merged.map(row => row.address.toLowerCase()));
     const scamSnifferData = this.scamSnifferOk && this.lastProvenanceSummary.scamSniffer?.consistencyOk
@@ -1323,6 +1352,9 @@ class DailySyncService {
         reviewCandidates = partition.review.length;
       }
     }
+    if (dryRun) {
+      chainalysisData = this.corroborateListings(sanctionSources, reviewCandidates === null ? [] : merged, true);
+    }
     // 3. 构建 Merkle Tree
     let tree = this.permissions ? null : this.buildMerkleTree(merged, dryRun);
     
@@ -1339,6 +1371,7 @@ class DailySyncService {
           await checkContracts(this.provider);
           onchain = await this.contract.getSanctionedAddresses();
           ({ listings: merged, review } = partitionListings(merged, onchain));
+          chainalysisData = this.corroborateListings(sanctionSources, merged, false);
           if (review.length) console.warn(`::warning::${review.length} aggregation-only discoveries await review`);
         }
         if (this.permissions) tree = this.buildMerkleTree(merged, dryRun);
@@ -1350,6 +1383,8 @@ class DailySyncService {
               contract: this.contract, sanctioned: onchain, entries: merged, root: tree.root,
               provider: this.provider, currentRoot: await this.merkleContract.merkleRoot(), batchSize: CONFIG.batchSize,
               evidenceAt: new Date().toISOString(), initialProfiles: profiles, review,
+              corroboration: this.chainalysisCache,
+              corroborationMatches: chainalysisData.map(row => row.address),
               observed: Object.fromEntries(Object.entries(this.lastProvenanceSummary)
                 .map(([id, source]) => [id, source.fetchedAt])),
               riskOnly: scamSnifferData.map(row => row.address),
@@ -1512,7 +1547,12 @@ class DailySyncService {
       duration: Date.now() - startTime,
     };
 
-    const { sendAlert } = require('../src/alertManager');
+    // Only the private manifest can carry digests of the vendor batch and address sets.
+    const sanitized = require('../src/dailyEvidence').syncReport(summary);
+    summary.chainalysisCache = sanitized.chainalysisCache;
+    summary.sourceHealth.chainalysis = sanitized.sourceHealth.chainalysis;
+    summary.stats.chainalysis = sanitized.stats.chainalysis;
+    const sendAlert = dryRun ? async () => {} : require('../src/alertManager').sendAlert;
     const unhealthySources = Object.entries(summary.sourceHealth)
       .filter(([, healthy]) => !healthy).map(([name]) => name);
     if (chainResult.ok === false) {
@@ -1665,8 +1705,9 @@ async function main() {
 
     process.exit(0);
   } catch (e) {
-    if (process.env.GITHUB_ACTIONS === 'true' && !dryRun) {
-      console.error('Daily release stopped. Reconcile the original journal before recovery.');
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      console.error(dryRun ? 'Preview stopped. Check the source and public network status.' :
+        'Daily release stopped. Reconcile the original journal before recovery.');
     } else {
       console.error('\n💥 Fatal error:', e);
     }

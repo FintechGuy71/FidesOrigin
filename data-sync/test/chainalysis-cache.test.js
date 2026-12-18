@@ -8,10 +8,14 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { DailySyncService } = require('../scripts/daily-sync');
+const { corroborate } = require('../src/chainalysisCache');
 
 const address = '0x' + 'a'.repeat(40);
 const other = '0x' + 'b'.repeat(40);
 const extra = '0x' + 'c'.repeat(40);
+const emptyScope = '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945';
+const scopeA = '82aa3df3569418b3979314b25ceb975fbf7657583366e9651799eef8809c35cb';
+const scopeAB = '2868b30ea5c602cdc88078cb048d4b277c257ec55aee6f67d9cf5011063772a5';
 const fetchedAt = new Date(Date.now() - 60000).toISOString();
 const daily = {
   address, source: 'OFAC_SDN_ADVANCED', riskScore: 80,
@@ -26,10 +30,50 @@ function cacheFile(t) {
   return file;
 }
 
+function writeFixture(file, data) {
+  const raw = typeof data === 'string' ? data : JSON.stringify(data);
+  // The fixture acts as the independent delivery system. Never hash the file under test.
+  const digest = createHash('sha256').update(raw).digest('hex');
+  fs.writeFileSync(file, raw);
+  process.env.CHAINALYSIS_CACHE_SHA256 = digest;
+  return digest;
+}
+
+test('local callers cannot turn a structure-only check into live corroboration', t => {
+  const file = cacheFile(t);
+  fs.writeFileSync(file, JSON.stringify(snapshot({ results: [{ address, isSanctioned: true }] })));
+  for (const options of [{}, { requireDigest: false }, { expectedSha256: '' },
+    { expectedSha256: 'not-a-pin' }, { expectedSha256: ['9'.repeat(64)] }]) {
+    const { matches, summary } = corroborate([[daily]], file, options);
+    assert.equal(summary.status, 'unverified');
+    assert.equal(summary.digestVerified, false);
+    assert.deepEqual(matches, []);
+  }
+  const service = new DailySyncService();
+  assert.deepEqual(service.loadChainalysisCache([[daily]], file), []);
+  assert.equal(service.chainalysisOk, false);
+});
+
+test('an explicit null delivery cannot inspect or fall back to any local cache', t => {
+  const file = cacheFile(t);
+  const options = { expectedSha256: '9'.repeat(64) };
+  const missing = corroborate([[daily]], file, options);
+  assert.equal(missing.summary.status, 'missing');
+  assert.equal(missing.summary.scopeSha256, scopeA);
+  assert.equal(missing.summary.gap, true);
+  let reads = 0;
+  for (const method of ['lstatSync', 'statSync', 'readFileSync', 'openSync', 'existsSync']) {
+    t.mock.method(fs, method, () => { reads++; throw Error('unexpected cache access'); });
+  }
+  assert.deepEqual(corroborate([[daily]], null, options), missing);
+  assert.deepEqual(corroborate([[daily]], null), missing);
+  assert.equal(reads, 0);
+});
+
 test('Actions accepts only the independently pinned original cache and never exposes its contents', t => {
   const file = cacheFile(t);
   const service = new DailySyncService();
-  const raw = JSON.stringify(snapshot());
+  const raw = JSON.stringify(snapshot({ results: [{ address, isSanctioned: true }] }));
   process.env.GITHUB_ACTIONS = 'true';
   const read = () => service.loadChainalysisCache([[daily]], file);
   assert.deepEqual(read(), []);
@@ -40,12 +84,19 @@ test('Actions accepts only the independently pinned original cache and never exp
   process.env.CHAINALYSIS_CACHE_SHA256 = createHash('sha256').update(raw).digest('hex');
   assert.deepEqual(read().map(r => r.address), [address]);
   assert.equal(service.chainalysisCache.digestVerified, true);
-  assert.deepEqual(Object.keys(service.chainalysisCache).sort(),
-    ['digestVerified', 'fetchedAt', 'matched', 'positive', 'screened', 'status']);
+  assert.deepEqual(service.chainalysisCache, {
+    digestVerified: true, fetchedAt, matched: 1, positive: 1, screened: 1, status: 'ok',
+    eligible: 1, covered: 1, missing: 0, extra: 0, coverageComplete: true, gap: false,
+    documentSha256: process.env.CHAINALYSIS_CACHE_SHA256, scopeSha256: scopeA, matchedSha256: scopeA,
+  });
   fs.writeFileSync(file, raw + '\n');
   assert.deepEqual(read(), []);
   assert.equal(service.chainalysisCache.status, 'digest-mismatch');
   assert.equal(service.chainalysisOk, false);
+  assert.equal(service.chainalysisCache.documentSha256, undefined);
+  assert.equal(service.chainalysisCache.gap, true);
+  assert.equal(service.chainalysisCache.scopeSha256, scopeA);
+  assert.equal(service.chainalysisCache.matchedSha256, emptyScope);
 });
 
 test('duplicate cache keys cannot turn a partial batch into a positive result', t => {
@@ -55,9 +106,10 @@ test('duplicate cache keys cannot turn a partial batch into a positive result', 
     JSON.stringify(snapshot()).replace('"complete":true', '"complete":false,"complete":true'),
     JSON.stringify(snapshot()).replace('"isSanctioned":true', '"isSanctio\\u006eed":false,"isSanctioned":true'),
   ]) {
-    fs.writeFileSync(file, raw);
+    writeFixture(file, raw);
     assert.deepEqual(service.loadChainalysisCache([[daily]], file), []);
     assert.equal(service.chainalysisOk, false);
+    assert.equal(service.chainalysisCache.status, 'unreadable');
   }
 });
 
@@ -75,9 +127,31 @@ function snapshot(overrides) {
   };
 }
 
+test('a pinned positive cannot hide a partial or different batch, even with identical counts', t => {
+  const file = cacheFile(t);
+  const service = new DailySyncService();
+  const [a, b, c] = snapshot().results;
+  const candidates = [[{ ...daily, address: other }, daily], [{ ...daily, source: 'HMT_OFSI' }]];
+  for (const [results, status, covered, missing, outside] of [
+    [[a], 'partial-coverage', 1, 1, 0],
+    [[a, c], 'scope-mismatch', 1, 1, 1],
+    [[a, b, c], 'scope-mismatch', 2, 0, 1],
+  ]) {
+    const documentSha256 = writeFixture(file, snapshot({ results }));
+    assert.deepEqual(service.loadChainalysisCache(candidates, file), []);
+    assert.equal(service.chainalysisOk, false);
+    assert.deepEqual(service.chainalysisCache, {
+      status, fetchedAt, screened: results.length, positive: results.includes(c) ? 2 : 1,
+      digestVerified: true, scopeSha256: scopeAB, matchedSha256: emptyScope, documentSha256,
+      eligible: 2, covered, missing, extra: outside, matched: 0, coverageComplete: false, gap: true,
+    });
+  }
+});
+
 test('only corroborates fresh daily sanctions without changing scores or the address set', t => {
   const file = cacheFile(t);
-  fs.writeFileSync(file, JSON.stringify(snapshot()));
+  const [a, b] = snapshot().results;
+  const documentSha256 = writeFixture(file, snapshot({ results: [b, a] }));
   const service = new DailySyncService();
   const sources = [[daily, { ...daily, address: other }], [{ ...daily, source: 'HMT_OFSI' }]];
   const matches = service.loadChainalysisCache(sources, file);
@@ -91,14 +165,16 @@ test('only corroborates fresh daily sanctions without changing scores or the add
   });
   assert.equal(service.chainalysisOk, true);
   assert.deepEqual(service.chainalysisCache, {
-    status: 'ok', fetchedAt, screened: 3, positive: 2, matched: 1,
+    status: 'ok', fetchedAt, screened: 2, positive: 1, matched: 1, digestVerified: true,
+    eligible: 2, covered: 2, missing: 0, extra: 0, coverageComplete: true, gap: false,
+    documentSha256, scopeSha256: scopeAB, matchedSha256: scopeA,
   });
 });
 
 test('incomplete, foreign, legacy and malformed files clear prior coverage without a partial merge', t => {
   const file = cacheFile(t);
   const service = new DailySyncService();
-  fs.writeFileSync(file, JSON.stringify(snapshot()));
+  writeFixture(file, snapshot({ results: [{ address, isSanctioned: true }] }));
   assert.equal(service.loadChainalysisCache([[daily]], file).length, 1);
   for (const input of [
     [address], { ethereum: [address] }, null,
@@ -112,12 +188,12 @@ test('incomplete, foreign, legacy and malformed files clear prior coverage witho
       })),
     ].map(row => snapshot({ results: [{ address, isSanctioned: true }, row] })),
   ]) {
-    fs.writeFileSync(file, JSON.stringify(input));
+    writeFixture(file, JSON.stringify(input));
     assert.deepEqual(service.loadChainalysisCache([[daily]], file), []);
     assert.equal(service.chainalysisOk, false);
     assert.equal(service.chainalysisCache.status, 'invalid');
   }
-  fs.writeFileSync(file, '{"source":');
+  writeFixture(file, '{"source":');
   assert.deepEqual(service.loadChainalysisCache([[daily]], file), []);
   assert.equal(service.chainalysisCache.status, 'unreadable');
   fs.unlinkSync(file);
@@ -138,7 +214,7 @@ test('restoring an old cache cannot refresh the original 48-hour window', t => {
     ['2026-03-01 10:00:00', 'invalid'],
     [undefined, 'invalid'],
   ]) {
-    fs.writeFileSync(file, JSON.stringify(snapshot({ fetchedAt: timestamp })));
+    writeFixture(file, snapshot({ fetchedAt: timestamp, results: [{ address, isSanctioned: true }] }));
     const matches = service.loadChainalysisCache([[daily]], file);
     assert.equal(service.chainalysisCache.status, status);
     assert.equal(matches.length, status === 'ok' ? 1 : 0);
@@ -149,7 +225,7 @@ test('restoring an old cache cannot refresh the original 48-hour window', t => {
 test('a positive without a live, independently confirmed sanction cannot establish coverage', t => {
   const file = cacheFile(t);
   const service = new DailySyncService();
-  fs.writeFileSync(file, JSON.stringify(snapshot()));
+  writeFixture(file, snapshot());
   const candidates = [
     { address, source: 'LOCAL_CACHE' },
     { ...daily, source: 'HMT_OFSI_STATIC', provenance: { ...daily.provenance, degraded: true } },
@@ -160,7 +236,46 @@ test('a positive without a live, independently confirmed sanction cannot establi
   ];
   assert.deepEqual(service.loadChainalysisCache([candidates], file), []);
   assert.equal(service.chainalysisOk, false);
+  assert.equal(service.chainalysisCache.status, 'scope-mismatch');
+  assert.equal(service.chainalysisCache.eligible, 1);
+  assert.equal(service.chainalysisCache.extra, 2);
+  writeFixture(file, snapshot({ results: [{ address: other, isSanctioned: false }] }));
+  assert.deepEqual(service.loadChainalysisCache([candidates], file), []);
   assert.equal(service.chainalysisCache.status, 'no-match');
+  assert.equal(service.chainalysisCache.coverageComplete, true);
+  assert.equal(service.chainalysisCache.covered, 1);
+  assert.equal(service.chainalysisCache.matched, 0);
+  assert.equal(service.chainalysisCache.gap, true);
+  assert.equal(service.chainalysisOk, false);
+});
+
+test('only independent online records from the daily source registry define the expected scope', t => {
+  const file = cacheFile(t);
+  const service = new DailySyncService();
+  writeFixture(file, snapshot({ results: [{ address, isSanctioned: true }] }));
+  const excluded = [
+    { ...daily, provenance: { ...daily.provenance, lowConfidence: 'true' } },
+    { ...daily, provenance: { ...daily.provenance, low_confidence: true } },
+    { ...daily, lowConfidence: true }, { ...daily, low_confidence: true },
+    { ...daily, tags: ['low_confidence'] }, { ...daily, metadata: { lowConfidence: true } },
+    { ...daily, tags: { includes: 'invalid' } },
+    { ...daily, source: 'Chainalysis' }, { ...daily, source: 'OFAC_SDN_ADVANCED_STATIC' },
+    { ...daily, sources: ['Chainalysis'] }, { ...daily, source: 'SCAM_SNIFFER' },
+    { ...daily, address: '0x' + '0'.repeat(40) }, { ...daily, address: 'invalid' },
+    { ...daily, source: 'OPEN_SANCTIONS', provenance: { ...daily.provenance, authority: 'official' } },
+  ];
+  for (const row of [null, ...excluded]) {
+    assert.deepEqual(service.loadChainalysisCache([[row]], file), []);
+    assert.equal(service.chainalysisCache.status, 'no-eligible');
+    assert.equal(service.chainalysisCache.eligible, 0);
+    assert.equal(service.chainalysisCache.coverageComplete, false);
+    assert.equal(service.chainalysisCache.gap, true);
+  }
+  const { accepted } = require('../src/provenance').validateBatch([{
+    address, source: 'OPEN_SANCTIONS', riskScore: 80, reason: 'sanction',
+  }], { sourceId: 'openSanctions', fetchedAt });
+  assert.equal(service.loadChainalysisCache([accepted], file).length, 1);
+  assert.equal(service.chainalysisCache.scopeSha256, scopeA);
 });
 
 test('a successful primary OFAC collection excludes addresses found only in old local snapshots', async t => {
@@ -198,7 +313,7 @@ test('the static OFAC import cannot impersonate an online source or relabel vend
   const downloader = require('../src/services/resilientDownload');
   const service = new DailySyncService();
   const file = cacheFile(t);
-  fs.writeFileSync(file, JSON.stringify(snapshot()));
+  writeFixture(file, snapshot());
   t.mock.method(downloader, 'downloadWithResume', async () => { throw Error('offline'); });
   const read = fs.readFileSync;
   const exists = fs.existsSync;
@@ -238,7 +353,7 @@ test('a fresh local XML fallback still requires independent online evidence for 
   const downloader = require('../src/services/resilientDownload');
   const service = new DailySyncService();
   const file = cacheFile(t);
-  fs.writeFileSync(file, JSON.stringify(snapshot()));
+  writeFixture(file, snapshot());
   const xml = '<root><FeatureType ID="345">Digital Currency Address - ETH</FeatureType>'
     + `<Feature FeatureTypeID="345">${address}</Feature></root>`;
   t.mock.method(downloader, 'downloadWithResume', async () => { throw Error('offline'); });
@@ -323,8 +438,11 @@ test('offline staging preserves the trusted bytes, screening time and independen
   assert.equal(fs.readFileSync(staged, 'utf8'), raw);
   assert.deepEqual(fs.readdirSync(dir), ['chainalysis-sanctions.json']);
   const service = new DailySyncService();
-  assert.deepEqual(service.loadChainalysisCache([[daily]], staged).map(row => row.address), [address]);
-  assert.equal(service.chainalysisCache.matched, 1);
+  process.env.CHAINALYSIS_CACHE_SHA256 = digest;
+  const rows = [daily, { ...daily, address: other }, { ...daily, address: extra }];
+  assert.deepEqual(service.loadChainalysisCache([rows], staged).map(row => row.address), [address, extra]);
+  assert.equal(service.chainalysisCache.matched, 2);
+  assert.equal(service.chainalysisCache.matchedSha256, 'a4c68145166078df5a3c599184981e8093d4220c27339c5ce9b0730dec98df53');
   assert.equal(stage().status, 1);
   assert.equal(fs.readFileSync(staged, 'utf8'), raw);
 });

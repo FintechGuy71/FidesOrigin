@@ -127,7 +127,7 @@ test('the per-run archive contains independent check verdicts and counts only', 
   assert.equal(report.stats.unique, 14);
   assert.equal(report.provenance.ofac.input, 6);
   assert.equal(report.chainalysisCache.gap, true);
-  assert.equal(report.chainalysisCache.status, 'no-match');
+  assert.equal(report.chainalysisCache.status, 'invalid');
   assert.equal(report.chainalysisCache.screened, 14);
   assert.equal(report.chainalysisCache.positive, 3);
   assert.equal(report.chainalysisCache.matched, 0);
@@ -145,6 +145,59 @@ test('the per-run archive contains independent check verdicts and counts only', 
     [['chain', true, false], ['public', false, false], ['local', null, true]]);
   assert.doesNotMatch(text, /0x[a-f0-9]{40}|sensitive|postgresql|rejectedSamples|addresses|secret/);
   assert.throws(() => writeSyncReport(summary, { GITHUB_RUN_ID: '../bad' }, dir), /run id/);
+});
+
+test('the public report does not infer complete screening from a positive or expose private commitments', () => {
+  const cache = {
+    status: 'ok', fetchedAt: '2026-12-17T07:00:00.000Z', digestVerified: true,
+    screened: 2, positive: 1, matched: 1, eligible: 2, covered: 2, missing: 0, extra: 0,
+    coverageComplete: true, gap: false, documentSha256: 'a'.repeat(64), scopeSha256: 'b'.repeat(64),
+    matchedSha256: 'c'.repeat(64), addresses: ['0x' + 'd'.repeat(40)],
+  };
+  const input = {
+    timestamp: '2026-12-17T07:17:00.000Z', stats: { merged: 2, chainalysis: 1 },
+    chainalysisCache: cache, sourceHealth: { chainalysis: true },
+  };
+  const report = syncReport(input);
+  assert.deepEqual(report.chainalysisCache, {
+    status: 'ok', fetchedAt: cache.fetchedAt, digestVerified: true, screened: 2, positive: 1, matched: 1,
+    eligible: 2, covered: 2, missing: 0, extra: 0, coverageComplete: true, gap: false,
+  });
+  assert.equal(report.sourceHealth.chainalysis, true);
+  assert.deepEqual(syncReport(report), report);
+  assert.doesNotMatch(JSON.stringify(report), /Sha256|[a-f0-9]{64}|0x[a-f0-9]{40}/);
+  for (const changed of [
+    { coverageComplete: undefined }, { digestVerified: false }, { gap: true }, { gap: 'false' },
+    { missing: 1 }, { covered: 1 },
+    { eligible: 0 }, { extra: 1 }, { screened: 1 }, { positive: 2 }, { positive: -1 }, { matched: 2 },
+    { fetchedAt: null }, { fetchedAt: '2026-12-18T07:00:00.000Z' }, { fetchedAt: '2026-12-15T07:00:00.000Z' },
+  ]) {
+    const rejected = syncReport({ ...input, chainalysisCache: { ...cache, ...changed } });
+    assert.equal(rejected.chainalysisCache.gap, true);
+    assert.equal(rejected.sourceHealth.chainalysis, false);
+    assert.deepEqual(syncReport(rejected), rejected);
+  }
+  assert.equal(syncReport({ ...input, stats: { merged: 2, chainalysis: 0 } }).chainalysisCache.gap, true);
+  for (const [update, status] of [
+    [{ stats: { merged: 3, chainalysis: 1 } }, 'scope-mismatch'],
+    [{ timestamp: '2026-12-19T07:00:00.001Z' }, 'stale'],
+    [{ timestamp: '2026-12-17T06:59:59.999Z' }, 'future'],
+  ]) {
+    const invalid = syncReport({ ...input, ...update });
+    assert.equal(invalid.chainalysisCache.status, status);
+    assert.equal(invalid.chainalysisCache.coverageComplete, false);
+    assert.equal(invalid.chainalysisCache.matched, 0);
+    assert.equal(invalid.stats.chainalysis, 0);
+    assert.equal(invalid.sourceHealth.chainalysis, false);
+    assert.deepEqual(syncReport(invalid), invalid);
+  }
+  for (const status of ['no-eligible', 'scope-mismatch', 'partial-coverage', 'no-match']) {
+    const result = syncReport({ ...input, sourceHealth: { chainalysis: false }, stats: { merged: 2, chainalysis: 0 },
+      chainalysisCache: { ...cache, status, matched: 0, positive: 0, gap: true } });
+    assert.equal(result.chainalysisCache.status, status);
+    assert.equal(result.chainalysisCache.gap, true);
+    assert.equal(result.chainalysisCache.coverageComplete, status === 'no-match');
+  }
 });
 
 test('a preview, missing cache and absent checks are explicitly unverified', () => {

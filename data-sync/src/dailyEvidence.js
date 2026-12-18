@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { writeJsonAtomic } = require('./utils/atomicWrite');
 const { publicIntegrity } = require('./services/sourceIntegrity');
+const { MAX_AGE_MS: screeningWindow } = require('./chainalysisCache');
 
 const sources = ['ofac', 'hmt', 'openSanctions', 'scamSniffer'];
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -14,10 +15,43 @@ const allowed = (value, names) => names.includes(value) ? value : 'unknown';
 const iso = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
   ? new Date(value).toISOString() : null;
 
+// Revalidate the counts at the observation time. The stage and activation
+// reports both pass through this boundary. Private scope digests stay out.
+function publicScreening(summary) {
+  const cache = summary.chainalysisCache ?? {};
+  let status = allowed(cache.status, [
+    'ok', 'missing', 'unverified', 'unreadable', 'digest-mismatch', 'invalid', 'future', 'stale',
+    'no-eligible', 'scope-mismatch', 'partial-coverage', 'no-match',
+  ]);
+  const counts = fields(cache, ['screened', 'positive', 'matched', 'eligible', 'covered', 'missing', 'extra']);
+  const { screened, positive, matched, eligible, covered, missing, extra } = counts;
+  const fetchedAt = iso(cache.fetchedAt);
+  const age = Date.parse(iso(summary.timestamp)) - Date.parse(fetchedAt);
+  if (status === 'ok' || (status === 'no-match' && cache.coverageComplete === true)) {
+    if (!Number.isFinite(age) || fetchedAt !== cache.fetchedAt) status = 'invalid';
+    else if (age < 0) status = 'future';
+    else if (age > screeningWindow) status = 'stale';
+    else if (summary.stats?.merged !== eligible) status = 'scope-mismatch';
+  }
+  const coverageComplete = cache.coverageComplete === true && cache.digestVerified === true &&
+    fetchedAt === cache.fetchedAt && age >= 0 && age <= screeningWindow &&
+    eligible > 0 && screened === eligible && covered === eligible && missing === 0 && extra === 0 &&
+    positive === matched && positive <= screened &&
+    ((status === 'ok' && matched > 0) || (status === 'no-match' && matched === 0));
+  const gap = !coverageComplete || status !== 'ok' || cache.gap !== false ||
+    summary.stats?.chainalysis !== matched || summary.sourceHealth?.chainalysis !== true;
+  if ((gap && status === 'ok') || (status === 'no-match' && !coverageComplete)) status = 'invalid';
+  if (gap && counts.matched !== null) counts.matched = 0;
+  return {
+    status, fetchedAt, digestVerified: flag(cache.digestVerified),
+    coverageComplete: coverageComplete && (status === 'ok' || status === 'no-match'), gap, ...counts,
+  };
+}
+
 // Only these fields may enter the Actions artifact. Do not copy arbitrary
 // source, provider, sample, transaction, SQL or exception data into it.
 function syncReport(summary) {
-  const { chainalysisCache: cache = {}, delist = {}, backendDb: database = {},
+  const { delist = {}, backendDb: database = {},
     runtimeVerification: runtime = {} } = summary;
   const checks = ['chain', 'public', 'local'].map(name => {
     const result = Array.isArray(runtime.checks) && runtime.checks.find(row => row.name === name);
@@ -30,25 +64,23 @@ function syncReport(summary) {
     }
     return check;
   });
-  const cacheStatus = allowed(cache.status,
-    ['ok', 'missing', 'unverified', 'unreadable', 'digest-mismatch', 'invalid', 'future', 'stale', 'no-match']);
+  const chainalysisCache = publicScreening(summary);
+  const stats = fields(summary.stats, [...sources, 'local', 'chainalysis', 'merged', 'unique']);
+  if (chainalysisCache.gap && stats.chainalysis !== null) stats.chainalysis = 0;
+  const sourceHealth = fields(summary.sourceHealth, [...sources, 'chainalysis', 'localCache'], flag);
+  if (sourceHealth.chainalysis === true && chainalysisCache.gap) sourceHealth.chainalysis = false;
   return {
     timestamp: iso(summary.timestamp), dryRun: flag(summary.dryRun),
-    stats: fields(summary.stats, [...sources, 'local', 'chainalysis', 'merged', 'unique']),
+    stats,
     sources: fields(summary.sources, sources),
     sourceIntegrity: Object.fromEntries(['ofac', 'hmt', 'openSanctions'].map(id =>
       [id, publicIntegrity(id, summary.sourceIntegrity?.[id])])),
-    sourceHealth: fields(summary.sourceHealth, [...sources, 'chainalysis', 'localCache'], flag),
+    sourceHealth,
     provenance: Object.fromEntries(sources.map(id => [id, {
       ...fields(summary.provenance?.[id], ['input', 'accepted', 'rejected', 'duplicates', 'previousCount']),
       consistencyOk: flag(summary.provenance?.[id]?.consistencyOk),
     }])),
-    chainalysisCache: {
-      status: cacheStatus, fetchedAt: iso(cache.fetchedAt), digestVerified: flag(cache.digestVerified),
-      gap: cacheStatus !== 'ok' || !count(cache.matched) || cache.digestVerified !== true ||
-        summary.sourceHealth?.chainalysis !== true,
-      ...fields(cache, ['screened', 'positive', 'matched']),
-    },
+    chainalysisCache,
     reviewCandidates: count(summary.reviewCandidates),
     delist: {
       delisted: count(delist.delisted),

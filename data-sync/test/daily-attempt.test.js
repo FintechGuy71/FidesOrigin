@@ -28,7 +28,32 @@ test('late schedule reports lag against 07:17 UTC, never borrows the next day', 
   for (const CREATED_AT of ['', '2026-12-17T07:16:59Z', '2026-12-17T16:00:00Z']) {
     assert.throws(() => slot({ ...env, CREATED_AT }, clock));
   }
-  assert.deepEqual(slot(manual, clock), { day: null, lagSeconds: null });
+});
+
+test('manual dispatches cannot claim or close a release even with the former live flag', async () => {
+  for (const MANUAL_LIVE of ['true', 'false', undefined]) {
+    const caller = { ...manual, MANUAL_LIVE };
+    const { client, operations } = db();
+    assert.throws(() => slot(caller, clock), /Unexpected daily run/);
+    await assert.rejects(admission(client, caller), /Unexpected daily run/);
+    await assert.rejects(finish(client, caller, false), /Unexpected daily run/);
+    await assert.rejects(finish(client, caller, true), /Unexpected daily run/);
+    assert.deepEqual(operations, []);
+  }
+});
+
+test('later wakes cannot claim early and share the 07:17 UTC publication target', () => {
+  for (const [DAILY_CRON, due, early, lagSeconds] of [
+    ['41 7 * * *', '07:41:00', '07:40:59', 1440],
+    ['23 8 * * *', '08:23:00', '08:22:59', 3960],
+  ]) {
+    const at = time => '2026-12-17T' + time + 'Z';
+    const wake = { ...scheduled, DAILY_CRON, CREATED_AT: at(due) };
+    assert.deepEqual(slot(wake, at(due)), { day: '2026-12-17', lagSeconds });
+    assert.throws(() => slot(wake, at(early)));
+    assert.throws(() => slot({ ...wake, CREATED_AT: at(early) }, clock));
+    assert.throws(() => slot(wake, '2026-12-18T08:23:00Z'));
+  }
 });
 
 test('preview, fork, different workflow, wrong cron and retries cannot reserve a live attempt', () => {
@@ -41,7 +66,7 @@ test('preview, fork, different workflow, wrong cron and retries cannot reserve a
   assert.throws(() => slot({ ...manual, MANUAL_LIVE: '' }, clock));
 });
 
-function db({ duplicate, active, changed = 1, prior = false, writable = true } = {}) {
+function db({ at = clock, duplicate, active, changed = 1, prior = false, writable = true } = {}) {
   const operations = [];
   const client = { async query(sql, args) {
     const key = sql.trim().split(/\s+/)[0];
@@ -58,9 +83,9 @@ function db({ duplicate, active, changed = 1, prior = false, writable = true } =
       }
       return { rows: [{ writable }] };
     }
-    if (sql.includes('clock_timestamp()')) return { rows: [{ stamp: new Date(clock) }] };
+    if (sql.includes('clock_timestamp()')) return { rows: [{ stamp: new Date(at) }] };
     if (key === 'INSERT') {
-      assert.deepEqual(args, ['sepolia', env.GITHUB_RUN_ID, '2026-12-17', '2026-12-17', new Date(clock)]);
+      assert.deepEqual(args, ['sepolia', '2026-12-17', '2026-12-17T00:00:00Z', env.GITHUB_RUN_ID, new Date(at)]);
       assert.match(sql, /'started', \$5::timestamptz/);
       assert.match(sql, /ON CONFLICT DO NOTHING/);
       assert.equal(operations.includes('LOCK'), true);
@@ -71,8 +96,13 @@ function db({ duplicate, active, changed = 1, prior = false, writable = true } =
       assert.equal(operations.includes('LOCK'), true);
       return { rowCount: changed };
     }
-    if (sql.includes('FROM daily_sync_attempts')) return { rows: duplicate === 'published' ? [{ status: duplicate }] : [] };
-    if (sql.includes('JOIN daily_sync_outbox')) return { rows: active ? [active] : [] };
+    if (sql.includes('FROM daily_sync_attempts')) {
+      assert.ok(sql.includes('JOIN daily_sync_outbox'));
+      if (args[3] === env.GITHUB_RUN_ID) return { rows: active ? [active] : [] };
+      const manifest = { chain: 'sepolia', run_id: '12345', commit: 'b'.repeat(40) };
+      return { rows: duplicate === 'published'
+        ? [{ run_id: manifest.run_id, manifest, version: digest(manifest) }] : [] };
+    }
     return { rows: [] };
   } };
   return { client, operations };
@@ -90,6 +120,24 @@ test('one claimant, no silent retry after a failed, incomplete or unrecognized p
   }
 });
 
+test('reserve a full workflow timeout before UTC midnight without blocking a verified skip', async () => {
+  const timeout = Number(workflow.match(/^    timeout-minutes: (\d+)/m)[1]);
+  assert.equal(timeout, 86);
+  const boundary = Date.parse('2026-12-18T00:00:00Z') - timeout * 60000;
+  const late = { at: new Date(boundary).toISOString() };
+  const prior = { at: new Date(boundary - 1).toISOString() };
+  assert.equal((await admission(db(prior).client, env)).admitted, true);
+  const unclaimed = db(late);
+  await assert.rejects(admission(unclaimed.client, env), /UTC midnight/);
+  assert.ok(!unclaimed.operations.includes('INSERT'));
+  assert.equal((await admission(db({ ...late, duplicate: 'published' }).client, env)).admitted, false);
+  const unresolved = db({ ...late, duplicate: 'started' });
+  await assert.rejects(admission(unresolved.client, env), /UTC midnight/);
+  assert.ok(!unresolved.operations.includes('INSERT'));
+  assert.equal(unresolved.operations.at(-1), 'ROLLBACK');
+  assert.equal(slot(env, late.at).day, '2026-12-17');
+});
+
 test('missing completion privileges prevent the first reservation before signing', async () => {
   const a = db({ writable: false });
   await assert.rejects(admission(a.client, env), /privileges/);
@@ -101,6 +149,7 @@ test('success requires active manifest, correct run, revision and content hash, 
   const manifest = { run_id: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA, chain: 'sepolia' };
   const version = digest(manifest);
   assert.equal(await finish(db({ active: { manifest, version } }).client, env, true), 'published');
+  await assert.rejects(finish(db({ active: { manifest, version }, changed: 0 }).client, env, true), /Ambiguous/);
   for (const active of [null, {manifest, version:'f'.repeat(64)},
     ...[{...manifest,run_id:'123'},{...manifest,commit:'b'.repeat(40)}].map(m => ({ manifest:m, version:digest(m) }))]) {
     await assert.rejects(finish(db({ active }).client, env, true));
@@ -117,11 +166,16 @@ test('the admission and close steps cannot access the signing key, previews bypa
   const run = find('Run daily sync');
   assert.ok(claim && close && steps.indexOf(claim) < steps.indexOf(run) && steps.indexOf(run) < steps.indexOf(close));
   for (const s of [claim, close]) assert.doesNotMatch(s, /PRIVATE_KEY|SIGNER|CHAIN_WRITE|SEPOLIA_RPC/);
-  assert.match(claim, /github.event.inputs.dry_run == 'false'/);
+  assert.match(claim, /if: github\.event_name == 'schedule'\s*$/m);
+  assert.doesNotMatch(workflow, /MANUAL_LIVE|dry_run\s*==\s*'false'/);
   assert.match(run, /if:.*steps\.claim\.outputs\.admitted == 'true'.*inputs\.dry_run == true/);
   assert.match(close, /always\(\).*steps\.claim\.outputs\.admitted == 'true'/);
   assert.match(close, /steps\.activate\.outcome == 'success'/);
   assert.match(run, /CHAINALYSIS_CACHE_SHA256: .*vars\.CHAINALYSIS_CACHE_SHA256/);
   assert.ok(workflow.includes('queue: max'));
-  for (const [, cron] of workflow.matchAll(/- cron: '([^']+)'/g)) assert.ok(slot({ ...env, DAILY_CRON: cron }, clock).day);
+  const wakes = Array.from(workflow.matchAll(/- cron: '([^']+)'/g), match => match[1]);
+  assert.deepEqual(wakes, ['17 7 * * *', '41 7 * * *', '23 8 * * *']);
+  for (const DAILY_CRON of wakes) {
+    assert.equal(slot({ ...env, DAILY_CRON, CREATED_AT: clock }, clock).day, '2026-12-17');
+  }
 });

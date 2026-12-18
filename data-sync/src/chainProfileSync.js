@@ -329,6 +329,11 @@ async function writeBatchWithRetry(contract, batch, opts = {}) {
         skippedDetails,
       };
     } catch (e) {
+      if (opts.failClosed && !submitted) {
+        // A missing RPC response does not prove the write did not happen.
+        // Keep untrusted node responses and signed bytes out of the logs.
+        return { ok: false, attempts: attempt, error: 'Batch stopped. Reconcile the original journal.' };
+      }
       if (submitted || e.code === 'SEPOLIA_POLICY') {
         const reverted = e.receipt?.status === 0 || e.message?.startsWith('tx reverted');
         return { ok: false, attempts: attempt, hash: submitted,

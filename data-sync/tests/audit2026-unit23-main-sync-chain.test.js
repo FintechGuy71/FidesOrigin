@@ -352,10 +352,11 @@ test('P2-12: 不再依赖未安装的 @openzeppelin/merkle-tree，也不再读 v
 
 // ============ P2-13 / P3-1 调度器 ============
 
-test('P2-13/P3-1: 重试间隔、时区字段与日志轮转', () => {
+test('P2-13/P3-1: 预演失败不重跑、时区字段与日志轮转', () => {
   const src = code('scripts/daily-sync-scheduler.js');
-  assert.match(src, /DAILY_SYNC_RETRY_DELAY_MS \|\| 70 \* 60 \* 1000/);
-  assert.doesNotMatch(src, /DAILY_SYNC_RETRY_DELAY_MS \|\| 15 \* 60 \* 1000/);
+  assert.match(src, /const maxAttempts = 1;/);
+  assert.doesNotMatch(src, /DAILY_SYNC_(?:RETRY_DELAY_MS|MAX_ATTEMPTS)/);
+  assert.match(src, /'daily-sync\.js'\), '--dry-run'/);
   assert.doesNotMatch(src, /Asia\/Shanghai/);
   assert.match(src, /Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/);
   assert.match(src, /rotateLogIfNeeded\(\);/);

@@ -2,11 +2,11 @@ name: Daily Sanctions Sync
 
 # 每日从 OFAC 官方 SDN_ADVANCED.XML 拉取最新 ETH 制裁名单，
 # 构建 Merkle Tree，并批量更新链上 RiskRegistry 风险档案。
-# 手动触发：Actions → Daily Sanctions Sync → Run workflow（可选 dry-run）。
+# 手动触发仅可预演。正式签名只允许当天首次认领成功的定时任务。
 
 on:
   schedule:
-    # 每日 07:17 UTC。
+    # 每日 07:17 UTC，07:41 和 08:23 补充唤醒。三个入口共用同一 UTC 日期的认领。
     #
     # 原为 03:47 UTC —— 与 k8s 侧的 fidesorigin-batch-sync CronJob 撞时间窗：
     # k8s/cronjob.yaml 的 schedule 是 '30 3 * * *'、activeDeadlineSeconds: 7200，
@@ -23,10 +23,12 @@ on:
     #
     # 外部实发实例接入前需配置同一 CHAIN_WRITE_REDIS_URL 和必需开关。
     - cron: '17 7 * * *'
+    - cron: '41 7 * * *'
+    - cron: '23 8 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
-        description: '只拉取、建树和预演，不签名或写库'
+        description: '仅允许预演。取消勾选将拒绝运行。'
         required: false
         default: true
         type: boolean
@@ -46,16 +48,26 @@ concurrency:
   queue: max
 
 jobs:
+  reject-manual-write:
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run != true
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject manual publication
+        run: |
+          echo "::error::Manual publication is disabled. Keep dry_run enabled for a preview."
+          exit 1
+
   sync:
     # Live jobs use the main revision once. Recovery checks existing hashes.
     if: >-
       github.repository == 'FintechGuy71/FidesOrigin' &&
       github.ref == 'refs/heads/main' &&
-      (github.run_attempt == '1' || inputs.dry_run == true)
+      ((github.event_name == 'schedule' && github.run_attempt == '1') ||
+      (github.event_name == 'workflow_dispatch' && inputs.dry_run == true))
     runs-on: ubuntu-latest
     env:
       DAILY_CRON: ${{ github.event.schedule || '' }}
-      MANUAL_LIVE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'false' }}
     # 认领及记录 3 分钟、预检 3 分钟、同步 27 分钟、终局 30 分钟、发布 8 分钟，另留 15 分钟安装、测试和上传。
     timeout-minutes: 86
     # 真实写入必须持锁，演练不连接 Redis。服务容器仅供本次作业使用。
@@ -98,7 +110,7 @@ jobs:
 
       - name: Verify live run creation time
         id: clock
-        if: github.event_name == 'schedule' || github.event.inputs.dry_run == 'false'
+        if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -111,7 +123,7 @@ jobs:
 
       - name: Reserve one daily attempt
         id: claim
-        if: github.event_name == 'schedule' || github.event.inputs.dry_run == 'false'
+        if: github.event_name == 'schedule'
         timeout-minutes: 1
         working-directory: data-sync
         env:
@@ -129,7 +141,7 @@ jobs:
       # key 用 run_id 保证每轮写入新缓存（actions/cache 的 key 不可覆盖），
       # 演练可以读取正式基线，保存时使用另一前缀，避免覆盖后续正式同步的基线。
       - name: Restore/Save data-sync cache
-        if: steps.claim.outputs.admitted == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
+        if: (github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 [pin]
         with:
           path: |
@@ -140,15 +152,15 @@ jobs:
             data-sync/cache/ofac-eth-source.txt
             data-sync/cache/ofac-crypto-sanctions.json
             data-sync/cache/risk-database.json
-            data-sync/cache/chainalysis-sanctions.json
-          key: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && 'sanctions-cache' || 'sanctions-preview' }}-${{ github.run_id }}
+          key: ${{ github.event_name == 'schedule' && 'sanctions-cache' || 'sanctions-preview' }}-${{ github.run_id }}
           restore-keys: |
             sanctions-cache-
 
       # [P3] 测试门禁：解析/抓取逻辑回归测试不过就不写链
       # （防 CSV 表头偏移、空行语义错位这类"静默丢数据"回归直接污染生产）
       - name: Run data-sync tests
-        if: steps.claim.outputs.admitted == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
+        id: tests
+        if: (github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         working-directory: data-sync
         # [AUDIT 2026-12-09 P1] 测试步此前未导出 DATABASE_URL，Prisma 客户端无法定位库。
         env:
@@ -156,49 +168,66 @@ jobs:
         run: npm test
 
       - name: Check live dependencies
-        if: steps.claim.outputs.admitted == 'true' && (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false')
+        id: preflight
+        if: github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true'
         timeout-minutes: 3
         working-directory: data-sync
         env:
           BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
         run: node scripts/check-live-readiness.js
 
+      # Only this step receives the encoded secret. Hand off a private file on success.
+      - name: Stage optional Chainalysis batch
+        id: batch
+        if: github.event_name == 'schedule' && github.run_attempt == '1' && steps.claim.outcome == 'success' && steps.claim.outputs.admitted == 'true' && steps.preflight.outcome == 'success'
+        continue-on-error: true
+        working-directory: data-sync
+        env:
+          BATCH_ADMITTED: ${{ steps.claim.outputs.admitted }}
+          DRY_RUN: ${{ github.event_name != 'schedule' || steps.claim.outputs.admitted != 'true' }}
+          CHAINALYSIS_CACHE_SHA256: ${{ vars.CHAINALYSIS_CACHE_SHA256 }}
+          CHAINALYSIS_BATCH_BASE64: ${{ secrets.CHAINALYSIS_BATCH_BASE64 }}
+        run: node scripts/stage-chainalysis-batch.js >> "$GITHUB_OUTPUT"
+
       - name: Run daily sync
         id: daily
-        if: steps.claim.outputs.admitted == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
+        if: (github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         timeout-minutes: 27
         working-directory: data-sync
         env:
-          CHAINALYSIS_CACHE_SHA256: ${{ vars.CHAINALYSIS_CACHE_SHA256 }}
+          CHAINALYSIS_BATCH_STATUS: ${{ github.event_name != 'schedule' && 'missing' || steps.batch.outcome == 'success' && steps.batch.outputs.status || 'invalid' }}
+          CHAINALYSIS_BATCH_FILE: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && steps.batch.outcome == 'success' && steps.batch.outputs.status == 'staged' && format('{0}/fidesorigin-chainalysis/chainalysis-sanctions.json', runner.temp) || '' }}
+          CHAINALYSIS_CACHE_SHA256: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && steps.batch.outcome == 'success' && steps.batch.outputs.status == 'staged' && vars.CHAINALYSIS_CACHE_SHA256 || '' }}
+          CREATED_AT: ${{ steps.clock.outputs.created }}
           # Only this live step receives the existing signer.
           BACKEND_SYNC_REQUIRED: 'true'
           CHAIN_ID: '11155111'
           NODE_ENV: development
-          RPC_URL: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com' }}
+          RPC_URL: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && secrets.SEPOLIA_RPC || 'https://ethereum-sepolia-rpc.publicnode.com' }}
           KMS_PROVIDER: local
-          ALLOW_LOCAL_SIGNER: 'true'
-          SYNC_PRIVATE_KEY: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.DEPLOYER_PRIVATE_KEY || '' }}
+          ALLOW_LOCAL_SIGNER: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' }}
+          SYNC_PRIVATE_KEY: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && secrets.DEPLOYER_PRIVATE_KEY || '' }}
           # 本地 Redis 仅作单写入者的兜底。演练不注入跨平台锁的凭据。
           REDIS_URL: redis://127.0.0.1:6379
-          CHAIN_WRITE_REDIS_URL: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.CHAIN_WRITE_REDIS_URL || '' }}
+          CHAIN_WRITE_REDIS_URL: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && secrets.CHAIN_WRITE_REDIS_URL || '' }}
           CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
           RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
           # [D-1] Merkle 根上链目标合约（v3.1.0 MerkleRiskRegistry）。引号必须——YAML 会把 0x 开头解析成 int。
           MERKLE_REGISTRY_ADDRESS: '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B'
-          DRY_RUN: ${{ github.event_name != 'schedule' && github.event.inputs.dry_run != 'false' }}
-          BACKEND_DATABASE_URL: ${{ (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') && secrets.BACKEND_DATABASE_URL || '' }}
+          DRY_RUN: ${{ github.event_name != 'schedule' || steps.claim.outputs.admitted != 'true' }}
+          BACKEND_DATABASE_URL: ${{ github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && secrets.BACKEND_DATABASE_URL || '' }}
         run: |
-          if [ "$DRY_RUN" = "true" ]; then
-            node scripts/daily-sync.js --dry-run
-          else
+          if [ "$DRY_RUN" = "false" ]; then
             node scripts/daily-sync.js
+          else
+            node scripts/daily-sync.js --dry-run
           fi
 
       - name: Verify Sepolia finality
         id: finality
         if: >-
-          ${{ !cancelled() && steps.claim.outputs.admitted == 'true' && steps.daily.outcome != 'skipped' &&
-          (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') }}
+          ${{ !cancelled() && github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' &&
+          steps.daily.outcome != 'skipped' }}
         timeout-minutes: 30
         working-directory: data-sync
         env:
@@ -209,8 +238,8 @@ jobs:
       - name: Activate the finalized daily release
         id: activate
         if: >-
-          ${{ success() && steps.daily.outcome == 'success' && steps.finality.outcome == 'success' &&
-          (github.event_name == 'schedule' || github.event.inputs.dry_run == 'false') }}
+          ${{ success() && github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' &&
+          steps.daily.outcome == 'success' && steps.finality.outcome == 'success' }}
         timeout-minutes: 8
         working-directory: data-sync
         env:
@@ -224,13 +253,41 @@ jobs:
         run: node scripts/publish-daily.js
 
       - name: Record daily attempt outcome
-        if: always() && steps.claim.outputs.admitted == 'true'
+        id: finish
+        if: always() && github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true'
         timeout-minutes: 2
         working-directory: data-sync
         env:
           BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
           PUBLICATION_VERIFIED: ${{ steps.daily.outcome == 'success' && steps.finality.outcome == 'success' && steps.activate.outcome == 'success' }}
         run: node scripts/daily-attempt.js finish
+
+      # Preserve the difference between an acknowledged skip and an unknown claim.
+      - name: Record scheduled wake evidence
+        if: always() && github.event_name == 'schedule'
+        env:
+          CREATED_AT: ${{ steps.clock.outputs.created }}
+          CLOCK: ${{ steps.clock.outcome }}
+          CLAIM: ${{ steps.claim.outcome }}
+          ADMITTED: ${{ steps.claim.outputs.admitted }}
+          TESTS: ${{ steps.tests.outcome }}
+          PREFLIGHT: ${{ steps.preflight.outcome }}
+          SYNC: ${{ steps.daily.outcome }}
+          FINALITY: ${{ steps.finality.outcome }}
+          ACTIVATE: ${{ steps.activate.outcome }}
+          FINISH: ${{ steps.finish.outcome }}
+        run: |
+          mkdir -p data-sync/logs
+          node <<'NODE' > data-sync/logs/daily-wake.json
+          const e = process.env;
+          console.log(JSON.stringify({
+            run_id: e.GITHUB_RUN_ID, cron: e.DAILY_CRON, created_at: e.CREATED_AT || null,
+            clock: e.CLOCK, claim: e.CLAIM,
+            admitted: e.ADMITTED === 'true' ? true : e.ADMITTED === 'false' ? false : null,
+            tests: e.TESTS, preflight: e.PREFLIGHT, sync: e.SYNC,
+            finality: e.FINALITY, activate: e.ACTIVATE, finish: e.FINISH
+          }));
+          NODE
 
       - name: Upload sync logs
         if: always()
@@ -242,6 +299,7 @@ jobs:
             data-sync/logs/sepolia-finality.json
             data-sync/logs/daily-publication.json
             data-sync/logs/daily-preview.json
+            data-sync/logs/daily-wake.json
             data-sync/logs/sync-${{ github.run_id }}.json
           retention-days: 30
           if-no-files-found: warn
