@@ -208,6 +208,15 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 | `BATCH_SYNC_DAYS` | 增量窗口天数，默认 `7` |
 | `BATCH_SYNC_DRY_RUN` | `=true` 走干运行 |
 
+#### Sepolia 自动名单发布的边界
+
+仅在目标链为 `11155111`、登记地址经 ethers 规范化后为 `0x953f985f38f94d6159c0600d1f15D543895cE896` 且本次需要实发时，以下自动入口将重叠的名单更新留给[日更工作流](../.github/workflows/daily-sanctions-sync.yml)。
+
+- `BatchScheduler` 的自动批处理只涉及 OFAC 和 ScamSniffer，触发时直接拒绝，记录错误，不启动批量发布。
+- `JobScheduler` 的定时全量、增量任务和 Kubernetes 的 `scripts/batch-sync.ts` 会在发布前排除含 `OFAC-SDN` 或 `OpenSanctions` 的档案。同一地址有多个来源时，排除整条合并档案，保留其他地址的独立更新。全部待写档案被排除时，任务明确失败，不提交空批次，也不将被排除的档案送入重试队列。
+
+预演、实时队列、人工直接调用和独立 FATF 周任务保留原有行为。此保护只覆盖使用新版代码的自动入口。Kubernetes 模板固定镜像摘要，实际链和地址取决于部署配置。仓库改动不会替换已部署镜像，也无法限制此前运行的旧实例。
+
 ### FATF
 
 | 变量 | 说明 |

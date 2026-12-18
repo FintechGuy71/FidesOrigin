@@ -6,6 +6,7 @@ import { DataCollector } from '../src/collector';
 import { DataProcessor } from '../src/processor';
 import { BlockchainPublisher } from '../src/publisher';
 import { config } from '../src/config';
+import { scheduledProfiles, usesDailyRegistry } from '../src/daily-registry';
 import logger from '../src/logger';
 
 async function main(): Promise<void> {
@@ -20,7 +21,10 @@ async function main(): Promise<void> {
     const processor = new DataProcessor();
     const publisher = new BlockchainPublisher(config.publisher);
 
-    await publisher.initialize();
+    // initialize() also starts a queue consumer. On the daily registry first
+    // determine whether this one-shot job has any independent work.
+    const deferInitialization = usesDailyRegistry(config.publisher);
+    if (!deferInitialization) await publisher.initialize();
 
     // Collect data from all enabled sources
     logger.info('Collecting data from sources...');
@@ -37,8 +41,9 @@ async function main(): Promise<void> {
 
     // Process and deduplicate
     logger.info('Processing risk profiles...');
-    const profiles = await processor.process(rawData);
+    const profiles = scheduledProfiles(config.publisher, await processor.process(rawData));
     logger.info(`Processed ${profiles.length} unique profiles`);
+    if (deferInitialization) await publisher.initialize();
 
     // Get on-chain state for delta
     logger.info('Fetching on-chain state...');
