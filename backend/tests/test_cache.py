@@ -12,6 +12,7 @@ import pytest_asyncio
 from fakeredis.aioredis import FakeRedis
 
 from app.cache import Cache
+from app.config import get_settings
 from app.services.cache_service import CacheService
 
 
@@ -238,17 +239,20 @@ class TestCacheConnection:
     """缓存连接测试"""
 
     @pytest.mark.asyncio
-    async def test_connect_and_close(self, fake_redis: FakeRedis) -> None:
-        """测试连接和关闭。
-
-        [2026-09-20] 原实现 try/except + pytest.skip("Redis not available")，
-        在 CI（无 Redis 服务）恒被跳过。改为注入 fakeredis：patch redis.Redis
-        返回 fake 客户端，真实验证 connect/close 的状态迁移与 L1/L2 读写往返。
-        """
-
-        with patch("app.services.cache_service.redis.Redis", return_value=fake_redis):
+    @pytest.mark.parametrize("url", [None, "redis://127.0.0.1:1/0"])
+    async def test_connect_and_close(
+        self, fake_redis: FakeRedis, monkeypatch: pytest.MonkeyPatch, url: str | None
+    ) -> None:
+        """Inject both constructors so a workstation URL can never redirect this test."""
+        monkeypatch.setattr(get_settings(), "REDIS_URL", url)
+        with (
+            patch("app.services.cache_service.redis.Redis", return_value=fake_redis) as direct,
+            patch("app.services.cache_service.redis.from_url", return_value=fake_redis) as by_url,
+        ):
             service = CacheService()
             await service.connect()
+            assert direct.call_count == int(url is None)
+            assert by_url.call_count == int(url is not None)
             assert service._redis is not None, "connect 后 _redis 应已建立"
 
             # 连接后可经 redis 属性访问，且 L2 读写往返生效

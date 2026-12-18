@@ -163,6 +163,49 @@ test('percentiles use nearest rank within each path, operation and cache class',
   assert.ok(groups.some(g => g.samples === 1 && g.cache === 'HIT' && g.p95ms === 20));
 });
 
+test('summaries reject contradictory evidence and never split the same reading across caches', async () => {
+  const ready = await sample(mock());
+  for (const invalid of [
+    { ...ready, window: { state: 'expired', secondsRemaining: 0 } },
+    { ...ready, releaseReady: false, window: { state: 'current', secondsRemaining: 99 } },
+    { ...ready, protocolReady: false, releaseReady: false, readings: [] },
+    { ...ready, readings: [...ready.readings.slice(0, 3), { ...ready.readings[0], cache: 'MISS' }] },
+    { ...ready, readings: { length: 4 } },
+  ]) assert.throws(() => summarize([invalid]));
+  const request = mock();
+  const lower = await sample(async url => {
+    const response = await request(url);
+    response.headers.set('x-vercel-cache', 'hit');
+    return response;
+  });
+  assert.ok(lower.readings.length === 4 && lower.readings.every(row => row.cache === 'HIT'));
+});
+
+test('a scheduled watch binds success and failure to a first-attempt run, revision and precise cron', async () => {
+  const { watch } = require('./screening-observations.cjs');
+  const env = {
+    GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'schedule', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_RUN_ID: '123', GITHUB_SHA: 'a'.repeat(40), GITHUB_REF: 'refs/heads/main',
+    GITHUB_REPOSITORY: 'FintechGuy71/FidesOrigin', SCREENING_CRON: '53 7 * * *',
+    GITHUB_WORKFLOW_REF: 'FintechGuy71/FidesOrigin/.github/workflows/screening-freshness.yml@refs/heads/main',
+    GITHUB_TOKEN: 'never-retain',
+  };
+  for (const down of [true, false]) {
+    const record = await watch(mock({ down }), env);
+    assert.equal(record.protocolReady, !down);
+    assert.ok(Date.parse(record.watch.finishedAt) >= Date.parse(record.at));
+    assert.deepEqual(record.watch, {
+      runId: '123', sha: env.GITHUB_SHA, cron: '53 7 * * *', finishedAt: record.watch.finishedAt,
+    });
+    assert.doesNotMatch(JSON.stringify(record), /never-retain/);
+    assert.throws(() => summarize([record, { ...record, id: 'copied' }]));
+  }
+  for (const change of [{ GITHUB_RUN_ATTEMPT: '2' }, { SCREENING_CRON: '' }, { GITHUB_EVENT_NAME: 'push' },
+    { GITHUB_WORKFLOW_REF: 'another' }, { GITHUB_RUN_ID: '../123' }, { GITHUB_SHA: 'secret' }]) {
+    await assert.rejects(watch(mock(), { ...env, ...change }));
+  }
+});
+
 test('only the main schedule can run the two read-only freshness probes and retain their sanitized result', () => {
   const { readFileSync } = require('node:fs');
   const workflow = readFileSync(require.resolve('../.github/workflows/screening-freshness.yml'), 'utf8');
@@ -172,12 +215,260 @@ test('only the main schedule can run the two read-only freshness probes and reta
   assert.match(workflow, /github\.repository == 'FintechGuy71\/FidesOrigin'/);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /persist-credentials: false/);
+  assert.ok(workflow.includes('SCREENING_CRON: ${{ github.event.schedule }}'));
   assert.doesNotMatch(workflow, /secrets\.|: write|pull_request|workflow_dispatch|TOKEN|PRIVATE_KEY/);
   for (const line of workflow.match(/uses: .*/g)) assert.match(line, /@[a-f0-9]{40}(?:\s|$)/);
   assert.deepEqual([...workflow.matchAll(/run: (.*)/g)].map(m => m[1]), [
     'node scripts/screening-observations.cjs --watch screening-observation.json',
   ]);
   assert.match(workflow, /if: always\(\)[\s\S]+actions\/upload-artifact@[\s\S]+path: screening-observation\.json/);
+});
+
+// Temp directories contain only the API field projection and the exact
+// directory layout of already downloaded screening observation artifacts.
+function archiveFixture(t) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'screening-window-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runs = [];
+  const at = time => '2026-12-17T' + time + 'Z';
+  function add(id, second = false) {
+    const time = second ? '08:47' : '07:53';
+    const run = {
+      id, run_attempt: 1, event: 'schedule', path: '.github/workflows/screening-freshness.yml',
+      head_branch: 'main', head_sha: 'a'.repeat(40), repository: 'FintechGuy71/FidesOrigin',
+      created_at: at(time + ':05'), updated_at: at(time + ':35'), status: 'completed', conclusion: 'success',
+    };
+    runs.push(run);
+    const dir = path.join(root, 'screening-observation-' + id + '-1');
+    fs.mkdirSync(dir);
+    const file = path.join(dir, 'screening-observation.json');
+    const record = {
+      schema: 'screening-probe.v1', id: require('node:crypto').randomUUID(), at: at(time + ':10.000'),
+      readings: ['fidesorigin.com', 'fidesorigin-api.vercel.app'].flatMap(p =>
+        ['screen', 'transfer'].map(operation => ({ path: p, operation, cache: 'MISS', ms: 100, ageSeconds: 60 }))),
+      protocolReady: true, releaseReady: true, window: { state: 'current', secondsRemaining: 80000 },
+      watch: { runId: String(id), sha: run.head_sha, cron: second ? '47 8 * * *' : '53 7 * * *',
+        finishedAt: at(time + ':30.000') },
+    };
+    const save = () => fs.writeFileSync(file, JSON.stringify(record));
+    save();
+    return { run, record, save, file };
+  }
+  function report(from = '2026-12-17', through = '2026-12-17', total = runs.length) {
+    fs.writeFileSync(path.join(root, 'runs.json'), JSON.stringify({ total_count: total, runs }));
+    return require('./screening-window.cjs').buildWindow(from, through, root, Date.parse(at('09:18:00')));
+  }
+  return { root, add, runs, report };
+}
+
+test('closed UTC slots retain a failed probe in availability but exclude it from latency', t => {
+  const { add, report } = archiveFixture(t);
+  add(91);
+  const failure = add(92, true);
+  failure.run.conclusion = 'failure';
+  Object.assign(failure.record, { protocolReady: false, releaseReady: false, readings: [] });
+  delete failure.record.window;
+  failure.save();
+  const snapshot = report();
+  assert.equal(snapshot.complete, true);
+  assert.equal(snapshot.coveragePercent, 100);
+  assert.equal(snapshot.metrics.protocolReadyPercent, 50);
+  assert.equal(snapshot.metrics.releaseReadyPercent, 50);
+  assert.equal(snapshot.metrics.currentPercent, 50);
+  assert.equal(snapshot.observed.unavailable, 1);
+  assert.equal(snapshot.observed.groups.length, 4);
+  assert.ok(snapshot.observed.groups.every(g => g.samples === 1 && g.p99ms === 100));
+  assert.equal(snapshot.slots[1].signal, 'protocol-failure');
+  assert.equal(snapshot.slots[1].lagSeconds, 10);
+  assert.match(snapshot.slots[1].sha256, /^[a-f0-9]{64}$/);
+  assert.equal(snapshot.needsReview, true);
+  assert.deepEqual(report(), snapshot);
+});
+
+test('partial inventories, old samples and a delayed morning probe cannot certify a full window', t => {
+  const { add, report } = archiveFixture(t);
+  assert.equal(report().coveragePercent, 0);
+  assert.equal(report().metrics, null);
+  assert.throws(() => report('2026-12-17', '2026-12-18'));
+  assert.throws(() => report('2026-11-17', '2026-12-17'));
+  const first = add(93);
+  const second = add(94, true);
+  assert.equal(report().needsReview, false);
+  assert.equal(report('2026-12-16').coveragePercent, 50);
+  assert.equal(report('2026-12-17', '2026-12-17', 3).metrics, null);
+  delete first.record.watch;
+  first.save();
+  let result = report();
+  assert.equal(result.coveragePercent, 50);
+  assert.equal(result.legacy.probes, 1);
+  assert.equal(result.exceptions[0].signal, 'current');
+  assert.equal(result.exceptions[0].conclusion, 'success');
+  assert.equal(result.observed.probes, 1);
+  assert.equal(result.metrics, null);
+  assert.equal(result.slots[0].state, 'unobserved');
+  first.record.watch = { ...second.record.watch, cron: '53 7 * * *', runId: '93' };
+  first.record.at = '2026-12-17T08:47:02.000Z';
+  first.run.updated_at = '2026-12-17T08:47:39Z';
+  first.save();
+  const signal = probeStatus(first.record, '--watch');
+  assert.equal(signal.exitCode, 0);
+  assert.match(signal.warnings.join(' '), /observation window/);
+  result = report();
+  assert.equal(result.slots[0].state, 'delayed');
+  assert.equal(result.slots[1].runId, 94);
+  assert.equal(result.coveragePercent, 50);
+  assert.equal(result.metrics, null);
+  second.record.watch.finishedAt = '2026-12-17T09:17:00.000Z';
+  second.record.at = '2026-12-17T09:16:55.000Z';
+  second.run.updated_at = '2026-12-17T09:17:01Z';
+  second.save();
+  assert.equal(report().coveragePercent, 0);
+});
+
+test('a failed action without a sample and an interrupted run need distinct investigations', t => {
+  const { add, report } = archiveFixture(t);
+  const failed = add(95), interrupted = add(96, true);
+  failed.run.conclusion = 'failure';
+  require('node:fs').unlinkSync(failed.file);
+  interrupted.run.conclusion = 'timed_out';
+  const result = report();
+  assert.equal(result.metrics, null);
+  assert.deepEqual(result.exceptions.map(r => [r.issue, r.conclusion]), [
+    ['missing-sample', 'failure'], ['incomplete-run', 'timed_out'],
+  ]);
+});
+
+test('duplicate slots, run IDs and reused probe IDs exclude every conflicting copy', t => {
+  const { add, report, runs } = archiveFixture(t);
+  const first = add(101);
+  const second = add(102, true);
+  runs.push({ ...first.run });
+  let result = report();
+  assert.equal(result.metrics, null);
+  assert.equal(result.observed.probes, 1);
+  assert.equal(result.exceptions[0].issue, 'duplicate-run');
+  runs.pop();
+  const id = first.record.id;
+  first.record.id = second.record.id;
+  first.save();
+  result = report();
+  assert.equal(result.coveragePercent, 0);
+  assert.equal(result.observed, null);
+  assert.ok(result.exceptions.every(row => row.issue === 'duplicate-probe'));
+  first.record.id = id;
+  first.save();
+  add(103);
+  result = report();
+  assert.equal(result.slots[0].state, 'duplicate');
+  assert.equal(result.observed.probes, 1);
+  assert.equal(result.complete, false);
+  assert.equal(result.metrics, null);
+});
+
+test('overdue evidence, a near expiry and mismatched Actions failure signals are distinct', t => {
+  const { add, report } = archiveFixture(t);
+  const late = add(121), warning = add(122, true);
+  late.record.window = { state: 'late', secondsRemaining: 4800 };
+  for (const reading of late.record.readings) reading.ageSeconds = 87000;
+  late.run.conclusion = 'failure';
+  late.save();
+  warning.record.window.secondsRemaining = 3000;
+  warning.save();
+  const result = report();
+  assert.equal(result.complete, true);
+  assert.equal(result.metrics.currentPercent, 50);
+  assert.equal(result.metrics.releaseReadyPercent, 100);
+  assert.equal(result.observed.expiryWarnings, 2);
+  assert.equal(result.observed.late, 1);
+  assert.deepEqual(result.slots.map(s => s.signal), ['overdue', 'expiring']);
+  assert.deepEqual(result.slots.map(s => s.expectedExitCode), [2, 0]);
+  late.run.conclusion = 'success';
+  warning.run.conclusion = 'failure';
+  const inconsistent = report();
+  assert.equal(inconsistent.complete, false);
+  assert.equal(inconsistent.metrics, null);
+  assert.ok(inconsistent.slots.every(s => s.state === 'outcome-mismatch'));
+  assert.equal(inconsistent.needsReview, true);
+});
+
+test('wrong runs and broken samples cannot lend a time slot, alert or private content to the report', t => {
+  const { add, report } = archiveFixture(t);
+  const first = add(130);
+  add(131, true);
+  const originalRun = structuredClone(first.run);
+  const originalRecord = structuredClone(first.record);
+  function incomplete() {
+    const result = report();
+    assert.equal(result.metrics, null);
+    assert.equal(result.coveragePercent, 50);
+    assert.equal(result.exceptions.length, 1);
+    assert.doesNotMatch(JSON.stringify(result), /sensitive/);
+  }
+  for (const patch of [
+    { path: '.github/workflows/production-ui-verification.yml' }, { run_attempt: 2 }, { event: 'push' },
+    { head_branch: 'other' }, { head_sha: 'b'.repeat(40) }, { created_at: '2026-12-17T07:53:11Z' },
+    { created_at: '2026-12-17T07:52:59Z' }, { updated_at: '2026-12-17T07:53:20Z' },
+    { repository: 'other/project' }, { id: '../../sensitive' }, { conclusion: 'sensitive' },
+    { status: 'in_progress', conclusion: null },
+  ]) {
+    Object.assign(first.run, patch);
+    incomplete();
+    Object.assign(first.run, originalRun);
+  }
+  for (const patch of [
+    { at: '2026-12-17T07:53:05' }, { window: undefined }, { id: 'sensitive' },
+    { readings: [] }, { watch: { ...originalRecord.watch, runId: '131' } },
+    { window: { state: 'awaiting', secondsRemaining: 3000 } },
+    { window: { state: 'current', secondsRemaining: 999999 } },
+    { readings: originalRecord.readings.map(row => ({ ...row, ms: 200000 })) },
+    { readings: originalRecord.readings.map(row => ({ ...row, cache: 'sensitive' })) },
+    { readings: originalRecord.readings.map(row => ({ ...row, ageSeconds: 86000 })) },
+    { readings: originalRecord.readings.map((row, index) => ({ ...row, ageSeconds: index ? 600 : 60 })) },
+    { secret: 'sensitive' },
+  ]) {
+    Object.assign(first.record, patch);
+    first.save();
+    incomplete();
+    Object.assign(first.record, originalRecord);
+  }
+});
+
+test('the offline CLI reads only expected regular JSON files and scrubs failures', t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { root, add, report } = archiveFixture(t);
+  const { file, save } = add(201);
+  add(202, true);
+  report();
+  const run = (command = './screening-window.cjs', args = ['2026-12-17', '2026-12-17', root]) =>
+    require('node:child_process').spawnSync(process.execPath, [require.resolve(command), ...args],
+      { encoding: 'utf8', env: { NODE_V8_COVERAGE: undefined } });
+  fs.writeFileSync(path.join(root, 'unrelated.zip'), 'sensitive');
+  assert.equal(run().status, 0);
+  fs.unlinkSync(file);
+  assert.equal(report().exceptions[0].issue, 'missing-sample');
+  const other = path.join(root, 'sensitive');
+  fs.writeFileSync(other, 'private');
+  fs.linkSync(other, file);
+  assert.equal(report().exceptions[0].issue, 'invalid-sample');
+  fs.unlinkSync(file);
+  save();
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('{', '{"protocolReady":false,'));
+  assert.equal(report().exceptions[0].issue, 'invalid-sample');
+  fs.writeFileSync(file, '{"sensitive":');
+  const invalid = run();
+  assert.equal(invalid.status, 2);
+  assert.equal(JSON.parse(invalid.stdout).metrics, null);
+  const raw = run('./screening-observations.cjs', ['--summary', file]);
+  assert.equal(raw.status, 1);
+  fs.writeFileSync(path.join(root, 'runs.json'), '{"sensitive":');
+  const broken = run();
+  assert.equal(broken.status, 1);
+  for (const result of [invalid, raw, broken]) {
+    assert.doesNotMatch(result.stdout + result.stderr, /sensitive|screening-window-|[A-Z]:\\|Error:/);
+  }
 });
 
 test('a main deployment waits for the matching production API before performing public checks', async () => {

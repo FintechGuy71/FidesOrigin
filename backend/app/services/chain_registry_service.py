@@ -15,6 +15,7 @@ worker 约 100×10s ≈ 17 分钟；全部 RPC 失败时抛 RuntimeError 且策�
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -35,6 +36,9 @@ _PUBLIC_NODE = "https://ethereum-sepolia-rpc.publicnode.com"
 _ARCHIVE = "https://sepolia.gateway.tenderly.co"
 _REGISTRY = "0x953f985f38f94d6159c0600d1f15D543895cE896"
 _MAX_MEMBERS = 4096
+_MAX_CACHE_ENTRIES = 10_000
+_MAX_CONFLICT_BLOCKS = 4
+_MAX_CONFLICT_ADDRESSES = 4096
 
 
 class ChainRegistryUnavailableError(RuntimeError):
@@ -54,6 +58,13 @@ class _RequestVerification:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     observed_at: datetime | None = None
     seen: set[str] = field(default_factory=set)
+
+
+@dataclass
+class _BlockConflicts:
+    expires_at: datetime
+    # None means the block exceeded its address budget and cannot clear anyone.
+    fingerprints: set[bytes] | None = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -163,6 +174,8 @@ class ChainRegistryService:
     def __init__(self) -> None:
         self._cache: dict[tuple[str, str, str, str | None], tuple[float, bool, datetime]] = {}
         self._cache_ttl = 60
+        self._conflicts: dict[str, _BlockConflicts] = {}
+        self._overflow_until: datetime | None = None
         self._client: httpx.AsyncClient | None = None
         self._client_loop: asyncio.AbstractEventLoop | None = None
         self._semaphore: asyncio.Semaphore | None = None
@@ -360,10 +373,59 @@ class ChainRegistryService:
                 verification.seen.add(address)
             return verification.observed_at
 
-    def _check_direct(self, key: tuple[str, str, str, str | None], expected: bool) -> None:
+    def _guard_pinned(
+        self,
+        key: tuple[str, str, str, str | None],
+        confirmed: ConfirmedRegistry | None,
+        value: bool,
+    ) -> None:
+        # Only a live, validated release defines expected membership. Never
+        # pin latest values or use a different contract as a reference.
+        if (
+            confirmed is None
+            or key[1] != _REGISTRY.lower()
+            or key[3] is None
+            or key[3].lower() != confirmed.block_hash.lower()
+        ):
+            return
+        now = datetime.now(UTC)
+        if not confirmed.evidence_at <= now < confirmed.expires_at:
+            return
+        address, block = key[2], confirmed.block_hash.lower()
+        for old in [h for h, entry in self._conflicts.items() if entry.expires_at <= now]:
+            del self._conflicts[old]
+        entry = self._conflicts.get(block)
+        fingerprint = hashlib.sha256(f"{block}:{address}".encode()).digest()
+        if value != (address in confirmed.members):
+            # Preserve the actual contrary flag for the first decision. A later
+            # matching response cannot erase it, even after ordinary cache eviction.
+            if entry is None:
+                if len(self._conflicts) >= _MAX_CONFLICT_BLOCKS:
+                    if self._overflow_until is None or now >= self._overflow_until:
+                        logger.warning("chain_registry_conflict_block_limit")
+                    self._overflow_until = max(self._overflow_until or now, confirmed.expires_at)
+                    return
+                entry = self._conflicts[block] = _BlockConflicts(confirmed.expires_at)
+            entry.expires_at = max(entry.expires_at, confirmed.expires_at)
+            if entry.fingerprints is not None:
+                entry.fingerprints.add(fingerprint)
+                if len(entry.fingerprints) > _MAX_CONFLICT_ADDRESSES:
+                    entry.fingerprints = None
+                    logger.warning("chain_registry_conflict_address_limit")
+            return
+        if (self._overflow_until and now < self._overflow_until) or (
+            entry and (entry.fingerprints is None or fingerprint in entry.fingerprints)
+        ):
+            raise ChainRegistryConflictError("Conflicting direct registry observation")
+
+    def _check_direct(
+        self, key: tuple[str, str, str, str | None], expected: bool, confirmed: ConfirmedRegistry
+    ) -> None:
         direct = self._cache.get(key)
         if direct is not None and direct[1] != expected:
+            self._guard_pinned(key, confirmed, direct[1])
             raise ChainRegistryConflictError("Conflicting direct registry observation")
+        self._guard_pinned(key, confirmed, expected)
 
     async def is_sanctioned(
         self,
@@ -405,6 +467,7 @@ class ChainRegistryService:
             and self._circuit_opened_at is None
             and time.monotonic() - cached[0] < self._cache_ttl
         ):
+            self._guard_pinned(key, confirmed, cached[1])
             return cached[1], cached[2]
 
         calldata = self._IS_SANCTIONED_SELECTOR + address.lower()[2:].rjust(64, "0")
@@ -442,6 +505,7 @@ class ChainRegistryService:
                 try:
                     try:
                         value = await self._rpc_call(rpc_url, payload, remaining, strict=strict)
+                        self._guard_pinned(key, confirmed, value)
                     except _PrunedStateError:
                         if (
                             confirmed is None
@@ -452,18 +516,19 @@ class ChainRegistryService:
                             raise
                         logger.warning("chain_registry_historical_state_unavailable")
                         expected = address.lower() in confirmed.members
-                        self._check_direct(key, expected)
+                        self._check_direct(key, expected, confirmed)
                         archive = True
                         observed_at = await self._confirmed_at(
                             confirmed, deadline, refresh, address.lower()
                         )
-                        self._check_direct(key, expected)
+                        self._check_direct(key, expected, confirmed)
                         self._record_success()
                         # Keep public-set observations out of the direct-read cache.
                         return expected, observed_at
                 except ChainRegistryConflictError:
+                    # A retained contradiction is local evidence, not a transport
+                    # failure. Re-reading it must not trip the global RPC circuit.
                     logger.warning("chain_registry_direct_conflict")
-                    self._record_failure()
                     raise
                 except Exception as exc:
                     category = type(exc).__name__
@@ -479,7 +544,7 @@ class ChainRegistryService:
                         )
                     continue
                 self._record_success()
-                if len(self._cache) >= 10000:
+                if len(self._cache) >= _MAX_CACHE_ENTRIES:
                     self._cache.clear()
                 observed_at = datetime.now(UTC)
                 self._cache[key] = (time.monotonic(), value, observed_at)

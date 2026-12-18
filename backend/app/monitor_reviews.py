@@ -38,6 +38,8 @@ async def execute_review(
     reviews = MonitorReviews(
         get_container().get_risk_engine(db), tenant_id=tenant.id, operator=operator
     )
+    if command.action == "pending":
+        return {"pending": await reviews.pending(command)}
     if command.action == "history":
         events = await reviews.history(command)
         return {

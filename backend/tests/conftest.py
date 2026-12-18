@@ -157,7 +157,12 @@ class MockBlockscoutService(BlockscoutService):
 
 
 @pytest_asyncio.fixture(scope="function")
-async def client(request: pytest.FixtureRequest, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncClient, None]:
+async def client(
+    request: pytest.FixtureRequest,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_redis: FakeRedis,
+) -> AsyncGenerator[AsyncClient, None]:
     """创建测试客户端 - 覆盖所有模块的 get_db 依赖
 
     [Fix #7] 认证策略：
@@ -169,6 +174,14 @@ async def client(request: pytest.FixtureRequest, db_session: AsyncSession, monke
     from app.core.di import get_container
     from app.core.security import get_current_api_key, get_current_user
     from app.main import app
+    from app.services.cache_service import CacheService
+
+    # A fresh server per HTTP test. Synthetic blocks and addresses are reused
+    # between tests and must never populate a workstation's default Redis.
+    async def connect_test_cache(service: CacheService) -> None:
+        service._redis = fake_redis
+
+    monkeypatch.setattr(CacheService, "connect", connect_test_cache)
 
     # 保存原始的 get_db 函数
     original_get_db = di_module.get_db
@@ -205,7 +218,6 @@ async def client(request: pytest.FixtureRequest, db_session: AsyncSession, monke
     noauth_marker = request.node.get_closest_marker("noauth")
 
     # [TEST-INFRA-01 Fix] 初始化容器，使 CacheService 可用
-    # Redis 连接失败会自动降级到内存缓存，不影响测试
     container = get_container()
     if not container._initialized:
         await container.initialize()

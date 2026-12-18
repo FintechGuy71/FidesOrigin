@@ -341,4 +341,5 @@ module.exports = {
   preparePilot,
   signTransfer,
   intentTypes,
+  releaseTypes,
 };

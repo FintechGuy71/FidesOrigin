@@ -77,8 +77,10 @@ class ReviewCommand(BaseModel):
     action: Literal[
         "observe",
         "history",
+        "pending",
         "review",
         "escalate",
+        "escalate_due",
         "appeal",
         "request_correction",
         "confirm_correction",
@@ -99,9 +101,20 @@ class ReviewCommand(BaseModel):
             raise ValueError("Unsupported chain")
         if (self.action == "observe") != (self.observation is not None):
             raise ValueError("Only observations include position data")
-        if self.action in _TRANSITIONS and (not self.expected_event_id or not self.evidence_digest):
+        if (self.action in _TRANSITIONS or self.action == "escalate_due") and (
+            not self.expected_event_id or not self.evidence_digest
+        ):
             raise ValueError("A transition requires the latest event ID and evidence digest")
         return self
+
+
+class CorrectionNotice(BaseModel):
+    """Stable reference to the confirmed correction. No delivery claim."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    notice_id: UUID
+    correction_digest: _Digest
+    confirmed_at: AwareDatetime
 
 
 class ReviewReceipt(BaseModel):
@@ -127,12 +140,18 @@ class ReviewReceipt(BaseModel):
     recorded_at: AwareDatetime
     operator_digest: _Digest
     previous_digest: _Digest | None
+    # Absent fields must stay absent when re-verifying existing v1 HMACs.
+    correction_baseline: _Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    notice: CorrectionNotice | None = Field(default=None, exclude_if=lambda value: value is None)
+    overdue_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     digest: str = ""
     transaction_authorized: Literal[False] = False
 
     @property
     def overdue(self) -> bool:
-        return self.status != "closed" and self.review_due_at < datetime.now(UTC)
+        return self.status != "closed" and self.review_due_at <= datetime.now(UTC)
 
 
 class MonitorReviews:
@@ -172,16 +191,96 @@ class MonitorReviews:
         return receipt
 
     async def history(self, command: ReviewCommand, *, limit: int = 100) -> list[ReviewReceipt]:
+        scope = self._scope(command)
+        limit = max(1, min(limit, 100))
+        # Include the predecessor even when a poll or transition needs only
+        # the latest event. A truncated chain must not become a valid receipt.
         records = await self.db.scalars(
             select(MonitorReviewEvent.receipt)
-            .where(MonitorReviewEvent.scope_id == self._scope(command))
+            .where(MonitorReviewEvent.scope_id == scope)
             .order_by(MonitorReviewEvent.sequence.desc())
-            .limit(max(1, min(limit, 100)))
+            .limit(limit + 1)
         )
-        receipts = [self._verify(self._scope(command), record) for record in records]
-        if any(a.previous_digest != b.digest for a, b in zip(receipts, receipts[1:], strict=False)):
+        receipts = [self._verify(scope, record) for record in records]
+        if (0 < len(receipts) <= limit and receipts[-1].previous_digest is not None) or any(
+            a.previous_digest != b.digest for a, b in zip(receipts, receipts[1:], strict=False)
+        ):
             raise ConflictException("Missing receipt in monitoring history")
-        return receipts
+        return receipts[:limit]
+
+    def _correction_facts(self, receipt: ReviewReceipt) -> str:
+        # Bind the case and substantive facts, excluding poll times, event IDs
+        # and block progression. Equivalent UTC instants have the same digest.
+        return self._private_digest(
+            [
+                "correction.v1",
+                str(receipt.case_id),
+                receipt.balance_digest,
+                receipt.credential_version,
+                receipt.credential_status,
+                receipt.credential_valid_until.astimezone(UTC).isoformat(),
+                receipt.data_version,
+                receipt.policy_version,
+                receipt.risk_level,
+            ]
+        )
+
+    async def _correction_baseline(
+        self, command: ReviewCommand, current: ReviewReceipt
+    ) -> str | None:
+        if current.status != "correction_pending":
+            return None
+        if current.correction_baseline:
+            return current.correction_baseline
+        # Never infer a pre-upgrade baseline from the latest change, or
+        # borrow one from an earlier appeal in the same case.
+        for event in await self.history(command):
+            if event.case_id != current.case_id or event.status != "correction_pending":
+                break
+            if event.triggers == ["request_correction"]:
+                return self._correction_facts(event)
+        raise ConflictException("Missing correction request")
+
+    async def _notice(
+        self, command: ReviewCommand, current: ReviewReceipt
+    ) -> CorrectionNotice | None:
+        if current.status != "corrected":
+            return None
+        if current.notice:
+            return current.notice
+        # An older observation may retain 'corrected' but have no evidence
+        # of its own. Only a verified confirmation in this case can supply it.
+        for event in await self.history(command):
+            if event.case_id != current.case_id or event.status != "corrected":
+                break
+            if event.triggers == ["confirm_correction"] and event.evidence_digest:
+                return CorrectionNotice(
+                    notice_id=event.event_id,
+                    correction_digest=event.evidence_digest,
+                    confirmed_at=event.recorded_at,
+                )
+        raise ConflictException("Missing correction confirmation")
+
+    async def pending(self, command: ReviewCommand) -> dict[str, object] | None:
+        history = await self.history(command, limit=1)
+        if not history or history[0].status == "closed":
+            return None
+        current = history[0]
+        notice = await self._notice(command, current)
+        overdue = current.overdue
+        return {
+            **current.model_dump(
+                mode="json", include={"case_id", "event_id", "status", "review_due_at"}
+            ),
+            "receipt_digest": current.digest,
+            "notice": notice.model_dump(mode="json") if notice else None,
+            "overdue": overdue,
+            "escalation_required": overdue and current.overdue_event_id is None,
+            "overdue_event_id": str(current.overdue_event_id) if current.overdue_event_id else None,
+            "credential_refresh_required": current.credential_status != "valid"
+            or not self._fresh(current.credential_checked_at, current.credential_valid_until),
+            "transaction_authorized": False,
+        }
 
     async def _active_outbox(self, chain: str) -> str:
         version = await self.db.scalar(
@@ -244,29 +343,50 @@ class MonitorReviews:
     ) -> ReviewReceipt:
         if previous is None or previous.event_id != command.expected_event_id:
             raise ConflictException("Expected the latest review event")
-        transition = _TRANSITIONS.get(command.action)
-        if not transition or previous.status not in transition[0]:
-            raise ConflictException("Invalid review transition")
-        if command.action == "confirm_correction" and not set(previous.triggers).intersection(
-            {
-                "credential_changed",
-                "policy_changed",
-                "release_changed",
-                "risk_changed",
-                "balance_changed",
-            }
-        ):
-            raise ConflictException("A correction requires updated evidence")
+        triggers: list[str] = [command.action]
+        if command.action == "escalate_due":
+            if not previous.overdue or previous.overdue_event_id is not None:
+                raise ConflictException("No outstanding overdue escalation")
+            # Escalation must not replace an appeal or the proof of a correction.
+            status = previous.status
+            if status in {"pending_review", "reviewed"}:
+                status = "escalated"
+            elif status == "correction_pending":
+                triggers = [*previous.triggers, command.action]
+        else:
+            transition = _TRANSITIONS.get(command.action)
+            if not transition or previous.status not in transition[0]:
+                raise ConflictException("Invalid review transition")
+            status = transition[1]
+        baseline = await self._correction_baseline(command, previous)
+        if command.action == "request_correction":
+            baseline = self._correction_facts(previous)
+        elif command.action == "confirm_correction":
+            if not baseline or hmac.compare_digest(baseline, self._correction_facts(previous)):
+                raise ConflictException("A correction requires updated evidence")
+            baseline = None
         if command.action in {"review", "confirm_correction", "close"}:
             await self._check_current(command, previous)
+        event_id, now = uuid4(), datetime.now(UTC)
+        notice = await self._notice(command, previous)
+        if command.action == "confirm_correction" and command.evidence_digest:
+            notice = CorrectionNotice(
+                notice_id=event_id, correction_digest=command.evidence_digest, confirmed_at=now
+            )
+        overdue_event_id = previous.overdue_event_id
+        if command.action in {"escalate", "escalate_due"} and previous.overdue:
+            overdue_event_id = overdue_event_id or event_id
         return previous.model_copy(
             update={
-                "event_id": uuid4(),
+                "event_id": event_id,
+                "correction_baseline": baseline,
+                "notice": notice,
                 "previous_digest": previous.digest,
-                "status": transition[1],
+                "status": status,
+                "overdue_event_id": overdue_event_id,
                 "operator_digest": self.operator,
-                "triggers": [command.action],
-                "recorded_at": datetime.now(UTC),
+                "triggers": triggers,
+                "recorded_at": now,
                 "evidence_digest": command.evidence_digest,
             }
         )
@@ -370,6 +490,11 @@ class MonitorReviews:
         open_case = previous if previous and previous.status != "closed" else None
         return ReviewReceipt(
             case_id=open_case.case_id if open_case else uuid4(),
+            correction_baseline=await self._correction_baseline(command, open_case)
+            if open_case
+            else None,
+            notice=await self._notice(command, open_case) if open_case else None,
+            overdue_event_id=open_case.overdue_event_id if open_case else None,
             status=open_case.status
             if open_case
             and open_case.status
