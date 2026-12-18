@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { authority, issue, present, Verifier } from './credential.mjs';
+import { authority, issue, present, targetDigest, Verifier } from './credential.mjs';
 
 const keys = await authority();
 const holder = generateKeyPairSync('ed25519');
@@ -20,6 +20,15 @@ const verifier = new Verifier(db, keys.publicKey, () => now);
 verifier.pinIssuer(scope);
 const refresh = (serial, status = 'active') => verifier.update(scope, claim.handle, serial, status, now);
 refresh(1);
+
+test('single-holder targets retain v1 and never silently discard a supplied snapshot', () => {
+  const input = ['qualification-request-v1', scope.tenant, scope.audience, scope.chainId, scope.asset,
+    scope.wallet, scope.action, target.policy, target.data, target.intent];
+  const original = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  assert.equal(targetDigest(target), original);
+  assert.notEqual(targetDigest({ ...target, snapshot: 'a'.repeat(64) }), original);
+  assert.throws(() => targetDigest({ ...target, snapshot: null }));
+});
 
 test('real BBS proof hides the local subject and can only satisfy the issued challenge once', async () => {
   const challenge = verifier.challenge(target);

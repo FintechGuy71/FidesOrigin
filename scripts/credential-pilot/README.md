@@ -9,6 +9,8 @@ node --test --test-concurrency=2 scripts/credential-pilot/*.test.mjs
 
 [离线签发和双人委托联测](../../docs/credential-pilot-rehearsal.md) 涵盖监控回执、断源停签、跨租户重放和撤回。外层联测读取已构建的候选 SDK。使用 `node scripts/rehearse-credential-pilot.mjs --lifecycle` 复验双方独立同意、在途换钥、单笔撤回和到期清理。目录内的测试可单独运行。
 
+登记与轮换使用锁定的 BBS 依赖所提供的 G2 公钥校验器。暂停或撤资格时必须提供当前账户的句柄。单方 v1 挑战保持兼容，委托 v2 挑战额外绑定双方各自核对的名单根和区块哈希。
+
 ## 信任边界
 
 1. 发行方离线核实钱包控制权和当前资格，按产品签发有效期一小时的证明材料。传入随机的 32 字节主体标识，每个租户、产品和用途分别生成。不得传入个人信息、可推测的证件摘要或资金密钥。签发材料留在持有者侧。

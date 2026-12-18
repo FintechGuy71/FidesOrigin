@@ -231,6 +231,29 @@ test('holders independently confirm their own exact terms and can withhold conse
   assert.deepEqual(await wallet.check(call, { payer, recipient }), allowed);
 });
 
+test('a challenge opened on another root or block gets neither consent nor withdrawal from either holder', async t => {
+  let prompts = 0;
+  const confirm = () => { prompts++; return true; };
+  const demo = await scenario({ approvals: { payer: confirm, recipient: confirm } });
+  t.after(demo.close);
+  const call = demo.call();
+  for (const field of ['root', 'block_hash']) {
+    const swapped = { ...release, [field]: '0x' + 'f'.repeat(64) };
+    const foreign = demo.wallet({ release: swapped });
+    const pair = foreign.open(call);
+    assert.ok(pair);
+    for (const role of ['payer', 'recipient']) {
+      assert.equal(Boolean(await demo[role](call, pair[role])), false);
+      assert.equal(Boolean(await demo.cancel(role, call, pair[role])), false);
+    }
+  }
+  assert.equal(prompts, 0);
+  const wallet = demo.wallet();
+  const fresh = await demo.present(call, wallet.open(call));
+  assert.equal(prompts, 2);
+  assert.deepEqual(await wallet.check(call, fresh), allowed);
+});
+
 test('either holder can withdraw pending consent without granting execution or changing another tenant', async t => {
   for (const role of ['payer', 'recipient']) {
     const demo = await scenario({ temporaryFile: true });

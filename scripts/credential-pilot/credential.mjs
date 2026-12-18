@@ -1,8 +1,13 @@
 // Private, offline qualification pilot. No RPC, transaction or production key path.
 // Only the trusted operator may provision or rotate issuer pins and update status.
 import { createHash, createPublicKey, randomBytes, sign, verify } from 'node:crypto';
+import { createRequire } from 'node:module';
 import * as bbs from '@digitalbazaar/bbs-signatures';
 
+// Resolve the same locked public decoder that the BBS package uses, including
+// under pnpm isolation where the workspace may have a different Noble version.
+const bbsRequire = createRequire(import.meta.resolve('@digitalbazaar/bbs-signatures'));
+const { bls12_381 } = bbsRequire('@noble/curves/bls12-381.js');
 const ciphersuite = bbs.CIPHERSUITES.BLS12381_SHA256;
 const header = Buffer.from('FidesOrigin/qualification-pilot/v1');
 const exposed = [0, 1, 2, 3, 4];
@@ -34,10 +39,16 @@ export function productDigest(product) {
 }
 
 export function targetDigest(target) {
-  requireValid(exact(target, [...fields, 'policy', 'data', 'intent']) &&
+  const bound = Object.hasOwn(target, 'snapshot');
+  requireValid(exact(target, [...fields, 'policy', 'data', 'intent', ...(bound ? ['snapshot'] : [])]) &&
+    (!bound || opaque(target.snapshot)) &&
     id(target.policy) && id(target.data) && typeof target.intent === 'string' &&
     /^0x[0-9a-f]{64}$/.test(target.intent));
-  return digest(['qualification-request-v1', ...scope(target), target.policy, target.data, target.intent]);
+  const request = [...scope(target), target.policy, target.data, target.intent];
+  // The single-holder v1 protocol is unchanged. Delegated wallets and holders
+  // always supply the v2 commitment before the consent prompt or cancellation.
+  return bound ? digest(['qualification-request-v2', ...request, target.snapshot])
+    : digest(['qualification-request-v1', ...request]);
 }
 
 function disclosed(v) {
@@ -82,12 +93,25 @@ async function prove(card, key, challenge, cancel) {
 }
 
 const denied = Object.freeze({eligible: false, transactionAuthorized: false});
-const handleId = handle => digest(['retired-handle-v1', handle]);
+const handleId = (account, handle) => digest(['retired-handle-v2', account, handle]);
 export const challengeId = nonce => digest(['private-challenge-v1', nonce]);
 
 function issuerId(domain, key) {
   requireValid(key instanceof Uint8Array && key.length === 96 && key.some(byte => byte !== 0));
   return digest(['issuer-pin-v1', domain, hex(key)]);
+}
+
+function validatedIssuer(key) {
+  requireValid(key instanceof Uint8Array && key.length === 96);
+  const encoded = Buffer.from(key);
+  try {
+    const point = bls12_381.G2.Point.fromBytes(encoded);
+    point.assertValidity();
+    requireValid(!point.is0() && encoded.equals(point.toBytes(true)));
+  } catch {
+    throw new Error('Invalid BBS issuer public key');
+  }
+  return encoded;
 }
 
 function trustDomain(product) {
@@ -176,7 +200,8 @@ export class Verifier {
   // Local operator only. A grant, proof or verification request can never install a pin.
   pinIssuer(product) {
     requireValid(exact(product, fields));
-    return writeCredentialState(this.#db, () => this.#pin(trustDomain(product), this.#issuer));
+    const key = validatedIssuer(this.#issuer);
+    return writeCredentialState(this.#db, () => this.#pin(trustDomain(product), key));
   }
 
   #replace(product, successor) {
@@ -194,8 +219,7 @@ export class Verifier {
   }
 
   rotateIssuer(product, successor) {
-    requireValid(successor instanceof Uint8Array);
-    return this.#replace(product, successor);
+    return this.#replace(product, validatedIssuer(successor));
   }
 
   retireIssuer(product) {
@@ -245,11 +269,14 @@ export class Verifier {
       revision > 0 && validTime(now) && validTime(checked) && checked <= now &&
       ['active', 'suspended', 'revoked'].includes(status));
     const account = this.#account(product);
-    const id = handleId(handle);
+    const id = handleId(account, handle);
     writeCredentialState(db, () => {
       const issuer = this.#trusted(product);
       const row = db.prepare('SELECT * FROM qualification WHERE account=?').get(account);
       requireValid(!row || (revision > row.revision && checked >= row.checked));
+      // Only a new positive grant can change handles. A stale or misrouted
+      // withdrawal must have no effect on either account's live credentials.
+      if (status !== 'active') requireValid(row?.handle === id && row.issuer === issuer);
       requireValid(!db.prepare('SELECT 1 FROM retired WHERE handle=?').get(id));
       const save = db.prepare(`
         INSERT INTO qualification VALUES (?,?,?,?,?,?,?)
@@ -333,7 +360,7 @@ export class Verifier {
           SELECT 1 FROM qualification AS s WHERE s.account=challenge.account AND s.handle=? AND s.issuer=?
             AND s.revision=challenge.revision AND s.status='active' AND s.checked<=? AND s.checked>? AND s.expires>?
         )
-    `).run(challengeId(p.nonce), target, account, revision, now, now, handleId(p.handle), issuer, now, now - 300, now);
+    `).run(challengeId(p.nonce), target, account, revision, now, now, handleId(account, p.handle), issuer, now, now - 300, now);
     return result.changes === 1;
   }
 
