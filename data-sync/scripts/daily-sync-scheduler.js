@@ -5,7 +5,8 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const app = path.resolve(__dirname, '..');
-require('dotenv').config({ path: path.join(app, '.env'), quiet: true });
+// 不再读取部署用 .env。旧的本地定时、超时、状态、日志及轮转设置
+// 需要通过启动环境显式设置下方 DAILY_SYNC_* 选项，仅调度器使用。
 const { resolveSchedule, acquireSchedulerLock } = require('../src/dailySchedule');
 const { sendAlert } = require('../src/alertManager');
 
@@ -86,6 +87,45 @@ function log(message) {
   process.stdout.write(line);
 }
 
+function previewEnvironment() {
+  // spawn also enumerates inherited properties and otherwise copies NODE_V8_COVERAGE.
+  const env = {
+    __proto__: null,
+    NODE_V8_COVERAGE: undefined,
+    ELECTRON_RUN_AS_NODE: '1',
+    DRY_RUN: 'true',
+    // Custom RPC and source URLs may embed production API keys.
+    RPC_URL: 'https://ethereum-sepolia-rpc.publicnode.com',
+    CHAIN_ID: '11155111',
+  };
+  for (const name of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ']) {
+    if (process.env[name]) env[name] = process.env[name];
+  }
+  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) {
+    const value = process.env[name];
+    if (!value) continue;
+    try {
+      const proxy = new URL(value);
+      if (/^https?:$/.test(proxy.protocol) && !proxy.username && !proxy.password &&
+          proxy.pathname === '/' && !proxy.search && !proxy.hash) env[name] = proxy.origin;
+    } catch { /* Never log a proxy URL. */ }
+  }
+  for (const name of ['NO_PROXY', 'no_proxy']) {
+    const value = process.env[name];
+    if (value && /^[\w:.* ,\[\]-]+$/.test(value)) env[name] = value;
+  }
+  for (const name of ['RISK_REGISTRY_ADDRESS', 'RISK_REGISTRY_CONTRACT', 'MERKLE_REGISTRY_ADDRESS']) {
+    const value = process.env[name];
+    if (/^0x[0-9a-fA-F]{40}$/.test(value)) env[name] = value;
+  }
+  for (const name of ['BATCH_SIZE', 'OFAC_DOWNLOAD_INACTIVITY_MS', 'OFAC_DOWNLOAD_MAX_DURATION_MS']) {
+    const value = process.env[name];
+    const limit = name === 'BATCH_SIZE' ? 100 : 2147483647;
+    if (/^[1-9]\d*$/.test(value) && Number(value) <= limit) env[name] = value;
+  }
+  return env;
+}
+
 function runSync(scheduledFor) {
   if (child) return;
   timedOut = false;
@@ -103,7 +143,7 @@ function runSync(scheduledFor) {
   const output = fs.createWriteStream(previewLogFile, { flags: 'w' });
   child = spawn(process.execPath, [path.join(app, 'scripts', 'daily-sync.js'), '--dry-run'], {
     cwd: app,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DRY_RUN: 'true' },
+    env: previewEnvironment(),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.pipe(output);
