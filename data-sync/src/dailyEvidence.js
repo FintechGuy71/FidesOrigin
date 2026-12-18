@@ -40,7 +40,7 @@ function publicScreening(summary) {
     ((status === 'ok' && matched > 0) || (status === 'no-match' && matched === 0));
   const gap = !coverageComplete || status !== 'ok' || cache.gap !== false ||
     summary.stats?.chainalysis !== matched || summary.sourceHealth?.chainalysis !== true;
-  if (gap && status === 'ok') status = 'invalid';
+  if ((gap && status === 'ok') || (status === 'no-match' && !coverageComplete)) status = 'invalid';
   if (gap && counts.matched !== null) counts.matched = 0;
   return {
     status, fetchedAt, digestVerified: flag(cache.digestVerified),

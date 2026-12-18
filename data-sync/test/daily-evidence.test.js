@@ -127,7 +127,7 @@ test('the per-run archive contains independent check verdicts and counts only', 
   assert.equal(report.stats.unique, 14);
   assert.equal(report.provenance.ofac.input, 6);
   assert.equal(report.chainalysisCache.gap, true);
-  assert.equal(report.chainalysisCache.status, 'no-match');
+  assert.equal(report.chainalysisCache.status, 'invalid');
   assert.equal(report.chainalysisCache.screened, 14);
   assert.equal(report.chainalysisCache.positive, 3);
   assert.equal(report.chainalysisCache.matched, 0);

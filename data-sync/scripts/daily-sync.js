@@ -1067,9 +1067,10 @@ class DailySyncService {
         block: receipt.blockNumber,
         gasUsed: receipt.gasUsed.toString(),
       };
-    } catch (e) {
-      console.error(`   ❌ Merkle root push failed: ${e.message}`);
-      return { error: e.message, root: tree.root };
+    } catch {
+      const error = 'Merkle root not verified. Reconcile the original journal.';
+      console.error(error);
+      return { error, root: tree.root };
     }
   }
 
@@ -1128,9 +1129,9 @@ class DailySyncService {
     let onchain;
     try {
       onchain = await this.contract.getSanctionedAddresses();
-    } catch (e) {
+    } catch {
       // 读链失败不猜、不删：告警并跳过（下架是破坏性操作，宁缺毋滥）
-      console.error(`   ❌ 读取链上制裁名单失败：${e.message} —— 跳过下架步骤`);
+      console.error('   ❌ 读取链上制裁名单失败，跳过下架步骤');
       return { skipped: true, reason: 'read-failed' };
     }
 
@@ -1188,9 +1189,10 @@ class DailySyncService {
         if (receipt.status !== 1) throw new Error(`Delist transaction reverted: ${receipt.hash}`);
         console.log(`      ✅ Delisted ${addr} (tx ${receipt.hash})`);
         results.push({ address: addr, hash: receipt.hash, status: receipt.status });
-      } catch (e) {
-        console.error(`      ❌ Delist failed ${addr}: ${e.message}`);
-        results.push({ address: addr, error: e.message });
+      } catch {
+        const error = 'Delisting not verified. Reconcile the original journal.';
+        console.error(error);
+        results.push({ address: addr, error });
         if (this.permissions) break;
       }
     }
@@ -1203,8 +1205,8 @@ class DailySyncService {
       const remaining = await this.contract.getSanctionedAddresses();
       const remainingSet = new Set(remaining.map(a => a.toLowerCase()));
       postWriteRemaining = delisted.filter(addr => remainingSet.has(addr) && !rateLimitedSet.has(addr));
-    } catch (e) {
-      verificationError = e.message;
+    } catch {
+      verificationError = 'Unable to verify remaining sanctions';
     }
     return {
       delisted: delisted.length,
@@ -1703,8 +1705,9 @@ async function main() {
 
     process.exit(0);
   } catch (e) {
-    if (process.env.GITHUB_ACTIONS === 'true' && !dryRun) {
-      console.error('Daily release stopped. Reconcile the original journal before recovery.');
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      console.error(dryRun ? 'Preview stopped. Check the source and public network status.' :
+        'Daily release stopped. Reconcile the original journal before recovery.');
     } else {
       console.error('\n💥 Fatal error:', e);
     }

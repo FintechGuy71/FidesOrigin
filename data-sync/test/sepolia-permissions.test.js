@@ -329,6 +329,43 @@ test('sanctions sources must pass completeness checks before publishing, scam da
   }
 });
 
+test('live batches cannot retry a lost RPC response or copy provider data into logs', async () => {
+  const { writeBatchWithRetry, normalizeTarget } = require('../src/chainProfileSync');
+  const output = [];
+  let writes = 0;
+  const contract = {
+    async batchUpdateRiskProfiles() {
+      writes++;
+      throw Error('untrusted-provider-body');
+    },
+  };
+  contract.batchUpdateRiskProfiles.estimateGas = async () => 100000n;
+  const result = await writeBatchWithRetry(contract,
+    [{ entry: entries[0], target: normalizeTarget(entries[0]) }],
+    { failClosed: true, retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 1 }, onLog: msg => output.push(msg) });
+  assert.equal(result.ok, false);
+  assert.equal(result.attempts, 1);
+  assert.equal(writes, 1);
+  assert.doesNotMatch(JSON.stringify({ output, result }), /untrusted-provider-body/);
+});
+
+test('daily root and removal errors never forward the provider body', async t => {
+  const { DailySyncService } = require('../scripts/daily-sync');
+  const output = [];
+  t.mock.method(console, 'error', msg => output.push(msg));
+  const service = new DailySyncService();
+  const fail = async () => { throw Error('untrusted-provider-body'); };
+  service.wallet = {};
+  service.permissions = {};
+  service.merkleContract = { merkleRoot: fail };
+  service.contract = { getSanctionedAddresses: fail };
+  service.primarySourceOk = service.hmtSourceOk = service.openSanctionsOk = true;
+  const result = await service.syncMerkleRoot({ root: id('test') });
+  assert.ok(result.error);
+  assert.equal((await service.syncDelisted(entries, false)).reason, 'read-failed');
+  assert.doesNotMatch(JSON.stringify({ output, result }), /untrusted-provider-body/);
+});
+
 test('a failed delisting stops further submissions and never clears backend data', async t => {
   t.mock.method(require('dotenv'), 'config', () => ({ parsed: {} }));
   const { DailySyncService } = require('../scripts/daily-sync');
