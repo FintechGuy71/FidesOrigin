@@ -1,13 +1,62 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { fork } from 'node:child_process';
+import { existsSync, mkdtempSync, rmdirSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { rehearse, scenario } from './rehearse-credential-pilot.mjs';
 import { instant, release, responseFor } from './credential-pilot/synthetic-health.mjs';
 import { authority } from './credential-pilot/credential.mjs';
 
 const allowed = { eligible: true, transactionAuthorized: false };
 const denied = { eligible: false, transactionAuthorized: false };
+
+test('two processes race one transfer and a new process rejects replay after the winner exits abruptly', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'fo-replay-'));
+  const waiting = new Set();
+  function run(mode, input) {
+    return new Promise(resolve => {
+      const child = fork(new URL('./credential-pilot/replay-worker.mjs', import.meta.url), [], {
+        cwd: directory, env: {}, execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        timeout: 20_000, killSignal: 'SIGKILL', serialization: 'advanced',
+      });
+      let result;
+      let failed = false;
+      child.on('error', () => { failed = true; });
+      child.on('message', message => {
+        if (message === 'ready') {
+          waiting.add(child);
+          if (waiting.size === 2) for (const peer of waiting) peer.send('consume');
+        } else result = message;
+      });
+      // Await actual exit, including the intentionally unclean one, before any reopen or cleanup.
+      child.once('close', code => resolve({ code: failed ? null : code, result }));
+      child.send({ mode, input });
+    });
+  }
+  try {
+    const setup = await run('setup');
+    assert.equal(setup.code, 0);
+    const { issuerKey, first } = setup.result;
+    const checks = await Promise.all([run('race', { issuerKey, first }), run('race', { issuerKey, first })]);
+    assert.equal(waiting.size, 2);
+    assert.deepEqual(checks.sort((a, b) => a.code - b.code), [
+      { code: 0, result: denied }, { code: 86, result: allowed },
+    ]);
+    assert.deepEqual(await run('reopen', setup.result), {
+      code: 0,
+      result: {
+        replay: denied, sameNonceBlocked: true, sameRevisionBlocked: true, next: allowed, repeat: denied, noPending: true,
+      },
+    });
+  } finally {
+    for (const suffix of ['', '-journal', '-wal', '-shm']) {
+      const file = join(directory, 'state.sqlite' + suffix);
+      if (existsSync(file)) unlinkSync(file);
+    }
+    rmdirSync(directory);
+  }
+});
 
 test('separate SQLite connections race one grant, then a cold reopen retains claims and withdrawals', async () => {
   const demo = await scenario({ temporaryFile: true });

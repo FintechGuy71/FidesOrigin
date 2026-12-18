@@ -17,7 +17,7 @@ node --test --test-concurrency=2 scripts/credential-pilot/*.test.mjs
 
 ```sh
 node scripts/rehearse-credential-pilot.mjs
-node --test --test-concurrency=2 scripts/credential-pilot/*.test.mjs scripts/verify-credential-pilot.test.mjs
+node --test scripts/verify-credential-pilot.test.mjs
 ```
 
 第一条命令只打印固定场景名和布尔值。仅 `current` 允许本地资格检查通过，`replay`、`wrongTenant`、`sourceStopped`、`disconnected`、`withdrawnRecipient` 和 `withdrawnDelegation` 均应为假。任一结果偏离预期时进程返回失败。第二条命令还会验证并发、拒绝跨会话拼接、两名独立持有者、两个都具备资格的租户、时限边界和检查期间撤回。
@@ -32,7 +32,19 @@ node scripts/rehearse-credential-pilot.mjs --temporary-file
 
 通过时额外输出 `coldReopen: true`。联合测试还让两个独立连接先完成证明校验，再同时尝试消费同一对挑战。只有一个能提交。关闭重开后，相同修订号不能再次签发，旧证明不能重复消费，撤回状态仍在，未消费且仍在时限内的挑战可以继续使用。
 
-落盘字段限于摘要、随机挑战和句柄、修订号、状态及时间。私钥、主体标识、钱包地址、完整凭证和出示证明只存在于演练进程内。程序正常退出或捕获异常时会关闭所有连接并逐一清理本次 SQLite 文件和空目录。强制终止可能留下临时状态。
+落盘字段限于摘要、随机挑战和句柄、修订号、状态及时间。私钥、主体标识、钱包地址、完整凭证和出示证明仅在内存中处理。演练结束时逐一清理本次 SQLite 文件和空目录。强制终止主进程可能留下临时状态。
+
+## 两个进程争用同一笔付款
+
+联合测试包含跨进程复验。也可以在 SDK 构建后单独运行。
+
+```sh
+node --test --test-name-pattern "two processes" scripts/verify-credential-pilot.test.mjs
+```
+
+1. 准备进程在专属临时目录创建 SQLite 文件，生成两笔不同付款 nonce 的合成出示证明，随后关闭数据库并退出。测试进程通过进程间通信传递签发公钥和出示证明，私钥和完整凭证留在准备进程中。
+2. 两个独立进程打开同一个文件，校验同一笔付款的双方证明。两者都请求合成健康回执后，测试进程才同时放行。只有一方能提交。失败方正常退出，成功方在提交后跳过显式关闭数据库，以退出码 86 结束。测试会核对这两个退出码和两份判定，超时或意外退出均判失败。
+3. 等双方退出后，新进程重开数据库。原证明、改金额沿用原付款 nonce 和重复认领原资格修订号均应被拒。另一笔未消费的证明应恰好通过一次，最后没有遗留挑战或待消费的配对。所有判定仍为 `transactionAuthorized: false`。
 
 ## 签发前怎样停签
 
@@ -52,6 +64,6 @@ node scripts/rehearse-credential-pilot.mjs --temporary-file
 
 ## 尚未验证的边界
 
-文件模式复验的是单个演练进程内的多连接竞争和数据库重开。未验证跨进程密钥恢复、断电、文件回滚或跨主机一致性。真实服务仍需持久化共享状态、故障恢复、身份与钱包控制权核验、撤回传播和隐私审查。BBS 隐藏本地主体标识，持有公钥与句柄在同一验证域内仍可关联，详见[资格证明说明](../scripts/credential-pilot/README.md)。
+`--temporary-file` 在单一进程内关闭并重开数据库。跨进程测试覆盖同一主机上提交后的异常退出，未验证事务中途崩溃、跨进程私钥恢复、断电、文件回滚或跨主机一致性。真实服务仍需持久化共享状态、故障恢复、身份与钱包控制权核验、撤回传播和隐私审查。BBS 隐藏本地主体标识，持有公钥与句柄在同一验证域内仍可关联，详见[资格证明说明](../scripts/credential-pilot/README.md)。
 
 这次演练没有连接外部签发机构或区块链，也没有验证真实交易签名。最终执行仍由 PilotAsset 在交易内检查签名、资格修订、授权版本、期限、nonce、余额和限额。离线资格检查通过不能证明交易已授权、执行或结算。
