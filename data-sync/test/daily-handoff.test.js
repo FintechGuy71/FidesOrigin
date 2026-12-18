@@ -17,6 +17,7 @@ function fixture(t) {
   const env = {
     GITHUB_REPOSITORY: 'FintechGuy71/FidesOrigin',
     GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'schedule', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_ACTIONS: 'true', DAILY_CRON: '17 7 * * *',
     GITHUB_WORKFLOW_REF: 'FintechGuy71/FidesOrigin/.github/workflows/daily-sanctions-sync.yml@refs/heads/main',
     GITHUB_RUN_ID: '1234', GITHUB_SHA: 'a'.repeat(40),
     RUNNER_TEMP: fs.mkdtempSync(path.join(os.tmpdir(), 'daily-stage-')),

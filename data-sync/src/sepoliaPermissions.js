@@ -13,8 +13,7 @@ const {
 const { normalizeTarget, tagToBytes32 } = require('./chainProfileSync');
 const { SOURCE_AUTHORITY, TAG_BY_STRING } = require('./riskGrading');
 
-const REPO = 'FintechGuy71/FidesOrigin';
-const MAIN = 'refs/heads/main';
+const admission = require('./dailyAdmission');
 const CHAIN = 11155111;
 const OWNER = '0x5F6Ae278e7a62E64F9F467a91B693f372b84a374';
 const RISK = '0x953f985f38f94d6159c0600d1f15D543895cE896';
@@ -29,14 +28,7 @@ function requirePolicy(condition, reason) {
 }
 
 function checkContext(env, config, address) {
-  requirePolicy(
-    env.GITHUB_REPOSITORY === REPO &&
-      env.GITHUB_REF === MAIN &&
-      env.GITHUB_WORKFLOW_REF === REPO + '/.github/workflows/daily-sanctions-sync.yml@' + MAIN &&
-      ['schedule', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) &&
-      env.GITHUB_RUN_ATTEMPT === '1',
-    'unexpected workflow, branch or rerun'
-  );
+  requirePolicy(admission.isDailySchedule(env), 'unexpected workflow, branch, schedule or rerun');
   requirePolicy(config.chainId === CHAIN && getAddress(address) === OWNER, 'chain or operator');
   requirePolicy(
     getAddress(config.riskRegistryAddress) === RISK &&
@@ -298,6 +290,7 @@ async function createDailyRunner(signer, env, config, record, assertHeld) {
         const { from, ...unsigned } = tx;
         requirePolicy(getAddress(from) === OWNER, 'operator');
         const expected = Transaction.from(unsigned).unsignedHash;
+        await admission.assertDailyAdmission(env);
         await assertHeld();
         raw = await signer.signTransaction(unsigned);
         const signed = Transaction.from(raw);
@@ -305,10 +298,11 @@ async function createDailyRunner(signer, env, config, record, assertHeld) {
         hash = signed.hash;
         requirePolicy(isHexString(hash, 32) && hash !== ZeroHash, 'transaction hash');
         await record({ phase: 'signed', ...intent, hash });
+        await admission.assertDailyAdmission(env);
         await assertHeld();
       } catch {
         stopped = true;
-        requirePolicy(false, 'signing, journal or chain write lock failed before broadcast');
+        requirePolicy(false, 'admission, signing, journal or chain write lock failed before broadcast');
       }
       try {
         const sent = await provider.broadcastTransaction(raw);

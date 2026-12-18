@@ -12,20 +12,18 @@ const { sendAlert } = require('../src/alertManager');
 const hour = Number(process.env.DAILY_SYNC_HOUR || 3);
 const minute = Number(process.env.DAILY_SYNC_MINUTE || 37);
 const timeoutMs = Number(process.env.DAILY_SYNC_TIMEOUT_MS || 30 * 60 * 1000);
-// [FIX 2026-12-09 P2] 原默认 15 分钟 < MerkleRiskRegistry.MIN_ORACLE_UPDATE_INTERVAL（1 小时）：
-//   因根推送冲突而失败的重试，在 45 分钟内必然再次撞上同一个 oracle 窗口，三次尝试全部
-//   注定失败，当天的根就丢了。现默认 70 分钟（间隔 + 10 分钟余量），仍可用 env 覆盖。
-const retryDelayMs = Number(process.env.DAILY_SYNC_RETRY_DELAY_MS || 70 * 60 * 1000);
-const maxAttempts = Number(process.env.DAILY_SYNC_MAX_ATTEMPTS || 3);
+// Local schedules are previews. A failure or interruption consumes this occurrence.
+const retryDelayMs = 0;
+const maxAttempts = 1;
 const stateFile = process.env.DAILY_SYNC_STATE_FILE || path.join(app, 'cache', 'daily-sync-scheduler-state.json');
 const logFile = process.env.DAILY_SYNC_LOG_FILE || path.join(app, 'logs', 'daily-sync-scheduler.log');
 // [FIX 2026-12-09 P2] 记录【实际】调度基准时区（dailySchedule 用本地 setHours 排程），
 //   不再用写死的 'Asia/Shanghai' 冒充 —— 运维据此外推触发时间会得到错误结论。
 const resolvedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown';
-const liveLogFile = process.env.DAILY_SYNC_LIVE_LOG_FILE || path.join(app, 'logs', 'daily-sync-live.log');
+const previewLogFile = process.env.DAILY_SYNC_PREVIEW_LOG_FILE || path.join(app, 'logs', 'daily-sync-preview.log');
 fs.mkdirSync(path.dirname(stateFile), { recursive: true });
 fs.mkdirSync(path.dirname(logFile), { recursive: true });
-fs.mkdirSync(path.dirname(liveLogFile), { recursive: true });
+fs.mkdirSync(path.dirname(previewLogFile), { recursive: true });
 
 let state = { status: 'scheduled', lastResult: null };
 try {
@@ -45,6 +43,7 @@ let timedOut = false;
 function saveState(status) {
   const value = {
     ...state,
+    dryRun: true,
     status,
     schedulerPid: process.pid,
     syncPid: child ? child.pid : null,
@@ -95,17 +94,16 @@ function runSync(scheduledFor) {
   const previous = state.lastResult && state.lastResult.scheduledFor === scheduledIso
     ? state.lastResult
     : null;
-  const attempt = previous ? (Number(previous.attempt) || 1) + 1 : 1;
+  if (previous) return;
+  const attempt = 1;
   const startedAt = new Date().toISOString();
   state.lastResult = { scheduledFor: scheduledIso, startedAt, attempt };
   saveState('running');
-  log(`Starting daily-sync for ${scheduledIso}, attempt=${attempt}/${maxAttempts}`);
-  // [FIX 2026-12-09 P3] 每次运行截断重写（原为 flags:'a' 无限追加）：
-  //   live 日志的用途是「看最近一次运行」，保留历史只会让磁盘无上限增长。
-  const output = fs.createWriteStream(liveLogFile, { flags: 'w' });
-  child = spawn(process.execPath, [path.join(app, 'scripts', 'daily-sync.js')], {
+  log(`Starting daily-sync preview for ${scheduledIso}, attempt=${attempt}/${maxAttempts}`);
+  const output = fs.createWriteStream(previewLogFile, { flags: 'w' });
+  child = spawn(process.execPath, [path.join(app, 'scripts', 'daily-sync.js'), '--dry-run'], {
     cwd: app,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DRY_RUN: 'true' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.pipe(output);
@@ -133,7 +131,7 @@ function runSync(scheduledFor) {
       signal,
       error: timedOut
         ? `Timed out after ${timeoutMs}ms`
-        : code !== 0 ? 'Non-zero exit; inspect daily-sync-live.log' : null,
+        : code !== 0 ? 'Non-zero exit; inspect the daily preview log' : null,
     };
     child = null;
     output.end();
@@ -144,7 +142,7 @@ function runSync(scheduledFor) {
     saveState(status);
     log(`Daily-sync exited code=${code} (${exitCodeHex}) signal=${signal} timedOut=${timedOut} attempt=${attempt}/${maxAttempts}`);
     if (status === 'failed') {
-      void sendAlert(`Daily sync failed at ${finishedAt}: exit=${code} (${exitCodeHex}), signal=${signal}, timeout=${timedOut}, attempt=${attempt}/${maxAttempts}`);
+      void sendAlert(`Daily preview failed at ${finishedAt}: exit=${code} (${exitCodeHex}), signal=${signal}, timeout=${timedOut}, attempt=${attempt}/${maxAttempts}`);
     }
   });
 }
@@ -163,7 +161,7 @@ function tick() {
       && Date.now() - lastStaleAlert > 24 * 60 * 60 * 1000) {
     state.lastStaleAlertAt = new Date().toISOString();
     saveState('failed');
-    void sendAlert(`Daily sync has not succeeded since ${last.finishedAt}`);
+    void sendAlert(`Daily preview has not succeeded since ${last.finishedAt}`);
   }
 }
 
