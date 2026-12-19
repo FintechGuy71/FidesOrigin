@@ -33,7 +33,7 @@
     "node-cron": "^4.6.0",
     "pg": "^8.23.1",
     "redis": "^6.4.0",
-    "sax": "^1.6.1",
+    "sax": "^1.7.0",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
     "xml2js": "^0.6.2"
