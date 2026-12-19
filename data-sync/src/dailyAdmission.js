@@ -1,5 +1,7 @@
 'use strict';
 
+const { isWakeTrigger } = require('./dailyWake');
+
 const repo = 'FintechGuy71/FidesOrigin';
 const main = 'refs/heads/main';
 const { approved } = require('./dailyWakeSchedule');
@@ -11,7 +13,7 @@ function isDailySchedule(env) {
   return env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === repo &&
     env.GITHUB_REF === main &&
     env.GITHUB_WORKFLOW_REF === repo + '/.github/workflows/daily-sanctions-sync.yml@' + main &&
-    env.GITHUB_EVENT_NAME === 'schedule' && env.GITHUB_RUN_ATTEMPT === '1' &&
+    isWakeTrigger(env) && env.GITHUB_RUN_ATTEMPT === '1' &&
     approved.has(env.DAILY_CRON);
 }
 

@@ -170,7 +170,7 @@ export class DistributedLockManager {
       }
       const remainingMs = blockingTimeout * 1000 - (performance.now() - startTime);
       if (remainingMs <= 0) {
-        logger.warning('Lock acquire timeout', { resource, lockKey, blockingTimeout });
+        logger.warn('Lock acquire timeout', { resource, lockKey, blockingTimeout });
         return null;
       }
       await new Promise((resolve) => setTimeout(resolve, Math.min(500, remainingMs)));
@@ -743,7 +743,7 @@ export class BlockchainPublisher {
     if (this.lockEnabled) {
       const isBackendWriting = await this.lockManager.isLocked('chain:write');
       if (isBackendWriting) {
-        logger.warning('Backend is writing to chain, publisher will skip this batch', {
+        logger.warn('Backend is writing to chain, publisher will skip this batch', {
           profilesCount: profiles.length,
         });
 
@@ -807,7 +807,7 @@ export class BlockchainPublisher {
               CHAIN_WRITE_LOCK_WAIT_SECONDS
             );
             if (!lockToken) {
-              logger.warning('Failed to acquire chain write lock for address, deferring', {
+              logger.warn('Failed to acquire chain write lock for address, deferring', {
                 address: profile.address,
               });
               results.push({
@@ -1185,7 +1185,7 @@ export class BlockchainPublisher {
       // [Audit 2026-12-07 #12 P2] The queued update must not fail (and end up
       // in the DLQ) just because a batch currently holds the write lock.
       // Defer it instead.
-      logger.warning('Failed to acquire lock for single publish, deferring', {
+      logger.warn('Failed to acquire lock for single publish, deferring', {
         address: profile.address,
       });
       throw new DeferredUpdateError(

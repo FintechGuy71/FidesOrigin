@@ -145,7 +145,7 @@ test('only a successful scheduled claim and preflight can receive a private batc
   assert.ok(stage && steps.indexOf(preflight) < steps.indexOf(stage) && steps.indexOf(stage) < steps.indexOf(run));
   assert.match(stage, /id: batch/);
   assert.equal(stage.match(/^        if: (.+)$/m)[1],
-    "github.event_name == 'schedule' && github.run_attempt == '1' && steps.claim.outcome == 'success' && steps.claim.outputs.admitted == 'true' && steps.preflight.outcome == 'success'");
+    "steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true' && github.run_attempt == '1' && steps.claim.outcome == 'success' && steps.preflight.outcome == 'success'");
   assert.match(stage, /continue-on-error: true/);
   assert.match(stage, /BATCH_ADMITTED: .*steps\.claim\.outputs\.admitted/);
   assert.match(stage, /CHAINALYSIS_CACHE_SHA256: .*vars\.CHAINALYSIS_CACHE_SHA256/);
@@ -157,10 +157,10 @@ test('only a successful scheduled claim and preflight can receive a private batc
     /chainalysis|runner\.temp|RUNNER_TEMP|data-sync\/cache\/\*|data-sync\/logs\/\*/i);
   assert.deepEqual(workflow.match(/^  [\w-]+: (?:read|write)$/gm), ['  contents: read', '  actions: write']);
   assert.doesNotMatch(stage, /permissions:|credentials:|github\.token/);
-  const ready = "github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true' && " +
+  const ready = "steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true' && " +
     "steps.batch.outcome == 'success' && steps.batch.outputs.status == 'staged'";
   assert.ok(run.includes("CHAINALYSIS_CACHE_SHA256: ${{ " + ready + " && vars.CHAINALYSIS_CACHE_SHA256 || '' }}"));
   assert.ok(run.includes("CHAINALYSIS_BATCH_FILE: ${{ " + ready +
     " && format('{0}/fidesorigin-chainalysis/chainalysis-sanctions.json', runner.temp) || '' }}"));
-  assert.ok(run.includes("CHAINALYSIS_BATCH_STATUS: ${{ github.event_name != 'schedule' && 'missing' || steps.batch.outcome == 'success' && steps.batch.outputs.status || 'invalid' }}"));
+  assert.ok(run.includes("CHAINALYSIS_BATCH_STATUS: ${{ steps.gate.outputs.live != 'true' && 'missing' || steps.batch.outcome == 'success' && steps.batch.outputs.status || 'invalid' }}"));
 });

@@ -1668,7 +1668,7 @@ async function main() {
 
     // Preflight cannot guarantee that the subsequent database writes succeeded.
     const requireVerification = process.env.BACKEND_SYNC_REQUIRED === 'true'
-      || ['schedule', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME);
+      || ['schedule', 'repository_dispatch', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME);
     if (!dryRun && (result?.sourceHealth?.ofac !== true || (requireVerification && !verified))) {
       console.error('Daily sync incomplete. See OFAC, database, chain and public checks in the run summary.');
       process.exit(1);
