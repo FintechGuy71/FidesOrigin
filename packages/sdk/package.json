@@ -40,7 +40,7 @@
     "prepublishOnly": "pnpm run check:package"
   },
   "dependencies": {
-    "ethers": "^6.0.0",
+    "ethers": "^6.17.0",
     "isomorphic-ws": "^5.0.0"
   },
   "peerDependencies": {
