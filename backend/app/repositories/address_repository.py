@@ -258,7 +258,27 @@ class AddressRepository:
             ),
         )
         score = case((archive_only, 0), else_=AddressRisk.risk_score)
-        base_query = select(AddressRisk).where(score >= min_score, score <= max_score)
+        unmatched = and_(
+            func.coalesce(AddressRisk.risk_score, 0) == 0,
+            func.upper(func.coalesce(AddressRisk.risk_level, "")) == "UNKNOWN",
+            func.upper(func.coalesce(AddressRisk.status, "")) == "PENDING",
+            func.coalesce(AddressRisk.report_count, 0) == 0,
+            AddressRisk.first_seen_at.is_(None),
+            or_(tags.is_(None), tags == JSONB.NULL, tags == []),
+            or_(factors.is_(None), factors == JSONB.NULL, factors == []),
+            ~select(AddressReport.id).where(
+                AddressReport.chain == AddressRisk.chain,
+                func.lower(AddressReport.address) == func.lower(AddressRisk.address),
+            ).exists(),
+            ~select(RiskEvent.id).where(
+                func.lower(RiskEvent.address) == func.lower(AddressRisk.address),
+            ).exists(),
+        )
+        base_query = select(AddressRisk).where(
+            ~unmatched,
+            score >= min_score,
+            score <= max_score,
+        )
 
         if query:
             # [P2-005 FIX] 前缀匹配利用索引，query 参数已做 LIKE 通配符转义

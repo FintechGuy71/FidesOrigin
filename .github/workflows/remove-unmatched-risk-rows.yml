@@ -1,0 +1,69 @@
+name: Remove unmatched risk rows
+
+# One-time cleanup for rows persisted by the former public-lookup behaviour.
+# It is manual, requires an exact confirmation and prints aggregate counts only.
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type DELETE_UNMATCHED_RISK_ROWS to authorize the cleanup
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fidesorigin-remove-unmatched-risk-rows
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: >-
+      github.repository == 'FintechGuy71/FidesOrigin' &&
+      inputs.confirmation == 'DELETE_UNMATCHED_RISK_ROWS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fidesorigin
+          POSTGRES_PASSWORD: fidesorigin
+          POSTGRES_DB: fidesorigin_cleanup_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/remove-unmatched-risk-rows.yml
+            /data-sync/package-lock.json
+            /data-sync/package.json
+            /data-sync/scripts/remove-unmatched-risk-rows.js
+            /data-sync/test/remove-unmatched-risk-rows.test.js
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install cleanup dependencies
+        working-directory: data-sync
+        run: npm ci --ignore-scripts
+      - name: Prove the strict cleanup against PostgreSQL
+        working-directory: data-sync
+        env:
+          TEST_DATABASE_URL: postgresql://fidesorigin:fidesorigin@127.0.0.1:5432/fidesorigin_cleanup_test
+        run: node --test test/remove-unmatched-risk-rows.test.js
+      - name: Remove production unmatched query rows
+        working-directory: data-sync
+        env:
+          BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
+          CONFIRM_REMOVE_UNMATCHED_ROWS: ${{ inputs.confirmation }}
+        run: node scripts/remove-unmatched-risk-rows.js

@@ -445,6 +445,64 @@ async def test_unmatched_queries_never_enter_risk_intelligence(
     assert search.json()["total"] == 0
 
 
+async def test_search_excludes_legacy_unmatched_query_rows(
+    client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    from sqlalchemy import select
+
+    from app.models import AddressRisk
+
+    unmatched = "0x" + "31" * 20
+    sanctioned = "0x" + "32" * 20
+    db_session.add_all(
+        [
+            AddressRisk(
+                address=unmatched,
+                chain="sepolia",
+                risk_score=0,
+                risk_level="UNKNOWN",
+                risk_factors=[],
+                status="PENDING",
+                report_count=0,
+                tags=[],
+            ),
+            AddressRisk(
+                address=sanctioned,
+                chain="sepolia",
+                risk_score=100,
+                risk_level="CRITICAL",
+                risk_factors=[
+                    {
+                        "name": "sanctioned_list",
+                        "weight": 1,
+                        "score": 100,
+                        "description": "sanctioned",
+                    }
+                ],
+                status="CONFIRMED",
+                report_count=0,
+                tags=["OFAC_SDN_ADVANCED"],
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    all_rows = await client.get("/api/v1/address/search?page_size=100")
+    assert all_rows.status_code == 200, all_rows.text
+    assert all_rows.json()["total"] == 1
+    assert [item["address"] for item in all_rows.json()["items"]] == [sanctioned]
+
+    legacy = await client.get(f"/api/v1/address/search?query={unmatched}")
+    assert legacy.status_code == 200, legacy.text
+    assert legacy.json()["total"] == 0
+    assert legacy.json()["items"] == []
+
+    stored = await db_session.scalar(
+        select(AddressRisk).where(AddressRisk.address == unmatched, AddressRisk.chain == "sepolia")
+    )
+    assert stored is not None
+
+
 async def test_missing_release_and_zero_block_hash_never_claim_coverage(
     client: httpx.AsyncClient,
     db_session: AsyncSession,
