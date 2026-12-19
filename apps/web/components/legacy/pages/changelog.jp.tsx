@@ -71,7 +71,7 @@ export default function ContentChangelogJP() {
             <p className="micro">変更履歴</p>
             <h1 className="display">プロトコルの <span>進化</span></h1>
             <p className="lead" style={{ maxWidth: "600px", margin: "20px auto" }}>ウェブサイトの検証記録、Sepolia コントラクト、REST SDK はそれぞれ別のバージョンで管理しています。テスト件数は各リリース時点の記録です。</p>
-            <ReleaseVersions candidate="リリース候補版" />
+<ReleaseVersions candidate="公開版" />
           </div>
         </div>
       </section>

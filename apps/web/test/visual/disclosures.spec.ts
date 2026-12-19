@@ -4,10 +4,10 @@ import deployment from '../../../../packages/config/deployments.json';
 import sdk from '../../../../packages/sdk/package.json';
 
 for (const [prefix, internal, offChain, candidate] of [
-  ['', 'internal', 'off-chain', 'Release candidate'],
-  ['/cn', '内部', '链下', '候选版'],
-  ['/tw', '內部', '鏈下', '候選版'],
-  ['/jp', '社内', 'オフチェーン', 'リリース候補版'],
+  ['', 'internal', 'off-chain', 'Published'],
+  ['/cn', '内部', '链下', '已发布'],
+  ['/tw', '內部', '鏈下', '已發布'],
+  ['/jp', '社内', 'オフチェーン', '公開版'],
 ]) {
   test(`legal disclosures identify the software and data flows in ${prefix || 'English'}`, async ({
     page,
