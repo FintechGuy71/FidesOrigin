@@ -166,9 +166,9 @@ test('the admission and close steps cannot access the signing key, previews bypa
   const run = find('Run daily sync');
   assert.ok(claim && close && steps.indexOf(claim) < steps.indexOf(run) && steps.indexOf(run) < steps.indexOf(close));
   for (const s of [claim, close]) assert.doesNotMatch(s, /PRIVATE_KEY|SIGNER|CHAIN_WRITE|SEPOLIA_RPC/);
-  assert.match(claim, /if: github\.event_name == 'schedule'\s*$/m);
+  assert.match(claim, /if: steps\.gate\.outputs\.live == 'true'\s*$/m);
   assert.doesNotMatch(workflow, /MANUAL_LIVE|dry_run\s*==\s*'false'/);
-  assert.match(run, /if:.*steps\.claim\.outputs\.admitted == 'true'.*inputs\.dry_run == true/);
+  assert.match(run, /if:.*steps\.claim\.outputs\.admitted == 'true'.*steps\.gate\.outputs\.live != 'true'/);
   assert.match(close, /always\(\).*steps\.claim\.outputs\.admitted == 'true'/);
   assert.match(close, /steps\.activate\.outcome == 'success'/);
   assert.match(run, /CHAINALYSIS_CACHE_SHA256: .*vars\.CHAINALYSIS_CACHE_SHA256/);
