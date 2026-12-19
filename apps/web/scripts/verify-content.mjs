@@ -268,7 +268,7 @@ for (const locale of ['en', 'cn', 'tw', 'jp']) {
   if (sepolia.diamond.diamond !== sepolia.current.ComplianceEngine || !docs.includes('ComplianceEngine (Diamond)') || !docs.includes('Diamond (EIP-2535)') || docs.includes('<td>ComplianceEngine (Proxy)</td>')) failures.push(`docs ${locale}: ComplianceEngine Diamond metadata is not aligned`);
   if ((docs.match(/className="docs-table docs-contract-table"/g) || []).length !== 1 || (docs.match(/data-label=/g) || []).length !== 18) failures.push(`docs ${locale}: responsive deployment cards need one table and eighteen localized cell labels`);
   if (!docs.includes(`v${deploymentRegistry.version}`) || docs.includes('<h3>RiskRegistryV2</h3>') || !docs.includes('<h3>RiskRegistry</h3>')) failures.push(`docs ${locale}: deployment generation or architecture label is stale`);
-  const candidate = { en: 'candidate', cn: '候选版', tw: '候選版', jp: '候補版' }[locale];
+  const candidate = { en: 'published', cn: '已发布', tw: '已發布', jp: '公開版' }[locale];
   if (!sdk.includes(`REST SDK v${restPackage.version} · ${candidate}</span></h1>`)
       || !sdk.includes(`<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v${onchainPackage.version} · ${candidate}</span></h2>`)) {
     failures.push(`SDK ${locale}: package version or candidate label is not source-aligned`);

@@ -32,8 +32,8 @@ export default function ContentDocsSdkEN() {
 
     
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST SDK v0.4.0 · candidate</span></h1>
-      <p className="docs-note">Examples target the release candidates. Verify the installed version and package source. Never authorize a transfer from a legacy boolean lookup.</p>
+<h1>SDK <span className="docs-version">REST SDK v0.4.0 · published</span></h1>
+<p className="docs-note">Examples target the published packages. Verify the installed version and package source. Never authorize a transfer from a legacy boolean lookup.</p>
       <p className="docs-lead">JavaScript SDKs for REST API integration, read-only on-chain queries, and explicitly configured contract controls.</p>
 
       <h2>Packages</h2>
@@ -211,7 +211,7 @@ export default function ContentDocsSdkEN() {
         </table>
       </div>
 
-      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · candidate</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · published</span></h2>
       <p>For direct contract interaction, use the On-Chain SDK with the GitHub Packages registry described above. Read-only <code>eth_call</code> queries do not themselves require a transaction fee. A view invoked inside a state-changing transaction still consumes gas within that transaction.</p>
 
       <h3>Installation</h3>

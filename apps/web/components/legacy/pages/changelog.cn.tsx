@@ -71,7 +71,7 @@ export default function ContentChangelogCN() {
             <p className="micro">更新日志</p>
             <h1 className="display">协议<span>演进</span></h1>
             <p className="lead" style={{ maxWidth: "600px", margin: "20px auto" }}>官网证据包、Sepolia 合约和 REST SDK 各自维护版本号。测试数量对应下方各次发布时的记录。</p>
-            <ReleaseVersions candidate="候选版" />
+<ReleaseVersions candidate="已发布" />
           </div>
         </div>
       </section>
