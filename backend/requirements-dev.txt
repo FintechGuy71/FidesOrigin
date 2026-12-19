@@ -6,7 +6,7 @@ black==26.10.1
 isort==5.13.2
 mypy==1.8.0
 ruff==0.17.6
-aiosqlite==0.20.0
+aiosqlite==0.22.1
 asgi-lifespan==2.1.0
 fakeredis[lua]==2.41.0
 
