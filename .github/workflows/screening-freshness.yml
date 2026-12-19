@@ -30,6 +30,8 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /apps/api/lib/decision.js
+            /apps/api/lib/record-scope.js
+            /data-sync/src/services/evidenceJson.js
             /scripts/verify-screening-release.cjs
             /scripts/verify-scam-archive.cjs
             /scripts/screening-observations.cjs

@@ -236,6 +236,50 @@ test('only the main schedule can run the two read-only freshness probes and reta
   assert.match(workflow, /if: always\(\)[\s\S]+actions\/upload-artifact@[\s\S]+path: screening-observation\.json/);
 });
 
+// The scheduled job checks out only the files the workflow lists. A module
+// that joins that graph without being listed breaks the observation at run
+// time, and no pull request notices because the job only runs on a schedule.
+// This walks the require graph from the two entry scripts and fails when a
+// reachable file is not checked out.
+test('the freshness sparse checkout contains every module the two probes require', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/screening-freshness.yml'), 'utf8');
+  const listed = new Set(
+    (workflow.split('sparse-checkout: |')[1] || '')
+      .split('\n')
+      .map(line => line.match(/^\s+(\/\S+)\s*$/))
+      .filter(Boolean)
+      .map(match => match[1])
+  );
+  assert.ok(listed.size > 0, 'the workflow must declare a sparse checkout');
+
+  const resolve = (from, spec) => {
+    const base = path.posix.join(path.posix.dirname(from), spec);
+    for (const candidate of [base, base + '.js', base + '.cjs', base + '.json', base + '/index.js']) {
+      if (fs.existsSync(path.join(root, candidate))) return candidate;
+    }
+    return null;
+  };
+
+  const pending = ['/scripts/screening-observations.cjs', '/scripts/verify-scam-archive.cjs'];
+  const seen = new Set();
+  const missing = [];
+  while (pending.length) {
+    const file = pending.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!listed.has(file)) missing.push(file);
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const match of source.matchAll(/require\(['"](\.[^'"]+)['"]\)/g)) {
+      const target = resolve(file, match[1]);
+      if (target) pending.push(target);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
 // Temp directories contain only the API field projection and the exact
 // directory layout of already downloaded screening observation artifacts.
 function archiveFixture(t) {
