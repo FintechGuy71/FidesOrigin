@@ -1,0 +1,10 @@
+{
+  "name": "fidesorigin-daily-wake",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Independent daily wake dispatcher for the FidesOrigin sanctions sync",
+  "main": "dispatch.js",
+  "engines": {
+    "node": ">=20"
+  }
+}
