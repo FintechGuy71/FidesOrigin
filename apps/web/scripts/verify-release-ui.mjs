@@ -215,9 +215,8 @@ async function verifyProductionContent(browser) {
   await observe(page, 'production-content');
   await page.goto(`${base}/docs/api`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   const api = await page.locator('body').innerText();
-  assert.ok(api.includes('https://fidesorigin.com/api/v1'), 'Production API reference has a stale base URL');
+  assert.ok(api.includes('https://api.fidesorigin.com/v1'), 'Production API reference has a stale base URL');
   assert.ok(api.includes('Public WebSocket streaming is not enabled'), 'Production API reference still advertises unavailable public streaming');
-  assert.ok(!api.includes('api.fidesorigin.com'), 'Production API reference retains the retired hostname');
   await page.goto(`${base}/docs/sdk`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   const sdk = await page.locator('body').innerText();
   assert.ok(sdk.includes('https://fidesorigin.com') && !sdk.includes('api.fidesorigin.com'), 'Production SDK examples have a stale hostname');

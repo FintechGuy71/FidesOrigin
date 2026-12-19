@@ -20,6 +20,7 @@ const { isDailySchedule } = require('../src/dailyAdmission');
 const { slot, verifyContext } = require('../scripts/daily-attempt');
 const { stageBatch } = require('../scripts/stage-chainalysis-batch');
 const { checkContext, OWNER, RISK, MERKLE } = require('../src/sepoliaPermissions');
+const { approved, wakes, wakeMinutes } = require('../src/dailyWakeSchedule');
 
 const schedule = {
   GITHUB_ACTIONS: 'true',
@@ -84,6 +85,21 @@ test('the UTC day, the nominal wake minute and the claim window are identical fo
     { GITHUB_RUN_ATTEMPT: '2' },
     { GITHUB_EVENT_NAME: 'workflow_dispatch' },
   ]) assert.throws(() => slot({ ...wake, ...change }, created), /Unexpected daily run/, JSON.stringify(change));
+});
+
+test('every approved external wake shares the 07:17 publication target and cannot run early', () => {
+  for (const wake of wakes) {
+    const nominal = new Date(Date.parse('2026-12-19T00:00:00Z') + wake.minute * 60000).toISOString();
+    const early = new Date(Date.parse(nominal) - 1000).toISOString();
+    const env = { ...external, DAILY_CRON: wake.cron, CREATED_AT: nominal };
+    assert.equal(approved.has(wake.cron), true);
+    assert.equal(wakeMinutes.get(wake.cron), wake.minute);
+    assert.deepEqual(slot(env, nominal), {
+      day: '2026-12-19',
+      lagSeconds: (wake.minute - wakeMinutes.get('17 7 * * *')) * 60,
+    });
+    assert.throws(() => slot({ ...env, CREATED_AT: early }, nominal), /Outside the daily window/);
+  }
 });
 
 test('the Chainalysis staging step accepts an external wake and refuses every other trigger', () => {
@@ -157,7 +173,7 @@ test('the verify-context command refuses an unknown wake without touching the da
 test('the daily workflow accepts a daily-wake repository dispatch and gates every secret on a live claim', () => {
   assert.match(workflow, /repository_dispatch:\s+types: \[daily-wake\]/);
   assert.deepEqual([...workflow.matchAll(/- cron: '([^']+)'/g)].map(m => m[1]),
-    ['17 7 * * *', '41 7 * * *', '23 8 * * *']);
+    wakes.map(wake => wake.cron));
   const jobs = workflow.split(/^  sync:$/m);
   const start = jobs[1].split('runs-on:')[0].replace(/\s+/g, ' ');
   assert.ok(start.includes("github.event_name == 'repository_dispatch' && github.event.action == 'daily-wake' && github.run_attempt == '1'"));
@@ -182,7 +198,10 @@ test('the daily workflow accepts a daily-wake repository dispatch and gates ever
   assert.match(gate, /id: gate/);
   assert.match(gate, /repository_dispatch/);
   assert.match(gate, /'daily-wake'/);
-  assert.match(gate, /'17 7 \* \* \*'\|'41 7 \* \* \*'\|'23 8 \* \* \*'/);
+  for (const wake of wakes) assert.ok(gate.includes("'" + wake.cron + "'"), wake.cron);
+  for (const cron of ['41 7 * * *', '23 8 * * *', '18 7 * * *']) {
+    assert.equal(gate.includes("'" + cron + "'"), false, cron);
+  }
   assert.match(gate, /PAYLOAD_REHEARSAL/);
   assert.match(gate, /wake=\$wake/);
   assert.match(gate, /live=\$live/);

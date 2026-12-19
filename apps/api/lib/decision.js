@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { validRecordScope } = require('./record-scope');
 
 // Mirrors the sorted ASCII schema keys in backend/app/services/screening.py.
 // Decimal scores travel as strings. A checksum detects drift, not issuer authority.
@@ -57,6 +58,7 @@ function validArchiveScope(s, score) {
 function matchesScope(data, address, context) {
   if (typeof data?.address !== 'string' || data.address.toLowerCase() !== address.toLowerCase() ||
       (data.chain !== undefined && data.chain !== context.chain)) return false;
+  if (!validRecordScope(data)) return false;
   const s = data.screening;
   if (s === undefined) return Object.keys(context.fields).length === 0;
   if (!validDecision(s, data.risk_score) || !validArchiveScope(s, data.risk_score)) return false;

@@ -72,6 +72,7 @@ async def test_related_address_hides_only_legacy_archive_scores(
         "0x" + "24" * 32, "ethereum", MagicMock(), engine, "test"
     )
     profile = result.related_addresses[0]
+    assert profile.record_scope == ("historical_only" if not extra and not reports else "live")
     assert profile.risk_score == expected and profile.tags == extra
     assert profile.risk_level == ("MEDIUM" if expected else "UNKNOWN")
     assert bool(profile.risk_factors) == bool(expected)

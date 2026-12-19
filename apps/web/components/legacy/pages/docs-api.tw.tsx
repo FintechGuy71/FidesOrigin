@@ -32,7 +32,7 @@ export default function ContentDocsApiTW() {
 
       <h2>基礎 URL</h2>
       <div className="docs-base-url">
-        <code>https://fidesorigin.com/api/v1</code>
+        <code>https://api.fidesorigin.com/v1</code>
       </div>
 
       <h2>認證</h2>

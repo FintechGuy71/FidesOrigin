@@ -188,6 +188,21 @@ class RiskListStrategy(RiskRuleStrategy):
     """Score independent fraud signals. Scam Sniffer was a historical import."""
 
     @staticmethod
+    def decision_scope(
+        decision: ScreeningDecision, score: float, factors: list[RiskFactor]
+    ) -> Literal["live", "historical_only"]:
+        """Classify a screening result without treating an archive hit as live evidence."""
+        historical = HISTORICAL_REASON in decision.reason_codes
+        live = (
+            decision.list_status == "match"
+            or decision.registry_flag is True
+            or bool(decision.sources)
+            or bool(factors)
+            or score > 0
+        )
+        return "historical_only" if historical and not live else "live"
+
+    @staticmethod
     def visible_tags(tags: list[str] | None) -> list[str]:
         if not tags or not any(source in tags for source in ARCHIVE_SOURCES):
             return tags or []
@@ -210,6 +225,7 @@ class RiskListStrategy(RiskRuleStrategy):
         archived = cls.archive_only(row)
         return AddressRiskResponse.model_validate({
             **vars(row),
+            "record_scope": "historical_only" if archived else "live",
             "tags": cls.visible_tags(row.tags),
             "risk_score": 0 if archived else row.risk_score,
             "risk_level": RiskLevel.UNKNOWN.value if archived else row.risk_level,
@@ -674,6 +690,7 @@ class RiskEngineService:
                 )
             results.append(BatchRiskCheckResultItem(
                 index=index, error_code=error, address=account, chain=chain,
+                record_scope=RiskListStrategy.decision_scope(decision, score, factors),
                 risk_score=score, risk_level=level.value, risk_factors=[f.model_dump() for f in factors],
                 known_address=decision.known_address,
                 timestamp=decision.read_at.isoformat(), screening=decision,
@@ -780,16 +797,24 @@ class RiskEngineService:
                     rules_count=len(risk_factors)
                 )
 
-            # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
-            # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
-            # 对应记录），反而让后续请求 404。现在先落库，成功后才写缓存。
-            await self.address_repo.create_or_update(
-                address=address,
-                chain=chain,
-                risk_score=total_score,
-                risk_level=risk_level,
-                risk_factors=risk_factors
-            )
+            # A user lookup without current or historical evidence is not risk
+            # intelligence. Keep it ephemeral so it cannot enter search,
+            # dashboards or public totals. Existing records are still updated
+            # so a verified withdrawal can clear stale evidence.
+            existing = await self.address_repo.get_by_address(address, chain)
+            if risk_factors or existing is not None:
+                # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
+                # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
+                # 对应记录），反而让后续请求 404。现在先落库，成功后才写缓存。
+                await self.address_repo.create_or_update(
+                    address=address,
+                    chain=chain,
+                    risk_score=total_score,
+                    risk_level=risk_level,
+                    risk_factors=risk_factors
+                )
+            else:
+                logger.info("risk_query_not_persisted", address=address, chain=chain)
 
             # 缓存结果
             evaluated_at = datetime.now(UTC)

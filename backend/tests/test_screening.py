@@ -88,17 +88,25 @@ async def test_dashboard_joins_amount_by_transaction_hash_and_chain(
 
 
 @pytest.mark.noauth
-async def test_rollback_cannot_publish_a_cached_result_without_its_database_record(
+async def test_unmatched_lookup_stays_unstored_across_a_rollback(
     client: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    # The test dependency exposes the same session until the caller commits.
+    from sqlalchemy import select
+
+    from app.models import AddressRisk
+
     first = await client.get(f"{BASE}/risk?chain=ethereum")
     assert first.status_code == 200, first.text
     await db_session.rollback()
     second = await client.get(f"{BASE}/risk?chain=ethereum")
     assert second.status_code == 200, second.text
-    assert second.json()["id"] != first.json()["id"]
+    assert first.json()["status"] == second.json()["status"] == "NOT_STORED"
+    assert second.json()["id"] == first.json()["id"]
+    stored = await db_session.scalar(
+        select(AddressRisk).where(AddressRisk.address == ADDRESS, AddressRisk.chain == "ethereum")
+    )
+    assert stored is None
 
 
 async def test_request_publishes_only_after_commit_and_discards_failed_savepoint(

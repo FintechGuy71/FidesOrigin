@@ -32,7 +32,7 @@ export default function ContentDocsApiCN() {
 
       <h2>基础 URL</h2>
       <div className="docs-base-url">
-        <code>https://fidesorigin.com/api/v1</code>
+        <code>https://api.fidesorigin.com/v1</code>
       </div>
 
       <h2>认证</h2>

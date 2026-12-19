@@ -16,13 +16,18 @@ function fail(message) {
 }
 
 const [cron, rehearsalFlag] = process.argv.slice(2);
-if (!cron || !WAKES.has(cron)) fail('usage: node run-wake.mjs <17 7 * * *|41 7 * * *|23 8 * * *> [true]');
+if (!cron || !WAKES.has(cron))
+  fail('usage: node run-wake.mjs <' + [...WAKES.keys()].join('|') + '> [true]');
 if (rehearsalFlag !== undefined && rehearsalFlag !== 'true' && rehearsalFlag !== 'false') {
   fail('the rehearsal flag must be true or false');
 }
 
-const env = { GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY, GITHUB_TOKEN: process.env.GITHUB_TOKEN };
-if (!env.GITHUB_REPOSITORY || !env.GITHUB_TOKEN) fail('GITHUB_REPOSITORY and GITHUB_TOKEN are required');
+const env = {
+  GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+  GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+};
+if (!env.GITHUB_REPOSITORY || !env.GITHUB_TOKEN)
+  fail('GITHUB_REPOSITORY and GITHUB_TOKEN are required');
 
 dispatch(env, cron, rehearsalFlag === 'true')
   .then((result) => console.log('daily-wake: dispatched ' + JSON.stringify(result)))

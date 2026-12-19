@@ -8,6 +8,7 @@
 // 只读代理到后端 /api/v1/address/{address}/risk，不接受任何写操作。
 const { localizeEvidence } = require('./risk-descriptions');
 const { screeningContext, matchesScope } = require('../screening');
+const { withRecordScope } = require('../record-scope');
 const { proxyToBackend } = require('../../api/_lib/proxy');
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
 const {
@@ -54,10 +55,11 @@ async function handler(req, res) {
     const data = await response.json().catch(() => null);
     // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
     if (!response.ok) return sendUpstreamError(res, response, data, 'RISK_CHECK_FAILED', 'Risk check failed');
-    if (!matchesScope(data, address, resolved)) {
+    const scoped = withRecordScope(data);
+    if (!scoped || !matchesScope(scoped, address, resolved)) {
       return sendError(res, 502, 'SCREENING_MISMATCH', 'Unverified risk response scope');
     }
-    return res.status(response.status).json(localizeEvidence(data, lang));
+    return res.status(response.status).json(localizeEvidence(scoped, lang));
   } catch (error) {
     console.error('[public/risk-check] Proxy error:', error.message);
     return sendError(res, 502, 'PROXY_ERROR', 'Backend unavailable');

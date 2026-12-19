@@ -82,6 +82,12 @@ class AddressRiskResponse(BaseResponse):
     id: UUID
     address: str
     chain: str
+    record_scope: Literal["live", "historical_only"] = Field(
+        description=(
+            "Record provenance. live means current database or chain evidence; "
+            "historical_only means the record is only a discontinued archive entry."
+        ),
+    )
     risk_score: float = Field(..., ge=0, le=100, description="风险评分 0-100")
     risk_level: str = Field(..., description="风险等级: low/medium/high/critical/unknown")
     risk_factors: list[RiskFactor] = Field(default_factory=list, description="风险因子")
@@ -169,6 +175,9 @@ class BatchRiskCheckResultItem(BaseResponse):
 
     index: int = Field(ge=0)
     error_code: Literal["timeout", "evaluation_failed", "invalid_address"] | None = None
+    record_scope: Literal["live", "historical_only"] = Field(
+        description="Whether this result contains current evidence or only a historical archive hit.",
+    )
     screening: ScreeningDecision
     address: str
     chain: str

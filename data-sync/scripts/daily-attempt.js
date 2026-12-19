@@ -7,15 +7,10 @@ const { digest } = require('../src/dailyRelease');
 const { transaction } = require('../src/dailyStore');
 const { isWakeTrigger } = require('../src/dailyWake');
 const { withBackend } = require('./push-to-backend-db');
+const { targetMinute, wakeMinutes } = require('../src/dailyWakeSchedule');
 
 const repo = 'FintechGuy71/FidesOrigin';
 const chain = 'sepolia';
-const startMinute = 7 * 60 + 17;
-const wakeMinutes = new Map([
-  ['17 7 * * *', startMinute],
-  ['41 7 * * *', 7 * 60 + 41],
-  ['23 8 * * *', 8 * 60 + 23],
-]);
 
 function context(env) {
   if (!isWakeTrigger(env) || !wakeMinutes.has(env.DAILY_CRON) ||
@@ -40,7 +35,7 @@ function slot(env, stamp) {
   // cannot make up yesterday's slot inside the K8s or weekly write window.
   const day = now.toISOString().slice(0, 10);
   const midnight = Date.parse(day + 'T00:00:00Z');
-  const due = midnight + startMinute * 60000;
+  const due = midnight + targetMinute * 60000;
   // GitHub creation must be at or after this wake. The DB clock already
   // bounds creation from above. All wakes measure lag from the first slot.
   if (created < midnight + wakeMinutes.get(env.DAILY_CRON) * 60000) throw Error('Outside the daily window');

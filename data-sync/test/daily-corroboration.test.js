@@ -107,7 +107,7 @@ test('an admitted handoff survives exact-byte revalidation only in its own sched
     GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'schedule', GITHUB_RUN_ATTEMPT: '1',
     GITHUB_REPOSITORY: 'FintechGuy71/FidesOrigin', GITHUB_REF: 'refs/heads/main',
     GITHUB_WORKFLOW_REF: 'FintechGuy71/FidesOrigin/.github/workflows/daily-sanctions-sync.yml@refs/heads/main',
-    GITHUB_SHA: 'b'.repeat(40), GITHUB_RUN_ID: '123456', DAILY_CRON: '41 7 * * *',
+    GITHUB_SHA: 'b'.repeat(40), GITHUB_RUN_ID: '123456', DAILY_CRON: '17 8 * * *',
     RUNNER_TEMP: dir, DRY_RUN: 'false', CHAINALYSIS_CACHE_SHA256: createHash('sha256').update(raw).digest('hex'),
   };
   const status = stageBatch({ ...env, BATCH_ADMITTED: 'true', CHAINALYSIS_BATCH_BASE64: Buffer.from(raw).toString('base64') });

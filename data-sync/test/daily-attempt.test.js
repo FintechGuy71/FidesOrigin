@@ -44,15 +44,20 @@ test('manual dispatches cannot claim or close a release even with the former liv
 
 test('later wakes cannot claim early and share the 07:17 UTC publication target', () => {
   for (const [DAILY_CRON, due, early, lagSeconds] of [
-    ['41 7 * * *', '07:41:00', '07:40:59', 1440],
-    ['23 8 * * *', '08:23:00', '08:22:59', 3960],
+    ['17 8 * * *', '08:17:00', '08:16:59', 3600],
+    ['17 9 * * *', '09:17:00', '09:16:59', 7200],
+    ['17 10 * * *', '10:17:00', '10:16:59', 10800],
+    ['17 11 * * *', '11:17:00', '11:16:59', 14400],
+    ['17 12 * * *', '12:17:00', '12:16:59', 18000],
+    ['17 13 * * *', '13:17:00', '13:16:59', 21600],
+    ['17 14 * * *', '14:17:00', '14:16:59', 25200],
   ]) {
     const at = time => '2026-12-17T' + time + 'Z';
     const wake = { ...scheduled, DAILY_CRON, CREATED_AT: at(due) };
     assert.deepEqual(slot(wake, at(due)), { day: '2026-12-17', lagSeconds });
     assert.throws(() => slot(wake, at(early)));
     assert.throws(() => slot({ ...wake, CREATED_AT: at(early) }, clock));
-    assert.throws(() => slot(wake, '2026-12-18T08:23:00Z'));
+    assert.throws(() => slot(wake, '2026-12-18T14:17:00Z'));
   }
 });
 
@@ -174,7 +179,10 @@ test('the admission and close steps cannot access the signing key, previews bypa
   assert.match(run, /CHAINALYSIS_CACHE_SHA256: .*vars\.CHAINALYSIS_CACHE_SHA256/);
   assert.ok(workflow.includes('queue: max'));
   const wakes = Array.from(workflow.matchAll(/- cron: '([^']+)'/g), match => match[1]);
-  assert.deepEqual(wakes, ['17 7 * * *', '41 7 * * *', '23 8 * * *']);
+  assert.deepEqual(wakes, [
+    '17 7 * * *', '17 8 * * *', '17 9 * * *', '17 10 * * *',
+    '17 11 * * *', '17 12 * * *', '17 13 * * *', '17 14 * * *',
+  ]);
   for (const DAILY_CRON of wakes) {
     assert.equal(slot({ ...env, DAILY_CRON, CREATED_AT: clock }, clock).day, '2026-12-17');
   }

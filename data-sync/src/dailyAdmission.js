@@ -4,7 +4,7 @@ const { isWakeTrigger } = require('./dailyWake');
 
 const repo = 'FintechGuy71/FidesOrigin';
 const main = 'refs/heads/main';
-const approved = new Set(['17 7 * * *', '41 7 * * *', '23 8 * * *']);
+const { approved } = require('./dailyWakeSchedule');
 const connectionFailures = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', '08006']);
 const retryRead = Symbol('connection interrupted during admission read');
 

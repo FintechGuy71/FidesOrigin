@@ -415,6 +415,36 @@ async def test_membership_and_absence_are_limited_to_one_verified_snapshot(
     assert rpc["blocks"] == [{"blockHash": BLOCK, "requireCanonical": True}] * 3
 
 
+async def test_unmatched_queries_never_enter_risk_intelligence(
+    client: httpx.AsyncClient, db_session: AsyncSession, rpc: dict[str, Any]
+) -> None:
+    from sqlalchemy import select
+
+    from app.models import AddressRisk
+
+    assert isinstance(rpc, dict)
+    await activate(db_session, manifest())
+    detail = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["status"] == "NOT_STORED"
+    assert detail.json()["screening"]["list_status"] == "no_match"
+
+    batch = await client.post(
+        "/api/v1/address/batch-check",
+        json={"addresses": [MISS], "chainId": 11155111, "operation": "screen"},
+    )
+    assert batch.status_code == 200, batch.text
+    assert batch.json()["results"][0]["screening"]["list_status"] == "no_match"
+
+    stored = await db_session.scalar(
+        select(AddressRisk).where(AddressRisk.address == MISS, AddressRisk.chain == "sepolia")
+    )
+    assert stored is None
+    search = await client.get(f"/api/v1/address/search?query={MISS}")
+    assert search.status_code == 200, search.text
+    assert search.json()["total"] == 0
+
+
 async def test_missing_release_and_zero_block_hash_never_claim_coverage(
     client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -560,6 +590,7 @@ async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
     response = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
     assert response.status_code == 200, response.text
     body = response.json()
+    assert body["record_scope"] == "historical_only"
     assert body["risk_level"] == "UNKNOWN" and body["known_address"] is True
     assert body["risk_score"] == 0 and not body["risk_factors"]
     assert body["screening"]["list_status"] == "no_match"
@@ -611,6 +642,7 @@ async def test_search_uses_the_visible_score_for_page_counts_and_ordering(
         assert page["items"][0]["address"] == target
         assert page["items"][0]["risk_score"] == expected
         assert page["items"][0]["tags"] == (["fraud"] if expected else [])
+        assert page["items"][0]["record_scope"] == ("live" if expected else "historical_only")
 
 
 async def test_verified_archive_withdrawal_overrides_leftover_tags_but_preserves_fraud(
@@ -640,6 +672,8 @@ async def test_verified_archive_withdrawal_overrides_leftover_tags_but_preserves
         return list(result.json()["results"])
 
     before, other = await screen()
+    assert before["record_scope"] == "historical_only"
+    assert other["record_scope"] == "live"
     assert before["risk_score"] == 0 and before["screening"]["action"] == "review"
     assert before["screening"]["reason_codes"] == ["scam_sniffer_historical"]
     assert other["risk_score"] == 75 and other["screening"]["community_listed"] is False
@@ -988,6 +1022,7 @@ async def test_reserved_signal_cannot_trigger_a_same_named_stored_rule(
     response = await client.get(f"/api/v1/address/{HIT}/risk?chain=sepolia&force_refresh=true")
     assert response.status_code == 200, response.text
     row = response.json()
+    assert row["record_scope"] == "live"
     result = row["screening"]
     assert result["triggered_rule_ids"] == [custom.id]
     assert [entry["name"] for entry in row["risk_factors"]] == [factor, custom.name]

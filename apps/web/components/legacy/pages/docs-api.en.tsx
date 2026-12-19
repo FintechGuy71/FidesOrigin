@@ -36,7 +36,7 @@ export default function ContentDocsApiEN() {
 
       <h2>Base URL</h2>
       <div className="docs-base-url">
-        <code>https://fidesorigin.com/api/v1</code>
+        <code>https://api.fidesorigin.com/v1</code>
       </div>
 
       <h2>Authentication</h2>

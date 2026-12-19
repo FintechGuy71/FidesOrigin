@@ -6,7 +6,9 @@ name: Daily Sanctions Sync
 
 on:
   schedule:
-    # 每日 07:17 UTC，07:41 和 08:23 补充唤醒。三个入口共用同一 UTC 日期的认领。
+    # 每日 07:17 UTC 起每小时唤醒至 14:17。八个入口共用同一 UTC 日期的认领。
+    # GitHub schedule 事件可能迟到数小时；增加唤醒只提高被平台创建的机会，
+    # 不会增加签名或发布次数。首个成功认领后的失败仍会阻止当天重签。
     #
     # 原为 03:47 UTC —— 与 k8s 侧的 fidesorigin-batch-sync CronJob 撞时间窗：
     # k8s/cronjob.yaml 的 schedule 是 '30 3 * * *'、activeDeadlineSeconds: 7200，
@@ -23,9 +25,14 @@ on:
     #
     # 外部实发实例接入前需配置同一 CHAIN_WRITE_REDIS_URL 和必需开关。
     - cron: '17 7 * * *'
-    - cron: '41 7 * * *'
-    - cron: '23 8 * * *'
-  # 独立调度器唤醒：外部定时任务在相同的三个名义分钟发送 repository_dispatch
+    - cron: '17 8 * * *'
+    - cron: '17 9 * * *'
+    - cron: '17 10 * * *'
+    - cron: '17 11 * * *'
+    - cron: '17 12 * * *'
+    - cron: '17 13 * * *'
+    - cron: '17 14 * * *'
+  # 独立调度器唤醒：外部定时任务在相同的八个名义分钟发送 repository_dispatch
   # （event_type: daily-wake）。GitHub 的 schedule 实测会比名义时间晚数小时才创建运行，
   # 26 小时证据窗口因此面临过期风险。外部唤醒与 schedule 共用同一 UTC 日认领、
   # 同一「失败不重签」规则，且运行创建时间不得早于名义唤醒分钟，
@@ -131,7 +138,7 @@ jobs:
                 exit 1
               fi
               case "$PAYLOAD_CRON" in
-                '17 7 * * *'|'41 7 * * *'|'23 8 * * *') ;;
+                '17 7 * * *'|'17 8 * * *'|'17 9 * * *'|'17 10 * * *'|'17 11 * * *'|'17 12 * * *'|'17 13 * * *'|'17 14 * * *') ;;
                 *)
                   echo "::error::Unknown wake cron."
                   exit 1
@@ -152,8 +159,13 @@ jobs:
                 # 外部唤醒不得早于名义分钟发布，否则会缩短次日的证据窗口。
                 case "$PAYLOAD_CRON" in
                   '17 7 * * *') due=437 ;;
-                  '41 7 * * *') due=461 ;;
-                  '23 8 * * *') due=503 ;;
+                  '17 8 * * *') due=497 ;;
+                  '17 9 * * *') due=557 ;;
+                  '17 10 * * *') due=617 ;;
+                  '17 11 * * *') due=677 ;;
+                  '17 12 * * *') due=737 ;;
+                  '17 13 * * *') due=797 ;;
+                  '17 14 * * *') due=857 ;;
                 esac
                 now=$(( 10#$(date -u +%H) * 60 + 10#$(date -u +%M) ))
                 if [ "$now" -lt "$due" ]; then
