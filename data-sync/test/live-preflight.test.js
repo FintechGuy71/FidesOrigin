@@ -72,7 +72,9 @@ test('daily workflow limits live work to the three scheduled wake-ups, and rejec
   assert.doesNotMatch(refusal, /uses:|secrets\.|github\.token/);
   const start = jobs[1].split('runs-on:')[0].replace(/\s+/g, ' ');
   assert.ok(start.includes("github.repository == 'FintechGuy71/FidesOrigin' && github.ref == 'refs/heads/main' &&"));
-  assert.ok(start.includes("((github.event_name == 'schedule' && github.run_attempt == '1') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true))"));
+  assert.ok(start.includes("((github.event_name == 'schedule' && github.run_attempt == '1') ||"));
+  assert.ok(start.includes("(github.event_name == 'repository_dispatch' && github.event.action == 'daily-wake' && github.run_attempt == '1') ||"));
+  assert.ok(start.includes("(github.event_name == 'workflow_dispatch' && inputs.dry_run == true))"));
   assert.doesNotMatch(workflow, /MANUAL_LIVE/);
 });
 
@@ -85,10 +87,11 @@ test('live preflight receives no signing secret and is skipped for previews', ()
   assert.ok(steps.indexOf(clock) < steps.indexOf(claim) && steps.indexOf(claim) < steps.indexOf(check));
   assert.ok(steps.indexOf(check) < steps.indexOf(run));
   for (const step of [clock, claim, check]) assert.doesNotMatch(step, /PRIVATE_KEY|SYNC_PRIVATE|ALLOW_LOCAL_SIGNER/);
-  for (const step of [clock, claim]) assert.match(step, /^        if: github\.event_name == 'schedule'$/m);
-  assert.match(check, /^        if: github\.event_name == 'schedule' && steps\.claim\.outputs\.admitted == 'true'$/m);
+  assert.match(clock, /^        if: steps\.gate\.outputs\.wake == 'true'$/m);
+  assert.match(claim, /^        if: steps\.gate\.outputs\.live == 'true'$/m);
+  assert.match(check, /^        if: steps\.gate\.outputs\.live == 'true' && steps\.claim\.outputs\.admitted == 'true'$/m);
   assert.match(check, /node scripts\/check-live-readiness.js/);
-  assert.ok(workflow.includes("DAILY_CRON: ${{ github.event.schedule || '' }}"));
+  assert.ok(workflow.includes("DAILY_CRON: ${{ github.event.schedule || github.event.client_payload.cron || '' }}"));
   const clockOutput = 'CREATED_AT: ${{ steps.clock.outputs.created }}';
   for (const step of [claim, run]) assert.ok(step.includes(clockOutput));
 });
@@ -98,12 +101,12 @@ test('a manual preview uses a public endpoint and receives no shared Redis or RP
   const cache = steps.find(s => s.startsWith('Restore/Save data-sync cache'));
   const tests = steps.find(s => s.startsWith('Run data-sync tests'));
   const run = steps.find(s => s.startsWith('Run daily sync'));
-  const live = "github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true'";
+  const live = "steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true'";
   for (const step of [cache, tests, run]) {
     assert.equal(step.match(/^        if: (.+)$/m)[1],
-      "(" + live + ") || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)");
+      "(" + live + ") || steps.gate.outputs.live != 'true'");
   }
-  assert.ok(cache.includes("github.event_name == 'schedule' && 'sanctions-cache' || 'sanctions-preview'"));
+  assert.ok(cache.includes("steps.gate.outputs.live == 'true' && 'sanctions-cache' || 'sanctions-preview'"));
   assert.doesNotMatch(cache + tests, /secrets\./);
   for (const [key, secret, fallback] of [
     ['RPC_URL', 'SEPOLIA_RPC', 'https://ethereum-sepolia-rpc.publicnode.com'],
@@ -115,7 +118,7 @@ test('a manual preview uses a public endpoint and receives no shared Redis or RP
     assert.equal(line.trim(), key + ': ${{ ' + live + ' && secrets.' + secret + " || '" + fallback + "' }}");
   }
   assert.ok(run.includes('ALLOW_LOCAL_SIGNER: ${{ ' + live + ' }}'));
-  assert.ok(run.includes("DRY_RUN: ${{ github.event_name != 'schedule' || steps.claim.outputs.admitted != 'true' }}"));
+  assert.ok(run.includes("DRY_RUN: ${{ steps.gate.outputs.live != 'true' || steps.claim.outputs.admitted != 'true' }}"));
   assert.match(run, /if \[ "\$DRY_RUN" = "false" \]; then\s+node scripts\/daily-sync\.js\s+else\s+node scripts\/daily-sync\.js --dry-run/);
 });
 
@@ -211,13 +214,13 @@ test('a dry run can preview cached OFAC profiles without Redis, but a live run m
 test('daily workflow archives a status record even when the schedule is skipped or the claim fails', () => {
   const steps = workflow.split(/^      - name: /m);
   const finish = steps.find(s => s.startsWith('Record daily attempt outcome'));
-  const evidence = steps.find(s => s.startsWith('Record scheduled wake evidence'));
+  const evidence = steps.find(s => s.startsWith('Record wake evidence'));
   const upload = steps.find(s => s.includes('actions/upload-artifact@'));
   assert.ok(finish && evidence && steps.indexOf(finish) < steps.indexOf(evidence) &&
     steps.indexOf(evidence) < steps.indexOf(upload));
   assert.match(finish, /id: finish/);
-  assert.match(finish, /^        if: always\(\) && github\.event_name == 'schedule' && steps\.claim\.outputs\.admitted == 'true'$/m);
-  assert.match(evidence, /^        if: always\(\) && github\.event_name == 'schedule'$/m);
+  assert.match(finish, /^        if: always\(\) && steps\.gate\.outputs\.live == 'true' && steps\.claim\.outputs\.admitted == 'true'$/m);
+  assert.match(evidence, /^        if: always\(\) && \(steps\.gate\.outputs\.wake == 'true' \|\| steps\.gate\.outcome == 'failure'\)$/m);
   assert.doesNotMatch(evidence, /secrets\.|github\.token|PRIVATE_KEY|DATABASE_URL|toJSON\(/i);
   for (const id of ['clock', 'claim', 'daily', 'finality', 'activate', 'finish']) {
     assert.ok(evidence.includes('steps.' + id + '.outcome'));
@@ -234,7 +237,7 @@ test('only a successful live finality check can reach keyless database publicati
   assert.ok(publish && steps.indexOf(publish) > steps.indexOf(finality));
   assert.ok(!finality.includes('secrets.'));
   for (const step of [finality, publish]) {
-    assert.ok(step.includes("github.event_name == 'schedule' && steps.claim.outputs.admitted == 'true'"));
+    assert.ok(step.includes("steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true'"));
   }
   assert.doesNotMatch(workflow, /github\.event\.inputs\.dry_run/);
   assert.match(publish, /steps\.daily\.outcome == 'success'/);

@@ -5,6 +5,7 @@
 const { appendFileSync } = require('node:fs');
 const { digest } = require('../src/dailyRelease');
 const { transaction } = require('../src/dailyStore');
+const { isWakeTrigger } = require('../src/dailyWake');
 const { withBackend } = require('./push-to-backend-db');
 
 const repo = 'FintechGuy71/FidesOrigin';
@@ -17,7 +18,7 @@ const wakeMinutes = new Map([
 ]);
 
 function context(env) {
-  if (env.GITHUB_EVENT_NAME !== 'schedule' || !wakeMinutes.has(env.DAILY_CRON) ||
+  if (!isWakeTrigger(env) || !wakeMinutes.has(env.DAILY_CRON) ||
       env.GITHUB_REPOSITORY !== repo ||
       env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_RUN_ATTEMPT !== '1' ||
       env.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/daily-sanctions-sync.yml@refs/heads/main' ||
@@ -44,6 +45,14 @@ function slot(env, stamp) {
   // bounds creation from above. All wakes measure lag from the first slot.
   if (created < midnight + wakeMinutes.get(env.DAILY_CRON) * 60000) throw Error('Outside the daily window');
   return { day, lagSeconds: Math.floor((now.getTime() - due) / 1000) };
+}
+
+// A rehearsal proves that the live path would accept this wake, without a
+// claim, a signer, a database connection or a workflow output. It is the only
+// command that never touches the backend.
+function verifyContext(env, now = new Date()) {
+  const timing = slot(env, new Date(now).toISOString());
+  return { day: timing.day, lagSeconds: timing.lagSeconds };
 }
 
 function verifiedRelease(release, runId) {
@@ -150,13 +159,20 @@ async function main(command, env) {
     const status = await withBackend(db => finish(db, env, env.PUBLICATION_VERIFIED === 'true'));
     appendFileSync(env.GITHUB_STEP_SUMMARY, '\nAttempt outcome ' + status + '.\n');
     if (status !== 'published') throw Error('Publication failed');
+  } else if (command === 'verify-context') {
+    const timing = verifyContext(env);
+    console.log('Wake context verified for UTC day ' + timing.day + ' (lag ' +
+      timing.lagSeconds + ' seconds). No claim, signer or database was used.');
   } else throw Error('Unexpected command');
 }
 
 if (require.main === module) {
-  main(process.argv[2], process.env).catch(() => {
-    console.error('::error::Daily status unverified. Check the attempt and original hashes. Do not replay.');
+  const command = process.argv[2];
+  main(command, process.env).catch(() => {
+    console.error(command === 'verify-context'
+      ? '::error::Wake context refused. Nothing was claimed, signed or written.'
+      : '::error::Daily status unverified. Check the attempt and original hashes. Do not replay.');
     process.exitCode = 1;
   });
 }
-module.exports = { admission, finish, slot };
+module.exports = { admission, finish, slot, verifyContext };

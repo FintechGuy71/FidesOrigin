@@ -134,7 +134,8 @@ function writeSyncReport(summary, env = process.env, directory = path.resolve(__
 // A manual run can validate the pipeline, but cannot establish that cron fired.
 // Keep payloads, addresses, upstream errors and connection details out of the summary.
 function dailyEvidence(result, event) {
-  const trigger = event === 'schedule' ? 'scheduled' : event === 'workflow_dispatch' ? 'manual' : 'other';
+  const trigger = event === 'schedule' ? 'scheduled' : event === 'repository_dispatch' ? 'external'
+    : event === 'workflow_dispatch' ? 'manual' : 'other';
   const verification = result.runtimeVerification;
   const checks = Array.isArray(verification?.checks) ? verification.checks : [];
   const checked = name => checks.some(c => c.name === name && c.pass === true && c.skipped === false);
