@@ -28,8 +28,12 @@ export const WAKES = new Map(wakeDefinitions.map((wake) => [wake.cron, wake.minu
 
 function nominalCron(scheduledTime) {
   const at = new Date(scheduledTime);
-  const hour = at.getUTCHours();
-  if (!Number.isFinite(at.getTime()) || at.getUTCMinutes() !== 18 || hour < 7 || hour > 14) {
+  let hour = at.getUTCHours();
+  // Cloudflare normally reports the nominal trigger time. If a delayed
+  // invocation instead reports its fire time, select the latest wake whose
+  // trigger minute has already passed instead of losing that hour.
+  if (Number.isFinite(at.getTime()) && at.getUTCMinutes() < 18) hour -= 1;
+  if (!Number.isFinite(at.getTime()) || hour < 7 || hour > 14) {
     throw new Error('unscheduled wake time');
   }
   return `17 ${hour} * * *`;

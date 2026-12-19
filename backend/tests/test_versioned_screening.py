@@ -415,6 +415,36 @@ async def test_membership_and_absence_are_limited_to_one_verified_snapshot(
     assert rpc["blocks"] == [{"blockHash": BLOCK, "requireCanonical": True}] * 3
 
 
+async def test_unmatched_queries_never_enter_risk_intelligence(
+    client: httpx.AsyncClient, db_session: AsyncSession, rpc: dict[str, Any]
+) -> None:
+    from sqlalchemy import select
+
+    from app.models import AddressRisk
+
+    assert isinstance(rpc, dict)
+    await activate(db_session, manifest())
+    detail = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["status"] == "NOT_STORED"
+    assert detail.json()["screening"]["list_status"] == "no_match"
+
+    batch = await client.post(
+        "/api/v1/address/batch-check",
+        json={"addresses": [MISS], "chainId": 11155111, "operation": "screen"},
+    )
+    assert batch.status_code == 200, batch.text
+    assert batch.json()["results"][0]["screening"]["list_status"] == "no_match"
+
+    stored = await db_session.scalar(
+        select(AddressRisk).where(AddressRisk.address == MISS, AddressRisk.chain == "sepolia")
+    )
+    assert stored is None
+    search = await client.get(f"/api/v1/address/search?query={MISS}")
+    assert search.status_code == 200, search.text
+    assert search.json()["total"] == 0
+
+
 async def test_missing_release_and_zero_block_hash_never_claim_coverage(
     client: httpx.AsyncClient,
     db_session: AsyncSession,

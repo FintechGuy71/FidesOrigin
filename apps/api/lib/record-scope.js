@@ -19,10 +19,12 @@ function expectedRecordScope(data) {
 }
 
 function validRecordScope(data) {
-  return (
-    data?.record_scope === undefined ||
-    (SCOPES.has(data.record_scope) && data.record_scope === expectedRecordScope(data))
-  );
+  if (data?.record_scope === undefined) return true;
+  if (!SCOPES.has(data.record_scope)) return false;
+  // List/search records can carry the backend's authoritative scope without a
+  // screening decision. There is no gateway evidence to derive or compare.
+  if (data?.screening === undefined) return true;
+  return data.record_scope === expectedRecordScope(data);
 }
 
 function withRecordScope(data) {

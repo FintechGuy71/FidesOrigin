@@ -4,7 +4,7 @@ API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
 import os
 from typing import Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.di import get_container, get_db, get_risk_engine
 from app.core.exceptions import (
     ConflictException,
-    NotFoundException,
     RateLimitException,
     ValidationException,
 )
@@ -152,7 +151,30 @@ async def get_address_risk(
     address_risk = await repo.get_by_address(address, chain)
 
     if not address_risk:
-        raise NotFoundException("AddressRisk", f"{address}:{chain}")
+        # An unmatched lookup is a valid screening answer, not a risk record.
+        # Return a deterministic, explicitly unstored envelope instead of
+        # creating a zero-score database row that search and totals would count.
+        tx_count = (
+            await get_container().get_transaction_repository(db).count_by_address(address, chain)
+        )
+        recent_events = await repo.get_recent_events(address, chain=chain, limit=5)
+        return AddressRiskDetailResponse(
+            id=uuid5(NAMESPACE_URL, f"fidesorigin:{chain}:{address}"),
+            address=address,
+            chain=chain,
+            record_scope=RiskListStrategy.decision_scope(screening, risk_score, risk_factors),
+            risk_score=risk_score,
+            risk_level=risk_level.value,
+            risk_factors=risk_factors,
+            known_address=screening.known_address,
+            confidence=None,
+            status="NOT_STORED",
+            tags=[],
+            report_count=0,
+            transactions_count=tx_count,
+            screening=screening,
+            recent_events=[RiskEventResponse.model_validate(event) for event in recent_events],
+        )
 
     # 获取交易数量
     tx_count = await get_container().get_transaction_repository(db).count_by_address(address, chain)

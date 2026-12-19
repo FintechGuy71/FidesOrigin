@@ -83,7 +83,6 @@ class AddressRiskResponse(BaseResponse):
     address: str
     chain: str
     record_scope: Literal["live", "historical_only"] = Field(
-        default="live",
         description=(
             "Record provenance. live means current database or chain evidence; "
             "historical_only means the record is only a discontinued archive entry."
@@ -177,7 +176,6 @@ class BatchRiskCheckResultItem(BaseResponse):
     index: int = Field(ge=0)
     error_code: Literal["timeout", "evaluation_failed", "invalid_address"] | None = None
     record_scope: Literal["live", "historical_only"] = Field(
-        default="live",
         description="Whether this result contains current evidence or only a historical archive hit.",
     )
     screening: ScreeningDecision

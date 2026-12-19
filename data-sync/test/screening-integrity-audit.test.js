@@ -9,6 +9,7 @@ const {
   ARCHIVE_CONTENTS_URL,
   ARCHIVE_SHA256,
   ARCHIVE_SOURCE_URL,
+  PUBLIC_RISK_URLS,
   PUBLIC_STATS_URLS,
   RELEASE_SQL,
   PROJECTION_SQL,
@@ -75,7 +76,25 @@ function client(releaseRow = release(), projectionRow = projection()) {
 }
 
 function request(rows) {
-  return async url => Response.json(rows[url] ?? rows.default);
+  return async url => {
+    const target = new URL(url);
+    if (target.pathname.endsWith('/public/risk-check')) {
+      target.search = '';
+      return Response.json(rows.risk?.[target.toString()] ?? rows.archiveSample ?? archiveSample());
+    }
+    return Response.json(rows[url] ?? rows.default);
+  };
+}
+
+function archiveSample(overrides = {}) {
+  return {
+    record_scope: 'historical_only', risk_score: 0, risk_level: 'UNKNOWN',
+    screening: {
+      community_scope: 'historical_only', community_listed: true,
+      reason_codes: ['scam_sniffer_historical'],
+    },
+    ...overrides,
+  };
 }
 
 function chain(root = ROOT, blockHash = BLOCK_HASH) {
@@ -104,8 +123,13 @@ async function run(options = {}) {
     readPairOperation: readers.readPair,
     read: readers.read,
     now: options.now ?? NOW,
+    publicUrls: options.publicUrls,
+    publicRetryAttempts: options.publicRetryAttempts ?? 2,
+    publicRetryDelay: 0,
+    request: options.request ?? request(rows),
     verifyArchive: options.verifyArchive ?? (async () => ({
       address_count: ARCHIVE_COUNT, sha256: ARCHIVE_SHA256,
+      samples: ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40)],
     })),
   });
 }
@@ -123,7 +147,12 @@ test('the audit proves database, public routes and chain state with aggregate ou
     readPairOperation: readers.readPair,
     read: readers.read,
     now: NOW,
-    verifyArchive: async () => ({ address_count: ARCHIVE_COUNT, sha256: ARCHIVE_SHA256 }),
+    publicRetryAttempts: 2,
+    publicRetryDelay: 0,
+    verifyArchive: async () => ({
+      address_count: ARCHIVE_COUNT, sha256: ARCHIVE_SHA256,
+      samples: ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40)],
+    }),
   });
   assert.equal(result.schema, 'screening-integrity-audit.v1');
   assert.equal(result.totals.risk_addresses_total, 144);
@@ -131,6 +160,7 @@ test('the audit proves database, public routes and chain state with aggregate ou
   assert.equal(result.archive.source_verified, true);
   assert.equal(result.database.legacy_75_archived_rows, ARCHIVE_COUNT);
   assert.equal(result.public.routes, 2);
+  assert.equal(result.public.archive_samples, 4);
   assert.deepEqual(result.chain, { readers: 2, root_matches: true });
   assert.deepEqual(db.queries.slice(0, 3), ['CONNECT', 'BEGIN READ ONLY', RELEASE_SQL]);
   assert.equal(db.queries.at(-2), 'ROLLBACK');
@@ -161,6 +191,17 @@ test('archive scope, count, hash and observation must match the pinned source', 
   }
 });
 
+test('the release SQL reads the complete archive from its actual manifest paths', () => {
+  const releaseSource = readFileSync(require.resolve('../src/dailyRelease'), 'utf8');
+  assert.match(releaseSource, /risk_only: risk, community,/);
+  assert.match(RELEASE_SQL, /manifest->'risk_only'/);
+  assert.match(RELEASE_SQL, /manifest->'community'->'excluded'/);
+  assert.doesNotMatch(RELEASE_SQL, /manifest->'community'->'risk_only'/);
+  assert.match(RELEASE_SQL, /count\(\*\) FROM jsonb_object_keys\(manifest->'members'\)/);
+  assert.match(RELEASE_SQL, /count\(\*\) FROM jsonb_object_keys\(manifest->'sources'\)/);
+  assert.doesNotMatch(RELEASE_SQL, /jsonb_object_length/);
+});
+
 test('a legacy release can identify the pinned archive only through the independent source read', async () => {
   const legacy = release({
     archive_scope: null, archive_count: null, archive_sha256: null,
@@ -186,6 +227,13 @@ test('database projection and public statistics must agree with the active relea
     { code: 'public_source_mismatch' });
   await assert.rejects(run({ stats: { default: stats({ archive: { ...stats().archive, status: 'live' } }) } }),
     { code: 'public_archive_mismatch' });
+  assert.equal((await run({ stats: { default: stats({
+    archive: {
+      ...stats().archive,
+      updated_at: '2024-02-28T16:32:49.000Z',
+      checked_at: '2026-12-18T13:55:40.849+00:00',
+    },
+  }) } })).public.routes, 2);
   await assert.rejects(run({
     stats: {
       default: stats(),
@@ -193,6 +241,75 @@ test('database projection and public statistics must agree with the active relea
       [PUBLIC_STATS_URLS[1]]: stats({ blocked_today: 1 }),
     },
   }), { code: 'public_routes_disagree' });
+});
+
+test('both public routes must exist and retained archive samples must be publicly zero-score', async () => {
+  await assert.rejects(run({
+    publicUrls: [PUBLIC_STATS_URLS[0]],
+    request: async () => { throw Error('public routes must be checked before fetching'); },
+  }), { code: 'public_route_count' });
+  for (const [overrides, code] of [
+    [{ record_scope: 'live' }, 'public_archive_scope'],
+    [{ risk_score: 75 }, 'public_archive_score'],
+    [{ risk_level: 'MEDIUM' }, 'public_archive_score'],
+    [{ screening: { community_scope: 'historical_only', community_listed: false,
+      reason_codes: ['scam_sniffer_historical'] } }, 'public_archive_membership'],
+  ]) {
+    await assert.rejects(run({ stats: {
+      default: stats(),
+      [PUBLIC_STATS_URLS[0]]: stats(),
+      [PUBLIC_STATS_URLS[1]]: stats(),
+      risk: { [PUBLIC_RISK_URLS[1]]: archiveSample(overrides) },
+    } }), { code });
+  }
+});
+
+test('rolling deployments are retried only while the additive scope is absent', async () => {
+  const calls = new Map();
+  const result = await run({
+    request: async url => {
+      const target = new URL(url);
+      if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
+      const count = (calls.get(target.toString()) ?? 0) + 1;
+      calls.set(target.toString(), count);
+      return Response.json(count === 1 ? { ...archiveSample(), record_scope: undefined } : archiveSample());
+    },
+  });
+  assert.equal(result.public.archive_samples, 4);
+  assert.equal(calls.size, 4);
+  assert.deepEqual([...calls.values()], [2, 2, 2, 2]);
+
+  await assert.rejects(run({
+    stats: {
+      default: stats(),
+      [PUBLIC_STATS_URLS[0]]: stats(),
+      [PUBLIC_STATS_URLS[1]]: stats(),
+      archiveSample: { ...archiveSample(), record_scope: undefined },
+    },
+  }), { code: 'public_archive_scope' });
+});
+
+test('rate limits and transient gateway failures are retried without hiding bad data', async () => {
+  let calls = 0;
+  const result = await run({
+    request: async url => {
+      const target = new URL(url);
+      if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
+      calls += 1;
+      if (calls <= 4) return new Response(null, { status: calls % 2 === 0 ? 429 : 503 });
+      return Response.json(archiveSample());
+    },
+  });
+  assert.equal(result.public.archive_samples, 4);
+  assert.equal(calls, 8);
+
+  await assert.rejects(run({
+    request: async url => {
+      const target = new URL(url);
+      if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
+      return new Response(null, { status: 429 });
+    },
+  }), { code: 'public_archive_unavailable' });
 });
 
 test('chain block, root and evidence window are independently verified', async () => {
@@ -207,7 +324,7 @@ test('the pinned upstream archive is checked without exposing its members', asyn
   const members = ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40)];
   const expected = createHash('sha256').update([...members].sort().join('\n')).digest('hex');
   assert.deepEqual(fingerprintArchive([...members].reverse()), {
-    address_count: 2, sha256: expected,
+    address_count: 2, sha256: expected, samples: members,
   });
   for (const invalid of [[], ['0x' + '0'.repeat(40)], [members[0], members[0]], ['invalid']]) {
     assert.throws(() => fingerprintArchive(invalid), { code: 'archive_source_invalid' });
@@ -221,7 +338,7 @@ test('the pinned upstream archive is checked without exposing its members', asyn
   await assert.rejects(verifySourceArchive(async () => { throw Error('offline'); }),
     { code: 'archive_source_unavailable' });
   await assert.rejects(run({ verifyArchive: async () => ({
-    address_count: ARCHIVE_COUNT, sha256: 'b'.repeat(64),
+    address_count: ARCHIVE_COUNT, sha256: 'b'.repeat(64), samples: members,
   }) }), { code: 'archive_source_mismatch' });
   assert.match(ARCHIVE_SOURCE_URL, /^https:\/\/raw\.githubusercontent\.com\/scamsniffer\//);
   assert.match(ARCHIVE_CONTENTS_URL, /^https:\/\/api\.github\.com\/repos\/scamsniffer\//);

@@ -56,6 +56,24 @@ test('a wake cannot be created before its nominal minute', async (t) => {
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test('a delayed Worker invocation keeps the latest elapsed nominal wake', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-19T15:01:00Z'));
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    return { status: 204 };
+  });
+
+  for (const [scheduledTime, cron] of [
+    ['2026-12-19T07:19:00Z', '17 7 * * *'],
+    ['2026-12-19T08:01:00Z', '17 7 * * *'],
+    ['2026-12-19T15:01:00Z', '17 14 * * *'],
+  ]) {
+    await worker.scheduled({ cron: WORKER_TRIGGER, scheduledTime }, env);
+    assert.equal(requests.at(-1).client_payload.cron, cron);
+  }
+});
+
 test('unknown triggers, invalid bindings and failed GitHub responses fail closed', async (t) => {
   t.mock.method(Date, 'now', () => afterAllWakes);
   const fetch = t.mock.method(globalThis, 'fetch', async () => ({ status: 403 }));

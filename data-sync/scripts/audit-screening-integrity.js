@@ -18,7 +18,13 @@ const PUBLIC_STATS_URLS = [
   'https://api.fidesorigin.com/v1/public/stats',
   'https://fidesorigin.com/api/v1/public/stats',
 ];
+const PUBLIC_RISK_URLS = [
+  'https://api.fidesorigin.com/v1/public/risk-check',
+  'https://fidesorigin.com/api/v1/public/risk-check',
+];
 const MAX_EVIDENCE_WINDOW_MS = 26 * 60 * 60 * 1000;
+const PUBLIC_SCOPE_ATTEMPTS = 12;
+const PUBLIC_SCOPE_RETRY_MS = 30 * 1000;
 const rootAbi = new Interface(['function merkleRoot() view returns(bytes32)']);
 
 const RELEASE_SQL = `
@@ -31,7 +37,7 @@ const RELEASE_SQL = `
     (manifest->>'evidence_at')::timestamptz AS evidence_at,
     (manifest->>'expires_at')::timestamptz AS expires_at,
     manifest->>'root' AS root,
-    jsonb_object_length(manifest->'members') AS member_count,
+    (SELECT count(*) FROM jsonb_object_keys(manifest->'members')) AS member_count,
     jsonb_array_length(manifest->'review_candidates') AS review_count,
     jsonb_array_length(manifest->'pending_removals') AS pending_count,
     (SELECT count(*) FROM jsonb_each(manifest->'members') AS member
@@ -39,7 +45,7 @@ const RELEASE_SQL = `
     (manifest->'sources'->'ofac'->>'count')::integer AS ofac_count,
     (manifest->'sources'->'hmt'->>'count')::integer AS uksl_count,
     (manifest->'sources'->'openSanctions'->>'count')::integer AS opensanctions_count,
-    jsonb_object_length(manifest->'sources') AS source_key_count,
+    (SELECT count(*) FROM jsonb_object_keys(manifest->'sources')) AS source_key_count,
     (manifest->'sources' ? 'scam_sniffer') AS source_has_scam_sniffer,
     (SELECT count(*) FROM jsonb_each(manifest->'members') AS member
       WHERE EXISTS (
@@ -49,7 +55,7 @@ const RELEASE_SQL = `
     manifest->'community'->>'scope' AS archive_scope,
     (manifest->'community'->'archive'->>'address_count')::integer AS archive_count,
     manifest->'community'->'archive'->>'sha256' AS archive_sha256,
-    jsonb_array_length(COALESCE(manifest->'community'->'risk_only', '[]'::jsonb)) +
+    jsonb_array_length(COALESCE(manifest->'risk_only', '[]'::jsonb)) +
       jsonb_array_length(COALESCE(manifest->'community'->'excluded', '[]'::jsonb)) AS archive_member_count,
     (manifest->'community'->>'healthy')::boolean AS archive_healthy,
     (manifest->'community'->>'observed_at')::timestamptz AS archive_checked_at
@@ -246,6 +252,18 @@ function sameObject(actual, expected) {
     Object.entries(expected).every(([key, value]) => actual[key] === value);
 }
 
+function sameArchive(actual, expected) {
+  if (actual === null || typeof actual !== 'object' || Array.isArray(actual) ||
+      Object.keys(actual).length !== Object.keys(expected).length) return false;
+  for (const key of ['source', 'status', 'address_count', 'sha256']) {
+    if (actual[key] !== expected[key]) return false;
+  }
+  return instant(actual.updated_at) === instant(expected.updated_at) &&
+    (actual.checked_at === null || expected.checked_at === null
+      ? actual.checked_at === expected.checked_at
+      : instant(actual.checked_at) === instant(expected.checked_at));
+}
+
 function validatePublic(stats, release, now) {
   const expected = expectedStats(release);
   check(stats && typeof stats === 'object' && stats.methodology === METHODOLOGY, 'public_methodology');
@@ -254,7 +272,7 @@ function validatePublic(stats, release, now) {
     'phishing_addresses', 'overlap_addresses',
   ]) check(stats[key] === expected[key], 'public_total_mismatch');
   check(sameObject(stats.sources, expected.sources), 'public_source_mismatch');
-  check(sameObject(stats.archive, expected.archive), 'public_archive_mismatch');
+  check(sameArchive(stats.archive, expected.archive), 'public_archive_mismatch');
   check(instant(stats.evidence_at) === instant(expected.evidence_at), 'public_evidence_mismatch');
   check(instant(stats.expires_at) === instant(expected.expires_at), 'public_expiry_mismatch');
   const generated = instant(stats.generated_at);
@@ -275,14 +293,68 @@ async function readPublic(url, request) {
   return stats;
 }
 
+async function readPublicArchiveSample(url, address, request, {
+  attempts = PUBLIC_SCOPE_ATTEMPTS,
+  retryDelay = PUBLIC_SCOPE_RETRY_MS,
+} = {}) {
+  const target = new URL(url);
+  target.searchParams.set('address', address);
+  target.searchParams.set('chain', 'sepolia');
+  let sample;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    let response;
+    try {
+      response = await request(target.toString(), {
+        redirect: 'error',
+        signal: AbortSignal.timeout(35000),
+        headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+      });
+    } catch {
+      if (attempt === attempts) throw new AuditError('public_archive_unavailable');
+      await new Promise(resolve => setTimeout(resolve, retryDelay));
+      continue;
+    }
+    const rolling = [429, 502, 503, 504].includes(response.status);
+    if (rolling && attempt < attempts) {
+      await new Promise(resolve => setTimeout(resolve, retryDelay));
+      continue;
+    }
+    check(response.status === 200, 'public_archive_unavailable');
+    sample = await response.json();
+    // The audit workflow starts on the merge commit while backend and gateway
+    // deployments can still be rolling. Wait only for the additive field or a
+    // transient deployment response. A wrong scope or score fails immediately.
+    if (sample?.record_scope === undefined && attempt < attempts) {
+      await new Promise(resolve => setTimeout(resolve, retryDelay));
+      continue;
+    }
+    break;
+  }
+  check(sample && typeof sample === 'object', 'public_archive_invalid');
+  check(sample.record_scope === 'historical_only', 'public_archive_scope');
+  check(sample.risk_score === 0 && sample.risk_level === 'UNKNOWN', 'public_archive_score');
+  const screening = sample.screening;
+  check(screening && screening.community_scope === 'historical_only' &&
+    screening.community_listed === true &&
+    Array.isArray(screening.reason_codes) &&
+    screening.reason_codes.includes('scam_sniffer_historical'), 'public_archive_membership');
+  return sample;
+}
+
 function fingerprintArchive(rows) {
   check(Array.isArray(rows) && rows.length > 0 &&
     rows.every(value => typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value) &&
       !/^0x0{40}$/i.test(value)), 'archive_source_invalid');
   const members = new Set(rows.map(value => value.toLowerCase()));
-  const sha256 = createHash('sha256').update([...members].sort().join('\n')).digest('hex');
+  const sorted = [...members].sort();
+  const sha256 = createHash('sha256').update(sorted.join('\n')).digest('hex');
   check(members.size === rows.length, 'archive_source_invalid');
-  return { address_count: members.size, sha256 };
+  const indexes = [0, Math.floor((sorted.length - 1) / 2), sorted.length - 1];
+  return {
+    address_count: members.size,
+    sha256,
+    samples: [...new Set(indexes.map(index => sorted[index]))],
+  };
 }
 
 async function verifySourceArchive(request = fetch) {
@@ -341,7 +413,8 @@ async function readDatabase(client) {
 }
 
 async function audit({ client, request = fetch, readPairOperation = readPair, read = readOnly,
-  now = Date.now(), publicUrls = PUBLIC_STATS_URLS, verifyArchive = verifySourceArchive }) {
+  now = Date.now(), publicUrls = PUBLIC_STATS_URLS, verifyArchive = verifySourceArchive,
+  publicRetryDelay = PUBLIC_SCOPE_RETRY_MS, publicRetryAttempts = PUBLIC_SCOPE_ATTEMPTS }) {
   const database = await readDatabase(client);
   check(database.release.length === 1 && database.projection.length === 1, 'active_release_count');
   const release = normalizeRelease(database.release[0]);
@@ -349,8 +422,8 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
   validateRelease(release, now);
   validateProjection(release, projection);
 
-  const stats = await Promise.all(publicUrls.map(url => readPublic(url, request)));
   check(publicUrls.length >= 2, 'public_route_count');
+  const stats = await Promise.all(publicUrls.map(url => readPublic(url, request)));
   for (const row of stats) validatePublic(row, release, now);
   const comparable = stats.map(row => JSON.stringify(Object.fromEntries(
     Object.entries({ ...row, generated_at: null }).sort(([left], [right]) => left.localeCompare(right))
@@ -360,6 +433,11 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
   const source = await verifyArchive(request);
   check(source.address_count === ARCHIVE_COUNT && source.sha256 === ARCHIVE_SHA256,
     'archive_source_mismatch');
+  check(Array.isArray(source.samples) && source.samples.length > 0, 'archive_source_invalid');
+  const archiveSamples = await Promise.all(PUBLIC_RISK_URLS.flatMap(url =>
+    source.samples.map(address => readPublicArchiveSample(url, address, request, {
+      attempts: publicRetryAttempts, retryDelay: publicRetryDelay,
+    }))));
 
   const chain = await verifyChain(release, readPairOperation, read);
   return {
@@ -385,7 +463,7 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
       source_verified: true,
     },
     database: projection,
-    public: { routes: stats.length, consistent: true },
+    public: { routes: stats.length, consistent: true, archive_samples: archiveSamples.length },
     chain,
   };
 }
@@ -427,6 +505,7 @@ module.exports = {
   ARCHIVE_COUNT,
   ARCHIVE_SHA256,
   PUBLIC_STATS_URLS,
+  PUBLIC_RISK_URLS,
   ARCHIVE_SOURCE_URL,
   ARCHIVE_CONTENTS_URL,
   RELEASE_SQL,

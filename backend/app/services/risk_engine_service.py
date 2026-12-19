@@ -797,16 +797,24 @@ class RiskEngineService:
                     rules_count=len(risk_factors)
                 )
 
-            # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
-            # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
-            # 对应记录），反而让后续请求 404。现在先落库，成功后才写缓存。
-            await self.address_repo.create_or_update(
-                address=address,
-                chain=chain,
-                risk_score=total_score,
-                risk_level=risk_level,
-                risk_factors=risk_factors
-            )
+            # A user lookup without current or historical evidence is not risk
+            # intelligence. Keep it ephemeral so it cannot enter search,
+            # dashboards or public totals. Existing records are still updated
+            # so a verified withdrawal can clear stale evidence.
+            existing = await self.address_repo.get_by_address(address, chain)
+            if risk_factors or existing is not None:
+                # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
+                # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
+                # 对应记录），反而让后续请求 404。现在先落库，成功后才写缓存。
+                await self.address_repo.create_or_update(
+                    address=address,
+                    chain=chain,
+                    risk_score=total_score,
+                    risk_level=risk_level,
+                    risk_factors=risk_factors
+                )
+            else:
+                logger.info("risk_query_not_persisted", address=address, chain=chain)
 
             # 缓存结果
             evaluated_at = datetime.now(UTC)

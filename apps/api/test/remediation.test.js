@@ -280,6 +280,18 @@ test('record scope is derived during rollout and rejects a conflicting backend l
   }
 });
 
+test('authoritative list records keep a valid scope when no screening decision is present', () => {
+  const { validRecordScope, withRecordScope } = require('../lib/record-scope');
+  for (const record_scope of ['live', 'historical_only']) {
+    const record = { address: ADDRESS, record_scope };
+    assert.equal(validRecordScope(record), true);
+    assert.equal(withRecordScope(record), record);
+  }
+  assert.equal(validRecordScope({ address: ADDRESS, record_scope: 'unknown' }), false);
+  assert.equal(withRecordScope({ address: ADDRESS, record_scope: 'unknown' }), null);
+  assert.deepEqual(withRecordScope({ address: ADDRESS }), { address: ADDRESS });
+});
+
 test('only a current, complete read-only no-match can be shown as allow', async t => {
   const now = Date.now();
   const assessment = {
