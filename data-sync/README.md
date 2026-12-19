@@ -103,7 +103,7 @@ node scripts/daily-sync.js --dry-run
 
 日更脚本和本地调度器不自动读取上面的 `.env`。本地运行必须加 `--dry-run`。如需比对链上名单，请在启动环境中显式设置只读 `RPC_URL` 和 `RISK_REGISTRY_ADDRESS`。本地调度器的 `DAILY_SYNC_*` 选项也只从启动环境读取。它固定使用公开 Sepolia 节点，并仅向预演子进程传入所需参数。预演脚本不发送告警。父调度器仍可按已有配置报告自身故障。
 
-正式发布只接受[主分支三次计划唤醒](../docs/DAILY_FRESHNESS.md)中第一个通过认领的任务。迁移 009 至 011、首轮执行号、数据库当日认领状态、签名前后日志和独立终局核对均须满足。正式运行在签名及广播前重新核对认领。恢复只能核对原哈希，禁止重新签署。
+正式发布只接受[主分支八次计划唤醒](../docs/DAILY_FRESHNESS.md)中第一个通过认领的任务。迁移 009 至 011、首轮执行号、数据库当日认领状态、签名前后日志和独立终局核对均须满足。正式运行在签名及广播前重新核对认领。恢复只能核对原哈希，禁止重新签署。
 
 ### 4b. 管道行为说明（来源注册表 / 校验 / 增量写入）
 
@@ -317,7 +317,7 @@ node chainlink-automation.js --check [requestId]
 ### 使用 cron
 
 ```bash
-# 正式日更由 GitHub Actions 在 UTC 07:17、07:41 和 08:23 唤醒
+# 正式日更由 GitHub Actions 在 UTC 07:17 至 14:17 每小时唤醒
 # 同一 UTC 日期只认领一次，认领后失败禁止重签。手工与本地只允许预演。
 # node data-sync/scripts/daily-sync.js --dry-run
 

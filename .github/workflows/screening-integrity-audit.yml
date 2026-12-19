@@ -1,0 +1,55 @@
+name: Screening integrity audit
+
+# Aggregate-only production proof. It reads the active release, public
+# statistics and the Sepolia Merkle root. It has no write, signing or
+# artifact path and never emits addresses or database credentials.
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '47 7 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fidesorigin-screening-integrity-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: >-
+      github.repository == 'FintechGuy71/FidesOrigin' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'schedule' && github.run_attempt == '1'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/screening-integrity-audit.yml
+            /data-sync/package-lock.json
+            /data-sync/package.json
+            /data-sync/scripts/audit-screening-integrity.js
+            /data-sync/src/sepoliaRead.js
+            /data-sync/test/screening-integrity-audit.test.js
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the read-only audit dependencies
+        working-directory: data-sync
+        run: npm ci --ignore-scripts
+      - name: Run offline audit tests
+        working-directory: data-sync
+        run: node --test test/screening-integrity-audit.test.js
+      - name: Audit production screening integrity
+        working-directory: data-sync
+        env:
+          BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
+        run: node scripts/audit-screening-integrity.js

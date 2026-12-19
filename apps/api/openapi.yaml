@@ -14,16 +14,21 @@ info:
     GET /v1/public/risk-check translates built-in risk factor descriptions.
     GET /v1/public/stats validates and returns only the documented aggregates.
 
-    Base URL note: the serverless functions live under /api/**, and
-    apps/api/vercel.json additionally rewrites /v1/:path* to /api/v1/:path*.
-    Use https://fidesorigin.com/api/v1/risk/check from the website.
+    Base URL note: use the dedicated API hostname for integrations. The
+    serverless functions live under /api/**, and apps/api/vercel.json rewrites
+    /v1/:path* to /api/v1/:path*. The website keeps its same-origin /api/v1
+    route, and the old Vercel alias remains available for compatibility.
   version: 1.1.0
   contact:
     name: FidesOrigin Team
 
 servers:
+  - url: https://api.fidesorigin.com
+    description: Preferred production API gateway
   - url: https://fidesorigin.com/api
-    description: Production same-origin gateway
+    description: Website same-origin compatibility route
+  - url: https://fidesorigin-api.vercel.app
+    description: Legacy Vercel alias for compatibility only
 
 tags:
   - name: Risk Assessment
@@ -1100,6 +1105,15 @@ components:
           type: string
           nullable: true
 
+    RecordScope:
+      type: string
+      enum: [live, historical_only]
+      description: |
+        Provenance of the returned record. `live` means current database or
+        chain evidence, including a current no-match result. `historical_only`
+        means the record is only a hit in the discontinued Scam Sniffer archive
+        and contributes no live risk score.
+
     RiskEvent:
       type: object
       description: A row of risk_events, as returned inside AddressRiskDetail.recent_events.
@@ -1218,6 +1232,7 @@ components:
         - id
         - address
         - chain
+        - record_scope
         - risk_score
         - risk_level
         - risk_factors
@@ -1236,6 +1251,8 @@ components:
           type: string
         chain:
           $ref: '#/components/schemas/Chain'
+        record_scope:
+          $ref: '#/components/schemas/RecordScope'
         risk_score:
           type: number
           minimum: 0
@@ -1338,6 +1355,7 @@ components:
       required:
         - address
         - chain
+        - record_scope
         - risk_score
         - risk_level
         - risk_factors
@@ -1345,6 +1363,7 @@ components:
       properties:
         screening: { $ref: '#/components/schemas/Screening' }
         index: { type: integer, minimum: 0, description: Zero-based original input position. }
+        record_scope: { $ref: '#/components/schemas/RecordScope' }
         error_code:
           {
             type: string,

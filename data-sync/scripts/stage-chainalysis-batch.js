@@ -3,15 +3,15 @@
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { approved } = require('../src/dailyWakeSchedule');
 
 const repo = 'FintechGuy71/FidesOrigin';
-const wakes = new Set(['17 7 * * *', '41 7 * * *', '23 8 * * *']);
 
 function stageBatch(env) {
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY !== repo ||
       env.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/daily-sanctions-sync.yml@refs/heads/main' ||
       env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_RUN_ATTEMPT !== '1' ||
-      env.GITHUB_EVENT_NAME !== 'schedule' || !wakes.has(env.DAILY_CRON) ||
+      env.GITHUB_EVENT_NAME !== 'schedule' || !approved.has(env.DAILY_CRON) ||
       !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID) || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) ||
       env.BATCH_ADMITTED !== 'true' || env.DRY_RUN !== 'false') return 'invalid';
   const encoded = env.CHAINALYSIS_BATCH_BASE64;

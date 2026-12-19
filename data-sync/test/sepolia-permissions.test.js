@@ -32,7 +32,8 @@ test.beforeEach(t => {
 
 test('only the first main workflow attempt on Sepolia may use the original operator', () => {
   checkContext(env, config, owner);
-  for (const cron of ['17 7 * * *', '41 7 * * *', '23 8 * * *']) {
+  for (const cron of ['17 7 * * *', '17 8 * * *', '17 9 * * *', '17 10 * * *',
+    '17 11 * * *', '17 12 * * *', '17 13 * * *', '17 14 * * *']) {
     checkContext({ ...env, DAILY_CRON: cron }, config, owner.toLowerCase());
   }
   for (const changes of [

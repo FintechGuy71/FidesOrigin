@@ -167,6 +167,7 @@ async def get_address_risk(
         id=address_risk.id,
         address=address_risk.address,
         chain=address_risk.chain,
+        record_scope=RiskListStrategy.decision_scope(screening, risk_score, risk_factors),
         risk_score=risk_score,
         risk_level=risk_level.value,
         risk_factors=risk_factors,

@@ -6,7 +6,9 @@ name: Daily Sanctions Sync
 
 on:
   schedule:
-    # 每日 07:17 UTC，07:41 和 08:23 补充唤醒。三个入口共用同一 UTC 日期的认领。
+    # 每日 07:17 UTC 起每小时唤醒至 14:17。八个入口共用同一 UTC 日期的认领。
+    # GitHub schedule 事件可能迟到数小时；增加唤醒只提高被平台创建的机会，
+    # 不会增加签名或发布次数。首个成功认领后的失败仍会阻止当天重签。
     #
     # 原为 03:47 UTC —— 与 k8s 侧的 fidesorigin-batch-sync CronJob 撞时间窗：
     # k8s/cronjob.yaml 的 schedule 是 '30 3 * * *'、activeDeadlineSeconds: 7200，
@@ -23,8 +25,13 @@ on:
     #
     # 外部实发实例接入前需配置同一 CHAIN_WRITE_REDIS_URL 和必需开关。
     - cron: '17 7 * * *'
-    - cron: '41 7 * * *'
-    - cron: '23 8 * * *'
+    - cron: '17 8 * * *'
+    - cron: '17 9 * * *'
+    - cron: '17 10 * * *'
+    - cron: '17 11 * * *'
+    - cron: '17 12 * * *'
+    - cron: '17 13 * * *'
+    - cron: '17 14 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

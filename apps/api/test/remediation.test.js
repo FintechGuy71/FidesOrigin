@@ -245,6 +245,8 @@ test('public screening preserves archive review and rejects conflicting archive 
     const output = await check(record, score);
     assert.equal(output.statusCode, 200);
     assert.deepEqual(output.body.screening, checked(record, score));
+    assert.equal(output.body.record_scope,
+      record.list_status === 'match' || score > 0 ? 'live' : 'historical_only');
   }
   for (const change of [
     { action: 'allow' }, { action: 'block' }, { community_scope: 'live' }, { community_scope: undefined },
@@ -254,6 +256,28 @@ test('public screening preserves archive review and rejects conflicting archive 
     assert.equal((await check({ ...review, ...change })).statusCode, 502);
   }
   assert.equal((await check(review, 85)).statusCode, 502);
+});
+
+test('record scope is derived during rollout and rejects a conflicting backend label', async t => {
+  const historical = {
+    operation: 'screen', chain: 'sepolia', asset: null, action: 'review', transaction_authorized: false,
+    quality: 'valid', list_status: 'no_match', degraded: false, registry_flag: false,
+    community_scope: 'historical_only', community_listed: true,
+    reason_codes: ['scam_sniffer_historical'],
+  };
+  let upstream;
+  t.mock.method(global, 'fetch', async () => Response.json(upstream));
+  for (const [recordScope, expected] of [[undefined, 200], ['historical_only', 200], ['live', 502], ['unknown', 502]]) {
+    upstream = {
+      address: ADDRESS, chain: 'sepolia', risk_score: 0,
+      ...(recordScope === undefined ? {} : { record_scope: recordScope }),
+      screening: checked(historical),
+    };
+    const output = res();
+    await riskHandler(req('GET', undefined, { operation: 'screen', address: ADDRESS }), output);
+    assert.equal(output.statusCode, expected);
+    if (expected === 200) assert.equal(output.body.record_scope, 'historical_only');
+  }
 });
 
 test('only a current, complete read-only no-match can be shown as allow', async t => {

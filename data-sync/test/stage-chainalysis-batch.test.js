@@ -68,7 +68,8 @@ test('only a first admitted schedule on main can inspect a batch, even if a prev
     assert.equal(read, false);
     assert.equal(fs.existsSync(dir), false);
   }
-  for (const cron of ['41 7 * * *', '23 8 * * *']) {
+  for (const cron of ['17 8 * * *', '17 9 * * *', '17 10 * * *', '17 11 * * *',
+    '17 12 * * *', '17 13 * * *', '17 14 * * *']) {
     assert.equal(stageBatch({ ...fixture(t).env, DAILY_CRON: cron }), 'staged');
   }
 });

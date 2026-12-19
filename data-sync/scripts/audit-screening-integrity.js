@@ -1,0 +1,445 @@
+'use strict';
+
+// Read-only production audit. SQL returns aggregates and public release
+// metadata only. The script never prints addresses, row contents, database
+// URLs, credentials, RPC payloads or provider error bodies.
+const { Interface, toQuantity } = require('ethers');
+const { createHash } = require('node:crypto');
+const { readPair, readOnly } = require('../src/sepoliaRead');
+
+const METHODOLOGY = 'sepolia-attributed-v2';
+const MERKLE = '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B';
+const ARCHIVE_COUNT = 2530;
+const ARCHIVE_SHA256 = 'f98357d00bce95aaedcd0585449571b868da8775b5af36bca3284464265d5226';
+const ARCHIVE_UPDATED_AT = '2024-02-28T16:32:49Z';
+const ARCHIVE_SOURCE_URL = 'https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json';
+const ARCHIVE_CONTENTS_URL = 'https://api.github.com/repos/scamsniffer/scam-database/contents/blacklist/address.json?ref=main';
+const PUBLIC_STATS_URLS = [
+  'https://api.fidesorigin.com/v1/public/stats',
+  'https://fidesorigin.com/api/v1/public/stats',
+];
+const MAX_EVIDENCE_WINDOW_MS = 26 * 60 * 60 * 1000;
+const rootAbi = new Interface(['function merkleRoot() view returns(bytes32)']);
+
+const RELEASE_SQL = `
+  -- name: active-release
+  SELECT
+    version, chain, status, activated_at, block_number, block_hash,
+    manifest->>'schema' AS format_id,
+    (manifest->>'chain_id')::bigint AS chain_id,
+    (manifest->>'complete')::boolean AS complete,
+    (manifest->>'evidence_at')::timestamptz AS evidence_at,
+    (manifest->>'expires_at')::timestamptz AS expires_at,
+    manifest->>'root' AS root,
+    jsonb_object_length(manifest->'members') AS member_count,
+    jsonb_array_length(manifest->'review_candidates') AS review_count,
+    jsonb_array_length(manifest->'pending_removals') AS pending_count,
+    (SELECT count(*) FROM jsonb_each(manifest->'members') AS member
+      WHERE (member.value->>'score')::integer >= 80) AS high_count,
+    (manifest->'sources'->'ofac'->>'count')::integer AS ofac_count,
+    (manifest->'sources'->'hmt'->>'count')::integer AS uksl_count,
+    (manifest->'sources'->'openSanctions'->>'count')::integer AS opensanctions_count,
+    jsonb_object_length(manifest->'sources') AS source_key_count,
+    (manifest->'sources' ? 'scam_sniffer') AS source_has_scam_sniffer,
+    (SELECT count(*) FROM jsonb_each(manifest->'members') AS member
+      WHERE EXISTS (
+        SELECT 1 FROM jsonb_array_elements_text(member.value->'sources') AS source
+        WHERE source IN ('SCAM_SNIFFER', 'SCAM_SNIFFER_STATIC', 'scam_sniffer', 'community')
+      )) AS active_scam_members,
+    manifest->'community'->>'scope' AS archive_scope,
+    (manifest->'community'->'archive'->>'address_count')::integer AS archive_count,
+    manifest->'community'->'archive'->>'sha256' AS archive_sha256,
+    jsonb_array_length(COALESCE(manifest->'community'->'risk_only', '[]'::jsonb)) +
+      jsonb_array_length(COALESCE(manifest->'community'->'excluded', '[]'::jsonb)) AS archive_member_count,
+    (manifest->'community'->>'healthy')::boolean AS archive_healthy,
+    (manifest->'community'->>'observed_at')::timestamptz AS archive_checked_at
+  FROM daily_sync_releases
+  WHERE chain = 'sepolia' AND status = 'active'
+`;
+
+const PROJECTION_SQL = `
+  -- name: database-projection
+  WITH active AS (
+    SELECT manifest FROM daily_sync_releases
+    WHERE chain = 'sepolia' AND status = 'active'
+  ), rows AS (
+    SELECT
+      risk_score,
+      COALESCE(report_count, 0) AS report_count,
+      COALESCE(tags, '[]'::json)::jsonb AS tags,
+      COALESCE(risk_factors, '[]'::json)::jsonb AS factors
+    FROM address_risks
+    WHERE chain = 'sepolia'
+  ), classified AS (
+    SELECT
+      risk_score,
+      (tags ? 'SCAM_SNIFFER' OR tags ? 'SCAM_SNIFFER_STATIC') AS archived,
+      (tags - 'SCAM_SNIFFER' - 'SCAM_SNIFFER_STATIC' - 'scam') AS live_tags,
+      (
+        risk_score = 75 AND report_count = 0 AND
+        (tags ? 'SCAM_SNIFFER' OR tags ? 'SCAM_SNIFFER_STATIC') AND
+        tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb AND
+        (factors = '[]'::jsonb OR (
+          jsonb_typeof(factors) = 'array' AND jsonb_array_length(factors) = 1 AND
+          factors->0->>'name' = 'scam_list'
+        ))
+      ) AS archive_only
+    FROM rows
+  )
+  SELECT
+    (SELECT count(*) FROM classified
+      WHERE archived AND jsonb_array_length(live_tags) = 0 AND NOT archive_only)
+      AS active_scam_sniffer_rows,
+    (SELECT count(*) FROM classified
+      WHERE archived AND risk_score = 75 AND jsonb_array_length(live_tags) = 0 AND NOT archive_only)
+      AS legacy_75_exposed_rows,
+    (SELECT count(*) FROM classified WHERE archived AND risk_score = 75 AND archive_only)
+      AS legacy_75_archived_rows,
+    (SELECT count(*) FROM address_risks risk
+      CROSS JOIN active
+      CROSS JOIN LATERAL jsonb_object_keys(active.manifest->'members') AS member(address)
+      WHERE risk.chain = 'sepolia' AND lower(risk.address) = member.address) AS member_rows,
+    (SELECT count(*) FROM address_risks risk
+      CROSS JOIN active
+      CROSS JOIN LATERAL jsonb_array_elements_text(active.manifest->'review_candidates') AS review(address)
+      WHERE risk.chain = 'sepolia' AND lower(risk.address) = review.address) AS review_rows,
+    (SELECT count(*) FROM address_risks risk
+      CROSS JOIN active
+      CROSS JOIN LATERAL jsonb_each(active.manifest->'members') AS member
+      WHERE risk.chain = 'sepolia' AND lower(risk.address) = member.key
+        AND risk.risk_score IS DISTINCT FROM (member.value->>'score')::numeric)
+      AS member_score_mismatches
+`;
+
+class AuditError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
+function check(condition, code) {
+  if (!condition) throw new AuditError(code);
+}
+
+function integer(value) {
+  const number = Number(value);
+  check(Number.isSafeInteger(number) && number >= 0, 'invalid_aggregate');
+  return number;
+}
+
+function instant(value) {
+  const time = value instanceof Date ? value.getTime() : Date.parse(value);
+  check(Number.isFinite(time), 'invalid_timestamp');
+  return time;
+}
+
+function hash(value) {
+  return typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value) && !/^0x0+$/i.test(value);
+}
+
+function normalizeRelease(row) {
+  const legacyArchive = row.archive_sha256 == null && integer(row.archive_member_count) === ARCHIVE_COUNT;
+  return {
+    version: row.version,
+    chain: row.chain,
+    status: row.status,
+    activated_at: new Date(instant(row.activated_at)).toISOString(),
+    block_number: integer(row.block_number),
+    block_hash: row.block_hash,
+    format_id: row.format_id,
+    chain_id: integer(row.chain_id),
+    complete: row.complete,
+    evidence_at: new Date(instant(row.evidence_at)).toISOString(),
+    expires_at: new Date(instant(row.expires_at)).toISOString(),
+    root: row.root,
+    member_count: integer(row.member_count),
+    review_count: integer(row.review_count),
+    pending_count: integer(row.pending_count),
+    high_count: integer(row.high_count),
+    ofac_count: integer(row.ofac_count),
+    uksl_count: integer(row.uksl_count),
+    opensanctions_count: integer(row.opensanctions_count),
+    source_key_count: integer(row.source_key_count),
+    source_has_scam_sniffer: row.source_has_scam_sniffer,
+    active_scam_members: integer(row.active_scam_members),
+    archive_scope: row.archive_scope ?? 'historical_only',
+    archive_count: row.archive_count == null && legacyArchive
+      ? ARCHIVE_COUNT
+      : integer(row.archive_count),
+    // Releases created before archive metadata identified the same complete
+    // file. The independent source read below supplies its current hash.
+    archive_sha256: row.archive_sha256 ?? (legacyArchive ? ARCHIVE_SHA256 : null),
+    archive_member_count: integer(row.archive_member_count),
+    archive_healthy: row.archive_healthy,
+    archive_checked_at: row.archive_checked_at == null
+      ? null
+      : new Date(instant(row.archive_checked_at)).toISOString(),
+  };
+}
+
+function normalizeProjection(row) {
+  return Object.fromEntries([
+    'active_scam_sniffer_rows', 'legacy_75_exposed_rows', 'legacy_75_archived_rows',
+    'member_rows', 'review_rows', 'member_score_mismatches',
+  ].map(key => [key, integer(row[key])]));
+}
+
+function validateRelease(release, now) {
+  const evidence = instant(release.evidence_at);
+  const expiry = instant(release.expires_at);
+  const activated = instant(release.activated_at);
+  check(release.chain === 'sepolia' && release.status === 'active', 'release_not_active');
+  check(release.format_id === 'fidesorigin.daily.v1' && release.chain_id === 11155111, 'release_identity');
+  check(release.complete === true && release.pending_count === 0, 'release_incomplete');
+  check(release.block_number > 0 && hash(release.block_hash) && hash(release.root), 'release_chain_reference');
+  check(evidence <= activated && activated <= now && now < expiry, 'release_outside_window');
+  check(expiry - evidence > 0 && expiry - evidence <= MAX_EVIDENCE_WINDOW_MS, 'release_window');
+  check(release.member_count > 0 && release.high_count <= release.member_count, 'release_totals');
+  check(release.source_key_count === 3 && release.source_has_scam_sniffer === false, 'live_source_scope');
+  check(release.active_scam_members === 0, 'active_scam_sniffer_member');
+  check(release.archive_scope === 'historical_only' && release.archive_healthy === true, 'archive_scope');
+  check(release.archive_count === ARCHIVE_COUNT && release.archive_member_count === ARCHIVE_COUNT, 'archive_count');
+  check(release.archive_sha256 === ARCHIVE_SHA256, 'archive_hash');
+  check(release.archive_checked_at !== null && instant(release.archive_checked_at) <= evidence, 'archive_observation');
+}
+
+function validateProjection(release, projection) {
+  check(projection.active_scam_sniffer_rows === 0, 'active_scam_sniffer_row');
+  check(projection.legacy_75_exposed_rows === 0, 'legacy_75_exposed_row');
+  check(projection.member_rows === release.member_count, 'member_projection_count');
+  check(projection.review_rows === release.review_count, 'review_projection_count');
+  check(projection.member_score_mismatches === 0, 'member_projection_score');
+}
+
+function expectedStats(release) {
+  const total = release.member_count + release.review_count;
+  return {
+    methodology: METHODOLOGY,
+    risk_addresses_total: total,
+    risk_addresses_high: release.high_count,
+    sanctions_addresses: total,
+    phishing_addresses: 0,
+    overlap_addresses: 0,
+    sources: {
+      ofac: release.ofac_count,
+      uksl: release.uksl_count,
+      opensanctions: release.opensanctions_count,
+      scam_sniffer: 0,
+    },
+    archive: {
+      source: 'scam_sniffer',
+      status: 'historical',
+      address_count: ARCHIVE_COUNT,
+      updated_at: ARCHIVE_UPDATED_AT,
+      checked_at: release.archive_checked_at,
+      sha256: ARCHIVE_SHA256,
+    },
+    evidence_at: release.evidence_at,
+    expires_at: release.expires_at,
+  };
+}
+
+function sameObject(actual, expected) {
+  return actual !== null && typeof actual === 'object' && !Array.isArray(actual) &&
+    Object.keys(actual).length === Object.keys(expected).length &&
+    Object.entries(expected).every(([key, value]) => actual[key] === value);
+}
+
+function validatePublic(stats, release, now) {
+  const expected = expectedStats(release);
+  check(stats && typeof stats === 'object' && stats.methodology === METHODOLOGY, 'public_methodology');
+  for (const key of [
+    'risk_addresses_total', 'risk_addresses_high', 'sanctions_addresses',
+    'phishing_addresses', 'overlap_addresses',
+  ]) check(stats[key] === expected[key], 'public_total_mismatch');
+  check(sameObject(stats.sources, expected.sources), 'public_source_mismatch');
+  check(sameObject(stats.archive, expected.archive), 'public_archive_mismatch');
+  check(instant(stats.evidence_at) === instant(expected.evidence_at), 'public_evidence_mismatch');
+  check(instant(stats.expires_at) === instant(expected.expires_at), 'public_expiry_mismatch');
+  const generated = instant(stats.generated_at);
+  check(instant(stats.evidence_at) <= generated && generated <= now + 5 * 60 * 1000, 'public_generation_time');
+  check(stats.risk_addresses_total === stats.sanctions_addresses, 'public_total_identity');
+  check(stats.phishing_addresses === 0 && stats.sources.scam_sniffer === 0, 'public_live_scam_count');
+}
+
+async function readPublic(url, request) {
+  const response = await request(url, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(35000),
+    headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+  });
+  check(response.status === 200, 'public_unavailable');
+  const stats = await response.json();
+  check(stats && typeof stats === 'object', 'public_invalid');
+  return stats;
+}
+
+function fingerprintArchive(rows) {
+  check(Array.isArray(rows) && rows.length > 0 &&
+    rows.every(value => typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value) &&
+      !/^0x0{40}$/i.test(value)), 'archive_source_invalid');
+  const members = new Set(rows.map(value => value.toLowerCase()));
+  const sha256 = createHash('sha256').update([...members].sort().join('\n')).digest('hex');
+  check(members.size === rows.length, 'archive_source_invalid');
+  return { address_count: members.size, sha256 };
+}
+
+async function verifySourceArchive(request = fetch) {
+  for (const [url, accept] of [
+    [ARCHIVE_SOURCE_URL, 'application/json'],
+    [ARCHIVE_CONTENTS_URL, 'application/vnd.github.raw+json'],
+  ]) {
+    let response;
+    try {
+      response = await request(url, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(35000),
+        headers: { Accept: accept },
+      });
+    } catch {
+      continue;
+    }
+    if (response.status !== 200) continue;
+    const proof = fingerprintArchive(await response.json());
+    check(proof.address_count === ARCHIVE_COUNT && proof.sha256 === ARCHIVE_SHA256,
+      'archive_source_mismatch');
+    return proof;
+  }
+  throw new AuditError('archive_source_unavailable');
+}
+
+async function verifyChain(release, readPairOperation = readPair, read = readOnly) {
+  const data = rootAbi.encodeFunctionData('merkleRoot');
+  const at = toQuantity(release.block_number);
+  const observations = await readPairOperation(async url => {
+    check(BigInt(await read(url, 'eth_chainId', [])) === 11155111n, 'chain_id');
+    const block = await read(url, 'eth_getBlockByNumber', [at, false]);
+    check(block && BigInt(block.number) === BigInt(release.block_number) &&
+      String(block.hash).toLowerCase() === release.block_hash.toLowerCase(), 'chain_block');
+    const encoded = await read(url, 'eth_call', [{ to: MERKLE, data }, at]);
+    const [root] = rootAbi.decodeFunctionResult('merkleRoot', encoded);
+    check(String(root).toLowerCase() === release.root.toLowerCase(), 'chain_root');
+    return { block_hash: String(block.hash).toLowerCase(), root: String(root).toLowerCase() };
+  });
+  check(observations.length === 2 && JSON.stringify(observations[0]) === JSON.stringify(observations[1]),
+    'chain_readers_disagree');
+  return { readers: observations.length, root_matches: true };
+}
+
+async function readDatabase(client) {
+  await client.connect();
+  try {
+    await client.query('BEGIN READ ONLY');
+    const release = await client.query(RELEASE_SQL);
+    const projection = await client.query(PROJECTION_SQL);
+    await client.query('ROLLBACK');
+    return { release: release.rows, projection: projection.rows };
+  } finally {
+    await client.end();
+  }
+}
+
+async function audit({ client, request = fetch, readPairOperation = readPair, read = readOnly,
+  now = Date.now(), publicUrls = PUBLIC_STATS_URLS, verifyArchive = verifySourceArchive }) {
+  const database = await readDatabase(client);
+  check(database.release.length === 1 && database.projection.length === 1, 'active_release_count');
+  const release = normalizeRelease(database.release[0]);
+  const projection = normalizeProjection(database.projection[0]);
+  validateRelease(release, now);
+  validateProjection(release, projection);
+
+  const stats = await Promise.all(publicUrls.map(url => readPublic(url, request)));
+  check(publicUrls.length >= 2, 'public_route_count');
+  for (const row of stats) validatePublic(row, release, now);
+  const comparable = stats.map(row => JSON.stringify(Object.fromEntries(
+    Object.entries({ ...row, generated_at: null }).sort(([left], [right]) => left.localeCompare(right))
+  )));
+  check(new Set(comparable).size === 1, 'public_routes_disagree');
+
+  const source = await verifyArchive(request);
+  check(source.address_count === ARCHIVE_COUNT && source.sha256 === ARCHIVE_SHA256,
+    'archive_source_mismatch');
+
+  const chain = await verifyChain(release, readPairOperation, read);
+  return {
+    schema: 'screening-integrity-audit.v1',
+    checked_at: new Date(now).toISOString(),
+    methodology: METHODOLOGY,
+    release: {
+      version: release.version,
+      evidence_at: release.evidence_at,
+      expires_at: release.expires_at,
+      block_number: release.block_number,
+    },
+    totals: {
+      risk_addresses_total: release.member_count + release.review_count,
+      risk_addresses_high: release.high_count,
+      sanctions_addresses: release.member_count + release.review_count,
+      phishing_addresses: 0,
+    },
+    archive: {
+      scope: 'historical_only',
+      address_count: ARCHIVE_COUNT,
+      sha256: ARCHIVE_SHA256,
+      source_verified: true,
+    },
+    database: projection,
+    public: { routes: stats.length, consistent: true },
+    chain,
+  };
+}
+
+function createClient(connectionString) {
+  const { Client } = require('pg');
+  return new Client({
+    connectionString,
+    application_name: 'fidesorigin-screening-integrity-audit',
+    statement_timeout: 30000,
+    query_timeout: 30000,
+  });
+}
+
+async function main(env = process.env) {
+  check(typeof env.BACKEND_DATABASE_URL === 'string' && env.BACKEND_DATABASE_URL.length > 0,
+    'database_configuration');
+  const urls = typeof env.PUBLIC_STATS_URLS === 'string' && env.PUBLIC_STATS_URLS.trim()
+    ? env.PUBLIC_STATS_URLS.split(',').map(value => value.trim()).filter(Boolean)
+    : PUBLIC_STATS_URLS;
+  const result = await audit({ client: createClient(env.BACKEND_DATABASE_URL), publicUrls: urls });
+  const output = JSON.stringify(result);
+  check(!/0x[0-9a-f]{40}/i.test(output) && !output.includes(env.BACKEND_DATABASE_URL), 'sensitive_output');
+  console.log(output);
+  if (env.GITHUB_STEP_SUMMARY) {
+    require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY,
+      '## Screening integrity audit\n\n' + output + '\n');
+  }
+}
+
+if (require.main === module) {
+  main().catch(error => {
+    console.error('::error::Screening integrity audit failed: ' + (error?.code || 'unavailable'));
+    process.exitCode = 1;
+  });
+}
+
+module.exports = {
+  ARCHIVE_COUNT,
+  ARCHIVE_SHA256,
+  PUBLIC_STATS_URLS,
+  ARCHIVE_SOURCE_URL,
+  ARCHIVE_CONTENTS_URL,
+  RELEASE_SQL,
+  PROJECTION_SQL,
+  audit,
+  createClient,
+  expectedStats,
+  fingerprintArchive,
+  normalizeProjection,
+  normalizeRelease,
+  validateProjection,
+  validatePublic,
+  validateRelease,
+  verifySourceArchive,
+  verifyChain,
+};

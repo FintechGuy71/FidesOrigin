@@ -59,9 +59,12 @@ test('a failing public sample or database blocks the signing step', async () => 
   );
   await preflight(ok, ok);
 });
-test('daily workflow limits live work to the three scheduled wake-ups, and rejects manual writes before checkout', () => {
+test('daily workflow limits live work to the approved hourly wake-ups, and rejects manual writes before checkout', () => {
   assert.deepEqual([...workflow.matchAll(/- cron: '([^']+)'/g)].map(m => m[1]),
-    ['17 7 * * *', '41 7 * * *', '23 8 * * *']);
+    [
+      '17 7 * * *', '17 8 * * *', '17 9 * * *', '17 10 * * *',
+      '17 11 * * *', '17 12 * * *', '17 13 * * *', '17 14 * * *',
+    ]);
   assert.match(workflow, /dry_run:\s+description:[^\n]+\s+required: false\s+default: true\s+type: boolean/);
   assert.match(workflow, /group: fidesorigin-daily-sanctions-sync\s+cancel-in-progress: false\s+queue: max/);
   const jobs = workflow.split(/^  sync:$/m);

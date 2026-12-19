@@ -37,7 +37,7 @@ flowchart TD
 | `apps/web`、`packages/ui` | [CI](../.github/workflows/ci.yml)、[视觉](../.github/workflows/visual-regression.yml)、[性能](../.github/workflows/performance.yml)；Vercel 的 `fidesorigin-website` | 生产别名指向目标提交，根域和 www 可用，四语页面、真实指标、下载与公开查询通过 |
 | `apps/api`、共享库 | 网关测试和 Vercel 的 `fidesorigin-api` 预览；同时核对同库的 `repo` 项目 | 官网转发与独立 API 的状态、字段、时间和计数一致。分别查域名绑定，勿凭项目名猜测流量归属 |
 | `backend` | [Python 测试](../.github/workflows/backend-test.yml)、[Dockerfile](../backend/Dockerfile)，Render 服务 `fidesorigin-backend` 跟踪 `main` 的后台目录 | 部署为 live，核对代码树、健康、就绪和业务样本。未变更后台时允许部署 SHA 不同，见第 5 节 |
-| `data-sync` | [数据库兼容](../.github/workflows/sync-databases.yml)；[自然同步](../.github/workflows/daily-sanctions-sync.yml)每日 UTC 07:17、07:41、08:23 唤醒，一日最多一次实发 | 记录实际触发时间、来源、入库、回执、公开抽样、剩余差异和读取错误 |
+| `data-sync` | [数据库兼容](../.github/workflows/sync-databases.yml)；[自然同步](../.github/workflows/daily-sanctions-sync.yml)每日 UTC 07:17 至 14:17 每小时唤醒，一日最多一次实发 | 记录实际触发时间、来源、入库、回执、公开抽样、剩余差异和读取错误 |
 | `data-publisher`、本地服务 | [发布器测试](../.github/workflows/data-publisher-test.yml)、[Windows 服务约定](../deployment/windows/SERVICE_ENV.md) | 单独核实运行实例的版本、最近成功周期、失败重试和业务输出。CI 成功不能证明常驻进程已换版 |
 | `apps/contracts`、`packages/config` | [合约测试](../.github/workflows/contracts-test.yml)；[全量部署](../.github/workflows/deploy-contracts.yml)只支持手动 Sepolia | 区分已有部署、全量新部署和治理升级。验收按第 7 节执行 |
 | `apps/subgraph` | [索引发布](../.github/workflows/deploy-subgraph.yml)由 `main` 上子图目录、工作流自身或 `pnpm-lock.yaml` 变化触发 | Studio 版本 `v-<提交前七位>` 对应目标，索引高度覆盖交易区块，无索引错误，实体与日志一致 |
@@ -165,7 +165,7 @@ UI_BASE_URL=https://fidesorigin.com UI_A11Y=true node scripts/verify-all-routes.
 
 ### 每日同步的自动签名范围
 
-[Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml) 每日 UTC 07:17、07:41、08:23 错峰唤醒。[同一 UTC 日最多认领一次](DAILY_FRESHNESS.md)，认领后失败停止，重复唤醒不重签。仅本仓库 `main` 的首次正式运行使用既有 GitHub Actions 签名配置，核对原地址 `0x5F6Ae278e7a62E64F9F467a91B693f372b84a374`、Sepolia 网络 11155111、合约代码和代理实现。OFAC、HMT、OpenSanctions 均须有有效记录且通过一致性检查。
+[Daily Sanctions Sync](../.github/workflows/daily-sanctions-sync.yml) 每日 UTC 07:17 至 14:17 每小时唤醒。[同一 UTC 日最多认领一次](DAILY_FRESHNESS.md)，认领后失败停止，重复唤醒不重签。仅本仓库 `main` 的首次正式运行使用既有 GitHub Actions 签名配置，核对原地址 `0x5F6Ae278e7a62E64F9F467a91B693f372b84a374`、Sepolia 网络 11155111、合约代码和代理实现。OFAC、HMT、OpenSanctions 均须有有效记录且通过一致性检查。
 
 | 合约 | 放行方法 | 参数约束 |
 |---|---|---|

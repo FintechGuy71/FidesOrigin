@@ -560,6 +560,7 @@ async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
     response = await client.get(f"/api/v1/address/{MISS}/risk?chain=sepolia&force_refresh=true")
     assert response.status_code == 200, response.text
     body = response.json()
+    assert body["record_scope"] == "historical_only"
     assert body["risk_level"] == "UNKNOWN" and body["known_address"] is True
     assert body["risk_score"] == 0 and not body["risk_factors"]
     assert body["screening"]["list_status"] == "no_match"
@@ -611,6 +612,7 @@ async def test_search_uses_the_visible_score_for_page_counts_and_ordering(
         assert page["items"][0]["address"] == target
         assert page["items"][0]["risk_score"] == expected
         assert page["items"][0]["tags"] == (["fraud"] if expected else [])
+        assert page["items"][0]["record_scope"] == ("live" if expected else "historical_only")
 
 
 async def test_verified_archive_withdrawal_overrides_leftover_tags_but_preserves_fraud(
@@ -640,6 +642,8 @@ async def test_verified_archive_withdrawal_overrides_leftover_tags_but_preserves
         return list(result.json()["results"])
 
     before, other = await screen()
+    assert before["record_scope"] == "historical_only"
+    assert other["record_scope"] == "live"
     assert before["risk_score"] == 0 and before["screening"]["action"] == "review"
     assert before["screening"]["reason_codes"] == ["scam_sniffer_historical"]
     assert other["risk_score"] == 75 and other["screening"]["community_listed"] is False
@@ -988,6 +992,7 @@ async def test_reserved_signal_cannot_trigger_a_same_named_stored_rule(
     response = await client.get(f"/api/v1/address/{HIT}/risk?chain=sepolia&force_refresh=true")
     assert response.status_code == 200, response.text
     row = response.json()
+    assert row["record_scope"] == "live"
     result = row["screening"]
     assert result["triggered_rule_ids"] == [custom.id]
     assert [entry["name"] for entry in row["risk_factors"]] == [factor, custom.name]

@@ -18,7 +18,7 @@ const forbidden = [
   ['unsubstantiated independent-audit label', /independent security audit|独立安全审计|獨立安全審計|独立セキュリティ監査/i],
   ['retired latency or network claim', /<50ms|6 Networks|6 条网络|6 ネットワーク/],
   ['historical RiskRegistry address', /0xdA4D86D812b4AdF3e0023a6D4b1FF20139abD3b3/i],
-  ['retired public API hostname', /api\.fidesorigin\.com/i],
+  ['compatibility API alias in user-facing content', /fidesorigin-api\.vercel\.app/i],
   ['illustrative customer performance claim', /\$2B\+|\$50M|50K\+|&lt;10ms/i],
 ];
 const failures = [];
@@ -279,6 +279,7 @@ for (const locale of ['en', 'cn', 'tw', 'jp']) {
   if (!api.includes('function assessBatch(address[] calldata addrs)') || !api.includes('function currentMerkleRoot()') || !api.includes('apps/contracts/contracts/interfaces/IPreTransactionGuard.sol')) failures.push(`API ${locale}: Guard interface excerpt is incomplete or unsourced`);
   if (!docs.includes('curl https://fidesorigin.com/api/v1/address/0x.../risk') || docs.includes('/api/v1/addresses/0x...') || !docs.includes('X-API-Key: YOUR_API_KEY') || !docs.includes('docs/sdk#rest-sdk')) failures.push(`docs ${locale}: REST path, SDK-authentication header, or package-installation prerequisite is stale`);
   if (!api.includes('REST API v1') || !api.includes('Authorization: Bearer YOUR_API_KEY') || !api.includes('X-API-Key: YOUR_API_KEY') || api.includes('docs-version">V2.1')) failures.push(`API ${locale}: REST generation or supported authentication headers are not aligned`);
+  if (!api.includes('https://api.fidesorigin.com/v1')) failures.push(`API ${locale}: preferred production base URL is missing`);
 }
 const documentationCompileFixture = fs.readFileSync(path.join(root, '../contracts/contracts/test/WebsiteDocumentationQuickstart.sol'), 'utf8');
 if (!documentationCompileFixture.includes('constructor(address engine) CompliantStableCoin("MyToken", "MTK", engine) {}')) failures.push('documentation compile fixture: source-aligned constructor missing');

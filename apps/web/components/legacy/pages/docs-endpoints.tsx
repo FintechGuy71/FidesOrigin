@@ -16,13 +16,13 @@ const messages = {
     profiles:
       'Number of Sepolia RiskRegistry profiles indexed by the subgraph. Indexing can lag the latest block.',
     lookup:
-      'Supply an address. The optional lang parameter (en, cn, tw, jp) localizes built-in factor descriptions. UNKNOWN means there is insufficient evidence to assign a risk level. A score of zero does not clear a transfer. The scam_sniffer_historical reason code calls for review of a historical record. It adds no risk points.',
+      'Supply an address. The optional lang parameter (en, cn, tw, jp) localizes built-in factor descriptions. UNKNOWN means there is insufficient evidence to assign a risk level. A score of zero does not clear a transfer. record_scope is historical_only only when the result contains no current evidence beyond the discontinued Scam Sniffer archive; such a hit adds no risk points.',
     network:
       'For a single lookup, use chain=sepolia or chainId=11155111. Omit both to use Sepolia. Conflicting values return 400. The optional amount is reserved.',
-    detail: 'Retrieve the address record and its available risk evidence.',
+    detail: 'Retrieve the address record, its record_scope and its available risk evidence.',
     query: 'Pass address as a query parameter to retrieve the same risk detail.',
     batch:
-      'Submit 1–100 addresses and an optional numeric chainId (default 11155111). Check errors and failed for rejected entries. UNKNOWN may also indicate an incomplete assessment.',
+      'Submit 1–100 addresses and an optional numeric chainId (default 11155111). Check errors and failed for rejected entries. Every result includes record_scope. UNKNOWN may also indicate an incomplete assessment.',
     rules:
       'List rules with limit (1–100, default 50) and offset (a multiple of limit). Filter by category or rule_type.',
     create:
@@ -48,13 +48,13 @@ const messages = {
       '来源计数可重叠。risk_addresses_high 统计已列入名单且评分至少为 80 的地址，blocked_today 统计 UTC 零点以来的 HIGH 和 CRITICAL 事件。请根据 evidence_at 和 expires_at 判断数据时效，generated_at 仅表示接口生成响应的时间。archive 单独记录 Scam Sniffer 文件的修改时间与本站核验时间，checked_at 为空表示未能核验。',
     profiles: '子图已索引的 Sepolia RiskRegistry 链上档案数。索引进度可能滞后于最新区块。',
     lookup:
-      '传入 address 查询地址。可用 lang（en、cn、tw、jp）指定内置风险因子说明的语言。UNKNOWN 表示证据不足，无法确定风险等级。零分不代表转账获准。原因码 scam_sniffer_historical 提示复核历史记录，本身不增加风险分。',
+      '传入 address 查询地址。可用 lang（en、cn、tw、jp）指定内置风险因子说明的语言。UNKNOWN 表示证据不足，无法确定风险等级。零分不代表转账获准。仅当结果除已停更的 Scam Sniffer 档案外没有当前证据时，record_scope 才为 historical_only；档案命中本身不增加风险分。',
     network:
       '单地址查询可传 chain=sepolia 或 chainId=11155111，省略时默认使用 Sepolia。两者冲突时返回 400。amount 是预留参数。',
-    detail: '获取地址记录及现有风险依据。',
+    detail: '获取地址记录、record_scope 及现有风险依据。',
     query: '通过查询参数 address 获取相同的风险详情。',
     batch:
-      '每批提交 1 至 100 个地址。chainId 为可选数字，默认 11155111。请检查 errors 和 failed 中的无效项。评估未完成时也可能返回 UNKNOWN。',
+      '每批提交 1 至 100 个地址。chainId 为可选数字，默认 11155111。请检查 errors 和 failed 中的无效项。每条结果都包含 record_scope。评估未完成时也可能返回 UNKNOWN。',
     rules:
       '通过 limit（1 至 100，默认 50）和 offset（limit 的整数倍）分页。可按 category 或 rule_type 筛选。',
     create:
@@ -80,13 +80,13 @@ const messages = {
       '各來源的計數可能重疊。risk_addresses_high 計算已列入名單且評分至少為 80 的地址，blocked_today 統計自 UTC 零時以來的 HIGH 和 CRITICAL 事件。請依 evidence_at 和 expires_at 判斷資料時效，generated_at 僅表示 API 產生回應的時間。archive 另列 Scam Sniffer 檔案的修改時間與本站查核時間，checked_at 為空表示未能查核。',
     profiles: '子圖已索引的 Sepolia RiskRegistry 鏈上檔案數。索引進度可能落後於最新區塊。',
     lookup:
-      '傳入 address 查詢地址。可用 lang（en、cn、tw、jp）指定內建風險因子說明的語言。UNKNOWN 表示證據不足，無法確定風險等級。零分不代表轉帳獲准。原因碼 scam_sniffer_historical 提示複核歷史紀錄，本身不增加風險分數。',
+      '傳入 address 查詢地址。可用 lang（en、cn、tw、jp）指定內建風險因子說明的語言。UNKNOWN 表示證據不足，無法確定風險等級。零分不代表轉帳獲准。僅當結果除已停更的 Scam Sniffer 檔案外沒有目前證據時，record_scope 才為 historical_only；檔案命中本身不增加風險分數。',
     network:
       '單一地址查詢可傳入 chain=sepolia 或 chainId=11155111，省略時預設使用 Sepolia。兩者衝突時回傳 400。amount 為預留參數。',
-    detail: '取得地址紀錄及現有風險依據。',
+    detail: '取得地址紀錄、record_scope 及現有風險依據。',
     query: '透過查詢參數 address 取得相同的風險詳情。',
     batch:
-      '每批送出 1 至 100 個地址。chainId 為選填數字，預設 11155111。請檢查 errors 和 failed 中的無效項目。評估未完成時也可能回傳 UNKNOWN。',
+      '每批送出 1 至 100 個地址。chainId 為選填數字，預設 11155111。請檢查 errors 和 failed 中的無效項目。每筆結果都包含 record_scope。評估未完成時也可能回傳 UNKNOWN。',
     rules:
       '以 limit（1 至 100，預設 50）和 offset（limit 的整數倍）分頁。可依 category 或 rule_type 篩選。',
     create:
@@ -114,13 +114,13 @@ const messages = {
     profiles:
       'サブグラフが索引化した Sepolia RiskRegistry のプロファイル数です。最新ブロックの反映には時間がかかる場合があります。',
     lookup:
-      'address でアドレスを指定します。lang（en、cn、tw、jp）で組み込みリスク要因の説明言語を選択できます。UNKNOWN はリスクを判定する証拠が不足している状態です。スコアが 0 でも送金が承認されたとは限りません。理由コード scam_sniffer_historical は過去の記録の再確認を促すもので、スコアに加算されません。',
+      'address でアドレスを指定します。lang（en、cn、tw、jp）で組み込みリスク要因の説明言語を選択できます。UNKNOWN はリスクを判定する証拠が不足している状態です。スコアが 0 でも送金が承認されたとは限りません。更新停止した Scam Sniffer アーカイブ以外に現在の証拠がない場合だけ record_scope は historical_only になり、アーカイブの一致だけではスコアに加算されません。',
     network:
       '単一アドレスの照会には chain=sepolia または chainId=11155111 を指定します。省略時は Sepolia、両者の指定が矛盾する場合は 400 が返ります。amount は予約済みです。',
-    detail: 'アドレスの記録とリスク評価の根拠を取得します。',
+    detail: 'アドレスの記録、record_scope、リスク評価の根拠を取得します。',
     query: 'クエリパラメーター address で同じ評価の詳細を取得します。',
     batch:
-      '1 回に 1～100 件のアドレスを送信します。chainId は省略可能な数値で、既定値は 11155111 です。無効な入力は errors と failed で確認します。評価が完了しなかった場合も UNKNOWN が返ることがあります。',
+      '1 回に 1～100 件のアドレスを送信します。chainId は省略可能な数値で、既定値は 11155111 です。無効な入力は errors と failed で確認します。各結果に record_scope が含まれます。評価が完了しなかった場合も UNKNOWN が返ることがあります。',
     rules:
       'limit（1～100、既定値 50）と offset（limit の倍数）でページを指定します。category と rule_type で絞り込めます。',
     create:
@@ -136,6 +136,7 @@ const messages = {
 const risk = {
   address: '0x0000000000000000000000000000000000000001',
   chain: 'sepolia',
+  record_scope: 'live',
   risk_score: 0,
   risk_level: 'UNKNOWN',
   risk_factors: [],

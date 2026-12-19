@@ -188,6 +188,21 @@ class RiskListStrategy(RiskRuleStrategy):
     """Score independent fraud signals. Scam Sniffer was a historical import."""
 
     @staticmethod
+    def decision_scope(
+        decision: ScreeningDecision, score: float, factors: list[RiskFactor]
+    ) -> Literal["live", "historical_only"]:
+        """Classify a screening result without treating an archive hit as live evidence."""
+        historical = HISTORICAL_REASON in decision.reason_codes
+        live = (
+            decision.list_status == "match"
+            or decision.registry_flag is True
+            or bool(decision.sources)
+            or bool(factors)
+            or score > 0
+        )
+        return "historical_only" if historical and not live else "live"
+
+    @staticmethod
     def visible_tags(tags: list[str] | None) -> list[str]:
         if not tags or not any(source in tags for source in ARCHIVE_SOURCES):
             return tags or []
@@ -210,6 +225,7 @@ class RiskListStrategy(RiskRuleStrategy):
         archived = cls.archive_only(row)
         return AddressRiskResponse.model_validate({
             **vars(row),
+            "record_scope": "historical_only" if archived else "live",
             "tags": cls.visible_tags(row.tags),
             "risk_score": 0 if archived else row.risk_score,
             "risk_level": RiskLevel.UNKNOWN.value if archived else row.risk_level,
@@ -674,6 +690,7 @@ class RiskEngineService:
                 )
             results.append(BatchRiskCheckResultItem(
                 index=index, error_code=error, address=account, chain=chain,
+                record_scope=RiskListStrategy.decision_scope(decision, score, factors),
                 risk_score=score, risk_level=level.value, risk_factors=[f.model_dump() for f in factors],
                 known_address=decision.known_address,
                 timestamp=decision.read_at.isoformat(), screening=decision,

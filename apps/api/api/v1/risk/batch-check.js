@@ -1,4 +1,5 @@
 const { screeningContext, matchesScope } = require('../../../lib/screening');
+const { withRecordScope } = require('../../../lib/record-scope');
 const { proxyToBackend } = require('../../_lib/proxy');
 const {
   withMiddleware,
@@ -67,11 +68,12 @@ async function handler(req, res) {
     const results = [];
     for (const [position, row] of data.results.entries()) {
       const i = indexed ? row?.index : position;
+      const scoped = withRecordScope(row);
       if (!Number.isSafeInteger(i) || i < 0 || i >= positions.length || results[i] ||
-          !matchesScope(row, validAddresses[i], context)) {
+          !scoped || !matchesScope(scoped, validAddresses[i], context)) {
         return sendError(res, 502, 'SCREENING_MISMATCH', 'Unverified batch response scope');
       }
-      results[i] = { ...row, index: positions[i] };
+      results[i] = { ...scoped, index: positions[i] };
     }
     return res.status(response.status).json({
       ...data,

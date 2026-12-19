@@ -62,12 +62,12 @@ async function exercise(left, right) {
       CREATE TABLE daily_sync_outbox (chain text, version text);`);
     const earlyManual = { ...run(10), GITHUB_EVENT_NAME: 'workflow_dispatch', DAILY_CRON: '', MANUAL_LIVE: 'true' };
     await assert.rejects(admission(at(left,17),earlyManual), /Unexpected daily run/);
-    const candidates = [run(11), { ...run(12), DAILY_CRON: '41 7 * * *' }];
+    const candidates = [run(11), { ...run(12), DAILY_CRON: '17 8 * * *' }];
     const arrivals = await Promise.allSettled([left,right].map((db, i) => admission(at(db, 17), candidates[i])));
     if (arrivals.every(a => a.status === 'rejected')) throw arrivals[0].reason;
     assert.equal(arrivals.filter(a => a.status === 'fulfilled' && a.value.admitted).length, 1);
     const winner = candidates[arrivals.findIndex(a => a.status === 'fulfilled')];
-    const lastWake = { ...run(13), DAILY_CRON: '23 8 * * *' };
+    const lastWake = { ...run(13), DAILY_CRON: '17 14 * * *' };
     await verifyClaim(winner, 17);
     await assert.rejects(verifyClaim(lastWake, 17), /No current daily signing admission/);
     await assert.rejects(verifyClaim(winner, 18), /creation date/);
@@ -143,10 +143,10 @@ async function exercise(left, right) {
     await assert.rejects(admission(at(left,18),run(14,18)), /unresolved/);
     await left.query("UPDATE daily_sync_releases SET created_at = '2026-12-18 07:11Z' WHERE version = $1", [manualVersion]);
     assert.equal((await admission(at(left,18),run(14,18))).admitted, false);
-    const fallback = { ...run(15,19), DAILY_CRON: '41 7 * * *' };
+    const fallback = { ...run(15,19), DAILY_CRON: '17 14 * * *' };
     assert.equal((await admission(at(left,19),fallback)).admitted, true);
     assert.equal(await finish(at(right,19),fallback,false), 'failed');
-    await assert.rejects(admission(at(right,19),{ ...run(17,19), DAILY_CRON: '23 8 * * *' }), /unresolved/);
+    await assert.rejects(admission(at(right,19),{ ...run(17,19), DAILY_CRON: '17 13 * * *' }), /unresolved/);
     const manual = { ...run(16,18), GITHUB_EVENT_NAME: 'workflow_dispatch', DAILY_CRON: '', MANUAL_LIVE: 'true' };
     await assert.rejects(admission(at(left,18),manual), /Unexpected daily run/);
     const states = await left.query('SELECT status, version FROM daily_sync_attempts WHERE schedule_day IS NOT NULL ORDER BY schedule_day');
@@ -160,7 +160,7 @@ async function exercise(left, right) {
     await left.query(`INSERT INTO daily_sync_attempts VALUES
       ('sepolia','39',NULL,'2026-12-21 00:01Z','2026-12-21 00:02Z','failed',NULL)`);
     await assert.rejects(admission(at(left,21),run(21,21)), /unresolved/);
-    const finalWake = { ...run(22,22), DAILY_CRON: '23 8 * * *' };
+    const finalWake = { ...run(22,22), DAILY_CRON: '17 14 * * *' };
     assert.equal((await admission(at(right,22),finalWake)).admitted, true);
     await assert.rejects(admission(at(left,22),run(23,22)), /unresolved/);
     await verifyClaim(finalWake, 22);

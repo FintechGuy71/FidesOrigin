@@ -32,7 +32,7 @@ export default function ContentDocsApiJP() {
 
       <h2>ベース URL</h2>
       <div className="docs-base-url">
-        <code>https://fidesorigin.com/api/v1</code>
+        <code>https://api.fidesorigin.com/v1</code>
       </div>
 
       <h2>認証</h2>

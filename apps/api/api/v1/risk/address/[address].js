@@ -1,4 +1,5 @@
 const { screeningContext, matchesScope } = require('../../../../lib/screening');
+const { withRecordScope } = require('../../../../lib/record-scope');
 const { proxyToBackend } = require('../../../_lib/proxy');
 const {
   withMiddleware,
@@ -34,10 +35,11 @@ async function handler(req, res) {
     const data = await response.json().catch(() => null);
     // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
     if (!response.ok) return sendUpstreamError(res, response, data, 'RISK_LOOKUP_FAILED', 'Address risk lookup failed');
-    if (!matchesScope(data, address, resolved)) {
+    const scoped = withRecordScope(data);
+    if (!scoped || !matchesScope(scoped, address, resolved)) {
       return sendError(res, 502, 'SCREENING_MISMATCH', 'Unverified risk response scope');
     }
-    return res.status(response.status).json(data);
+    return res.status(response.status).json(scoped);
   } catch (error) {
     console.error('[risk/address] Proxy error:', error.message);
     return sendError(res, 502, 'PROXY_ERROR', 'Backend unavailable');
