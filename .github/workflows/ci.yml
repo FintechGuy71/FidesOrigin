@@ -167,6 +167,44 @@ jobs:
         working-directory: data-sync
         run: npm audit --audit-level=high
 
+  # [AUDIT 2026-12-19 P1] data-sync 的测试套件此前只由 daily-sanctions-sync.yml 的
+  #   `Run data-sync tests` 步骤执行，也就是只在生产日更流程里跑。PR 上没有任何门禁：
+  #   改动 data-sync 解析/抓取/发布逻辑的 PR 可以在测试全红的情况下合入，回归要到下一次
+  #   日更才会暴露，而日更写的是链上状态。
+  #   本作业在 PR 上跑同一套测试，安装与测试方式与 daily 工作流一致（Node 24、构建
+  #   packages/shared、data-sync 独立 `npm ci` + `prisma generate`、导出 DATABASE_URL）。
+  #   两处与 daily 的差异都是刻意的：
+  #     1. `pnpm install` 带 `--config.block-exotic-subdeps=false`，与本文件其它作业一致
+  #        （根 .npmrc 同样是 false），避免同一份锁文件在两个 workflow 里走出两套判定；
+  #     2. 不恢复 data-sync/cache，因此依赖运行时缓存的用例与需要 TEST_DATABASE_URL 的
+  #        PostgreSQL 集成用例按设计跳过，它们由日更与清理工作流覆盖。
+  #   pnpm 版本由根 package.json 的 `packageManager: pnpm@11.6.0` 决定，与本文件其它作业
+  #   显式声明的版本相同。刻意不并入 data-sync-audit：审计作业不安装依赖，保持它独立且
+  #   快速；也不反向让 daily 工作流依赖本作业，生产日更不因 PR 门禁而改变。
+  data-sync-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: data-sync/package-lock.json
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 [pin]
+      - name: Install dependencies
+        run: |
+          pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false --filter @fidesorigin/shared...
+          pnpm --filter @fidesorigin/shared run build
+          cd data-sync && npm ci
+          npx prisma generate
+      # [AUDIT 2026-12-09 P1] 测试步必须导出 DATABASE_URL，否则 Prisma 客户端无法定位库。
+      - name: Run data-sync tests
+        working-directory: data-sync
+        env:
+          DATABASE_URL: file:./data/riskdb.sqlite
+        run: npm test
+
   credential-pilot:
     runs-on: ubuntu-latest
     timeout-minutes: 6
