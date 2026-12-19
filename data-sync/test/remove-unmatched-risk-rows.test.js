@@ -6,6 +6,7 @@ const { Client } = require('pg');
 
 const {
   CONFIRMATION,
+  UNMATCHED_COUNT_SQL,
   removeUnmatchedRows,
 } = require('../scripts/remove-unmatched-risk-rows');
 
@@ -117,11 +118,16 @@ integrationTest('only strict unmatched query rows are removed', async () => {
       [withEvent, JSON.stringify({ chain: 'sepolia' })]);
     kept.push(withReport, withEvent);
 
+    const before = await client.query(UNMATCHED_COUNT_SQL);
+    assert.equal(before.rows[0].unmatched_rows, 2);
+
     const result = await removeUnmatchedRows({
       connectionString: DATABASE_URL,
       confirmation: CONFIRMATION,
     });
     assert.deepEqual(result, { candidates: 2, deleted: 2 });
+    const after = await client.query(UNMATCHED_COUNT_SQL);
+    assert.equal(after.rows[0].unmatched_rows, 0);
 
     const remaining = await client.query('SELECT lower(address) AS address FROM address_risks ORDER BY address');
     assert.deepEqual(remaining.rows.map(row => row.address), kept.map(value => value.toLowerCase()).sort());

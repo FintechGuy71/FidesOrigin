@@ -6,6 +6,7 @@
 const { Interface, toQuantity } = require('ethers');
 const { createHash } = require('node:crypto');
 const { readPair, readOnly } = require('../src/sepoliaRead');
+const { UNMATCHED_COUNT_SQL } = require('./remove-unmatched-risk-rows');
 
 const METHODOLOGY = 'sepolia-attributed-v2';
 const MERKLE = '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B';
@@ -405,8 +406,9 @@ async function readDatabase(client) {
     await client.query('BEGIN READ ONLY');
     const release = await client.query(RELEASE_SQL);
     const projection = await client.query(PROJECTION_SQL);
+    const unmatched = await client.query(UNMATCHED_COUNT_SQL);
     await client.query('ROLLBACK');
-    return { release: release.rows, projection: projection.rows };
+    return { release: release.rows, projection: projection.rows, unmatched: unmatched.rows };
   } finally {
     await client.end();
   }
@@ -416,11 +418,14 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
   now = Date.now(), publicUrls = PUBLIC_STATS_URLS, verifyArchive = verifySourceArchive,
   publicRetryDelay = PUBLIC_SCOPE_RETRY_MS, publicRetryAttempts = PUBLIC_SCOPE_ATTEMPTS }) {
   const database = await readDatabase(client);
-  check(database.release.length === 1 && database.projection.length === 1, 'active_release_count');
+  check(database.release.length === 1 && database.projection.length === 1 &&
+    database.unmatched.length === 1, 'active_release_count');
   const release = normalizeRelease(database.release[0]);
   const projection = normalizeProjection(database.projection[0]);
+  const unmatchedRows = integer(database.unmatched[0].unmatched_rows);
   validateRelease(release, now);
   validateProjection(release, projection);
+  check(unmatchedRows === 0, 'unmatched_risk_rows');
 
   check(publicUrls.length >= 2, 'public_route_count');
   const stats = await Promise.all(publicUrls.map(url => readPublic(url, request)));
@@ -462,7 +467,7 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
       sha256: ARCHIVE_SHA256,
       source_verified: true,
     },
-    database: projection,
+    database: { ...projection, unmatched_rows: unmatchedRows },
     public: { routes: stats.length, consistent: true, archive_samples: archiveSamples.length },
     chain,
   };

@@ -17,6 +17,7 @@ const {
   expectedStats,
   normalizeRelease,
 } = require('../scripts/audit-screening-integrity');
+const { UNMATCHED_COUNT_SQL } = require('../scripts/remove-unmatched-risk-rows');
 
 const NOW = Date.parse('2026-12-19T10:00:00Z');
 const BLOCK_HASH = '0x' + '1'.repeat(64);
@@ -60,7 +61,7 @@ function stats(overrides = {}) {
   };
 }
 
-function client(releaseRow = release(), projectionRow = projection()) {
+function client(releaseRow = release(), projectionRow = projection(), unmatchedRows = 0) {
   const queries = [];
   return {
     queries,
@@ -69,6 +70,7 @@ function client(releaseRow = release(), projectionRow = projection()) {
       queries.push(sql);
       if (sql === RELEASE_SQL) return { rows: [releaseRow] };
       if (sql === PROJECTION_SQL) return { rows: [projectionRow] };
+      if (sql === UNMATCHED_COUNT_SQL) return { rows: [{ unmatched_rows: unmatchedRows }] };
       return { rows: [] };
     },
     async end() { queries.push('END'); },
@@ -118,7 +120,7 @@ async function run(options = {}) {
   };
   const readers = chain(options.root, options.blockHash);
   return audit({
-    client: client(options.release, options.projection),
+    client: client(options.release, options.projection, options.unmatchedRows),
     request: request(rows),
     readPairOperation: readers.readPair,
     read: readers.read,
@@ -177,6 +179,11 @@ test('active Scam Sniffer evidence and exposed legacy scores fail', async () => 
     { code: 'active_scam_sniffer_row' });
   await assert.rejects(run({ projection: projection({ legacy_75_exposed_rows: 1 }) }),
     { code: 'legacy_75_exposed_row' });
+});
+
+test('legacy unmatched query rows fail the production audit', async () => {
+  await assert.rejects(run({ unmatchedRows: 1 }), { code: 'unmatched_risk_rows' });
+  assert.equal((await run({ unmatchedRows: 0 })).database.unmatched_rows, 0);
 });
 
 test('archive scope, count, hash and observation must match the pinned source', async () => {
