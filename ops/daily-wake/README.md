@@ -45,12 +45,18 @@ Worker 根据事件的 `scheduledTime` 选择对应的名义分钟。单个触�
 
 ## 绑定
 
-| 名称                | 类型   | 说明                                                                                               |
-| ------------------- | ------ | -------------------------------------------------------------------------------------------------- |
-| `GITHUB_REPOSITORY` | 纯文本 | `FintechGuy71/FidesOrigin`                                                                         |
-| `GITHUB_TOKEN`      | 密钥   | 具备该仓库 `repository_dispatch` 权限的令牌。**使用只限本仓库、只含 Actions 写权限的细粒度令牌。** |
+| 名称                | 类型   | 说明                                                                                                              |
+| ------------------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_REPOSITORY` | 纯文本 | `FintechGuy71/FidesOrigin`                                                                                        |
+| `GITHUB_TOKEN`      | 密钥   | 具备该仓库 `repository_dispatch` 权限的令牌。细粒度令牌需要本仓库的 Contents 写权限，经典 PAT 需要 `repo` scope。 |
 
 密钥只保存在 Cloudflare Worker 的加密绑定中，不写入仓库或 `wrangler.jsonc`。
+
+`repository_dispatch` 端点对细粒度令牌要求的是 Contents 写权限，不是 Actions 写权限
+（见 GitHub REST 文档的 Create a repository dispatch event 一节）。
+
+线上当前绑定的是经典 PAT（`repo` scope）。改用细粒度令牌需要重新签发并轮换现有凭据，
+该变更已按决定暂缓，记录在 `docs/decisions/2026-12-19-signing-key-and-wake-token.md`。
 
 ## 人工补唤醒与演练
 
