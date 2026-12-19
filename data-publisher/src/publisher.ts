@@ -86,6 +86,17 @@ interface EffectiveWrite {
 }
 
 /**
+ * Outcome of a requeue attempt. The queue can refuse the message (Redis down,
+ * stream write rejected); the caller must be able to tell, otherwise it
+ * reports a deferral for work that is neither written nor scheduled.
+ */
+interface RequeueOutcome {
+  requeued: boolean;
+  /** Why the queue refused the message. Only set when requeued is false. */
+  error?: string;
+}
+
+/**
  * P0-3 Fix: Distributed Lock Manager (Redis Redlock simplified)
  *
  * 职责：
@@ -748,6 +759,12 @@ export class BlockchainPublisher {
         });
 
         // P1-2 Fix: 将消息发送到队列，等待 publisher 后续处理
+        // [Audit 2026-12-19] The result is now built per profile. A refused
+        // enqueue used to be swallowed and the whole batch still reported
+        // "queued for later", so a profile that was neither written on chain
+        // nor queued looked like a successful deferral to the scheduler, its
+        // metrics and the sync job status.
+        const deferred: TxResult[] = [];
         for (const profile of profiles) {
           try {
             await this.messageQueue.publishRiskUpdate(
@@ -761,19 +778,28 @@ export class BlockchainPublisher {
                 tags: profile.tags,
               }
             );
+            deferred.push({
+              hash: 'skipped-backend-writing',
+              status: 'skipped',
+              error: 'Backend is writing to chain, queued for later',
+            });
           } catch (e) {
+            const reason = (e as Error).message;
             logger.error('Failed to queue profile for later', {
               address: profile.address,
-              error: (e as Error).message,
+              error: reason,
+            });
+            deferred.push({
+              hash: '',
+              status: 'failed',
+              error:
+                `Backend is writing to chain and the profile could not be queued (${reason}); ` +
+                'it was not written on chain and no retry is scheduled, so the next sync run has to rediscover it',
             });
           }
         }
 
-        return profiles.map(() => ({
-          hash: 'skipped-backend-writing',
-          status: 'skipped' as const,
-          error: 'Backend is writing to chain, queued for later',
-        }));
+        return deferred;
       }
     }
 
@@ -810,12 +836,24 @@ export class BlockchainPublisher {
               logger.warn('Failed to acquire chain write lock for address, deferring', {
                 address: profile.address,
               });
-              results.push({
-                hash: 'skipped-lock-failed',
-                status: 'skipped',
-                error: 'Failed to acquire chain write lock',
-              });
-              await this.requeueForLater(profile, chain, LOCK_CONTENTION_DEFER_MS);
+              // [Audit 2026-12-19] A refused requeue is a failure, not a
+              // deferral: nothing is written and nothing is scheduled.
+              const outcome = await this.requeueForLater(profile, chain, LOCK_CONTENTION_DEFER_MS);
+              results.push(
+                outcome.requeued
+                  ? {
+                      hash: 'skipped-lock-failed',
+                      status: 'skipped',
+                      error: 'Failed to acquire chain write lock',
+                    }
+                  : {
+                      hash: '',
+                      status: 'failed',
+                      error:
+                        `Failed to acquire chain write lock and the profile could not be requeued (${outcome.error}); ` +
+                        'it was not written on chain and no retry is scheduled, so the next sync run has to rediscover it',
+                    }
+              );
               continue;
             }
           }
@@ -861,15 +899,27 @@ export class BlockchainPublisher {
               address: profile.address,
               error: (error as Error).message,
             });
-            results.push({
-              hash: 'deferred',
-              status: 'skipped',
-              error: (error as Error).message,
-            });
-            await this.requeueForLater(
+            // [Audit 2026-12-19] The deferral only holds when the queue took
+            // the message. A refused requeue must be reported as a failure.
+            const outcome = await this.requeueForLater(
               profile,
               chain,
               (error as DeferredUpdateError).retryAfterMs
+            );
+            results.push(
+              outcome.requeued
+                ? {
+                    hash: 'deferred',
+                    status: 'skipped',
+                    error: (error as Error).message,
+                  }
+                : {
+                    hash: '',
+                    status: 'failed',
+                    error:
+                      `${(error as Error).message}; the profile could not be requeued (${outcome.error}), ` +
+                      'was not written on chain and no retry is scheduled, so the next sync run has to rediscover it',
+                  }
             );
           } else {
             results.push({
@@ -1130,12 +1180,16 @@ export class BlockchainPublisher {
    * Re-queue a profile for a later attempt (contract frequency limit, lock
    * contention). The sanction flag and tags are carried over so the deferred
    * write cannot lose them.
+   *
+   * [Audit 2026-12-19] Returns whether the queue accepted the message. The
+   * error is swallowed on purpose (a queue outage must not abort the batch),
+   * but the caller has to know that nothing was scheduled.
    */
   private async requeueForLater(
     profile: RiskProfile,
     chain: string,
     delayMs: number
-  ): Promise<void> {
+  ): Promise<RequeueOutcome> {
     try {
       await this.messageQueue.publishRiskUpdate(
         profile.address,
@@ -1149,11 +1203,14 @@ export class BlockchainPublisher {
           delayMs,
         }
       );
+      return { requeued: true };
     } catch (error) {
+      const reason = (error as Error).message;
       logger.error('Failed to requeue profile for later', {
         address: profile.address,
-        error: (error as Error).message,
+        error: reason,
       });
+      return { requeued: false, error: reason };
     }
   }
 
