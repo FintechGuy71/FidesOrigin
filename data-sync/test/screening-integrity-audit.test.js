@@ -361,4 +361,6 @@ test('the workflow is read-only, aggregate-only and has no manual or artifact pa
   assert.doesNotMatch(workflow, /workflow_dispatch|upload-artifact|PRIVATE_KEY|SYNC_PRIVATE|github\.token|contents: write|actions: write/);
   assert.match(workflow, /node --test test\/screening-integrity-audit\.test\.js/);
   assert.match(workflow, /node scripts\/audit-screening-integrity\.js/);
+  assert.match(workflow, /\/data-sync\/scripts\/remove-unmatched-risk-rows\.js/);
+  assert.match(workflow, /\/data-sync\/src\/dailyRelease\.js/);
 });
