@@ -71,7 +71,7 @@ export default function ContentChangelogTW() {
             <p className="micro">更新日誌</p>
             <h1 className="display">協議的<span>演進</span></h1>
             <p className="lead" style={{ maxWidth: "600px", margin: "20px auto" }}>官網驗證資料、Sepolia 合約與 REST SDK 各自維護版本號。測試數量依各版本發布時的紀錄列出。</p>
-            <ReleaseVersions candidate="候選版" />
+<ReleaseVersions candidate="已發布" />
           </div>
         </div>
       </section>

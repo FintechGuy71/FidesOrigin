@@ -28,8 +28,8 @@ export default function ContentDocsSdkJP() {
 
 
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST SDK v0.4.0 · 候補版</span></h1>
-      <p className="docs-note">サンプルはリリース候補版向けです。導入済みのバージョンと提供元を確認してください。旧版の真偽値だけで送金を承認しないでください。</p>
+<h1>SDK <span className="docs-version">REST SDK v0.4.0 · 公開版</span></h1>
+<p className="docs-note">サンプルは公開版のパッケージ向けです。導入済みのバージョンと提供元を確認してください。旧版の真偽値だけで送金を承認しないでください。</p>
       <p className="docs-lead">REST API 統合、読み取り専用オンチェーンクエリ、明示的に設定するコントラクト制御のための JavaScript SDK。</p>
 
       <h2>Packages</h2>
@@ -172,7 +172,7 @@ export default function ContentDocsSdkJP() {
       </div>
 
 
-      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · 候補版</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · 公開版</span></h2>
       <p>コントラクトと直接連携するには、上記の GitHub Packages レジストリ設定で On-Chain SDK を使用します。読み取り専用の <code>eth_call</code> クエリ自体にトランザクション手数料は不要です。状態変更トランザクション内で view 関数を呼び出す場合は、そのトランザクション内でガスを消費します。</p>
 
       <h3>インストール</h3>

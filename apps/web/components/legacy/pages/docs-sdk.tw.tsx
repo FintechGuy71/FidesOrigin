@@ -28,8 +28,8 @@ export default function ContentDocsSdkTW() {
 
 
     <div className="docs-content">
-      <h1>SDK <span className="docs-version">REST SDK v0.4.0 · 候選版</span></h1>
-      <p className="docs-note">本頁範例對應候選版本。接入前請核實已安裝的套件版本和來源。舊版的布林查詢不能用來放行交易。</p>
+<h1>SDK <span className="docs-version">REST SDK v0.4.0 · 已發布</span></h1>
+<p className="docs-note">本頁範例對應已發布的套件。接入前請核實已安裝的套件版本和來源。舊版的布林查詢不能用來放行交易。</p>
       <p className="docs-lead">用於 REST API 整合、唯讀鏈上查詢和明確設定合約控制的 JavaScript SDK。</p>
 
       <h2>Packages</h2>
@@ -172,7 +172,7 @@ export default function ContentDocsSdkTW() {
       </div>
 
 
-      <h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · 候選版</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · 已發布</span></h2>
       <p>如需直接與合約互動，請使用 On-Chain SDK，並沿用上述 GitHub Packages 註冊表設定。唯讀 <code>eth_call</code> 查詢本身不要求支付交易手續費。若在狀態變更交易中呼叫 view 函式，仍會在該交易內消耗 gas。</p>
 
       <h3>安裝</h3>
