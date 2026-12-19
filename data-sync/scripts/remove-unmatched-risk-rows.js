@@ -8,8 +8,7 @@ const { Client } = require('pg');
 
 const CONFIRMATION = 'DELETE_UNMATCHED_RISK_ROWS';
 
-const CLEANUP_SQL = `
-  -- name: remove-unmatched-risk-rows
+const CANDIDATES_CTE = `
   WITH active AS (
     SELECT manifest
     FROM daily_sync_releases
@@ -64,7 +63,11 @@ const CLEANUP_SQL = `
         SELECT 1 FROM risk_events event
         WHERE lower(event.address) = lower(risk.address)
       )
-  ), deleted AS (
+  )`;
+
+const CLEANUP_SQL = `
+  -- name: remove-unmatched-risk-rows
+  ${CANDIDATES_CTE}, deleted AS (
     DELETE FROM address_risks risk
     USING candidates
     WHERE risk.id = candidates.id
@@ -73,6 +76,12 @@ const CLEANUP_SQL = `
   SELECT
     (SELECT count(*)::integer FROM candidates) AS candidates,
     (SELECT count(*)::integer FROM deleted) AS deleted
+`;
+
+const UNMATCHED_COUNT_SQL = `
+  -- name: unmatched-risk-rows
+  ${CANDIDATES_CTE}
+  SELECT count(*)::integer AS unmatched_rows FROM candidates
 `;
 
 class CleanupError extends Error {
@@ -139,4 +148,10 @@ if (require.main === module) {
   });
 }
 
-module.exports = { CONFIRMATION, CLEANUP_SQL, removeUnmatchedRows };
+module.exports = {
+  CANDIDATES_CTE,
+  CONFIRMATION,
+  CLEANUP_SQL,
+  UNMATCHED_COUNT_SQL,
+  removeUnmatchedRows,
+};
