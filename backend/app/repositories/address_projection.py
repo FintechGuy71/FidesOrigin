@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import Text, and_, case, cast, func, literal, or_, select
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, JSONPATH
 
 from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskStatus
 from app.schemas import AddressRiskResponse
@@ -17,6 +17,10 @@ if TYPE_CHECKING:
     from sqlalchemy.sql.selectable import CTE
 
 ARCHIVE_SOURCES = ("SCAM_SNIFFER", "SCAM_SNIFFER_STATIC")
+_LIST_FACTORS = (
+    '$[*] ? (@.type() == "object" && @.name.type() == "string" && '
+    '(@.name == "sanctioned_list" || @.name == "scam_list"))'
+)
 RecordScope = Literal["live", "historical_only"]
 
 
@@ -102,13 +106,21 @@ async def project_records(
             and_(factors[0]["name"].astext == "scam_list", factors[1].is_(None)),
         ),
     )
+    # A removed list entry can retain the last computed factors after its tags
+    # and score have been cleared. Require every factor to be list-derived.
+    # Current members, reports and events still take precedence below.
+    retired_list = and_(
+        func.upper(AddressRisk.status) == "CONFIRMED",
+        ~archived_address,
+        func.jsonb_path_query_array(factors, cast(literal(_LIST_FACTORS), JSONPATH)) == factors,
+    )
     empty = and_(
         AddressRisk.risk_score == 0,
         AddressRisk.first_seen_at.is_(None),
         func.upper(AddressRisk.risk_level).in_(["LOW", "UNKNOWN"]),
         func.upper(AddressRisk.status).in_(["PENDING", "CONFIRMED"]),
         no_tags,
-        no_factors,
+        or_(no_factors, retired_list),
     )
     query = select(
         AddressRisk.id,
