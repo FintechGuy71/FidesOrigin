@@ -9,7 +9,7 @@ const { slots, summarize, probeStatus, repository, workflow, readEvidence } = re
 const dayMs = 86400000;
 const percent = (part, total) => Math.round(10000 * part / total) / 100;
 
-function expectedSlots(from, through, now) {
+function expectedSlots(from, through, now, firstOnly) {
   const first = Date.parse(from), last = Date.parse(through);
   assert.ok(/^\d{4}-\d\d-\d\d$/.test(from) && /^\d{4}-\d\d-\d\d$/.test(through));
   assert.ok(first <= last && last - first < 30 * dayMs);
@@ -17,7 +17,7 @@ function expectedSlots(from, through, now) {
   const expected = [];
   for (let d = first; d <= last; d += dayMs) {
     const date = new Date(d).toISOString().slice(0, 10);
-    for (const { cron, start, end } of slots) {
+    for (const { cron, start, end } of firstOnly ? slots.slice(0, 1) : slots) {
       const due = date + 'T' + start + ':00Z', deadline = date + 'T' + end + ':00Z';
       assert.ok(Date.parse(deadline) <= now, 'Window still open');
       expected.push({ due, deadline, cron, state: 'unobserved' });
@@ -53,16 +53,24 @@ function onlyFields(object, names) {
 
 function checkSample(record, run, created, updated, slot) {
   summarize([record]);
-  assert.ok(onlyFields(record, ['schema', 'id', 'at', 'protocolReady', 'releaseReady', 'window', 'readings', 'watch']));
+  assert.ok(onlyFields(record, ['schema', 'id', 'at', 'protocolReady', 'releaseReady', 'window', 'readings', 'watch', 'releaseFingerprint']));
+  if (record.releaseFingerprint !== undefined) assert.ok(record.releaseReady && /^[a-f0-9]{64}$/.test(record.releaseFingerprint));
   assert.ok(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(record.id));
   const start = Date.parse(record.at);
   // The API has second precision. A sample must have happened during this run.
   assert.ok(created <= start && start < updated + 1000);
   assert.ok(record.readings.every(r => onlyFields(r, ['path', 'operation', 'cache', 'ms', 'ageSeconds'])));
   if (record.window) assert.ok(onlyFields(record.window, ['state', 'secondsRemaining']));
+  const external = run.event === 'repository_dispatch';
+  if (external) {
+    assert.ok(slot && record.watch?.source === 'cloudflare-worker' &&
+      record.watch.scheduledAt === new Date(slot.due).toISOString() && created < Date.parse(slot.deadline));
+  }
   if (!record.watch) return;
   const { runId, sha, finishedAt } = record.watch;
-  assert.ok(onlyFields(record.watch, ['runId', 'sha', 'cron', 'finishedAt']));
+  const fields = ['runId', 'sha', 'cron', 'finishedAt'];
+  if (external) fields.push('source', 'scheduledAt');
+  assert.ok(onlyFields(record.watch, fields));
   assert.ok(slot && runId === String(run.id) && sha === run.head_sha && created >= Date.parse(slot.due));
   const finish = Date.parse(finishedAt), elapsed = finish - start;
   assert.ok(finish < updated + 1000 && elapsed >= 0 && elapsed <= 13 * 60000);
@@ -83,13 +91,14 @@ function checkSample(record, run, created, updated, slot) {
   }
 }
 
-function buildWindow(from, through, directory, now = Date.now()) {
-  const expected = expectedSlots(from, through, now);
+function buildWindow(from, through, directory, now = Date.now(), firstOnly = false) {
+  assert.ok(!firstOnly || from === through);
+  const expected = expectedSlots(from, through, now, firstOnly);
   assert.ok(fs.lstatSync(path.resolve(directory)).isDirectory());
   const root = fs.realpathSync.native(directory);
   const { data: inventory, sha256: inventorySha256 } = readEvidence(path.join(root, 'runs.json'), 256 * 1024);
   const { runs, total_count: total } = inventory;
-  assert.ok(Array.isArray(runs) && runs.length <= 100 && Number.isSafeInteger(total) && total >= runs.length);
+  assert.ok(Array.isArray(runs) && runs.length <= 256 && Number.isSafeInteger(total) && total >= runs.length);
   const included = [], legacy = [], exceptions = [], candidates = [];
   const runCounts = countBy(runs, run => run?.id);
   for (const run of runs) {
@@ -100,7 +109,7 @@ function buildWindow(from, through, directory, now = Date.now()) {
     }
     let issue = 'invalid-run', details = {};
     try {
-      assert.ok(runId && run.run_attempt === 1 && run.repository === repository && run.event === 'schedule' &&
+      assert.ok(runId && run.run_attempt === 1 && run.repository === repository && ['schedule', 'repository_dispatch'].includes(run.event) &&
         run.path === workflow && run.head_branch === 'main' && typeof run.head_sha === 'string' &&
         /^[a-f0-9]{40}$/.test(run.head_sha));
       const created = apiTime(run.created_at), updated = apiTime(run.updated_at);
@@ -125,11 +134,10 @@ function buildWindow(from, through, directory, now = Date.now()) {
     }
   }
   const ids = countBy(candidates, row => row.record.id);
-  const bookings = countBy(candidates, row => row.slot);
   for (const { run, slot, record, sha256 } of candidates) {
-    if (ids.get(record.id) > 1 || (slot && bookings.get(slot) > 1)) {
+    if (ids.get(record.id) > 1) {
       if (slot) slot.state = 'duplicate';
-      exceptions.push({ runId: run.id, issue: ids.get(record.id) > 1 ? 'duplicate-probe' : 'duplicate-slot' });
+      exceptions.push({ runId: run.id, issue: 'duplicate-probe' });
       continue;
     }
     if (!slot) {
@@ -140,14 +148,33 @@ function buildWindow(from, through, directory, now = Date.now()) {
     const onTime = Date.parse(record.watch.finishedAt) < Date.parse(slot.deadline);
     const expectedExitCode = probeStatus(record, '--watch').exitCode;
     const matches = run.conclusion === (expectedExitCode ? 'failure' : 'success');
-    Object.assign(slot, {
+    const receipt = {
       state: !matches ? 'outcome-mismatch' : onTime ? 'observed' : 'delayed',
+      source: record.watch.source || 'github-schedule', releaseFingerprint: record.releaseFingerprint,
       runId: run.id, sha256, signal: describe(record), createdAt: run.created_at, startedAt: record.at,
       lagSeconds: Math.floor((Date.parse(record.at) - Date.parse(slot.due)) / 1000),
       finishedAt: record.watch.finishedAt, conclusion: run.conclusion, expectedExitCode,
       expiryWarning: record.releaseReady && record.window.secondsRemaining < 7200,
-    });
-    if (onTime && matches) included.push(record);
+    };
+    (slot.receipts ||= []).push(receipt);
+  }
+  for (const slot of expected) {
+    const receipts = slot.receipts;
+    if (!receipts) continue;
+    receipts.sort((a, b) => a.finishedAt.localeCompare(b.finishedAt) || a.runId - b.runId);
+    const sameSource = new Set(receipts.map(r => r.source)).size < receipts.length;
+    // Two independent, agreeing samples are one observation. Keep delayed
+    // receipts for diagnosis, never let one replace a failed or missing slot.
+    const conflict = new Set(receipts.map(r => r.signal)).size > 1 ||
+      new Set(receipts.map(r => r.releaseFingerprint).filter(Boolean)).size > 1;
+    if (slot.state === 'duplicate' || sameSource || conflict) {
+      slot.state = sameSource || slot.state === 'duplicate' ? 'duplicate' : 'conflict';
+      for (const r of receipts) exceptions.push({ runId: r.runId, issue: slot.state + '-slot' });
+      continue;
+    }
+    const selected = receipts.find(r => r.state === 'outcome-mismatch') || receipts[0];
+    Object.assign(slot, selected);
+    if (selected.state === 'observed') included.push(candidates.find(c => c.run.id === selected.runId).record);
   }
   const observed = included.length ? summarize(included) : null;
   const complete = total === runs.length && included.length === expected.length && !exceptions.length;

@@ -1,77 +1,84 @@
-# 独立日更唤醒器
+# 日更与公开筛查的独立唤醒器
 
-GitHub 的 `schedule` 触发器实测会比名义时间晚数小时创建运行，而日更证据的有效期是 26 小时。
-晚到的唤醒会让证据在下一轮之前过期。
+Cloudflare Worker `fidesorigin-daily-wake` 按 UTC 定时向 `FintechGuy71/FidesOrigin` 发送
+`repository_dispatch`。GitHub 自带的日更计划仍可兜底。Worker 不接触发布数据库、签名器或链，
+也不提供 HTTP 入口。`wrangler.jsonc` 关闭了 `workers.dev` 与预览地址，未绑定公开路由。
 
-本目录是外部调度器：Cloudflare Worker `fidesorigin-daily-wake` 在八个名义唤醒的下一分钟触发，
-向仓库发送 `repository_dispatch` 事件（`event_type: daily-wake`）。它不签名、不认领 UTC 日、
-不碰链，也不读取任何仓库密钥。认领、签名与发布的全部约束仍然由
-`.github/workflows/daily-sanctions-sync.yml` 与 `data-sync/scripts/daily-attempt.js` 负责。
+## 四个定时触发器
 
-## 文件
+| Cloudflare cron | 事件类型                 | UTC 用途与有效窗口                              |
+| --------------- | ------------------------ | ----------------------------------------------- |
+| `18 7-14 * * *` | `daily-wake`             | 每小时一次，从 07:18 至 14:18。各次有效 60 分钟 |
+| `53 7 * * *`    | `screening-watch`        | 第一次只读巡检，07:53 至 08:47                  |
+| `47 8 * * *`    | `screening-watch`        | 第二次只读巡检，08:47 至 09:17                  |
+| `17 9 * * *`    | `screening-window-close` | 只读核对当天观测记录，09:17 至 10:17            |
 
-| 文件              | 用途                                                           |
-| ----------------- | -------------------------------------------------------------- |
-| `worker.mjs`      | 部署到 Cloudflare 的模块，同时被本地运行器导入                 |
-| `run-wake.mjs`    | 本地运行器，导入同一份模块，用于演练与人工补唤醒               |
-| `worker.test.mjs` | 核对八个唤醒、提前拒绝、绑定校验与 GitHub 响应                 |
-| `wrangler.jsonc`  | Worker 名称、入口、纯文本绑定与覆盖八次唤醒的单个 Cron Trigger |
+所有窗口均含起点、不含终点。Worker 先核对 `scheduledTime` 的原始 UTC 日期、时分和当前时间。
+同一分钟内的秒和毫秒会向下归零，例如 `07:18:57.123Z` 记为 `07:18:00.000Z`。
+迟到不会改变所属时段或延长截止时间。未来、跨日、错时段和过期事件都会被拒绝。
 
-## 调度
+日更载荷的 `cron` 保留 GitHub 对应的名义计划，`scheduled_at` 则保留 Worker 实际的计划分钟。
+例如 07:18 的事件如下。
 
-| Worker 触发时间 UTC | 名义唤醒 | 载荷 cron     |
-| ------------------- | -------- | ------------- |
-| 07:18               | 07:17    | `17 7 * * *`  |
-| 08:18               | 08:17    | `17 8 * * *`  |
-| 09:18               | 09:17    | `17 9 * * *`  |
-| 10:18               | 10:17    | `17 10 * * *` |
-| 11:18               | 11:17    | `17 11 * * *` |
-| 12:18               | 12:17    | `17 12 * * *` |
-| 13:18               | 13:17    | `17 13 * * *` |
-| 14:18               | 14:17    | `17 14 * * *` |
+```json
+{
+  "event_type": "daily-wake",
+  "client_payload": {
+    "cron": "17 7 * * *",
+    "scheduled_at": "2026-12-21T07:18:00.000Z",
+    "source": "cloudflare-worker",
+    "rehearsal": false
+  }
+}
+```
 
-Cloudflare 使用一个范围触发器 `18 7-14 * * *`，在 07:18 至 14:18 UTC 每小时触发一次。
-Worker 根据事件的 `scheduledTime` 选择对应的名义分钟。单个触发器也保持在 Workers Free
-每账户五个 Cron Trigger 的额度内。
+两次巡检和收窗的载荷只有 `cron`、`scheduled_at`、`source` 三个字段。
+`cron` 直接使用表中的触发表达式，`source` 固定为 `cloudflare-worker`。
+即使收窗与第三次 GitHub 日更同在 09:17，两类事件也由各自的工作流接收。
+巡检和收窗不参加日更认领。
 
-若平台延迟触发，Worker 会选择最近一个已经到点的名义唤醒，不会因为实际触发分钟变化而丢失该小时。
+## 日更认领与核验
 
-触发器比名义分钟晚一分钟，保证它创建的运行不会早于名义分钟。工作流会拒绝早于名义分钟的运行，
-因为提前发布会缩短次日的 26 小时证据窗口。GitHub 自带的 `schedule` 继续保留，
-作为外部调度器不可用时的兜底。
+[日更工作流](../../.github/workflows/daily-sanctions-sync.yml) 只接收主分支的首次计划或外部唤醒运行。
+依赖安装后，`validate-wake.mjs` 在 GitHub 运行器上核对原始 JSON 事件、仓库、触发类型、
+四个载荷字段、布尔类型、GitHub 运行创建时间和当前 UTC 时段。外部事件在排队后也必须仍有效。
+GitHub 原生计划允许同日迟到。[数据库认领](../../data-sync/scripts/daily-attempt.js) 继续控制
+每天最多一次实发。认领失败、结算不明或已认领后失败时，按[日更处置手册](../../docs/DAILY_FRESHNESS.md)
+核对原始记录，禁止重新签名。
 
-两类唤醒共用同一个 UTC 日认领。第一个成功认领的运行拥有当天唯一的发布权；后续唤醒只会验证
-已有发布并跳过，不会再次取签名密钥、写链或激活发布。
+GitHub 返回 HTTP 204 只确认接收事件。核实自然触发时，要对照 Cloudflare 定时调用记录、
+Worker 的发送日志、GitHub 运行号和 `daily-wake.json` 中的 `source`、`scheduled_at`、`created_at`。
+外部 `source` 由调用者填写，持有派发权限的其他客户端同样可以填写该值。单看载荷、工作流成功状态或
+人工演练都无法证明 Cloudflare 自然触发或当天完成发布。
 
-## 绑定
+## 绑定与权限
 
-| 名称                | 类型   | 说明                                                                                                              |
-| ------------------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
-| `GITHUB_REPOSITORY` | 纯文本 | `FintechGuy71/FidesOrigin`                                                                                        |
-| `GITHUB_TOKEN`      | 密钥   | 具备该仓库 `repository_dispatch` 权限的令牌。细粒度令牌需要本仓库的 Contents 写权限，经典 PAT 需要 `repo` scope。 |
+| 名称                | 类型     | 要求                                                               |
+| ------------------- | -------- | ------------------------------------------------------------------ |
+| `GITHUB_REPOSITORY` | 纯文本   | 仅接受 `FintechGuy71/FidesOrigin`，大小写也须一致                  |
+| `GITHUB_TOKEN`      | 加密绑定 | 允许对该仓库创建 `repository_dispatch`，不得写入仓库、命令行或日志 |
 
-密钥只保存在 Cloudflare Worker 的加密绑定中，不写入仓库或 `wrangler.jsonc`。
+细粒度令牌需要目标仓库的 **Contents 写权限**。经典 PAT 需要 `repo`。
+按[现有决定](../../docs/decisions/2026-12-19-signing-key-and-wake-token.md)，当前经典 PAT
+拥有 `gist`、`repo`、`workflow`，同时用于发布机的 Git 和 GitHub API，权限大于派发所需。
+令牌沿用原绑定，未作轮换。程序只派发上述事件，令牌自身的授权范围更广。
 
-`repository_dispatch` 端点对细粒度令牌要求的是 Contents 写权限，不是 Actions 写权限
-（见 GitHub REST 文档的 Create a repository dispatch event 一节）。
+## 手工命令
 
-线上当前绑定的是经典 PAT（`repo` scope）。改用细粒度令牌需要重新签发并轮换现有凭据，
-该变更已按决定暂缓，记录在 `docs/decisions/2026-12-19-signing-key-and-wake-token.md`。
-
-## 人工补唤醒与演练
+在已安全注入两个绑定的环境中，显式指定当前 UTC 的名义时段。以下演练命令对应
+07:17 至 08:17，向 GitHub 发送真实的演练事件。工作流会验证上下文并预演，不认领、不签名、不写链。
 
 ```bash
 cd ops/daily-wake
-GITHUB_REPOSITORY=FintechGuy71/FidesOrigin GITHUB_TOKEN=... node run-wake.mjs '17 7 * * *' true
-GITHUB_REPOSITORY=FintechGuy71/FidesOrigin GITHUB_TOKEN=... node run-wake.mjs '17 7 * * *'
+node run-wake.mjs '17 7 * * *'
 ```
 
-第一条命令只做演练，不认领、不签名、不写链。运行器导入的是部署到 Cloudflare 的同一份模块，
-因此本地运行同时验证了线上代码的唤醒逻辑。
+手工命令的 `source` 固定为 `manual`，`scheduled_at` 使用当天名义分钟 `HH:17:00.000Z`。
+只有末尾显式追加 `--live` 才会申请实发，获准后会占用当天唯一名额。缺少时段、不在对应的一小时内、
+额外参数和旧式 `true` 或 `false` 参数都会报错退出。GitHub 界面的 `Run workflow` 仍只允许预演。
 
-## 安全性质
+## 离线测试
 
-- 手动点击 “Run workflow” 仍然只能预演，不能发布。
-- 外部唤醒创建的运行同样受“每个 UTC 日只认领一次”“失败不重签”约束。
-- 运行创建时间早于名义唤醒时间的唤醒会被拒绝，因此外部调度器无法把日更提前。
-- 未知 Cron、未知唤醒分钟、缺失绑定和 GitHub 非 204 响应都会在发送或发布前失败。
+在仓库根目录执行 `node --test ops/daily-wake/worker.test.mjs`。
+安装好 `data-sync` 的依赖后，再执行 `node --test data-sync/test/daily-external-wake.test.js`。
+两组测试使用模拟请求，不需要真实令牌。

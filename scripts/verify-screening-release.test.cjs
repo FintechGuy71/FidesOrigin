@@ -230,7 +230,7 @@ test('a scheduled watch binds success and failure to a first-attempt run, revisi
   }
 });
 
-test('only the main schedule can run the two read-only freshness probes and retain their sanitized result', () => {
+test('only scheduled and dedicated main events can run the two read-only freshness probes and retain their sanitized result', () => {
   const { readFileSync } = require('node:fs');
   const workflow = readFileSync(require.resolve('../.github/workflows/screening-freshness.yml'), 'utf8');
   assert.deepEqual([...workflow.matchAll(/- cron: '([^']+)'/g)].map(m => m[1]), ['53 7 * * *', '47 8 * * *']);
@@ -239,7 +239,8 @@ test('only the main schedule can run the two read-only freshness probes and reta
   assert.match(workflow, /github\.repository == 'FintechGuy71\/FidesOrigin'/);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /persist-credentials: false/);
-  assert.ok(workflow.includes('SCREENING_CRON: ${{ github.event.schedule }}'));
+  assert.match(workflow, /types: \[screening-watch\]/);
+  assert.match(workflow, /SCREENING_CRON: .*github.event.schedule \|\| github.event.client_payload.cron/);
   assert.doesNotMatch(workflow, /secrets\.|: write|pull_request|workflow_dispatch|TOKEN|PRIVATE_KEY/);
   for (const line of workflow.match(/uses: .*/g)) assert.match(line, /@[a-f0-9]{40}(?:\s|$)/);
   assert.deepEqual([...workflow.matchAll(/run: (.*)/g)].map(m => m[1]), [
@@ -273,7 +274,7 @@ test('the freshness sparse checkout contains every module the two probes require
     for (const candidate of [base, base + '.js', base + '.cjs', base + '.json', base + '/index.js']) {
       if (fs.existsSync(path.join(root, candidate))) return candidate;
     }
-    return null;
+    throw Error('Unresolved dependency: ' + spec);
   };
 
   const pending = ['/scripts/screening-observations.cjs', '/scripts/verify-scam-archive.cjs'];
@@ -285,9 +286,9 @@ test('the freshness sparse checkout contains every module the two probes require
     seen.add(file);
     if (!listed.has(file)) missing.push(file);
     const source = fs.readFileSync(path.join(root, file), 'utf8');
-    for (const match of source.matchAll(/require\(['"](\.[^'"]+)['"]\)/g)) {
+    for (const match of source.matchAll(/\brequire\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
       const target = resolve(file, match[1]);
-      if (target) pending.push(target);
+      pending.push(target);
     }
   }
   assert.deepEqual(missing, []);
@@ -595,4 +596,113 @@ test('an independent archive check detects changed membership even at equal coun
   await assert.rejects(verifyArchive(get, now + 3600001));
   stats.archive.checked_at = null;
   await assert.rejects(verifyArchive(get, now));
+});
+
+function asWorker(fixture) {
+  fixture.run.event = 'repository_dispatch';
+  fixture.record.watch.source = 'cloudflare-worker';
+  fixture.record.watch.scheduledAt = fixture.run.created_at.slice(0,16) + ':00.000Z';
+  fixture.save();
+  return fixture;
+}
+
+test('a registered dispatch is bound to its original UTC slot, run, action and source', async t => {
+  const { watch } = require('./screening-observations.cjs');
+  const fs = require('node:fs');
+  const { root } = archiveFixture(t);
+  const file = require('node:path').join(root, 'event.json');
+  const cron = '53 7 * * *', scheduled_at = '2026-12-17T07:53:00.000Z';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-17T07:54:00Z') });
+  const env = {
+    GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'repository_dispatch', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_RUN_ID: '323', GITHUB_SHA: 'b'.repeat(40), GITHUB_REF: 'refs/heads/main',
+    GITHUB_REPOSITORY: 'FintechGuy71/FidesOrigin', SCREENING_CRON: cron, GITHUB_EVENT_PATH: file,
+    GITHUB_WORKFLOW_REF: 'FintechGuy71/FidesOrigin/.github/workflows/screening-freshness.yml@refs/heads/main',
+  };
+  const send = (delta = {}, action = 'screening-watch') => fs.writeFileSync(file, JSON.stringify({
+    action, client_payload: { cron, source: 'cloudflare-worker', scheduled_at, ...delta },
+  }));
+  send();
+  const result = await watch(mock(), env);
+  assert.equal(result.watch.source, 'cloudflare-worker');
+  assert.equal(result.watch.scheduledAt, scheduled_at);
+  assert.match(result.releaseFingerprint, /^[0-9a-f]{64}$/);
+  let requests = 0;
+  const probe = () => watch(async () => { requests++; }, env);
+  for (const patch of [{ source: 'manual' }, { cron: '47 8 * * *' }, { scheduled_at: null },
+    { scheduled_at: '2026-12-16T07:53:00.000Z' }, { scheduled_at: '2026-12-17T07:53:01.000Z' },
+    { rehearsal: true }]) {
+    send(patch);
+    await assert.rejects(probe());
+  }
+  send({}, 'daily-wake');
+  await assert.rejects(probe());
+  send();
+  t.mock.timers.setTime(Date.parse('2026-12-17T08:47:00Z'));
+  await assert.rejects(probe());
+  assert.equal(requests, 0);
+});
+
+test('independent watches keep every receipt and count a slot only once even when native arrives late', t => {
+  const { add, report } = archiveFixture(t);
+  const late = add(211);
+  late.record.at = '2026-12-17T08:50:00.000Z';
+  late.record.watch.finishedAt = '2026-12-17T08:50:05.000Z';
+  late.run.updated_at = '2026-12-17T08:51:00Z';
+  late.run.created_at = '2026-12-17T08:49:58Z';
+  late.save();
+  const first = asWorker(add(212));
+  asWorker(add(213, true));
+  add(214,true);
+  let result = report();
+  assert.equal(result.needsReview, false);
+  assert.equal(result.coveragePercent, 100);
+  assert.equal(result.observed.probes, 2);
+  assert.equal(result.slots[0].runId, 212);
+  assert.equal(result.slots[0].receipts.find(r => r.runId === 211).state, 'delayed');
+  assert.equal(result.slots[1].receipts.length, 2);
+  first.record.watch.scheduledAt = '2026-12-16T07:53:00.000Z';
+  first.save();
+  result = report();
+  assert.equal(result.needsReview, true);
+  assert.equal(result.coveragePercent, 50);
+});
+
+test('a successful backup never hides failing, conflicting or repeated samples', t => {
+  const { add, report } = archiveFixture(t);
+  const native = add(221);
+  const worker = asWorker(add(222));
+  asWorker(add(223, true));
+  native.record.releaseFingerprint = 'a'.repeat(64);
+  worker.record.releaseFingerprint = 'b'.repeat(64);
+  native.save(); worker.save();
+  assert.equal(report().slots[0].state, 'conflict');
+  assert.equal(report().needsReview, true);
+  native.record.releaseFingerprint = worker.record.releaseFingerprint;
+  native.run.conclusion = 'failure';
+  native.save();
+  assert.equal(report().needsReview, true);
+  native.run.conclusion = 'success';
+  assert.equal(report().needsReview, false);
+  asWorker(add(224));
+  assert.equal(report().needsReview, true);
+});
+
+test('the exact sparse checkout loads both probes and the summary parser without the full repository', t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const { root } = archiveFixture(t);
+  const source = path.join(__dirname, '..');
+  const yaml = fs.readFileSync(path.join(source, '.github/workflows/screening-freshness.yml'), 'utf8');
+  const files = [...yaml.matchAll(/^\s+\/([\w./-]+)\s*$/gm)].map(m => m[1]);
+  assert.ok(files.length > 0);
+  for (const name of files) {
+    assert.ok(!name.includes('..'));
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.copyFileSync(path.join(source, name), path.join(root, name));
+  }
+  fs.writeFileSync(path.join(root,'probe.json'), '{"ok":true}');
+  const run = require('node:child_process').spawnSync(process.execPath, ['-e',
+    "require('./scripts/verify-scam-archive.cjs'); require('./scripts/screening-observations.cjs').readEvidence('probe.json')"],
+  { cwd: root, encoding: 'utf8', env: { NODE_PATH: '' } });
+  assert.equal(run.status, 0, run.stderr);
 });
