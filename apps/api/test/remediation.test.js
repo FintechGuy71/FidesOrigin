@@ -131,6 +131,25 @@ function checked(fields, risk_score = 0) {
 
 const transfer = { operation: 'transfer', asset: 'native', chain: 'sepolia' };
 
+test('a cold public check allows a 27s first response within the 51s gateway budget', async t => {
+  const timeouts = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    timeouts.push(ms);
+    return new AbortController().signal;
+  });
+  let calls = 0;
+  t.mock.method(global, 'fetch', async () => {
+    if (++calls === 1) throw new Error('simulated cold read failure');
+    return Response.json({ address: ADDRESS, risk_score: 0, risk_factors: [] });
+  });
+  const output = res();
+  const request = req('GET', undefined, { address: ADDRESS });
+  request.socket.remoteAddress = '192.0.2.61';
+  await publicCheck(request, output);
+  assert.equal(output.statusCode, 200);
+  assert.deepEqual(timeouts, [35000, 15000]);
+});
+
 test('all risk routes bind the exact operation and asset to an explicit chain', async t => {
   const calls = t.mock.method(global, 'fetch', async () => Response.json({
     address: ADDRESS, chain: 'sepolia', risk_score: 0, screening: checked({
@@ -165,7 +184,8 @@ test('batch keeps original indexes across rejected inputs, duplicates and timed-
   const screening = { ...transfer, transaction_authorized: false, action: 'review', list_status: 'unknown', quality: 'unavailable' };
   const send = t.mock.method(global, 'fetch', async () => Response.json({ results: [
     { address: a, chain: 'sepolia', screening: checked(screening, 90), index: 0, risk_level: 'HIGH', risk_score: 90 },
-    { address: a, chain: 'sepolia', screening: checked(screening), risk_score: 0, index: 1, error_code: 'timeout', risk_level: 'UNKNOWN' },
+    { address: a, chain: 'sepolia', screening: checked({ ...screening, degraded: true, reason_codes: ['timeout'] }),
+      risk_score: 0, index: 1, error_code: 'timeout', risk_level: 'UNKNOWN' },
   ] }));
   const output = res();
   await batchHandler(req('POST', { ...transfer, addresses: ['invalid', ADDRESS, a] }), output);
@@ -175,11 +195,75 @@ test('batch keeps original indexes across rejected inputs, duplicates and timed-
   });
   assert.deepEqual(output.body.results.map(r => r.index), [1, 2]);
   assert.equal(output.body.errors[0].index, 0);
+  assert.equal(output.body.errors[0].evaluation_status, 'invalid');
+  assert.equal(output.body.errors[0].record_scope, 'unavailable');
+  assert.equal(output.body.results[0].evaluation_status, 'completed');
+  assert.equal(output.body.results[1].evaluation_status, 'unavailable');
+  assert.equal(output.body.results[1].record_scope, 'unavailable');
   assert.equal(output.body.results[1].error_code, 'timeout');
   const denied = res();
   await batchHandler(req('POST', { ...transfer, chainId: 1, addresses: [ADDRESS] }), denied);
   assert.equal(denied.statusCode, 400);
   assert.equal(send.mock.callCount(), 1);
+});
+
+function batchFailureRequest() {
+  const request = req('POST', { ...transfer, addresses: [ADDRESS] });
+  // Keep these additional cases in their own test client's rate-limit bucket.
+  request.socket.remoteAddress = '192.0.2.14';
+  return request;
+}
+
+test('batch failures from either backend version never look like current evidence', async t => {
+  let item;
+  t.mock.method(global, 'fetch', async () => Response.json({ results: [item] }));
+  for (const code of ['invalid_address', 'timeout', 'evaluation_failed']) {
+    const status = code === 'invalid_address' ? 'invalid' : 'unavailable';
+    for (const upgraded of [false, true]) {
+      item = {
+        index: 0, address: ADDRESS, chain: 'sepolia', risk_score: 0, risk_level: 'UNKNOWN',
+        known_address: false, risk_factors: [], error_code: code,
+        ...(upgraded ? { evaluation_status: status, record_scope: 'unavailable' } : { record_scope: 'live' }),
+        screening: checked({
+          ...transfer, transaction_authorized: false, degraded: true, action: 'review',
+          list_status: 'unknown', quality: 'unavailable', reason_codes: [code], sources: [],
+        }),
+      };
+      const output = res();
+      await batchHandler(batchFailureRequest(), output);
+      assert.equal(output.statusCode, 200);
+      assert.equal(output.body.results[0].record_scope, 'unavailable');
+      assert.equal(output.body.results[0].evaluation_status, status);
+      assert.equal(output.body.results[0].screening.transaction_authorized, false);
+    }
+  }
+});
+
+test('batch errors reject inconsistent signed reasons, scope and success flags', async t => {
+  const decision = {
+    ...transfer, transaction_authorized: false, degraded: true, action: 'review',
+    list_status: 'unknown', quality: 'unavailable', reason_codes: ['timeout'], sources: [],
+  };
+  const item = {
+    index: 0, address: ADDRESS, chain: 'sepolia', risk_score: 0, risk_level: 'UNKNOWN',
+    known_address: false, risk_factors: [], error_code: 'timeout', record_scope: 'unavailable',
+    evaluation_status: 'unavailable', screening: checked(decision),
+  };
+  let patch;
+  t.mock.method(global, 'fetch', async () => Response.json({ results: [{ ...item, ...patch }] }));
+  for (patch of [
+    { error_code: 'evaluation_failed' }, { record_scope: 'live' }, { evaluation_status: 'completed' },
+    { error_code: null, record_scope: 'live', evaluation_status: 'completed' },
+    { screening: checked({ ...decision, action: 'allow' }) },
+    { screening: checked({ ...decision, transaction_authorized: true }) },
+    { screening: checked({ ...decision, degraded: false }) },
+    { screening: checked({ ...decision, reason_codes: [] }) },
+    { screening: checked({ ...decision, sources: ['ofac'] }) },
+  ]) {
+    const output = res();
+    await batchHandler(batchFailureRequest(), output);
+    assert.equal(output.statusCode, 502);
+  }
 });
 
 test('scoped checks reject silently dropped, misbound or authorizing upstream responses', async t => {
