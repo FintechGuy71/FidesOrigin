@@ -6,9 +6,10 @@ import os
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.controllers.request_types import HTTPRequest
 from app.core.di import get_container, get_db, get_risk_engine
 from app.core.exceptions import (
     ConflictException,
@@ -118,10 +119,13 @@ async def batch_check_addresses(
 )
 async def get_address_risk(
     address: str,
+    request: HTTPRequest,
+    response: Response,
     chain: str | None = Query(default=None, description="链类型，缺省查询 ethereum"),
     asset: str | None = Query(default=None, description="合约地址或 native"),
     operation: Literal["screen", "transfer"] = Query(default="screen"),
     force_refresh: bool = Query(default=False, description="强制刷新风险数据"),
+    read_only: str | None = Query(default=None, description="核验时传 true，跳过风险记录写入"),
     db: AsyncSession = Depends(get_db),
     engine: RiskEngineService = Depends(get_risk_engine),
     _current_user: str = Depends(get_current_user)
@@ -132,7 +136,17 @@ async def get_address_risk(
     - **address**: 区块链地址 (0x...)
     - **chain**: 链类型，默认为 ethereum
     - **force_refresh**: 是否强制刷新缓存数据
+    - **read_only**: 只读核验，只接受 true，不能与强制刷新同时使用
     """
+    audit = read_only is not None
+    if any(key.startswith("read_only[") for key in request.query_params) or (
+        audit and (
+            request.query_params.getlist("read_only") != ["true"]
+            or "force_refresh" in request.query_params
+        )
+    ):
+        raise ValidationException("Expected a single read_only=true without force_refresh")
+
     address = validate_address(address)
     asset = validate_asset(chain, operation, asset)
     if chain is None:
@@ -143,10 +157,13 @@ async def get_address_risk(
     # 计算风险评分
     risk_score, risk_level, risk_factors, screening = await engine.screen_address(
         address, chain, force_refresh=force_refresh, asset=asset,
-        operation=operation, principal=_current_user,
+        operation=operation, principal=_current_user, read_only=audit,
     )
+    if audit:
+        response.headers["X-FidesOrigin-Read-Only"] = "true"
+        response.headers["Cache-Control"] = "no-store"
 
-    # 获取风险记录（刚创建/更新的）
+    # 只读核验仅附带本次查询前已有的记录。
     repo = get_container().get_address_repository(db)
     address_risk = await repo.get_by_address(address, chain)
 
