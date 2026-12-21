@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'backend/**'
+      - 'data-sync/test/fixtures/risk-visibility.json'
       - 'scripts/credential-pilot/**'
       - '.github/workflows/backend-test.yml'
   # pull_request 不再做 paths 过滤：ruleset 要求 pytest 检查必过，

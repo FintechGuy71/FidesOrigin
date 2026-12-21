@@ -72,8 +72,7 @@ function publicStatistics(data) {
         || official + review !== counts.risk_addresses_total) {
       throw new Error('Inconsistent statistics attribution');
     }
-    result.official_list_addresses = official;
-    result.review_required_addresses = review;
+    Object.assign(result, { official_list_addresses: official, review_required_addresses: review });
   }
   const { data_version, block_number, root } = data;
   if (data_version !== undefined || block_number !== undefined || root !== undefined) {

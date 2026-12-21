@@ -27,7 +27,9 @@ def admin(monkeypatch: pytest.MonkeyPatch) -> None:
     async def identity() -> str:
         return "dashboard-test"
 
-    monkeypatch.setitem(app.dependency_overrides, get_current_admin_user, identity)
+    overrides = app.dependency_overrides.copy()
+    overrides[get_current_admin_user] = identity
+    monkeypatch.setattr(app, "dependency_overrides", overrides)
 
 
 @pytest.mark.usefixtures("admin")
