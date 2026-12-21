@@ -31,10 +31,11 @@ function release(overrides = {}) {
     format_id: 'fidesorigin.daily.v1', chain_id: 11155111, complete: true,
     evidence_at: '2026-12-18T13:55:43.094Z', expires_at: '2026-12-19T15:55:30.855Z',
     root: ROOT, member_count: 144, review_count: 0, pending_count: 0, high_count: 144,
-    ofac_count: 127, uksl_count: 6, opensanctions_count: 144,
+    ofac_count: 127, uksl_count: 6, opensanctions_count: 144, official_count: 129,
     source_key_count: 3, source_has_scam_sniffer: false, active_scam_members: 0,
     archive_scope: 'historical_only', archive_count: ARCHIVE_COUNT, archive_sha256: ARCHIVE_SHA256,
-    archive_member_count: ARCHIVE_COUNT, archive_healthy: true,
+    archive_member_count: ARCHIVE_COUNT, archive_members_sha256: ARCHIVE_SHA256, archive_healthy: true,
+    archive_updated_at: '2024-02-28T16:32:49Z',
     archive_checked_at: '2026-12-18T13:55:40.849Z',
     ...overrides,
   };
@@ -82,21 +83,38 @@ function request(rows) {
   return async url => {
     const target = new URL(url);
     if (target.pathname.endsWith('/public/risk-check')) {
+      const address = target.searchParams.get('address');
       target.search = '';
-      return Response.json(rows.risk?.[target.toString()] ?? rows.archiveSample ?? archiveSample());
+      const reply = rows.risk?.[target.toString()] ?? rows.archiveSample;
+      return Response.json(typeof reply === 'function' ? reply(address) : reply ?? archiveSample({}, address));
     }
     return Response.json(rows[url] ?? rows.default);
   };
 }
 
-function archiveSample(overrides = {}) {
+function archiveSample(overrides = {}, address = '0x' + '1'.repeat(40), decision = {}) {
+  const data = release();
+  const screening = {
+    schema_version: 'screening.v1', decision_id: '06723317-2174-494e-8930-0ae134d31148',
+    address, chain: 'sepolia', operation: 'screen', asset: null,
+    action: 'review', transaction_authorized: false, quality: 'valid', degraded: false,
+    list_status: 'no_match', registry_flag: false, sources: [], covered_sources: ['ofac', 'hmt', 'openSanctions'],
+    community_scope: 'historical_only', community_listed: true,
+    reason_codes: ['scam_sniffer_historical'], triggered_rule_ids: [], known_address: true,
+    data_version: data.version, policy_version: 'b'.repeat(64), risk_score: '0.0',
+    block_number: data.block_number, block_hash: BLOCK_HASH, root: ROOT,
+    evidence_at: data.evidence_at, expires_at: data.expires_at,
+    registry_read_at: '2026-12-19T09:59:58.000Z', evaluated_at: '2026-12-19T09:59:59.000Z',
+    read_at: '2026-12-19T09:59:59.500Z', ...decision,
+  };
+  // Recompute the digest after mutating a field. A well-formed decision for a
+  // different request or release must still fail the independent audit.
+  const canonical = JSON.stringify(screening, Object.keys(screening).sort());
+  screening.decision_digest = createHash('sha256').update(canonical).digest('hex');
   return {
+    address, chain: 'sepolia', tags: [], risk_factors: [], known_address: true,
     record_scope: 'historical_only', risk_score: 0, risk_level: 'UNKNOWN',
-    screening: {
-      community_scope: 'historical_only', community_listed: true,
-      reason_codes: ['scam_sniffer_historical'],
-    },
-    ...overrides,
+    screening, ...overrides,
   };
 }
 
@@ -122,7 +140,6 @@ async function run(options = {}) {
   const readers = chain(options.root, options.blockHash);
   return audit({
     client: client(options.release, options.projection, options.unmatchedRows),
-    request: request(rows),
     readPairOperation: readers.readPair,
     read: readers.read,
     now: options.now ?? NOW,
@@ -211,16 +228,35 @@ test('the release SQL reads the complete archive from its actual manifest paths'
   assert.doesNotMatch(RELEASE_SQL, /jsonb_object_length/);
 });
 
-test('a legacy release can identify the pinned archive only through the independent source read', async () => {
-  const legacy = release({
-    archive_scope: null, archive_count: null, archive_sha256: null,
-  });
-  const result = await run({ release: legacy });
-  assert.equal(result.archive.source_verified, true);
-  await assert.rejects(run({
-    release: release({ archive_scope: null, archive_count: null, archive_sha256: null,
-      archive_member_count: ARCHIVE_COUNT - 1 }),
-  }), { code: 'archive_count' });
+test('missing evidence, archive substitutions and fabricated zeroes cannot pass an audit', async () => {
+  for (const value of [null, false, '', ' ', 0.1, -1, '1e0', [], undefined]) {
+    await assert.rejects(run({ release: release({ pending_count: value }) }), { code: 'invalid_aggregate' });
+    await assert.rejects(run({ projection: projection({ review_rows: value }) }), { code: 'invalid_aggregate' });
+  }
+  for (const overrides of [
+    { archive_scope: null, archive_count: null, archive_sha256: null },
+    { archive_scope: null }, { archive_sha256: null }, { archive_updated_at: null },
+    { archive_members_sha256: '1'.repeat(64) }, { archive_updated_at: '2025-02-28T16:32:49Z' },
+    { archive_checked_at: '2024-02-29T10:00:00Z' }, { evidence_at: '2026-12-18T13:55:43.094' },
+    { version: '' }, { version: '0'.repeat(64) }, { version: 'garbage' },
+  ]) await assert.rejects(run({ release: release(overrides) }), undefined, Object.keys(overrides)[0]);
+  assert.equal((await run({ release: release({ pending_count: '0' }) })).totals.risk_addresses_total, 144);
+});
+
+test('additive stats fields must agree in complete groups with the same release', async () => {
+  const split = { official_list_addresses: 129, review_required_addresses: 15 };
+  const identity = { root: ROOT, data_version: release().version, block_number: release().block_number };
+  assert.equal((await run({ stats: {
+    default: stats(), [PUBLIC_STATS_URLS[1]]: stats({ ...identity, ...split }),
+  } })).public.routes, 2);
+  for (const overrides of [
+    { root: ROOT }, { ...identity, data_version: 'c'.repeat(64) }, { ...identity, root: BLOCK_HASH },
+    { ...identity, block_number: null }, { ...identity, block_number: String(identity.block_number) },
+  ]) await assert.rejects(run({ stats: { default: stats(overrides) } }), { code: 'public_release_mismatch' });
+  for (const overrides of [
+    { official_list_addresses: 129 }, { official_list_addresses: 130, review_required_addresses: 14 },
+    { official_list_addresses: 129, review_required_addresses: null },
+  ]) await assert.rejects(run({ stats: { default: stats(overrides) } }), { code: 'public_split_mismatch' });
 });
 
 test('database projection and public statistics must agree with the active release', async () => {
@@ -273,15 +309,72 @@ test('both public routes must exist and retained archive samples must be publicl
   }
 });
 
+test('the audit binds a recomputed decision to each requested address, operation and active release', async () => {
+  const wrongAddress = '0x' + 'a'.repeat(40);
+  const mismatch = { code: 'public_archive_decision' };
+  for (const decision of [
+    { address: wrongAddress }, { chain: 'ethereum' }, { operation: 'transfer' }, { asset: 'native' },
+    { transaction_authorized: true }, { action: 'allow' }, { quality: 'stale' }, { degraded: true },
+    { list_status: 'unknown' }, { registry_flag: null }, { risk_score: '75.0' }, { known_address: false },
+    { covered_sources: ['ofac', 'ofac', 'hmt', 'openSanctions'] }, { sources: ['ofac'] },
+    { reason_codes: ['scam_sniffer_historical', 'rpc_unavailable'] }, { triggered_rule_ids: [1] },
+    { data_version: 'b'.repeat(64) }, { policy_version: null }, { root: BLOCK_HASH },
+    { block_number: 1 }, { block_hash: ROOT }, { evidence_at: '2026-12-18T13:55:42Z' },
+    { decision_id: null }, { decision_id: 'invalid' }, { registry_read_at: null }, { asset: undefined },
+    { read_at: '2026-12-19T10:00:00' }, { registry_read_at: '2026-12-19T10:00:00Z' },
+    { evaluated_at: '2026-12-19T09:59:59.999Z' }, { read_at: '2026-12-19T10:06:00Z' },
+    { expires_at: '2026-12-19T15:55:40Z' }, { read_at: '2026-12-19T15:59:00Z' },
+    { evaluated_at: '2026-12-18T11:59:59Z' }, { registry_read_at: '2026-12-18T11:59:59Z' },
+  ]) {
+    const archiveSampleFor = address => archiveSample({}, address, decision);
+    await assert.rejects(run({ stats: { default: stats(), archiveSample: archiveSampleFor } }),
+      mismatch, Object.keys(decision)[0]);
+  }
+  for (const override of [
+    { chain: 'ethereum' }, { address: wrongAddress }, { error_code: 'timeout' }, { error_code: false },
+    { tags: ['fraud'] }, { risk_factors: [{ name: 'scam_list' }] },
+  ]) {
+    await assert.rejects(run({ stats: {
+      default: stats(), archiveSample: address => archiveSample(override, address),
+    } }), mismatch);
+  }
+  await assert.rejects(run({ stats: {
+    default: stats(), archiveSample: address => {
+      const sample = archiveSample({}, address);
+      sample.screening.decision_digest = '0'.repeat(64);
+      return sample;
+    },
+  } }), mismatch);
+  await assert.rejects(run({ stats: {
+    default: stats(), risk: {
+      [PUBLIC_RISK_URLS[1]]: address => archiveSample({}, address, { policy_version: 'c'.repeat(64) }),
+    },
+  } }), { code: 'public_policy_mismatch' });
+});
+
+test('only the two distinct official statistics routes can constitute a public proof', async () => {
+  for (const urls of [
+    [PUBLIC_STATS_URLS[0], PUBLIC_STATS_URLS[0]], [PUBLIC_STATS_URLS[1], PUBLIC_STATS_URLS[1]],
+    [PUBLIC_STATS_URLS[0], PUBLIC_STATS_URLS[0] + '?q=1'],
+    [PUBLIC_STATS_URLS[0], 'https://other.example/v1/public/stats'],
+  ]) {
+    await assert.rejects(run({ publicUrls: urls }), { code: 'public_routes_invalid' });
+  }
+  assert.equal((await run({ publicUrls: [...PUBLIC_STATS_URLS].reverse() })).public.routes, 2);
+});
+
 test('rolling deployments are retried only while the additive scope is absent', async () => {
   const calls = new Map();
   const result = await run({
     request: async url => {
       const target = new URL(url);
       if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
+      assert.equal(target.searchParams.get('operation'), 'screen');
+      assert.equal(target.searchParams.get('chain'), 'sepolia');
       const count = (calls.get(target.toString()) ?? 0) + 1;
       calls.set(target.toString(), count);
-      return Response.json(count === 1 ? { ...archiveSample(), record_scope: undefined } : archiveSample());
+      const sample = archiveSample({}, target.searchParams.get('address'));
+      return Response.json(count === 1 ? { ...sample, record_scope: undefined } : sample);
     },
   });
   assert.equal(result.public.archive_samples, 4);
@@ -306,7 +399,7 @@ test('rate limits and transient gateway failures are retried without hiding bad 
       if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
       calls += 1;
       if (calls <= 4) return new Response(null, { status: calls % 2 === 0 ? 429 : 503 });
-      return Response.json(archiveSample());
+      return Response.json(archiveSample({}, target.searchParams.get('address')));
     },
   });
   assert.equal(result.public.archive_samples, 4);
@@ -373,4 +466,6 @@ test('the workflow is read-only, aggregate-only and has no manual or artifact pa
   assert.match(workflow, /node scripts\/audit-screening-integrity\.js/);
   assert.match(workflow, /\/data-sync\/src\/riskVisibility\.js/);
   assert.match(workflow, /\/data-sync\/src\/dailyRelease\.js/);
+  assert.match(workflow, /\/apps\/api\/lib\/decision\.js/);
+  assert.match(workflow, /\/apps\/api\/lib\/record-scope\.js/);
 });
