@@ -7,8 +7,9 @@ import {
   NonceManager,
 } from 'ethers';
 import { randomUUID } from 'crypto';
-import { createClient, RedisClientType } from 'redis';
+import { ClientClosedError, ClientOfflineError, createClient, ErrorReply, RedisClientType } from 'redis';
 import {
+  ChainSnapshot,
   RiskProfile,
   RiskProfilePatch,
   PublishableProfile,
@@ -17,6 +18,7 @@ import {
   RiskTier,
 } from './types';
 import { config } from './config';
+import { MAX_SYNC_TAGS, mergeSyncTags } from './profile-tags';
 import logger from './logger';
 import { createKeyManager } from './kms-key-manager';
 import {
@@ -66,6 +68,14 @@ const CHAIN_WRITE_LOCK_WAIT_SECONDS = 30;
 /** Delay applied when the write lock cannot be taken. */
 const LOCK_CONTENTION_DEFER_MS = 60_000;
 
+function profileUint(value: unknown, max: number): number {
+  if ((typeof value !== 'bigint' && typeof value !== 'number') ||
+      !Number.isSafeInteger(Number(value)) || value < 0 || value > max) {
+    throw new Error('Invalid on-chain risk profile field');
+  }
+  return Number(value);
+}
+
 /** On-chain state used for the patch/idempotency decision. */
 interface OnChainProfile {
   score: number;
@@ -83,17 +93,6 @@ interface EffectiveWrite {
   tier: RiskTier;
   tagsBytes32: string[];
   isSanctioned: boolean;
-}
-
-/**
- * Outcome of a requeue attempt. The queue can refuse the message (Redis down,
- * stream write rejected); the caller must be able to tell, otherwise it
- * reports a deferral for work that is neither written nor scheduled.
- */
-interface RequeueOutcome {
-  requeued: boolean;
-  /** Why the queue refused the message. Only set when requeued is false. */
-  error?: string;
 }
 
 /**
@@ -510,6 +509,11 @@ export class BlockchainPublisher {
         ) {
           throw new Error('Invalid tags in risk_update message payload');
         }
+        if (payload.tagsOnly !== undefined && (payload.tagsOnly !== true ||
+            envelope.source !== 'publisher-retry' || !payload.tags?.length ||
+            typeof payload.isSanctioned !== 'boolean' || !Number.isInteger(score))) {
+          throw new Error('Invalid tag-only risk_update message');
+        }
 
         await this.assertChainMatches(chain);
 
@@ -524,6 +528,7 @@ export class BlockchainPublisher {
           riskScore: Math.round(score),
           tier: this.tierStringToNumber(tier),
           tags: Array.isArray(payload.tags) ? payload.tags.map((tag) => String(tag)) : undefined,
+          tagsOnly: payload.tagsOnly,
           isSanctioned:
             typeof payload.isSanctioned === 'boolean' ? payload.isSanctioned : undefined,
           source: envelope.source || 'backend',
@@ -687,8 +692,8 @@ export class BlockchainPublisher {
    */
   async getOnChainData(
     addresses: string[]
-  ): Promise<Map<string, { score: number; tier: number; sanctioned: boolean; timestamp: number }>> {
-    const results = new Map();
+  ): Promise<Map<string, ChainSnapshot>> {
+    const results = new Map<string, ChainSnapshot>();
     // [Audit-Fix #14] Limit concurrency to prevent RPC rate limiting
     const MAX_CONCURRENT = 5;
 
@@ -700,16 +705,15 @@ export class BlockchainPublisher {
         const concurrentBatch = batch.slice(j, j + MAX_CONCURRENT);
         const promises = concurrentBatch.map(async (addr) => {
           try {
-            const profile = await this.withTimeout(
-              this.contract.riskProfiles(addr),
-              `riskProfiles(${addr})`
-            );
+            const profile = await this.readOnChainProfile(addr);
+            if (!profile.tagsBytes32) throw new Error('Cannot compare unreadable on-chain tags');
             return {
               address: addr,
-              score: Number(profile[0]),
-              tier: Number(profile[3]),
-              sanctioned: profile[5],
-              timestamp: Number(profile[2]),
+              score: profile.score,
+              tier: profile.tier,
+              sanctioned: profile.sanctioned,
+              timestamp: profile.lastUpdated,
+              tagsBytes32: profile.tagsBytes32,
             };
           } catch (error) {
             throw new Error(
@@ -758,47 +762,13 @@ export class BlockchainPublisher {
           profilesCount: profiles.length,
         });
 
-        // P1-2 Fix: 将消息发送到队列，等待 publisher 后续处理
-        // [Audit 2026-12-19] The result is now built per profile. A refused
-        // enqueue used to be swallowed and the whole batch still reported
-        // "queued for later", so a profile that was neither written on chain
-        // nor queued looked like a successful deferral to the scheduler, its
-        // metrics and the sync job status.
         const deferred: TxResult[] = [];
         for (const profile of profiles) {
-          try {
-            await this.messageQueue.publishRiskUpdate(
-              profile.address,
-              profile.riskScore,
-              this.tierNumberToString(profile.tier),
-              chain,
-              'publisher-retry',
-              {
-                isSanctioned: profile.isSanctioned,
-                tags: profile.tags,
-              }
-            );
-            deferred.push({
-              hash: 'skipped-backend-writing',
-              status: 'skipped',
-              error: 'Backend is writing to chain, queued for later',
-            });
-          } catch (e) {
-            const reason = (e as Error).message;
-            logger.error('Failed to queue profile for later', {
-              address: profile.address,
-              error: reason,
-            });
-            deferred.push({
-              hash: '',
-              status: 'failed',
-              error:
-                `Backend is writing to chain and the profile could not be queued (${reason}); ` +
-                'it was not written on chain and no retry is scheduled, so the next sync run has to rediscover it',
-            });
-          }
+          deferred.push(await this.requeueForLater(profile, chain, {
+            hash: 'skipped-backend-writing',
+            reason: 'Backend is writing to chain',
+          }));
         }
-
         return deferred;
       }
     }
@@ -836,24 +806,11 @@ export class BlockchainPublisher {
               logger.warn('Failed to acquire chain write lock for address, deferring', {
                 address: profile.address,
               });
-              // [Audit 2026-12-19] A refused requeue is a failure, not a
-              // deferral: nothing is written and nothing is scheduled.
-              const outcome = await this.requeueForLater(profile, chain, LOCK_CONTENTION_DEFER_MS);
-              results.push(
-                outcome.requeued
-                  ? {
-                      hash: 'skipped-lock-failed',
-                      status: 'skipped',
-                      error: 'Failed to acquire chain write lock',
-                    }
-                  : {
-                      hash: '',
-                      status: 'failed',
-                      error:
-                        `Failed to acquire chain write lock and the profile could not be requeued (${outcome.error}); ` +
-                        'it was not written on chain and no retry is scheduled, so the next sync run has to rediscover it',
-                    }
-              );
+              results.push(await this.requeueForLater(profile, chain, {
+                hash: 'skipped-lock-failed',
+                reason: 'Failed to acquire chain write lock',
+                delayMs: LOCK_CONTENTION_DEFER_MS,
+              }));
               continue;
             }
           }
@@ -862,7 +819,7 @@ export class BlockchainPublisher {
           // it lost the distributed lock.
           if (guard) await guard();
 
-          const result = await this.publishSingle(profile);
+          const result = await this.publishSingle(profile, 'sync');
           results.push(result);
 
           // P1-2 Fix: 发布成功后，通知 backend
@@ -899,28 +856,11 @@ export class BlockchainPublisher {
               address: profile.address,
               error: (error as Error).message,
             });
-            // [Audit 2026-12-19] The deferral only holds when the queue took
-            // the message. A refused requeue must be reported as a failure.
-            const outcome = await this.requeueForLater(
-              profile,
-              chain,
-              (error as DeferredUpdateError).retryAfterMs
-            );
-            results.push(
-              outcome.requeued
-                ? {
-                    hash: 'deferred',
-                    status: 'skipped',
-                    error: (error as Error).message,
-                  }
-                : {
-                    hash: '',
-                    status: 'failed',
-                    error:
-                      `${(error as Error).message}; the profile could not be requeued (${outcome.error}), ` +
-                      'was not written on chain and no retry is scheduled, so the next sync run has to rediscover it',
-                  }
-            );
+            results.push(await this.requeueForLater(profile, chain, {
+              hash: 'deferred',
+              reason: error.message,
+              delayMs: error.retryAfterMs,
+            }));
           } else {
             results.push({
               hash: '',
@@ -970,20 +910,15 @@ export class BlockchainPublisher {
    * Read the current on-chain profile (score, tier, tags, sanction flag).
    * Every read is bounded by a timeout.
    */
-  private async readOnChainProfile(address: string): Promise<OnChainProfile> {
+  private async readOnChainProfile(address: string, allowMapping = false): Promise<OnChainProfile> {
+    let profile: unknown;
     try {
-      const profile = await this.withTimeout(
+      profile = await this.withTimeout(
         this.contract.getRiskProfile(address),
         `getRiskProfile(${address})`
       );
-      return {
-        score: Number(profile[0]),
-        tier: Number(profile[1]),
-        tagsBytes32: Array.from((profile[2] ?? []) as string[]).map((tag) => String(tag)),
-        lastUpdated: Number(profile[3]),
-        sanctioned: Boolean(profile[4]),
-      };
     } catch (error) {
+      if (!allowMapping) throw error;
       // Deployments without getRiskProfile fall back to the public mapping,
       // which does not expose the tags.
       logger.warn('getRiskProfile unavailable; falling back to riskProfiles mapping', {
@@ -1002,6 +937,17 @@ export class BlockchainPublisher {
         sanctioned: Boolean(profile[5]),
       };
     }
+    if (!Array.isArray(profile) || typeof profile[4] !== 'boolean' || !Array.isArray(profile[2]) ||
+        profile[2].length > MAX_SYNC_TAGS || !profile[2].every(tag => ethers.isHexString(tag, 32))) {
+      throw new Error(`Invalid on-chain profile for ${address}`);
+    }
+    return {
+      score: profileUint(profile[0], 100),
+      tier: profileUint(profile[1], RiskTier.CRITICAL),
+      tagsBytes32: [...profile[2]],
+      lastUpdated: profileUint(profile[3], 0xffffffff),
+      sanctioned: profile[4],
+    };
   }
 
   /**
@@ -1017,11 +963,25 @@ export class BlockchainPublisher {
    */
   private async resolveEffectiveProfile(
     profile: PublishableProfile,
-    onChain: OnChainProfile
+    onChain: OnChainProfile,
+    mode: 'sync' | 'patch'
   ): Promise<EffectiveWrite> {
     const incomingTags = profile.tags;
     let tagsBytes32: string[];
-    if (incomingTags !== undefined) {
+    if (mode === 'sync') {
+      if (!onChain.tagsBytes32) throw new Error('Cannot preserve unreadable on-chain tags');
+      if (onChain.sanctioned && profile.isSanctioned === false) {
+        throw new Error(`Regular feeds cannot verify a sanctions removal for ${profile.address}`);
+      }
+      if (profile.tagsOnly && (onChain.score !== profile.riskScore || onChain.tier !== profile.tier ||
+          onChain.sanctioned !== profile.isSanctioned)) {
+        throw new Error(`Profile changed before tag-only update for ${profile.address}`);
+      }
+      tagsBytes32 = mergeSyncTags(onChain.tagsBytes32, incomingTags ?? []);
+      if (tagsBytes32.length > MAX_SYNC_TAGS) {
+        throw new Error(`Tag limit exceeded for ${profile.address}. Existing tags retained.`);
+      }
+    } else if (incomingTags !== undefined) {
       // D1-AUDIT1-060 fix: use ethers.encodeBytes32String for correct UTF-8 handling
       tagsBytes32 = incomingTags.map((tag) => ethers.encodeBytes32String(tag));
     } else if (onChain.tagsBytes32 !== undefined) {
@@ -1048,7 +1008,10 @@ export class BlockchainPublisher {
    * Publish a single risk profile
    * [Audit Fix #10] Added idempotency check: skips if on-chain data is already up to date.
    */
-  private async publishSingle(profile: PublishableProfile): Promise<TxResult> {
+  private async publishSingle(
+    profile: PublishableProfile,
+    mode: 'sync' | 'patch' = profile.source === 'publisher-retry' ? 'sync' : 'patch'
+  ): Promise<TxResult> {
     if (config.fatf.only) throw new Error('Regular writes disabled in FATF-only mode');
     // Final write-boundary guard: every caller, including queue subscribers, is dry-run safe.
     if (config.publisher.dryRun) {
@@ -1058,8 +1021,8 @@ export class BlockchainPublisher {
 
     // Any actual read failure must stop the write: treating an RPC outage as
     // "not registered" can overwrite valid state or waste gas.
-    const onChain = await this.readOnChainProfile(profile.address);
-    const effective = await this.resolveEffectiveProfile(profile, onChain);
+    const onChain = await this.readOnChainProfile(profile.address, mode === 'patch');
+    const effective = await this.resolveEffectiveProfile(profile, onChain, mode);
 
     if (this.isSameProfile(effective, onChain)) {
       logger.info(`[Idempotent] Skipping ${profile.address} — on-chain data already up to date`, {
@@ -1083,7 +1046,7 @@ export class BlockchainPublisher {
     const deferDelay = deferDelayForOnChainState(onChain.lastUpdated);
     if (deferDelay !== undefined) {
       throw new DeferredUpdateError(
-        `Update for ${profile.address} is inside the contract frequency window; retrying in ${Math.ceil(
+        `Update for ${profile.address} is inside the contract frequency window. Suggested delay: ${Math.ceil(
           deferDelay / 1000
         )}s`,
         deferDelay
@@ -1176,20 +1139,22 @@ export class BlockchainPublisher {
     };
   }
 
-  /**
-   * Re-queue a profile for a later attempt (contract frequency limit, lock
-   * contention). The sanction flag and tags are carried over so the deferred
-   * write cannot lose them.
-   *
-   * [Audit 2026-12-19] Returns whether the queue accepted the message. The
-   * error is swallowed on purpose (a queue outage must not abort the batch),
-   * but the caller has to know that nothing was scheduled.
-   */
+  /** Preserve the batch order, including when only one enqueue fails. */
   private async requeueForLater(
     profile: RiskProfile,
     chain: string,
-    delayMs: number
-  ): Promise<RequeueOutcome> {
+    { hash, reason, delayMs }: {
+      hash: 'skipped-backend-writing' | 'skipped-lock-failed' | 'deferred';
+      reason: string;
+      delayMs?: number;
+    }
+  ): Promise<TxResult> {
+    if (profile.tags.length > MAX_SYNC_TAGS || (profile.projectedTagCount ?? 0) > MAX_SYNC_TAGS) {
+      return { hash: '', status: 'failed', error: `Tag limit exceeded for ${profile.address}. Nothing queued.` };
+    }
+    if (profile.tags.length && profile.projectedTagCount === undefined && hash !== 'deferred') {
+      logger.info('Tag capacity pending verification under the write lock', { address: profile.address });
+    }
     try {
       await this.messageQueue.publishRiskUpdate(
         profile.address,
@@ -1200,17 +1165,30 @@ export class BlockchainPublisher {
         {
           isSanctioned: profile.isSanctioned,
           tags: profile.tags,
-          delayMs,
+          ...(profile.tagsOnly ? { tagsOnly: true } : {}),
+          ...(delayMs === undefined ? {} : { delayMs }),
         }
       );
-      return { requeued: true };
+      return { hash, status: 'skipped', error: delayMs === undefined ? reason + ', queued for later' : reason };
     } catch (error) {
-      const reason = (error as Error).message;
-      logger.error('Failed to requeue profile for later', {
-        address: profile.address,
-        error: reason,
+      // XADD and ZADD can succeed on Redis before the connection drops. Only
+      // explicit server refusals and local pre-send failures prove rejection.
+      const refused = error instanceof ErrorReply || error instanceof ClientClosedError ||
+        error instanceof ClientOfflineError;
+      const action = delayMs === undefined ? 'queued' : 'requeued';
+      const outcome = refused
+        ? `could not be ${action} (${error.message}). No write was made on chain and no retry is scheduled`
+        : 'has an unknown queue outcome. Reconcile the queue and chain before any retry';
+      const result: TxResult = {
+        hash: '',
+        status: 'failed',
+        queueOutcome: refused ? 'refused' : 'unknown',
+        error: `${reason}. Profile ${profile.address} ${outcome}`,
+      };
+      logger.error('Failed to confirm risk update enqueue', {
+        address: profile.address, queueOutcome: result.queueOutcome, error: result.error,
       });
-      return { requeued: false, error: reason };
+      return result;
     }
   }
 

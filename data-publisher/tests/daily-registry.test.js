@@ -1,4 +1,4 @@
-const { getIcapAddress } = require('ethers');
+const { encodeBytes32String: tag, getIcapAddress } = require('ethers');
 
 const registry = require('../../packages/config/deployments.json').networks.sepolia.current.RiskRegistry;
 const other = '0x0000000000000000000000000000000000000001';
@@ -125,8 +125,10 @@ test.each([{ dryRun: true }, { chainId: 1 }, { riskRegistryAddress: other }])(
   }
 );
 
-async function runOneShot(records) {
+async function runOneShot(records, snapshots = new Map(), results) {
   ({ collector: mockCollector, publisher: mockPublisher } = fixture(records));
+  mockPublisher.getOnChainData = async () => snapshots;
+  if (results) mockPublisher.publish.mockResolvedValueOnce(results);
   const exit = jest.spyOn(process, 'exit').mockImplementation(() => {});
   try {
     jest.isolateModules(() => require('../dist/scripts/batch-sync'));
@@ -149,6 +151,45 @@ test('Kubernetes one-shot still publishes independent profiles on the same regis
   expect(await runOneShot([...listings, independent])).toBe(0);
   expect(mockPublisher.initialize).toHaveBeenCalledTimes(1);
   expect(mockPublisher.publish).toHaveBeenCalledWith([expect.objectContaining(independent)]);
+});
+
+test('one-shot selects missing tags and retains its exact score policy', async () => {
+  const entries = ['4', '5', '6'].map(digit => ({
+    ...row(digit, 'Elliptic'), riskScore: 80, isSanctioned: false, tags: ['exchange'],
+  }));
+  const snapshots = new Map(entries.map(({ address }, i) => [address, {
+    score: i === 1 ? 81 : 80, tier: 3, sanctioned: false, timestamp: 10,
+    tagsBytes32: i === 0 ? [tag('country:IR')] : [tag('EXCHANGE'), tag('other')],
+  }]));
+  expect(await runOneShot(entries, snapshots)).toBe(0);
+  expect(mockPublisher.publish).toHaveBeenCalledWith([
+    expect.objectContaining({ address: entries[0].address, tagsOnly: true }),
+    expect.objectContaining({ address: entries[1].address, riskScore: 80 }),
+  ]);
+  expect(mockPublisher.publish.mock.calls[0][0][1].tagsOnly).toBeUndefined();
+});
+
+test('one-shot does not publish an equivalent tag set or remove labels owned elsewhere', async () => {
+  const snapshots = new Map([[independent.address, {
+    score: 100, tier: 4, sanctioned: true, timestamp: 10,
+    tagsBytes32: [tag('sanctioned'), tag('fatf-blacklist'), tag(' EXCHANGE ')],
+  }]]);
+  expect(await runOneShot([{ ...independent, tags: ['exchange', 'EXCHANGE'] }], snapshots)).toBe(0);
+  expect(mockPublisher.publish).not.toHaveBeenCalled();
+});
+
+test.each([
+  { status: 'failed', hash: '', queueOutcome: 'refused' },
+  { status: 'failed', hash: '', queueOutcome: 'unknown' },
+  { status: 'skipped', hash: 'deferred' },
+])('one-shot returns non-zero for an unconfirmed tag update (%j)', async result => {
+  const snapshots = new Map([[independent.address, {
+    score: 100, tier: 4, sanctioned: true, timestamp: 10, tagsBytes32: [tag('sanctioned')],
+  }]]);
+  const entry = { ...independent, tags: ['new'] };
+  expect(await runOneShot([entry], snapshots, [result])).toBe(1);
+  expect(mockPublisher.publish).toHaveBeenCalledTimes(1);
+  expect(mockPublisher.publish).toHaveBeenCalledWith([expect.objectContaining({ tagsOnly: true })]);
 });
 
 test.each([{ dryRun: true }, { chainId: 1 }, { riskRegistryAddress: other }])(

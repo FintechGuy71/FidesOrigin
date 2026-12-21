@@ -116,7 +116,7 @@ export class MonitorServer {
     });
     this.pendingUpdates = new Gauge({
       name: 'fides_pending_updates',
-      help: 'Number of profiles pending update',
+      help: 'Profiles awaiting publication in this sync round, including confirmed deferrals',
       registers: [this.registry],
     });
     this.dataSourceDown = new Gauge({

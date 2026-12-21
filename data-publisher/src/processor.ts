@@ -1,4 +1,5 @@
-import { RawRiskData, RiskProfile, RiskTier } from './types';
+import { ChainSnapshot, RawRiskData, RiskProfile, RiskTier } from './types';
+import { MAX_SYNC_TAGS, mergeSyncTags } from './profile-tags';
 // [FIX 2026-10-02] 分级阈值单一事实源（别名导入，避免与本类同名方法混淆）
 import { scoreToTier as chainScoreToTier, tierToScoreFloor } from './riskTier';
 // [Audit 2026-12-07 #08 P3] tags 最终要写进 bytes32（ethers.encodeBytes32String
@@ -9,9 +10,6 @@ import logger from './logger';
 /**
  * Data Processor - deduplicates, scores, and validates raw risk data
  */
-/** Maximum number of tags kept on a merged profile. */
-const MAX_TAGS = 10;
-
 export class DataProcessor {
   /**
    * Process raw data into normalized risk profiles
@@ -167,25 +165,24 @@ export class DataProcessor {
     // 【字节长度】。下游 publisher / fatf-publisher 用 encodeBytes32String 写链，
     // 超过 31 字节会直接抛错 → 该地址被记为 failed 并静默丢弃。
     // 现在每个 tag 按 UTF-8 字节截到 31 字节（与 bytes32 上限一致）。
-    const truncatedTags: string[] = [];
+    const truncatedTags = new Set<string>();
     for (const tag of tags) {
-      if (truncatedTags.length >= MAX_TAGS) break;
       const bounded = truncateUtf8(tag, BYTES32_MAX_BYTES).trim();
       if (!bounded) continue;
       if (bounded !== tag) {
         logger.warn(`Tag truncated for ${address}: ${tag} → ${bounded}`);
       }
-      truncatedTags.push(bounded);
-    }
-    if (tags.length > MAX_TAGS) {
-      logger.warn(`Tags truncated for ${address}: ${tags.slice(MAX_TAGS).join(', ')}`);
+      truncatedTags.add(bounded);
+      // Keep one excess label so the publisher can fail just this address
+      // instead of silently submitting the first ten or aborting its peers.
+      if (truncatedTags.size > MAX_SYNC_TAGS) break;
     }
 
     return {
       address,
       riskScore: score,
       tier,
-      tags: truncatedTags,
+      tags: [...truncatedTags],
       isSanctioned: item.isSanctioned || false,
       source: item.source || 'unknown',
       confidence: Math.min(1, Math.max(0, item.confidence ?? 0.5)),
@@ -209,18 +206,24 @@ export class DataProcessor {
    */
   filterForUpdate(
     profiles: RiskProfile[],
-    onChainData: Map<string, { score: number; tier: number; sanctioned: boolean; timestamp: number }>
+    onChainData: Map<string, ChainSnapshot>,
+    mode: 'incremental' | 'one-shot' = 'incremental'
   ): RiskProfile[] {
-    return profiles.filter(p => {
+    return profiles.flatMap(p => {
       const onChain = onChainData.get(p.address);
-      if (!onChain) return true; // New address
+      if (!onChain) return [p];
 
-      // Update if score changed by more than 5 points, or tier changed, or sanction status changed
-      const scoreChanged = Math.abs(p.riskScore - onChain.score) > 5;
+      const scoreChanged = mode === 'one-shot'
+        ? p.riskScore !== onChain.score
+        : Math.abs(p.riskScore - onChain.score) > 5;
       const tierChanged = p.tier !== onChain.tier;
       const sanctionChanged = p.isSanctioned !== onChain.sanctioned;
 
-      return scoreChanged || tierChanged || sanctionChanged;
+      const projectedTagCount = mergeSyncTags(onChain.tagsBytes32, p.tags).length;
+      if (scoreChanged || tierChanged || sanctionChanged) return [{ ...p, projectedTagCount }];
+      if (projectedTagCount === onChain.tagsBytes32.length) return [];
+      // Smaller score changes must not hitch a ride on a tag addition.
+      return [{ ...p, projectedTagCount, riskScore: onChain.score, tagsOnly: true as const }];
     });
   }
 }

@@ -51,22 +51,13 @@ async function main(): Promise<void> {
     const onChainData = await publisher.getOnChainData(addresses);
     logger.info(`Found ${onChainData.size} existing on-chain profiles`);
 
-    // Filter to only changed profiles
-    const changedProfiles = profiles.filter(p => {
-      const onChain = onChainData.get(p.address);
-      if (!onChain) return true;
-      return (
-        onChain.score !== p.riskScore ||
-        onChain.tier !== p.tier ||
-        onChain.sanctioned !== p.isSanctioned
-      );
-    });
+    const changedProfiles = processor.filterForUpdate(profiles, onChainData, 'one-shot');
 
     logger.info(`${changedProfiles.length} profiles need updating`);
 
     if (changedProfiles.length === 0) {
       logger.info('No updates required — everything is up to date');
-      process.exit(0);
+      return process.exit(0);
     }
 
     // Publish updates
@@ -95,7 +86,7 @@ async function main(): Promise<void> {
     }
 
     if (failedCount > 0 || otherCount > 0 || results.length === 0) {
-      process.exit(1);
+      return process.exit(1);
     }
 
     process.exit(0);

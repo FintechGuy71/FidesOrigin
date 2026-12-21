@@ -30,6 +30,56 @@ function makeScheduler(results, monitor) {
 }
 
 describe('audit2026: fides_gas_used must be observed per confirmed transaction', () => {
+  it('keeps only outstanding deferrals and pending writes, then clears the next empty round', async () => {
+    const results = [
+      { hash: '0xabc', status: 'success' },
+      { hash: 'dryrun-0xdef', status: 'success' },
+      { hash: 'skipped', status: 'skipped' },
+      { hash: '', status: 'failed', queueOutcome: 'refused' },
+      { hash: '', status: 'failed', queueOutcome: 'unknown' },
+      { hash: 'deferred', status: 'skipped' },
+      { hash: 'skipped-lock-failed', status: 'skipped' },
+      { hash: 'skipped-backend-writing', status: 'skipped' },
+      { hash: '0xpending', status: 'pending' },
+    ];
+    const monitor = makeMonitor();
+    const profiles = results.map((_, i) => ({ address: '0x' + String(i + 1).padStart(40, '0') }));
+    const collector = { collectAll: jest.fn().mockResolvedValueOnce(profiles).mockResolvedValue([]) };
+    const publisher = { estimateGasCost: async () => ({ eth: '0' }), publish: async () => results };
+    const scheduler = new JobScheduler(collector, { process: rows => rows }, publisher, undefined, monitor);
+
+    expect(await scheduler.runFullSync()).toMatchObject({ status: 'failed', addressesUpdated: 1 });
+    expect(monitor.recordFailure).toHaveBeenCalledWith(2);
+    expect(monitor.setPendingUpdates).toHaveBeenCalledWith(9);
+    expect(monitor.setPendingUpdates).toHaveBeenLastCalledWith(4);
+
+    expect(await scheduler.runFullSync()).toMatchObject({ status: 'completed', addressesUpdated: 0 });
+    expect(monitor.setPendingUpdates).toHaveBeenLastCalledWith(0);
+  });
+
+  it('does not retain an in-flight count when publication aborts', async () => {
+    const monitor = makeMonitor();
+    const scheduler = new JobScheduler(
+      { collectAll: async () => [{ address: '0x01' }] },
+      { process: rows => rows },
+      { estimateGasCost: async () => ({ eth: '0' }), publish: async () => { throw Error('lease lost'); } },
+      undefined, monitor
+    );
+    expect(await scheduler.runFullSync()).toMatchObject({ status: 'failed' });
+    expect(monitor.setPendingUpdates).toHaveBeenLastCalledWith(0);
+  });
+
+  it.each(['failed', 'skipped'])('clears the previous gauge when the cluster lock is %s', async status => {
+    const monitor = makeMonitor();
+    const cluster = { acquireLock: async () => {
+      if (status === 'failed') throw Error('redis unavailable');
+      return false;
+    } };
+    const scheduler = new JobScheduler({}, {}, {}, cluster, monitor);
+    expect(await scheduler.runFullSync()).toMatchObject({ status });
+    expect(monitor.setPendingUpdates).toHaveBeenLastCalledWith(0);
+  });
+
   it('observes only successful transactions that report positive gas', async () => {
     const results = [
       { hash: '0xa', status: 'success', gasUsed: BigInt(120000) },

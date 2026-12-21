@@ -23,15 +23,15 @@
 
 ## 核心能力
 
-| 能力 | 实现方式 |
-|------|----------|
-| **数据拉取** | 多源并行：OFAC、Chainalysis、OpenSanctions、Etherscan |
-| **数据处理** | 去重、加权评分、多源合并、标签标准化 |
-| **链上推送** | Ethers.js 直连，调用 `RiskRegistry.updateRiskProfile()` |
+| 能力         | 实现方式                                                  |
+| ------------ | --------------------------------------------------------- |
+| **数据拉取** | 多源并行：OFAC、Chainalysis、OpenSanctions、Etherscan     |
+| **数据处理** | 去重、加权评分、多源合并、标签标准化                      |
+| **链上推送** | Ethers.js 直连，调用 `RiskRegistry.updateRiskProfile()`   |
 | **密钥管理** | AWS KMS、HashiCorp Vault、明文私钥（仅 development/test） |
-| **定时调度** | Cron 表达式，支持全量同步 + 增量同步 |
-| **监控告警** | Prometheus 指标、健康检查、Webhook 告警 |
-| **故障恢复** | 指数退避重试、gas 限制、熔断保护 |
+| **定时调度** | Cron 表达式，支持全量同步 + 增量同步                      |
+| **监控告警** | Prometheus 指标、健康检查、Webhook 告警                   |
+| **故障恢复** | 指数退避重试、gas 限制、熔断保护                          |
 
 ## 快速开始
 
@@ -84,14 +84,14 @@ docker compose --profile monitoring up -d
 
 ## 密钥与配置安全默认值
 
-| 规则 | 说明 |
-|------|------|
-| 明文私钥 | 仅允许 `NODE_ENV=development|test` **且** `ALLOW_LOCAL_SIGNER=true`。未设置 NODE_ENV 一律按生产处理，生产环境下发现明文私钥会直接拒绝启动。 |
-| KMS 失败关闭 | 指定了 `KMS_PROVIDER` 却缺少 `KMS_KEY_ID` / `VAULT_ADDR` 时直接报错，不会静默降级到明文私钥。 |
+| 规则           | 说明                                                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 明文私钥       | 仅允许 `NODE_ENV=development                                                                                                                         | test`**且**`ALLOW_LOCAL_SIGNER=true`。未设置 NODE_ENV 一律按生产处理，生产环境下发现明文私钥会直接拒绝启动。 |
+| KMS 失败关闭   | 指定了 `KMS_PROVIDER` 却缺少 `KMS_KEY_ID` / `VAULT_ADDR` 时直接报错，不会静默降级到明文私钥。                                                        |
 | Docker secrets | 支持 `PUBLISHER_PRIVATE_KEY_FILE` / `ORACLE_PRIVATE_KEY_FILE` / `FATF_ORACLE_PRIVATE_KEY_FILE`；文件引用优先于环境变量，文件不可读或为空即拒绝启动。 |
-| DRY_RUN | `start.sh` 默认 `export DRY_RUN=true`，横幅与服务实际行为一致；真实写链必须显式 `DRY_RUN=false`。 |
-| 干运行基准 | `scripts/benchmark.ts` 默认只查询不写链，写链需要显式 `--live`。 |
-| 监控端口 | 默认只监听 127.0.0.1；容器内通过 `MONITOR_HOST=0.0.0.0` 放开，并建议同时设置 `MONITOR_AUTH_TOKEN`。 |
+| DRY_RUN        | `start.sh` 默认 `export DRY_RUN=true`，横幅与服务实际行为一致；真实写链必须显式 `DRY_RUN=false`。                                                    |
+| 干运行基准     | `scripts/benchmark.ts` 默认只查询不写链，写链需要显式 `--live`。                                                                                     |
+| 监控端口       | 默认只监听 127.0.0.1；容器内通过 `MONITOR_HOST=0.0.0.0` 放开，并建议同时设置 `MONITOR_AUTH_TOKEN`。                                                  |
 
 本地开发使用明文私钥时：
 
@@ -114,20 +114,20 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 
 ## 数据来源配置
 
-| 源 | 默认 | 说明 |
-|---|---|---|
-| OFAC SDN | ✅ | 美国财政部制裁名单 |
-| Chainalysis | ❌ | 需 API Key |
-| OpenSanctions | ✅ | 全球制裁数据库 |
-| Etherscan Labels | ❌ | 需 API Key |
+| 源               | 默认 | 说明               |
+| ---------------- | ---- | ------------------ |
+| OFAC SDN         | ✅   | 美国财政部制裁名单 |
+| Chainalysis      | ❌   | 需 API Key         |
+| OpenSanctions    | ✅   | 全球制裁数据库     |
+| Etherscan Labels | ❌   | 需 API Key         |
 
 ## 监控端点
 
-| 端点 | 说明 |
-|---|---|
-| `GET /health` | 健康检查 |
+| 端点           | 说明            |
+| -------------- | --------------- |
+| `GET /health`  | 健康检查        |
 | `GET /metrics` | Prometheus 指标 |
-| `GET /status` | 服务状态 |
+| `GET /status`  | 服务状态        |
 
 ## 环境变量参考
 
@@ -137,76 +137,76 @@ grantRole(ORACLE_ROLE, <PUBLISHER_ADDRESS>);
 
 ### 运行环境与日志
 
-| 变量 | 说明 |
-|------|------|
-| `NODE_ENV` | `development` / `test` / `production`。**未设置按 production 处理** |
-| `ALLOW_LOCAL_SIGNER` | 明文私钥的第二个显式开关，必须 `=true` |
-| `LOG_LEVEL` | winston 级别，默认 `info` |
-| `LOG_INCLUDE_STACKS` | `=true` 保留真实堆栈；默认所有堆栈替换为 `[STACK REDACTED]` |
+| 变量                 | 说明                                                                |
+| -------------------- | ------------------------------------------------------------------- |
+| `NODE_ENV`           | `development` / `test` / `production`。**未设置按 production 处理** |
+| `ALLOW_LOCAL_SIGNER` | 明文私钥的第二个显式开关，必须 `=true`                              |
+| `LOG_LEVEL`          | winston 级别，默认 `info`                                           |
+| `LOG_INCLUDE_STACKS` | `=true` 保留真实堆栈；默认所有堆栈替换为 `[STACK REDACTED]`         |
 
 ### 链与合约
 
-| 变量 | 说明 |
-|------|------|
-| `RPC_URL` | 主 RPC 端点 |
-| `RPC_URLS` | 逗号分隔的备用 RPC 列表 |
-| `CHAIN_ID` | 必须为正整数，默认 `11155111` |
-| `RISK_REGISTRY_ADDRESS` | **必填**，必须是合法 EVM 地址 |
+| 变量                         | 说明                                      |
+| ---------------------------- | ----------------------------------------- |
+| `RPC_URL`                    | 主 RPC 端点                               |
+| `RPC_URLS`                   | 逗号分隔的备用 RPC 列表                   |
+| `CHAIN_ID`                   | 必须为正整数，默认 `11155111`             |
+| `RISK_REGISTRY_ADDRESS`      | **必填**，必须是合法 EVM 地址             |
 | `FATF_RISK_REGISTRY_ADDRESS` | **必填**，FATF oracle 使用的 RiskRegistry |
-| `RISK_ORACLE_ADDRESS` | 可选，延迟计数监控用的 RiskOracle |
+| `RISK_ORACLE_ADDRESS`        | 可选，延迟计数监控用的 RiskOracle         |
 
 ### 密钥管理
 
-| 变量 | 说明 |
-|------|------|
-| `PUBLISHER_PRIVATE_KEY` / `PUBLISHER_PRIVATE_KEY_FILE` | 推送账户私钥。`_FILE` 优先，文件不可读或为空即硬错，不回落内联明文 |
-| `ORACLE_PRIVATE_KEY` / `ORACLE_PRIVATE_KEY_FILE` | oracle 账户私钥，规则同上 |
-| `FATF_ORACLE_PRIVATE_KEY` / `FATF_ORACLE_PRIVATE_KEY_FILE` | FATF oracle 私钥，规则同上 |
-| `KMS_PROVIDER` | `aws` / `vault`。`azure` 在启动 preflight 阶段即被拒绝（未实现） |
-| `KMS_KEY_ID` | `KMS_PROVIDER=aws` 时必填，缺失即硬错 |
-| `AWS_KMS_KEY_ID` | `KMS_KEY_ID` 的 data-sync 命名别名 |
-| `AWS_REGION` | AWS 区域 |
-| `AZURE_KEY_VAULT_NAME` | 仅用于识别 azure 意图；该 provider 未实现 |
-| `VAULT_ADDR` | `KMS_PROVIDER=vault` 时必填 |
-| `VAULT_SECRET_PATH` / `VAULT_KEY_PATH` | Vault 密钥路径，`VAULT_KEY_PATH` 为别名 |
-| `VAULT_KEY_NAME` | Vault 内的密钥名，默认 `privateKey` |
-| `VAULT_TOKEN` | Vault 令牌 |
-| `ALLOW_LEGACY_PRIVATE_KEY_ALIASES` | `=true` 才读取 `PRIVATE_KEY` / `SYNC_PRIVATE_KEY`，默认关闭 |
-| `PRIVATE_KEY` / `SYNC_PRIVATE_KEY` | 通用别名，默认不读取；即使开启也只接受 `0x` + 64 位十六进制 |
+| 变量                                                       | 说明                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| `PUBLISHER_PRIVATE_KEY` / `PUBLISHER_PRIVATE_KEY_FILE`     | 推送账户私钥。`_FILE` 优先，文件不可读或为空即硬错，不回落内联明文 |
+| `ORACLE_PRIVATE_KEY` / `ORACLE_PRIVATE_KEY_FILE`           | oracle 账户私钥，规则同上                                          |
+| `FATF_ORACLE_PRIVATE_KEY` / `FATF_ORACLE_PRIVATE_KEY_FILE` | FATF oracle 私钥，规则同上                                         |
+| `KMS_PROVIDER`                                             | `aws` / `vault`。`azure` 在启动 preflight 阶段即被拒绝（未实现）   |
+| `KMS_KEY_ID`                                               | `KMS_PROVIDER=aws` 时必填，缺失即硬错                              |
+| `AWS_KMS_KEY_ID`                                           | `KMS_KEY_ID` 的 data-sync 命名别名                                 |
+| `AWS_REGION`                                               | AWS 区域                                                           |
+| `AZURE_KEY_VAULT_NAME`                                     | 仅用于识别 azure 意图；该 provider 未实现                          |
+| `VAULT_ADDR`                                               | `KMS_PROVIDER=vault` 时必填                                        |
+| `VAULT_SECRET_PATH` / `VAULT_KEY_PATH`                     | Vault 密钥路径，`VAULT_KEY_PATH` 为别名                            |
+| `VAULT_KEY_NAME`                                           | Vault 内的密钥名，默认 `privateKey`                                |
+| `VAULT_TOKEN`                                              | Vault 令牌                                                         |
+| `ALLOW_LEGACY_PRIVATE_KEY_ALIASES`                         | `=true` 才读取 `PRIVATE_KEY` / `SYNC_PRIVATE_KEY`，默认关闭        |
+| `PRIVATE_KEY` / `SYNC_PRIVATE_KEY`                         | 通用别名，默认不读取；即使开启也只接受 `0x` + 64 位十六进制        |
 
 ### Gas 与批处理
 
-| 变量 | 说明 |
-|------|------|
-| `GAS_LIMIT` | 必须 ≥ 21000，默认 `300000` |
-| `FATF_GAS_LIMIT` | 必须是 ≥ 21000 的整数，未配置时取 `300000` 和 `GAS_LIMIT` 的较小值。常规模式还受全局 `GAS_LIMIT` 约束，专用模式允许显式设置独立上限 |
-| `MAX_FEE_PER_GAS` / `MAX_PRIORITY_FEE_PER_GAS` | 设置时必须为正数 |
-| `BATCH_SIZE` | 1–1000，默认 `50` |
-| `TX_INTERVAL_MS` | 必须 ≥ 0，默认 `2000` |
-| `DRY_RUN` | `=true` 时不广播任何交易；`start.sh` 默认导出 `true` |
+| 变量                                           | 说明                                                                                                                                |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `GAS_LIMIT`                                    | 必须 ≥ 21000，默认 `300000`                                                                                                         |
+| `FATF_GAS_LIMIT`                               | 必须是 ≥ 21000 的整数，未配置时取 `300000` 和 `GAS_LIMIT` 的较小值。常规模式还受全局 `GAS_LIMIT` 约束，专用模式允许显式设置独立上限 |
+| `MAX_FEE_PER_GAS` / `MAX_PRIORITY_FEE_PER_GAS` | 设置时必须为正数                                                                                                                    |
+| `BATCH_SIZE`                                   | 1–1000，默认 `50`                                                                                                                   |
+| `TX_INTERVAL_MS`                               | 必须 ≥ 0，默认 `2000`                                                                                                               |
+| `DRY_RUN`                                      | `=true` 时不广播任何交易；`start.sh` 默认导出 `true`                                                                                |
 
 ### 数据源
 
 `OFAC`、`CHAINALYSIS`、`OPENSANCTIONS`、`ETHERSCAN`、`ELLIPTIC`、`TRM_LABS` 六个数据源支持 `<SRC>_ENABLED` / `_ENDPOINT` / `_API_KEY` / `_WEIGHT` / `_TIMEOUT` / `_RETRY` / `_CRON`。`CSV` 是例外：只有 `CSV_ENABLED` / `CSV_PATH` / `CSV_WEIGHT` / `CSV_CRON`，`timeout` 与 `retryCount` 在 `config.ts:236-237` 硬编码为 60000 与 1，**不存在** `CSV_ENDPOINT` / `CSV_API_KEY` / `CSV_TIMEOUT` / `CSV_RETRY`。
 
-| 变量 | 说明 |
-|------|------|
-| `<SRC>_WEIGHT` | **当前无消费方**：读入 `DataSourceConfig.weight` 后无人读取，`DataProcessor` 按 `RiskRecord.confidence` 加权（各 collector 硬编码）。按整数解析，`0.5` 会截断为 `0` |
-| `CSV_PATH` | 导入文件名 |
-| `CSV_IMPORT_DIR` / `DATA_DIR` | 导入目录 / 状态目录；导入文件路径必须落在目录内 |
-| `OFAC_FETCH_TIMEOUT` | FATF 流程拉取 OFAC 的超时，默认 `120000` |
+| 变量                          | 说明                                                                                                                                                                |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<SRC>_WEIGHT`                | **当前无消费方**：读入 `DataSourceConfig.weight` 后无人读取，`DataProcessor` 按 `RiskRecord.confidence` 加权（各 collector 硬编码）。按整数解析，`0.5` 会截断为 `0` |
+| `CSV_PATH`                    | 导入文件名                                                                                                                                                          |
+| `CSV_IMPORT_DIR` / `DATA_DIR` | 导入目录 / 状态目录；导入文件路径必须落在目录内                                                                                                                     |
+| `OFAC_FETCH_TIMEOUT`          | FATF 流程拉取 OFAC 的超时，默认 `120000`                                                                                                                            |
 
 ### 调度
 
-| 变量 | 说明 |
-|------|------|
-| `PUBLISHER_SCHEDULER_ENABLED` | 默认 `true` |
-| `FULL_SYNC_CRON` / `INCREMENTAL_SYNC_CRON` | 全量 / 增量 cron |
-| `BATCH_SYNC_ENABLED` | 默认 `true` |
-| `BATCH_SYNC_CRON` | 默认 `30 3 * * *` |
-| `BATCH_SYNC_INCREMENTAL` | `=true` 走增量 |
-| `BATCH_SYNC_DAYS` | 增量窗口天数，默认 `7` |
-| `BATCH_SYNC_DRY_RUN` | `=true` 走干运行 |
+| 变量                                       | 说明                   |
+| ------------------------------------------ | ---------------------- |
+| `PUBLISHER_SCHEDULER_ENABLED`              | 默认 `true`            |
+| `FULL_SYNC_CRON` / `INCREMENTAL_SYNC_CRON` | 全量 / 增量 cron       |
+| `BATCH_SYNC_ENABLED`                       | 默认 `true`            |
+| `BATCH_SYNC_CRON`                          | 默认 `30 3 * * *`      |
+| `BATCH_SYNC_INCREMENTAL`                   | `=true` 走增量         |
+| `BATCH_SYNC_DAYS`                          | 增量窗口天数，默认 `7` |
+| `BATCH_SYNC_DRY_RUN`                       | `=true` 走干运行       |
 
 #### 批处理来源
 
@@ -225,17 +225,33 @@ Scam Sniffer 已[说明公开地址文件在 2024 年 2 月停更](https://githu
 
 Sepolia 自动名单的排他保护不适用于预演、实时队列、人工直接调用和独立 FATF 周任务。上文的历史来源限制仍适用于批处理。Kubernetes 模板固定镜像摘要，实际链和地址取决于部署配置。仓库改动不会替换已部署镜像，也无法限制此前运行的旧实例。
 
+#### 常规同步的标签与队列
+
+增量同步保留分数差超过 5 分的门槛，单次脚本仍检查任意分差。二者也会补齐缺失标签。比较时忽略顺序、大小写、两端空白和重复项，写入时保留现有标签的原始字节，包括 FATF 和无法解码的标签。链上快照显示合并后超过合约的 10 项上限时，该地址不进入延期队列。无快照的全量同步会记录容量待核验。每次实发都要持锁重读，超限则失败，不挤掉已有项。仅补标签的重试消息携带 `tagsOnly`，持锁后发现分数、等级或制裁状态变化就中止该地址的更新。
+
+常规采集与 `publisher-retry` 只补标签，不能根据数据缺失撤销制裁。名单撤销沿用权威日更流程。后端明确发送的补丁仍按字段覆盖，省略的字段保留原值。
+
+只有 Redis 确认入队才计为延期。明确拒绝时 `queueOutcome=refused`，回执不明时为 `unknown`，两种情况均记为失败。回执不明时先核对相应地址的队列记录和链上档案，避免重复提交。消费者无法确认重试次数时保留待处理消息，等待下次认领。指标 `fides_pending_updates` 表示本轮仍在处理或已确认延期的地址数，每轮重新统计。Redis 的历史积压应单独查看。
+
+**同一队列的新旧普通消费者不可混部。** 旧版不会识别仅补标签的限制和已保留的重试次数。升级前先停止并确认所有旧版普通消费者已退出，保留 Redis 中的待处理、延期和计数记录。回滚前核对尚未处理的 `tagsOnly` 消息及重试记录。保持已有的 `DRY_RUN`、发布权限、限频和共享锁设置。
+
+重试计数使用 Redis 7 的 `EVAL`、`GET`、`PEXPIRETIME`、`INCR`、`EXPIRE`、`SET` 和 `DEL`。脚本先校验写权限，通过 `EXPIRE NX` 为新键和遗留的无期限键设置 24 小时有效期，已有倒计时保持不变。与原计数键同时过期的 `:reserved` 键用于保留本次机会。回执丢失后再次认领会复用该计数。业务处理确实失败时通过 `SET XX KEEPTTL` 标记已使用，成功确认后尽力清理两个键。清理失败或计数不一致时按流消息 ID 核对，避免手工重复投递。
+
+消费者延期时通过一次 `EVAL` 核实 `XPENDING` 归属和命令权限，再执行 `ZADD` 与 `XACK`。回执不明时只查 `XPENDING` 与 `ZSCORE`。到期后通过另一次脚本执行 `ZRANGEBYSCORE`、`XADD` 和 `ZREM`。这些键需要位于同一个 Redis 实例，现有键名未指定相同哈希槽，原生 Redis Cluster 会拒绝跨槽操作。此时保留待处理和延期消息，核对相关权限和键所在实例后再恢复。
+
+有效消息未注册处理器或重试耗尽时，消费者将消息和原因写入死信队列 `fides:mq:dlq`。未注册处理器的消息保留原件，原因是 `No handler registered`。Redis 7 脚本先用 `XPENDING` 核实消息 ID 和当前消费者归属，检查全部写权限，再依次执行 `LPUSH`、`LTRIM` 和 `XACK`，保留最近 1000 条死信。流和死信队列也需支持同一次跨键脚本。权限被拒时先恢复权限，等待重新认领。回执不明时只用 `XPENDING` 与 `LPOS` 核对待处理状态和完整死信记录。无法确认时按流消息 ID 核对，避免重复写入。手工调用 `sendToDLQ` 不确认流消息。格式损坏的消息仍按原有流程确认并跳过。
+
 ### FATF
 
-| 变量 | 说明 |
-|------|------|
-| `FATF_ENABLED` / `FATF_CRON` | 默认 `true` / `17 3 * * 1`。Sepolia 常规模式仅允许 FATF 干运行，实发排程会跳过并告警，直接创建实发器也会失败 |
+| 变量                                       | 说明                                                                                                                                                                                                                              |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FATF_ENABLED` / `FATF_CRON`               | 默认 `true` / `17 3 * * 1`。Sepolia 常规模式仅允许 FATF 干运行，实发排程会跳过并告警，直接创建实发器也会失败                                                                                                                      |
 | `FATF_BLACKLIST_URL` / `FATF_GREYLIST_URL` | 两者须相同，仅接受默认的 [FATF 官方汇总页](https://www.fatf-gafi.org/en/countries/black-and-grey-lists.html) 或其[官方内容地址](https://www.fatf-gafi.org/content/fatf-gafi/en/countries/black-and-grey-lists.html)。不跟随重定向 |
-| `FATF_USE_FALLBACK` | 默认开启，允许用标明日期的本地快照诊断。独立预演容器固定为 `false`，无法核验时停止。实发始终要求两份名单通过在线核验 |
-| `FATF_DRY_RUN` | FATF 流程干运行 |
-| `PUBLISHER_FATF_ONLY` | 默认关闭。开启后只启动 Sepolia 周任务，停用常规调度、批处理、队列消费及集群协调，两个干运行开关默认开启 |
-| `FATF_READ_ONLY` | 默认关闭。只允许在专用模式和两个干运行开关均开启时使用。核对 Sepolia 部署、合并档案、估算 gas 并只读模拟，拒绝签名配置 |
-| `CHAIN_WRITE_REDIS_URL` | 专用周任务实发必填。用 `redis://` 或 `rediss://` 显式指定与每日同步相同的 Redis 实例和逻辑库。缺失或无效时拒绝启动。不会继承 `REDIS_URL`，专用演练不连接 Redis |
+| `FATF_USE_FALLBACK`                        | 默认开启，允许用标明日期的本地快照诊断。独立预演容器固定为 `false`，无法核验时停止。实发始终要求两份名单通过在线核验                                                                                                              |
+| `FATF_DRY_RUN`                             | FATF 流程干运行                                                                                                                                                                                                                   |
+| `PUBLISHER_FATF_ONLY`                      | 默认关闭。开启后只启动 Sepolia 周任务，停用常规调度、批处理、队列消费及集群协调，两个干运行开关默认开启                                                                                                                           |
+| `FATF_READ_ONLY`                           | 默认关闭。只允许在专用模式和两个干运行开关均开启时使用。核对 Sepolia 部署、合并档案、估算 gas 并只读模拟，拒绝签名配置                                                                                                            |
+| `CHAIN_WRITE_REDIS_URL`                    | 专用周任务实发必填。用 `redis://` 或 `rediss://` 显式指定与每日同步相同的 Redis 实例和逻辑库。缺失或无效时拒绝启动。不会继承 `REDIS_URL`，专用演练不连接 Redis                                                                    |
 
 #### 名单版本
 
@@ -273,37 +289,37 @@ Sepolia 自动名单的排他保护不适用于预演、实时队列、人工直
 
 ### 监控
 
-| 变量 | 说明 |
-|------|------|
-| `MONITOR_ENABLED` / `MONITOR_PORT` | 默认 `true` / `9090` |
-| `MONITOR_HOST` | 默认 `127.0.0.1`；容器外抓取需设 `0.0.0.0` 并同时配 `MONITOR_AUTH_TOKEN` |
-| `MONITOR_METRICS_PATH` / `MONITOR_HEALTH_PATH` | 默认 `/metrics` / `/health` |
-| `MONITOR_AUTH_TOKEN` | 设置后 `/metrics` 与 `/status` 要求 `Authorization: Bearer <token>`；`/health` 与 `/ready` 保持开放供 kubelet 探针使用 |
-| `ALERT_WEBHOOK_URL` | 支持 Slack、Discord、钉钉与通用 webhook |
+| 变量                                           | 说明                                                                                                                   |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `MONITOR_ENABLED` / `MONITOR_PORT`             | 默认 `true` / `9090`                                                                                                   |
+| `MONITOR_HOST`                                 | 默认 `127.0.0.1`；容器外抓取需设 `0.0.0.0` 并同时配 `MONITOR_AUTH_TOKEN`                                               |
+| `MONITOR_METRICS_PATH` / `MONITOR_HEALTH_PATH` | 默认 `/metrics` / `/health`                                                                                            |
+| `MONITOR_AUTH_TOKEN`                           | 设置后 `/metrics` 与 `/status` 要求 `Authorization: Bearer <token>`；`/health` 与 `/ready` 保持开放供 kubelet 探针使用 |
+| `ALERT_WEBHOOK_URL`                            | 支持 Slack、Discord、钉钉与通用 webhook                                                                                |
 
 ### 集群
 
-| 变量 | 说明 |
-|------|------|
-| `CLUSTER_ENABLED` / `REDIS_URL` | 默认 `false` / `redis://localhost:6379` |
-| `CLUSTER_LOCK_PREFIX` / `CLUSTER_LOCK_TTL` / `CLUSTER_HEARTBEAT_INTERVAL` | 分布式锁与心跳 |
-| `INSTANCE_ID` | 默认 `instance-<hostname>-<pid>` |
+| 变量                                                                      | 说明                                    |
+| ------------------------------------------------------------------------- | --------------------------------------- |
+| `CLUSTER_ENABLED` / `REDIS_URL`                                           | 默认 `false` / `redis://localhost:6379` |
+| `CLUSTER_LOCK_PREFIX` / `CLUSTER_LOCK_TTL` / `CLUSTER_HEARTBEAT_INTERVAL` | 分布式锁与心跳                          |
+| `INSTANCE_ID`                                                             | 默认 `instance-<hostname>-<pid>`        |
 
 ### 脚本
 
-| 变量 | 说明 |
-|------|------|
+| 变量                 | 说明                                  |
+| -------------------- | ------------------------------------- |
 | `BENCHMARK_MNEMONIC` | 仅 `scripts/benchmark.ts --live` 使用 |
 
 ## 与 Chainlink Functions 对比
 
-| 维度 | Chainlink Functions | 自建 Publisher |
-|---|---|---|
-| 去中心化 | ✅ DON 共识 | ❌ 单点部署（可集群） |
-| 可控性 | 受限于 CL 功能 | 完全自主 |
-| 成本 | LINK + gas | 仅 gas |
-| 延迟 | ~2-5 min | ~15-30s |
-| 数据源 | 自定义 JS | 任意 Node.js 库 |
-| 维护 | Chainlink 团队 | 自建运维 |
+| 维度     | Chainlink Functions | 自建 Publisher        |
+| -------- | ------------------- | --------------------- |
+| 去中心化 | ✅ DON 共识         | ❌ 单点部署（可集群） |
+| 可控性   | 受限于 CL 功能      | 完全自主              |
+| 成本     | LINK + gas          | 仅 gas                |
+| 延迟     | ~2-5 min            | ~15-30s               |
+| 数据源   | 自定义 JS           | 任意 Node.js 库       |
+| 维护     | Chainlink 团队      | 自建运维              |
 
 **取舍：** 牺牲去中心化换取完全可控、更低成本、更快响应。适合对产品节奏要求高的场景。
