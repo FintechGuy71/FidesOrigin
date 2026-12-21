@@ -31,6 +31,8 @@ const TAG_OFAC = ethers.encodeBytes32String('ofac');
  * isSanctioned=false did not only clear the flag, it removed the address from
  * the on-chain sanctions list.
  */
+const { testLock } = require('./publisher-guard-fixture');
+const transactionHash = '0x' + 'fe'.repeat(32);
 function publisherFixture(overrides = {}) {
   const publisher = Object.create(BlockchainPublisher.prototype);
   publisher.dryRun = false;
@@ -75,8 +77,8 @@ function publisherFixture(overrides = {}) {
         chain.inSanctionedList = false;
       }
       return {
-        hash: '0xfeed',
-        wait: jest.fn(async () => ({ status: 1, gasUsed: 1n, blockNumber: 7 })),
+        hash: transactionHash,
+        wait: jest.fn(async () => ({ status: 1, hash: transactionHash, gasUsed: 1n, blockNumber: 7 })),
       };
     }),
     ...(overrides.contract || {}),
@@ -86,11 +88,11 @@ function publisherFixture(overrides = {}) {
     getNetwork: jest.fn(async () => ({ chainId: 11155111n, name: 'sepolia' })),
     ...(overrides.provider || {}),
   };
-  publisher.lockManager = {
+  publisher.lockManager = testLock({
     isLocked: jest.fn(async () => false),
     acquireLock: jest.fn(async () => 'token-1'),
     releaseLock: jest.fn(async () => true),
-  };
+  });
   publisher.messageQueue = {
     publishRiskUpdate: jest.fn(async () => '1-1'),
   };

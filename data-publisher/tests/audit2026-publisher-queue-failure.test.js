@@ -14,6 +14,7 @@ process.env.FATF_RISK_REGISTRY_ADDRESS = process.env.RISK_REGISTRY_ADDRESS;
 process.env.PUBLISHER_PRIVATE_KEY = '0x' + '11'.repeat(32);
 
 const { BlockchainPublisher } = require('../dist/src/publisher');
+const { testLock, enqueueGuard } = require('./publisher-guard-fixture');
 const { DeferredUpdateError } = require('../dist/src/deferred');
 const { MessageQueue } = require('../dist/src/message-queue');
 const { ErrorReply, SocketClosedUnexpectedlyError } = require('redis');
@@ -56,7 +57,7 @@ describe('publisher reports a refused queue write as a failure', () => {
     const publisher = Object.create(BlockchainPublisher.prototype);
     publisher.isReady = true;
     publisher.lockEnabled = true;
-    publisher.lockManager = lockManager;
+    publisher.lockManager = testLock(lockManager);
     publisher.messageQueue = { publishRiskUpdate };
     publisher.publishSingle =
       publishSingle || jest.fn(async () => ({ hash: '0xabc', status: 'success' }));
@@ -96,9 +97,9 @@ describe('publisher reports a refused queue write as a failure', () => {
     const publisher = Object.create(BlockchainPublisher.prototype);
     publisher.isReady = true;
     publisher.lockEnabled = true;
-    publisher.lockManager = { isLocked: async () => true };
+    publisher.lockManager = testLock({ isLocked: async () => true });
     publisher.messageQueue = new MessageQueue();
-    publisher.messageQueue.redis = {
+    publisher.messageQueue.redis = { ...enqueueGuard(),
       async xAdd(_stream, _id, { data }) {
         const { payload } = JSON.parse(data);
         attempts.push(payload.address);
@@ -131,7 +132,7 @@ describe('publisher reports a refused queue write as a failure', () => {
   it.each([0, 1])('counts a confirmed ZADD reply %i as a deferral', async reply => {
     const publisher = publisherWith({ isLocked: async () => false, acquireLock: async () => null });
     publisher.messageQueue = new MessageQueue();
-    publisher.messageQueue.redis = { zAdd: jest.fn().mockResolvedValue(reply) };
+    publisher.messageQueue.redis = { ...enqueueGuard(), zAdd: jest.fn().mockResolvedValue(reply) };
     const [result] = await publisher.publish([profile(1)]);
     expect(result).toMatchObject({ hash: 'skipped-lock-failed', status: 'skipped' });
     expect(publisher.messageQueue.redis.zAdd).toHaveBeenCalledTimes(1);
@@ -159,7 +160,7 @@ describe('publisher reports a refused queue write as a failure', () => {
       });
       publisher.messageQueue = new MessageQueue();
       const write = jest.fn().mockResolvedValue(reply);
-      publisher.messageQueue.redis = { [command]: write };
+      publisher.messageQueue.redis = { ...enqueueGuard(), [command]: write };
       const [result] = await publisher.publish([profile(1)]);
       expect(result).toMatchObject({ hash: '', status: 'failed', queueOutcome: 'unknown' });
       expect(write).toHaveBeenCalledTimes(1);
@@ -191,16 +192,16 @@ describe('publisher reports a refused queue write as a failure', () => {
 
   it('never promises a retry when Redis refuses a real frequency-window deferral', async () => {
     const publisher = Object.create(BlockchainPublisher.prototype);
-    const redis = { zAdd: jest.fn().mockRejectedValue(new ErrorReply('NOPERM ZADD denied')) };
+    const redis = { ...enqueueGuard(), zAdd: jest.fn().mockRejectedValue(new ErrorReply('NOPERM ZADD denied')) };
     publisher.messageQueue = new MessageQueue();
     publisher.messageQueue.redis = redis;
     publisher.isReady = true;
     publisher.lockEnabled = true;
-    publisher.lockManager = {
+    publisher.lockManager = testLock({
       isLocked: async () => false,
       acquireLock: async () => 'lease',
       releaseLock: jest.fn().mockResolvedValue(true),
-    };
+    });
     publisher.contract = {
       getRiskProfile: async () => [50, 2, [], Math.floor(Date.now() / 1000), false],
       updateRiskProfile: jest.fn(),
