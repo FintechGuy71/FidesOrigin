@@ -6,7 +6,7 @@ const { randomBytes } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { Client } = require('pg');
 const { digest } = require('../src/dailyRelease');
-const { admission, finish } = require('./daily-attempt');
+const { admission, finish, inspectPublication, reserveWithReceipt, verifiedPreparation } = require('./daily-attempt');
 const { assertDailyAdmission } = require('../src/dailyAdmission');
 const backend = require('./push-to-backend-db');
 
@@ -63,11 +63,15 @@ async function exercise(left, right) {
     const earlyManual = { ...run(10), GITHUB_EVENT_NAME: 'workflow_dispatch', DAILY_CRON: '', MANUAL_LIVE: 'true' };
     await assert.rejects(admission(at(left,17),earlyManual), /Unexpected daily run/);
     const candidates = [run(11), { ...run(12), DAILY_CRON: '17 8 * * *' }];
+    assert.deepEqual(await Promise.all([left, right].map((db, i) =>
+      inspectPublication(at(db, 17), candidates[i]))), [null, null]);
+    assert.equal((await left.query('SELECT * FROM daily_sync_attempts')).rowCount, 0);
     const arrivals = await Promise.allSettled([left,right].map((db, i) => admission(at(db, 17), candidates[i])));
     if (arrivals.every(a => a.status === 'rejected')) throw arrivals[0].reason;
     assert.equal(arrivals.filter(a => a.status === 'fulfilled' && a.value.admitted).length, 1);
     const winner = candidates[arrivals.findIndex(a => a.status === 'fulfilled')];
     const lastWake = { ...run(13), DAILY_CRON: '17 14 * * *' };
+    assert.equal(await inspectPublication(at(left, 17), lastWake), null);
     await verifyClaim(winner, 17);
     await assert.rejects(verifyClaim(lastWake, 17), /No current daily signing admission/);
     await assert.rejects(verifyClaim(winner, 18), /creation date/);
@@ -93,6 +97,18 @@ async function exercise(left, right) {
     await left.query("DELETE FROM daily_sync_attempts WHERE run_id = '30'");
     await verifyClaim(winner, 17);
     assert.equal(await finish(at(right,17),winner,true), 'published');
+    // Check with a second connection after the read-only inspection commits.
+    const prior = await inspectPublication(at(left, 17), lastWake);
+    assert.deepEqual(prior, { runId: winner.GITHUB_RUN_ID, version });
+    assert.equal((await admission(at(right, 17), lastWake, prior)).admitted, false);
+    const failWrite = () => { throw Error('receipt I/O'); };
+    await assert.rejects(reserveWithReceipt(at(right, 17), lastWake, prior, failWrite), /receipt I\/O/);
+    assert.deepEqual(await inspectPublication(at(left, 17), lastWake), prior);
+    await left.query('DELETE FROM daily_sync_outbox WHERE version = $1', [version]);
+    await assert.rejects(admission(at(right, 17), lastWake, prior), /Prior publication changed/);
+    await left.query("INSERT INTO daily_sync_outbox VALUES ('sepolia', $1)", [version]);
+    await assert.rejects(admission(at(right, 18), run(14, 18), prior), /Prior publication changed/);
+    assert.equal((await left.query('SELECT * FROM daily_sync_attempts')).rowCount, 1);
     await assert.rejects(finish(at(left,17),winner,false), /Ambiguous/);
     await assert.rejects(verifyClaim(winner, 17), /No current daily signing admission/);
     assert.equal((await admission(at(left,17),lastWake)).admitted, false);
@@ -166,6 +182,25 @@ async function exercise(left, right) {
     await verifyClaim(finalWake, 22);
     assert.equal(await finish(at(left,22), finalWake, false), 'failed');
     await assert.rejects(verifyClaim(finalWake, 22), /No current daily signing admission/);
+    const prepared = verifiedPreparation({
+      PRECHECK: 'success', FOUND: 'false', PRIOR_RUN_ID: '', PRIOR_VERSION: '',
+      REDIS: 'success', REDIS_CONTAINER: 'c'.repeat(64), REDIS_PORT: '49152',
+    });
+    for (const day of [23, 24]) {
+      const next = { ...run(day + 100, day), GITHUB_OUTPUT: 'output', GITHUB_STEP_SUMMARY: 'summary' };
+      const writes = [];
+      await assert.rejects(reserveWithReceipt(at(left, day), next, prepared, (target, value) => {
+        if (target === (day === 23 ? 'output' : 'summary')) failWrite();
+        writes.push(value);
+      }), /receipt I\/O/);
+      assert.deepEqual(writes, day === 23 ? [] : ['admitted=true\n']);
+      const closed = await right.query(`
+        SELECT run_id, status, version, finished_at IS NOT NULL AS closed
+        FROM daily_sync_attempts WHERE schedule_day = $1`, ['2026-12-' + day]);
+      assert.deepEqual(closed.rows, [{ run_id: next.GITHUB_RUN_ID, status: 'failed', version: null, closed: true }]);
+      await assert.rejects(verifyClaim(next, day), /No current daily signing admission/);
+      await assert.rejects(admission(at(right, day), run(day + 200, day)), /unresolved/);
+    }
   } finally {
     await left.query('DROP SCHEMA ' + schema + ' CASCADE');
   }
