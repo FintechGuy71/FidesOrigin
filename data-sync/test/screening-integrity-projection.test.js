@@ -1,0 +1,251 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { Client } = require('pg');
+const {
+  PROJECTION_SQL, normalizeProjection, validateProjection,
+} = require('../scripts/audit-screening-integrity');
+
+const member = '0x' + 'a'.repeat(40);
+const second = '0x' + 'b'.repeat(40);
+const candidate = '0x' + 'c'.repeat(40);
+
+test('CI isolates projection checks from migrations and preserves the visibility matrix', () => {
+  const db = require('node:fs').readFileSync(require('node:path').resolve(
+    __dirname, '../../.github/workflows/sync-databases.yml'), 'utf8').replaceAll('\r\n', '\n');
+  assert.doesNotMatch(db, /secrets\.|BACKEND_DATABASE_URL|CONFIRM_REMOVE_UNMATCHED_ROWS|node scripts\/remove-unmatched-risk-rows/);
+  assert.match(db, /services:\n\s+postgres:[\s\S]+postgres:16@sha256:[a-f0-9]{64}/);
+  assert.equal(db.match(/TEST_DATABASE_URL:/g)?.length, 1);
+  const steps = db.split(/^ {6}- /m);
+  const setup = steps.findIndex(step => step.includes('CREATE DATABASE sync_projection_test TEMPLATE template0'));
+  const check = steps.findIndex(step => step.includes('run: node --test test/screening-integrity-projection.test.js'));
+  const matrix = steps.findIndex(step => step.includes('node scripts/check-screening-integrity.cjs'));
+  assert.ok(setup > 0 && check > setup && matrix > 0 && matrix !== check);
+  assert.ok(steps[check].includes('TEST_DATABASE_URL: postgresql://postgres:ci-postgres@127.0.0.1:5432/sync_projection_test\n'));
+  assert.ok(steps[matrix].includes('DATABASE_URL: postgresql://postgres:ci-postgres@127.0.0.1:5432/sync_test\n'));
+  for (const step of [steps[setup], steps[check], steps[matrix]]) {
+    assert.doesNotMatch(step, /continue-on-error:|if:|\|\|/);
+  }
+});
+
+// CI supplies a disposable PostgreSQL service. Never use a publication connection
+// or persistent tables, even if that service is shared with other test files.
+test('the PostgreSQL audit checks each published member separately from review candidates', {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async t => {
+  const db = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query('SET LOCAL search_path TO pg_temp, pg_catalog');
+    await db.query(`
+      CREATE TEMP TABLE daily_sync_releases (chain text, status text, manifest jsonb);
+      CREATE TEMP TABLE risk_events (address text, details json);
+      CREATE TEMP TABLE address_reports (address text, chain text, status text);
+      CREATE TEMP TABLE risk_rules (
+        id bigint, name text, risk_weight numeric(5,2), risk_score_impact numeric(5,2),
+        condition json, is_active boolean
+      );
+      INSERT INTO risk_rules VALUES
+        (7, 'sanctioned_list', 1, 100, '{"source":"OFAC SDN"}', true),
+        (8, 'disabled', 1, 70, '{}', false);
+      CREATE TEMP TABLE address_risks (
+        address text, chain text, risk_score numeric(5,2), report_count integer,
+        risk_level text DEFAULT 'MEDIUM', status text DEFAULT 'CONFIRMED', created_at timestamptz,
+        first_seen_at timestamptz, tags json, risk_factors json, UNIQUE (address, chain)
+      );
+    `);
+    const manifest = {
+      members: {
+        [member]: { score: 100, sources: ['ofac', 'openSanctions'], review: false },
+        [second]: { score: 90, sources: ['hmt', 'openSanctions'], review: false },
+      },
+      review_candidates: [candidate],
+      risk_only: [],
+    };
+    await db.query("INSERT INTO daily_sync_releases VALUES ('sepolia', 'active', $1)", [manifest]);
+    await db.query(`
+      INSERT INTO address_risks (address, chain, risk_score, status)
+      VALUES ($1, 'sepolia', 100, 'CONFIRMED'), ($2, 'sepolia', 90, 'CONFIRMED'),
+             ($1, 'ethereum', 75, 'CONFIRMED')
+    `, [member, second]);
+
+    async function auditProjection(reviewCount = 1) {
+      const { rows } = await db.query(PROJECTION_SQL);
+      const projection = normalizeProjection(rows[0]);
+      validateProjection({ member_count: 2, review_count: reviewCount, opensanctions_count: 2 + reviewCount },
+        projection);
+      return projection;
+    }
+
+    async function scenario(name, run) {
+      await t.test(name, async () => {
+        await db.query('SAVEPOINT fixture');
+        try { await run(); } finally { await db.query('ROLLBACK TO fixture'); }
+      });
+    }
+
+    await scenario('a new candidate exists in the manifest without a scored row', async () => {
+      const result = await auditProjection();
+      assert.equal(result.member_rows, 2);
+      assert.equal(result.review_rows, 0);
+    });
+    await scenario('a second casing of one correct row cannot compensate for a missing member', async () => {
+      await db.query(`UPDATE address_risks SET address = $1, risk_score = 100
+        WHERE address = $2 AND chain = 'sepolia'`, ['0x' + 'A'.repeat(40), second]);
+      await assert.rejects(auditProjection(), { code: 'member_projection_count' });
+    });
+    await scenario('a formal member needs exactly one canonical publication row', async () => {
+      await db.query("UPDATE address_risks SET address = $1 WHERE address = $2 AND chain = 'sepolia'",
+        ['0x' + 'A'.repeat(40), member]);
+      await assert.rejects(auditProjection(), { code: 'member_projection_count' });
+    });
+    await scenario('an uppercase duplicate fails even if every canonical member exists', async () => {
+      await db.query("INSERT INTO address_risks (address, chain, risk_score) VALUES ($1, 'sepolia', 100)",
+        ['0x' + 'A'.repeat(40)]);
+      await assert.rejects(auditProjection(), { code: 'member_projection_count' });
+    });
+    await scenario('an invalid member cannot be verified by an equally invalid row', async () => {
+      const altered = structuredClone(manifest);
+      const zero = '0x' + '0'.repeat(40);
+      altered.members[zero] = altered.members[second];
+      delete altered.members[second];
+      await db.query('UPDATE daily_sync_releases SET manifest = $1', [altered]);
+      await db.query('UPDATE address_risks SET address = $1 WHERE address = $2', [zero, second]);
+      await assert.rejects(auditProjection(), { code: 'member_projection_count' });
+    });
+    await scenario('swapped scores are rejected even when their total is unchanged', async () => {
+      await db.query("UPDATE address_risks SET risk_score = 190 - risk_score WHERE chain = 'sepolia'");
+      await assert.rejects(auditProjection(), { code: 'member_projection_score' });
+    });
+    await scenario('JSON null factors have the same historical projection as SQL NULL', async () => {
+      await db.query(`INSERT INTO address_risks (address, chain, risk_score, tags, risk_factors)
+        VALUES ($1, 'sepolia', 75, '["SCAM_SNIFFER","scam"]', 'null')`, ['0x' + 'd'.repeat(40)]);
+      assert.equal((await auditProjection()).legacy_75_archived_rows, 1);
+    });
+    await scenario('a recalculated archive marker with zero score and no active factors is harmless', async () => {
+      await db.query(`INSERT INTO address_risks
+        (address, chain, risk_score, risk_level, report_count, tags, risk_factors)
+        VALUES ($1, 'sepolia', 0, 'UNKNOWN', 0, '["SCAM_SNIFFER","scam"]', '[]')`,
+      ['0x' + 'd'.repeat(40)]);
+      const result = await auditProjection();
+      assert.equal(result.active_scam_sniffer_rows, 0);
+      assert.equal(result.legacy_75_archived_rows, 0);
+      assert.equal(result.historical_projection_rows, 1);
+    });
+    await scenario('a zero keeps its historical exemption only with UNKNOWN and no remaining factors', async () => {
+      const account = '0x' + 'd'.repeat(40);
+      await db.query(`INSERT INTO address_risks
+        (address, chain, risk_score, risk_level, report_count, tags, risk_factors)
+        VALUES ($1, 'sepolia', 0, 'LOW', 0, '["SCAM_SNIFFER_STATIC","scam"]', '[]')`, [account]);
+      await assert.rejects(auditProjection(), { code: 'active_scam_sniffer_row' });
+      await db.query(`UPDATE address_risks SET risk_level = 'UNKNOWN',
+        risk_factors = '[{"name":"scam_list"}]' WHERE address = $1`, [account]);
+      await assert.rejects(auditProjection(), { code: 'active_scam_sniffer_row' });
+    });
+    await scenario('an unrecognized or missing factor name never clears a legacy 75-point marker', async () => {
+      const account = '0x' + 'd'.repeat(40);
+      await db.query(`INSERT INTO address_risks (address, chain, risk_score, tags)
+        VALUES ($1, 'sepolia', 75, '["SCAM_SNIFFER","scam"]')`, [account]);
+      for (const factors of ['[null]', '[{}]', '[{"name":null}]']) {
+        await db.query('UPDATE address_risks SET risk_factors = $1 WHERE address = $2', [factors, account]);
+        const { rows } = await db.query(PROJECTION_SQL);
+        assert.equal(Number(rows[0].legacy_75_exposed_rows), 1, factors);
+        await assert.rejects(auditProjection(), { code: 'legacy_75_exposed_row' });
+      }
+    });
+    await scenario('review addresses must be unique, canonical, nonzero and disjoint from members', async () => {
+      for (const review of [[candidate, candidate], [member], ['not-an-address'], ['0x' + '0'.repeat(40)]]) {
+        await db.query('UPDATE daily_sync_releases SET manifest = $1', [{ ...manifest, review_candidates: review }]);
+        await assert.rejects(auditProjection(review.length), { code: 'review_manifest_scope' });
+      }
+    });
+    await scenario('an existing independent row is optional but cannot be duplicated by casing', async () => {
+      const other = '0x' + 'd'.repeat(40);
+      await db.query('UPDATE daily_sync_releases SET manifest = $1',
+        [{ ...manifest, review_candidates: [candidate, other] }]);
+      const add = address => db.query(`INSERT INTO address_risks (address, chain, risk_score, tags)
+        VALUES ($1, 'sepolia', 75, '["fraud"]')`, [address]);
+      await add(candidate);
+      assert.equal((await auditProjection(2)).review_rows, 1);
+      await add('0x' + 'C'.repeat(40));
+      await assert.rejects(auditProjection(2), { code: 'review_projection_count' });
+    });
+    await scenario('the full candidate set is counted once alongside OpenSanctions members', async () => {
+      assert.doesNotMatch(JSON.stringify(await auditProjection()), /0x[0-9a-f]{40}/);
+      const altered = structuredClone(manifest);
+      altered.members[member].sources = ['ofac'];
+      await db.query('UPDATE daily_sync_releases SET manifest = $1', [altered]);
+      await assert.rejects(auditProjection(), { code: 'review_source_count' });
+    });
+    await scenario('only the first, middle and last candidate can be sampled, including archive overlaps', async () => {
+      const review = ['f', 'e', 'd', 'c', '9'].map(value => '0x' + value.repeat(40));
+      const archive = ['0x' + '4'.repeat(40), review[1], review[2]];
+      await db.query('UPDATE daily_sync_releases SET manifest = $1',
+        [{ ...manifest, review_candidates: review, risk_only: archive }]);
+      const { rows } = await db.query(PROJECTION_SQL);
+      assert.deepEqual(rows[0].review_samples.map(({ address, historical }) => ({ address, historical })), [
+        { address: review[4], historical: false },
+        { address: review[2], historical: true },
+        { address: review[0], historical: false },
+      ]);
+      assert.deepEqual(rows[0].archive_samples.map(r => r.candidate), [false, true, true]);
+      assert.doesNotMatch(JSON.stringify(normalizeProjection(rows[0])), /0x[0-9a-f]{40}/i);
+    });
+    await scenario('independent tags follow the live strategy and missing report conditions default to one', async () => {
+      await db.query(`INSERT INTO risk_rules VALUES (42, 'reported_address', 0.5, 40, '{}', true)`);
+      await db.query(`INSERT INTO address_risks (address, chain, risk_score) VALUES ($1, 'sepolia', 75)`, [candidate]);
+      for (const [tags, scam] of [
+        [['SCAM_SNIFFER_STATIC', 'scam'], false], [['SCAM_SNIFFER', 'hack'], true],
+        [['phishing'], true], [['scam'], true], [['FRAUD'], false],
+      ]) {
+        await db.query('UPDATE address_risks SET tags = $1 WHERE address = $2', [JSON.stringify(tags), candidate]);
+        const { rows } = await db.query(PROJECTION_SQL);
+        assert.equal(rows[0].review_samples[0].scam, scam);
+        assert.equal(rows[0].scoring_rules.find(rule => rule.id === 42).min_reports, 1);
+      }
+    });
+    await scenario('a case-insensitive lookup retains the independent evidence of a single stored candidate', async () => {
+      await db.query(`INSERT INTO address_risks (address, chain, risk_score, tags)
+        VALUES ($1, 'sepolia', 75, '["SCAM_SNIFFER","fraud"]')`, [candidate.toUpperCase()]);
+      const { rows } = await db.query(PROJECTION_SQL);
+      assert.equal(rows[0].review_samples[0].scam, true);
+      assert.equal((await auditProjection()).review_rows, 1);
+    });
+    await scenario('archive probes bind exclusions, independent fraud and confirmed same-chain reports', async () => {
+      const independent = '0x' + 'd'.repeat(40);
+      await db.query('UPDATE daily_sync_releases SET manifest = $1', [{
+        ...manifest, risk_only: [candidate, independent], community: { excluded: [member] },
+      }]);
+      await db.query(`INSERT INTO address_risks (address, chain, risk_score, tags) VALUES
+        ($1, 'sepolia', 75, '["SCAM_SNIFFER", "scam"]'),
+        ($2, 'sepolia', 75, '["SCAM_SNIFFER", "fraud"]')`, [candidate, independent]);
+      await db.query(`INSERT INTO address_reports VALUES
+        ($1, 'sepolia', 'pending'), ($1, 'ethereum', 'confirmed'),
+        ($2, 'sepolia', 'confirmed'), ($2, 'sepolia', 'confirmed')`,
+      [candidate, independent]);
+      await db.query(`INSERT INTO risk_rules VALUES (42, 'reported_address', 0.5, 40, '{"min_reports":2}', true)`);
+      const { rows } = await db.query(PROJECTION_SQL);
+      const [listed, plain, fraud] = rows[0].archive_samples;
+      assert.equal(plain.candidate, true);
+      assert.equal(plain.historical, true);
+      assert.equal(plain.scam, false);
+      assert.equal(plain.reports, 0);
+      assert.deepEqual(plain, rows[0].review_samples[0]);
+      assert.equal(listed.historical, false);
+      assert.equal(listed.excluded, true);
+      assert.deepEqual(listed.member, manifest.members[member]);
+      assert.equal(fraud.scam, true);
+      assert.equal(fraud.reports, 2);
+      const rules = rows[0].scoring_rules;
+      assert.equal(rules.length, 2);
+      assert.equal(rules.find(rule => rule.id === 7).scoped, true);
+      assert.equal(rules.find(rule => rule.id === 42).min_reports, 2);
+      assert.doesNotMatch(JSON.stringify(normalizeProjection(rows[0])), /sanctioned_list|disabled/);
+      assert.doesNotMatch(JSON.stringify(normalizeProjection(rows[0])), /0x[0-9a-f]{40}/i);
+    });
+  } finally {
+    try { await db.query('ROLLBACK'); } finally { await db.end(); }
+  }
+});

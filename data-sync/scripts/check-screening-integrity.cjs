@@ -144,7 +144,11 @@ async function checkManifest(client) {
 
 async function checkVisibility(client) {
   const read = async () => (await client.query(UNMATCHED_COUNT_SQL)).rows[0];
-  await client.query('CREATE TEMP TABLE address_reports (address text, chain text)');
+  await client.query('CREATE TEMP TABLE address_reports (address text, chain text, status text)');
+  await client.query(`CREATE TEMP TABLE risk_rules (
+    id bigint, name text, risk_weight numeric(5,2), risk_score_impact numeric(5,2),
+    condition json, is_active boolean
+  )`);
   await client.query('CREATE TEMP TABLE risk_events (address text, details json)');
   for (const [index, row] of visibility.entries()) {
     const key = address(index + 1);
@@ -172,6 +176,7 @@ async function checkVisibility(client) {
     validateProjection({
       member_count: Number(chain === 'sepolia' && membership === 'member'),
       review_count: Number(membership === 'review'),
+      opensanctions_count: Number(membership === 'review'),
     }, projection);
     assert.equal(projection.live_projection_rows, Number(row.expected.scope === 'live'), row.id);
     assert.equal(projection.historical_projection_rows, Number(row.expected.scope === 'historical_only'), row.id);

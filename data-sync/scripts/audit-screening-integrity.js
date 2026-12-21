@@ -1,8 +1,8 @@
 'use strict';
 
-// Read-only production audit. SQL returns aggregates and public release
-// metadata only. The script never prints addresses, row contents, database
-// URLs, credentials, RPC payloads or provider error bodies.
+// Read-only production audit. Selected public addresses and scoring rules
+// stay in memory. Never print addresses, row contents, database URLs,
+// credentials, RPC payloads or provider error bodies.
 const { Interface, toQuantity } = require('ethers');
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
@@ -22,8 +22,8 @@ const PUBLIC_STATS_URLS = [
   'https://fidesorigin.com/api/v1/public/stats',
 ];
 const PUBLIC_RISK_URLS = [
-  'https://api.fidesorigin.com/v1/public/risk-check',
-  'https://fidesorigin.com/api/v1/public/risk-check',
+  'https://api.fidesorigin.com/v1/public/risk-observation',
+  'https://fidesorigin.com/api/v1/public/risk-observation',
 ];
 const MAX_EVIDENCE_WINDOW_MS = 26 * 60 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
@@ -125,7 +125,8 @@ const PROJECTION_SQL = `
   -- name: database-projection
   ${VISIBILITY_CTE}, ranked_archive AS (
     -- Position in the complete archive, before removing any live overlaps.
-    SELECT address, (row_number() OVER (ORDER BY address COLLATE "C") - 1)::integer AS position
+    SELECT address, (row_number() OVER (ORDER BY address COLLATE "C") - 1)::integer AS position,
+      count(*) OVER () AS total
     FROM archive
   ), overlapping AS (
     SELECT jsonb_array_elements_text(manifest->'community'->'excluded') AS address FROM active
@@ -136,6 +137,54 @@ const PROJECTION_SQL = `
     SELECT array_agg(position ORDER BY position) AS positions
     FROM ranked_archive a
     WHERE NOT EXISTS (SELECT 1 FROM overlapping o WHERE o.address = a.address)
+  ), stored AS (
+    SELECT lower(address) AS address, address AS raw_address, risk_score,
+      COALESCE(NULLIF(tags::jsonb, 'null'::jsonb), '[]'::jsonb) AS tags
+    FROM address_risks WHERE chain = 'sepolia'
+  ), member_projection AS (
+    SELECT member.key, count(risk.address) AS copies,
+      bool_or(risk.raw_address = member.key) AS canonical,
+      bool_or(member.value->'sources' ? 'openSanctions') AS in_opensanctions,
+      bool_or(risk.risk_score IS NULL OR
+        risk.risk_score IS DISTINCT FROM (member.value->>'score')::numeric) AS wrong_score
+    FROM active
+    CROSS JOIN LATERAL jsonb_each(active.manifest->'members') AS member
+    LEFT JOIN stored risk ON risk.address = member.key
+    WHERE member.key ~ '^0x[0-9a-f]{40}$' AND member.key !~ '^0x0+$'
+    GROUP BY member.key
+  ), candidates AS (
+    SELECT DISTINCT review.address
+    FROM active
+    CROSS JOIN LATERAL jsonb_array_elements_text(active.manifest->'review_candidates') AS review(address)
+    WHERE review.address ~ '^0x[0-9a-f]{40}$' AND review.address !~ '^0x0+$'
+      AND NOT (active.manifest->'members' ? review.address)
+      AND NOT (COALESCE(active.manifest->'removed', '[]'::jsonb) ? review.address)
+      AND NOT (COALESCE(active.manifest->'pending_removals', '[]'::jsonb) ? review.address)
+  ), ranked AS (
+    SELECT address, row_number() OVER (ORDER BY address COLLATE "C") AS position,
+      count(*) OVER () AS total
+    FROM candidates
+  ), sample_keys AS (
+    SELECT address, position, false AS selected
+    FROM ranked_archive WHERE position IN (0, (total - 1) / 2, total - 1)
+    UNION ALL
+    SELECT address, position, true FROM ranked WHERE position IN (1, (total + 1) / 2, total)
+  ), samples AS (
+    SELECT position, selected, jsonb_build_object(
+      'address', sample.address,
+      'candidate', EXISTS (SELECT 1 FROM candidates c WHERE c.address = sample.address),
+      'historical', COALESCE(active.manifest->'risk_only', '[]'::jsonb) ? sample.address,
+      'excluded', COALESCE(active.manifest->'community'->'excluded', '[]'::jsonb) ? sample.address,
+      'member', CASE WHEN member IS NOT NULL THEN jsonb_build_object(
+        'sources', member->'sources', 'score', member->'score', 'review', member->'review') END,
+      'scam', EXISTS (SELECT 1 FROM stored risk WHERE risk.address = sample.address AND (
+        risk.tags ?| ARRAY['fraud','phishing','hack'] OR
+        (risk.tags ? 'scam' AND NOT (risk.tags ?| ARRAY['SCAM_SNIFFER','SCAM_SNIFFER_STATIC'])))),
+      'reports', (SELECT count(*) FROM address_reports report WHERE report.address = sample.address
+        AND report.chain = 'sepolia' AND report.status = 'confirmed')
+    ) AS evidence
+    FROM sample_keys sample CROSS JOIN active
+    CROSS JOIN LATERAL (SELECT active.manifest->'members'->sample.address AS member) m
   )
   SELECT
     (SELECT CASE WHEN cardinality(positions) >= 3 THEN ARRAY[
@@ -144,26 +193,36 @@ const PROJECTION_SQL = `
     count(*) FILTER (WHERE record_scope = 'live') AS live_projection_rows,
     count(*) FILTER (WHERE record_scope = 'historical_only') AS historical_projection_rows,
     count(*) FILTER (WHERE pending_unmatched AND record_scope IS NOT NULL) AS exposed_unmatched_rows,
-    count(*) FILTER (WHERE chain = 'sepolia' AND marked AND archive_fields AND NOT protected
-      AND record_scope IS NOT NULL AND projected_score > 0) AS active_scam_sniffer_rows,
-    count(*) FILTER (WHERE chain = 'sepolia' AND archive_fields AND risk_score = 75
-      AND record_scope IS NOT NULL AND projected_score <> 0) AS legacy_75_exposed_rows,
+    -- Only an empty, recomputed UNKNOWN is a clean zero. A NULL or malformed
+    -- factor must never grant the historical exemption to a marked 75.
+    count(*) FILTER (WHERE chain = 'sepolia' AND marked AND NOT protected
+      AND tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb
+      AND risk_score IS DISTINCT FROM 75
+      AND (risk_score = 0 AND risk_level = 'UNKNOWN' AND factors = '[]'::jsonb) IS NOT TRUE)
+      AS active_scam_sniffer_rows,
+    count(*) FILTER (WHERE chain = 'sepolia' AND risk_score = 75 AND (
+      (archive_fields AND record_scope IS NOT NULL AND projected_score <> 0)
+      OR (marked AND NOT protected AND tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb
+        AND archive_fields IS NOT TRUE)
+    )) AS legacy_75_exposed_rows,
     count(*) FILTER (WHERE chain = 'sepolia' AND archive_fields AND risk_score = 75
       AND record_scope IS NOT NULL AND projected_score = 0) AS legacy_75_archived_rows,
-    (SELECT CASE WHEN count(*) = count(DISTINCT lower(risk.address)) THEN count(*) END FROM address_risks risk
-      CROSS JOIN active
-      CROSS JOIN LATERAL jsonb_object_keys(active.manifest->'members') AS member(address)
-      WHERE risk.chain = 'sepolia' AND lower(risk.address) = member.address) AS member_rows,
-    (SELECT CASE WHEN count(*) = count(DISTINCT lower(risk.address)) THEN count(*) END FROM address_risks risk
-      CROSS JOIN active
-      CROSS JOIN LATERAL jsonb_array_elements_text(active.manifest->'review_candidates') AS review(address)
-      WHERE risk.chain = 'sepolia' AND lower(risk.address) = review.address) AS review_rows,
-    (SELECT count(*) FROM address_risks risk
-      CROSS JOIN active
-      CROSS JOIN LATERAL jsonb_each(active.manifest->'members') AS member
-      WHERE risk.chain = 'sepolia' AND lower(risk.address) = member.key
-        AND risk.risk_score IS DISTINCT FROM (member.value->>'score')::numeric)
-      AS member_score_mismatches
+    (SELECT count(*) FROM member_projection WHERE copies = 1 AND canonical) AS member_rows,
+    (SELECT count(*) FROM member_projection WHERE in_opensanctions) AS opensanctions_members,
+    (SELECT count(*) FROM candidates) AS review_candidates,
+    (SELECT count(*) FROM candidates JOIN stored USING (address)) AS review_rows,
+    (SELECT count(*) - count(DISTINCT address) FROM candidates JOIN stored USING (address))
+      AS review_duplicate_rows,
+    COALESCE((SELECT jsonb_agg(evidence ORDER BY position) FROM samples WHERE selected), '[]'::jsonb)
+      AS review_samples,
+    (SELECT jsonb_agg(evidence ORDER BY position) FROM samples WHERE NOT selected) AS archive_samples,
+    (SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name, 'weight', risk_weight,
+        'impact', risk_score_impact, 'min_reports', CASE WHEN name = 'reported_address'
+          THEN COALESCE(condition::jsonb->'min_reports', '1'::jsonb) END,
+        'scoped', name = 'sanctioned_list' AND
+          condition::jsonb = '{"source":"OFAC SDN"}'::jsonb))
+      FROM risk_rules WHERE is_active IS TRUE) AS scoring_rules,
+    (SELECT count(*) FROM member_projection WHERE copies > 0 AND wrong_score) AS member_score_mismatches
   FROM projected
 `;
 
@@ -251,7 +310,8 @@ function normalizeProjection(row) {
   return Object.fromEntries([
     'live_projection_rows', 'historical_projection_rows', 'exposed_unmatched_rows',
     'active_scam_sniffer_rows', 'legacy_75_exposed_rows', 'legacy_75_archived_rows',
-    'member_rows', 'review_rows', 'member_score_mismatches',
+    'member_rows', 'opensanctions_members', 'review_candidates', 'review_rows', 'review_duplicate_rows',
+    'member_score_mismatches',
   ].map(key => [key, integer(row[key])]));
 }
 
@@ -304,9 +364,13 @@ function validateProjection(release, projection) {
   check(projection.active_scam_sniffer_rows === 0, 'active_scam_sniffer_row');
   check(projection.legacy_75_exposed_rows === 0, 'legacy_75_exposed_row');
   check(projection.member_rows === release.member_count, 'member_projection_count');
-  // Publication signs and writes only formal members. A review candidate can
-  // already have an independent row but publication must never create one.
-  check(projection.review_rows <= release.review_count, 'review_projection_count');
+  check(projection.review_candidates === release.review_count, 'review_manifest_scope');
+  check(projection.opensanctions_members + projection.review_candidates === release.opensanctions_count,
+    'review_source_count');
+  // Candidates live in the manifest. Previously known addresses may already
+  // have an independent risk row, but publication need not create one.
+  check(projection.review_rows <= release.review_count && projection.review_duplicate_rows === 0,
+    'review_projection_count');
   check(projection.member_score_mismatches === 0, 'member_projection_score');
 }
 
@@ -397,21 +461,9 @@ async function readPublic(url, request) {
   return stats;
 }
 
-function validateArchiveDecision(sample, address, release, now) {
-  const code = 'public_archive_decision';
-  const s = sample.screening;
-  const context = { chain: release.chain, fields: { operation: 'screen' } };
-  check(matchesScope(sample, address, context) && sample.error_code == null &&
-    typeof s.decision_id === 'string' &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s.decision_id) &&
-    sample.known_address === true && s.known_address === true &&
-    [sample.tags, sample.risk_factors, s.sources, s.triggered_rule_ids].every(
-      items => Array.isArray(items) && items.length === 0
-    ) &&
-    s.action === 'review' && s.quality === 'valid' && s.degraded === false &&
-    s.list_status === 'no_match' && s.registry_flag === false && s.reason_codes.length === 1 &&
-    Array.isArray(s.covered_sources) && s.covered_sources.length === LIVE_SOURCES.length &&
-    LIVE_SOURCES.every(source => s.covered_sources.includes(source)), code);
+function validateSampleWindow(s, release, now, code) {
+  check(typeof s.decision_id === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s.decision_id), code);
   check(version(s.policy_version) && s.data_version === release.version &&
     s.block_number === release.block_number && s.block_hash === release.block_hash &&
     s.root === release.root, code);
@@ -427,15 +479,140 @@ function validateArchiveDecision(sample, address, release, now) {
     instant(release.activated_at) <= read && read <= now + MAX_CLOCK_SKEW_MS && read < expiry, code);
 }
 
-async function readPublicArchiveSample(url, address, request, {
-  release, clock,
+function validateArchiveDecision(sample, address, release, now) {
+  const code = 'public_archive_decision';
+  const s = sample.screening;
+  const context = { chain: release.chain, fields: { operation: 'screen' } };
+  check(matchesScope(sample, address, context) && sample.error_code == null &&
+    sample.known_address === true && s.known_address === true &&
+    [sample.tags, sample.risk_factors, s.sources, s.triggered_rule_ids].every(
+      items => Array.isArray(items) && items.length === 0
+    ) &&
+    s.action === 'review' && s.quality === 'valid' && s.degraded === false &&
+    s.list_status === 'no_match' && s.registry_flag === false && s.reason_codes.length === 1 &&
+    Array.isArray(s.covered_sources) && s.covered_sources.length === LIVE_SOURCES.length &&
+    LIVE_SOURCES.every(source => s.covered_sources.includes(source)), code);
+  validateSampleWindow(s, release, now, code);
+}
+
+function sameSet(actual, expected) {
+  return Array.isArray(actual) && actual.length === expected.length &&
+    expected.every(name => actual.includes(name));
+}
+
+function validateScreening(sample, { address, member }, release, now) {
+  const s = sample.screening;
+  check(sample.error_code == null && matchesScope(sample, address, {
+    chain: release.chain, fields: { operation: 'screen' },
+  }), 'public_sample_scope');
+  validateSampleWindow(s, release, now, 'public_sample_evidence');
+  check(s.quality === 'valid' && s.degraded === false && s.registry_flag === Boolean(member) &&
+    sameSet(s.covered_sources, LIVE_SOURCES) && sameSet(s.sources, member?.sources ?? []) &&
+    // The stored projection must match exactly. Public screening can add
+    // independent factors, so dailyScreening uses the member score as a floor.
+    (!member || sample.risk_score >= member.score), 'public_sample_evidence');
+}
+
+function expectedReportScore(count, rule) {
+  if (!rule) return 0;
+  const minimum = rule.min_reports ?? 1;
+  check(Number.isInteger(minimum) && minimum > 0, 'public_sample_rules');
+  return count >= minimum ? Math.min(count * rule.impact, 100) * rule.weight : 0;
+}
+
+function validateFactors(sample, probe, rules) {
+  const s = sample.screening;
+  const factors = sample.risk_factors;
+  const ids = s.triggered_rule_ids;
+  check(Array.isArray(factors) && factors.every(factor =>
+    typeof factor?.name === 'string' && factor.name.length > 0 &&
+    Number.isFinite(factor.weight) && factor.weight > 0 && factor.weight <= 1 &&
+    Number.isFinite(factor.score) && factor.score > 0 && factor.score <= 100 * factor.weight + 1e-12),
+  'public_sample_factors');
+  const names = new Set(factors.map(f => f.name));
+  const signal = names.has('registry_risk_signal');
+  const sanctioned = names.has('sanctioned_list');
+  const registryRule = rules.get('sanctioned_list');
+  const attributed = !registryRule?.scoped || (s.list_status === 'match' && s.sources.includes('ofac'));
+  const reportScore = expectedReportScore(probe.reports, rules.get('reported_address'));
+  // A registry signal without OFAC attribution is not a triggered rule.
+  // A database fallback is never valid for the required non-degraded read.
+  check(names.size === factors.length && !names.has('database_risk_signal') &&
+    sanctioned === (s.registry_flag && attributed) && signal === (s.registry_flag && !attributed) &&
+    names.has('scam_list') === probe.scam &&
+    names.has('reported_address') === (reportScore > 0) &&
+    s.known_address === (probe.historical || s.registry_flag || names.has('scam_list') || names.has('reported_address')) &&
+    Math.min(100, factors.reduce((sum, factor) => sum + factor.score, 0)) === sample.risk_score &&
+    Array.isArray(ids) && ids.length === factors.length - Number(signal) &&
+    ids.every(Number.isSafeInteger) && new Set(ids).size === ids.length,
+  'public_sample_factors');
+  // Transaction and age scores vary at read time. Recompute only the list
+  // and report factors supported by this database snapshot.
+  for (const factor of factors) {
+    const reserved = factor.name === 'registry_risk_signal';
+    const rule = reserved ? registryRule : rules.get(factor.name);
+    check(rule && factor.weight === rule.weight && (reserved || ids.includes(rule.id)),
+      'public_sample_factors');
+    if (rule === registryRule || rule.name === 'scam_list') {
+      check(factor.score === Math.min(100, Math.min(rule.impact, 100) * rule.weight), 'public_sample_factors');
+    } else if (rule.name === 'reported_address') {
+      check(factor.score === reportScore, 'public_sample_factors');
+    }
+  }
+  const score = sample.risk_score;
+  const level = !factors.length ? 'UNKNOWN' : score >= 95 ? 'CRITICAL' :
+    score >= 80 ? 'HIGH' : score >= 50 ? 'MEDIUM' : 'LOW';
+  check(sample.risk_level === level, 'public_archive_score');
+  return signal;
+}
+
+function screeningProbes(archive, projection, reviewCount) {
+  const samples = projection.review_samples;
+  const retained = projection.archive_samples;
+  check(Array.isArray(samples) && samples.length === Math.min(3, reviewCount) &&
+    new Set(samples.map(row => row?.address)).size === samples.length, 'review_sample_count');
+  check(Array.isArray(retained) && retained.length === 3 &&
+    new Set(retained.map(row => row?.address)).size === 3 &&
+    retained.every(row => row?.historical !== row?.excluded), 'archive_sample_scope');
+  check(samples.every(row => row?.candidate === true), 'review_sample_scope');
+  const probes = new Map();
+  for (const row of [...retained, ...samples]) {
+    check(typeof row?.address === 'string' && /^0x[0-9a-f]{40}$/.test(row.address) &&
+      !/^0x0+$/.test(row.address) &&
+      Number.isSafeInteger(row.reports) && row.reports >= 0 &&
+      [row.historical, row.excluded, row.candidate, row.scam].every(v => typeof v === 'boolean'),
+    'review_sample_scope');
+    const m = row.member;
+    check(row.excluded ? !row.candidate && !row.historical && typeof m?.review === 'boolean' &&
+      Number.isInteger(m.score) && m.score >= 0 && m.score <= 100 &&
+      Array.isArray(m.sources) && m.sources.length > 0 && new Set(m.sources).size === m.sources.length &&
+      m.sources.every(name => LIVE_SOURCES.includes(name)) : m === null, 'archive_sample_scope');
+    const overlap = probes.get(row.address);
+    check(!overlap || isDeepStrictEqual(overlap, row), 'review_sample_scope');
+    probes.set(row.address, row);
+  }
+  // Preserve the three pure, zero-score controls even if a fixed position
+  // in the full archive also has independent live or candidate evidence.
+  for (const address of archive) {
+    const existing = probes.get(address);
+    check(!existing || (existing.historical && !existing.candidate && !existing.scam && !existing.reports),
+      'archive_sample_scope');
+    probes.set(address, { address, historical: true, pure: true });
+  }
+  return [...probes.values()];
+}
+
+async function readPublicSample(url, probe, request, release, rules, {
+  clock,
   attempts = PUBLIC_SCOPE_ATTEMPTS,
   retryDelay = PUBLIC_SCOPE_RETRY_MS,
 } = {}) {
+  const { address, historical, member, candidate } = probe;
   const target = new URL(url);
   target.searchParams.set('address', address);
   target.searchParams.set('chain', 'sepolia');
   target.searchParams.set('operation', 'screen');
+  target.searchParams.set('read_only', 'true');
   let sample;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     let response;
@@ -456,6 +633,7 @@ async function readPublicArchiveSample(url, address, request, {
       continue;
     }
     check(response.status === 200, 'public_archive_unavailable');
+    check(response.headers?.get('X-FidesOrigin-Read-Only') === 'true', 'public_read_only_unconfirmed');
     sample = await response.json();
     // The audit workflow starts on the merge commit while backend and gateway
     // deployments can still be rolling. Wait only for the additive field or a
@@ -467,15 +645,36 @@ async function readPublicArchiveSample(url, address, request, {
     break;
   }
   check(sample && typeof sample === 'object', 'public_archive_invalid');
-  check(sample.record_scope === 'historical_only', 'public_archive_scope');
-  check(sample.risk_score === 0 && sample.risk_level === 'UNKNOWN', 'public_archive_score');
+  if (probe.pure || (historical && !candidate && !sample.risk_factors?.length)) {
+    check(sample.record_scope === 'historical_only', 'public_archive_scope');
+    check(sample.risk_score === 0 && sample.risk_level === 'UNKNOWN', 'public_archive_score');
+  }
   const screening = sample.screening;
   check(screening && screening.community_scope === 'historical_only' &&
-    screening.community_listed === true &&
+    screening.community_listed === historical &&
     Array.isArray(screening.reason_codes) &&
-    screening.reason_codes.includes('scam_sniffer_historical'), 'public_archive_membership');
-  validateArchiveDecision(sample, address, release, clock());
-  return sample;
+    screening.reason_codes.includes('scam_sniffer_historical') === historical, 'public_archive_membership');
+  if (probe.pure) {
+    validateArchiveDecision(sample, address, release, clock());
+    return screening.policy_version;
+  }
+  validateScreening(sample, probe, release, clock());
+  const signal = validateFactors(sample, probe, rules);
+  const review = candidate || (member && (member.review ||
+    !member.sources.some(name => name === 'ofac' || name === 'hmt')));
+  const high = !member && sample.risk_score >= 80;
+  const reasons = [
+    ...(historical ? ['scam_sniffer_historical'] : []),
+    ...(review ? ['source_review_required'] : []),
+    ...(signal ? ['registry_risk_signal'] : []),
+    ...(high ? ['high_risk_score'] : []),
+  ];
+  check(sample.record_scope !== undefined &&
+    screening.list_status === (review ? 'unknown' : member ? 'match' : 'no_match') &&
+    sameSet(screening.reason_codes, reasons) &&
+    screening.action === (member || high ? 'block' : 'review'),
+  review ? 'public_review_status' : 'public_sample_evidence');
+  return screening.policy_version;
 }
 
 function fingerprintArchive(rows, sampleIndices) {
@@ -571,8 +770,8 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
     official_list_addresses, review_required_addresses, ...other }) => other);
   check(isDeepStrictEqual(comparable[0], comparable[1]), 'public_routes_disagree');
 
-  // SQL never returns addresses. Resolve positions against the independently
-  // downloaded full list and require both hashes before querying any sample.
+  // Resolve the pure controls against the independently downloaded archive.
+  // Both its pinned hash and the release membership hash must match.
   const indices = database.projection[0].archive_sample_indices;
   check(Array.isArray(indices) && indices.length === 3 && indices.every((index, i) =>
     Number.isSafeInteger(index) && index >= 0 && index < ARCHIVE_COUNT && (!i || indices[i - 1] < index)
@@ -583,12 +782,17 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
   check(Array.isArray(source.samples) && source.samples.length === 3 && new Set(source.samples).size === 3 &&
     source.samples.every(address => typeof address === 'string' && /^0x[0-9a-f]{40}$/.test(address) &&
       !/^0x0+$/.test(address)), 'archive_source_invalid');
-  const archiveSamples = await Promise.all(PUBLIC_RISK_URLS.flatMap(url =>
-    source.samples.map(address => readPublicArchiveSample(url, address, request, {
-      release, clock,
-      attempts: publicRetryAttempts, retryDelay: publicRetryDelay,
+  const probes = screeningProbes(source.samples, database.projection[0], release.review_count);
+  const active = database.projection[0].scoring_rules;
+  check(Array.isArray(active), 'public_sample_rules');
+  const rules = new Map(active.map(rule => [rule.name, rule]));
+  check(rules.size === active.length && rules.has('sanctioned_list') && rules.has('scam_list'),
+    'public_sample_rules');
+  const policies = await Promise.all(PUBLIC_RISK_URLS.flatMap(url =>
+    probes.map(probe => readPublicSample(url, probe, request, release, rules, {
+      clock, attempts: publicRetryAttempts, retryDelay: publicRetryDelay,
     }))));
-  check(new Set(archiveSamples.map(sample => sample.screening.policy_version)).size === 1, 'public_policy_mismatch');
+  check(new Set(policies).size === 1, 'public_policy_mismatch');
 
   const chain = await verifyChain(release, readPairOperation, read);
   const checkedAt = clock();
@@ -617,8 +821,13 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
       sha256: ARCHIVE_SHA256,
       source_verified: true,
     },
-    database: { ...projection, review_candidates: release.review_count, ...unmatched },
-    public: { routes: stats.length, consistent: true, archive_samples: archiveSamples.length },
+    database: { ...projection, ...unmatched },
+    public: {
+      routes: stats.length, consistent: true,
+      archive_samples: source.samples.length * PUBLIC_RISK_URLS.length,
+      review_samples: database.projection[0].review_samples.length * PUBLIC_RISK_URLS.length,
+      unique_observations: policies.length,
+    },
     chain,
   };
 }
