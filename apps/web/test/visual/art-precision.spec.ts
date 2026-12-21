@@ -1,5 +1,6 @@
 import publicStats from './stats-sample';
 import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 // Measure real decoded render sizes at each supported density and orientation.
 
@@ -144,9 +145,31 @@ test('art precision: reduced motion keeps an interactive, static poster until re
   page,
 }) => {
   const video: string[] = [];
+  const recoveries: string[] = [];
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  // The local static server does not send the deployment's media policy.
+  const config = JSON.parse(await readFile('vercel.json', 'utf8'));
+  const headers: { key: string; value: string }[] = config.headers.flatMap(
+    (rule: { headers: unknown[] }) => rule.headers
+  );
+  const policy = headers.find((h) => h.key === 'Content-Security-Policy')!.value;
+  await page.route('**/', async (route) => {
+    if (!route.request().isNavigationRequest()) return route.continue();
+    const response = await route.fetch();
+    const headers = response.headers();
+    await route.fulfill({
+      response,
+      headers: {
+        ...headers,
+        'content-security-policy': headers['content-security-policy'] || policy,
+      },
+    });
+  });
   page.on('request', (request) => {
-    if (/mechanism\.(webm|mp4)/.test(request.url())) video.push(request.url());
+    if (/mechanism\.(webm|mp4)/.test(request.url())) {
+      video.push(request.url());
+      if (request.resourceType() === 'fetch') recoveries.push(request.url());
+    }
   });
   await page.goto('/', { waitUntil: 'networkidle' });
   const play = page.getByRole('button', { name: 'Play assembly' });
@@ -168,8 +191,8 @@ test('art precision: reduced motion keeps an interactive, static poster until re
   await expect(film).toHaveCSS('opacity', '0');
   const poster = await frame(canvas);
   await play.click();
-  // Native players can fetch outside Playwright's network events. Verify the
-  // selected media, advancing decoded video and visible pixels independently.
+  // Some native players request the media outside Playwright's network
+  // events. Check the actual source, advancing decoder and visible pixels.
   await expect
     .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentSrc))
     .toMatch(/\/studio\/mechanism\.(mp4|webm)$/);
@@ -214,4 +237,10 @@ test('art precision: reduced motion keeps an interactive, static poster until re
   await expect(pause).toBeVisible();
   await expect(film).toHaveCSS('opacity', '1');
   await expect.poll(frame).not.toBe(poster);
+  await expect
+    .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(0.2);
+  const again = await frame();
+  await expect.poll(frame).not.toBe(again);
+  expect(recoveries.length).toBeLessThanOrEqual(1);
 });

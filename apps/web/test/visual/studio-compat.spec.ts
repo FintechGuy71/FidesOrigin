@@ -1,6 +1,83 @@
 import { test, expect } from '@playwright/test';
 import { readdir } from 'node:fs/promises';
 
+test('assembly can be cancelled while loading and a late error cannot replace a new play', async ({
+  page,
+}) => {
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const button = page.locator('.origin-play');
+  const film = page.locator('.origin-film');
+  await film.evaluate((v: HTMLVideoElement) => {
+    const play = v.play.bind(v);
+    v.play = () =>
+      new Promise<void>((_, reject) => {
+        v.play = play;
+        v.addEventListener(
+          'reject-first-play',
+          () => reject(new DOMException('Bad movie', 'NotSupportedError')),
+          { once: true }
+        );
+      });
+  });
+  await button.click();
+  await expect(button).toHaveText('Cancel load');
+  await button.click();
+  await expect(button).toHaveText('Play assembly');
+  await expect(film).toHaveCSS('opacity', '0');
+  await button.click();
+  await expect(button).toHaveText('Pause');
+  const original = await film.evaluate((v: HTMLVideoElement) => v.src);
+  await film.dispatchEvent('reject-first-play');
+  await expect
+    .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(0.55);
+  await button.click();
+  await expect(button).toHaveText('Resume');
+  await film.evaluate((v: HTMLVideoElement) => {
+    Object.defineProperty(v, 'error', { value: { code: 3 } });
+    v.dispatchEvent(new Event('error'));
+  });
+  await expect(button).toHaveText('Resume');
+  expect(await film.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  expect(original).toMatch(/mechanism\.(mp4|webm)$/);
+});
+
+test('a failed movie falls back once and keeps the original poster until an explicit retry', async ({
+  page,
+}) => {
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const film = page.locator('.origin-film');
+  const button = page.locator('.origin-play');
+  await film.evaluate((v: HTMLVideoElement) => {
+    const play = v.play.bind(v);
+    const canPlayType = v.canPlayType.bind(v);
+    v.canPlayType = () => 'probably' as const;
+    const attempts: string[] = [];
+    v.play = () => {
+      attempts.push(new URL(v.src).pathname);
+      v.dataset.attempts = attempts.join(',');
+      if (attempts.length === 2) {
+        v.play = play;
+        v.canPlayType = canPlayType;
+      }
+      return Promise.reject(new DOMException('Bad movie', 'NotSupportedError'));
+    };
+  });
+  await button.click();
+  await expect(button).toHaveText('Retry animation');
+  await expect(film).toHaveAttribute(
+    'data-attempts',
+    '/studio/mechanism.mp4,/studio/mechanism.webm'
+  );
+  await expect(page.locator('.origin-field-canvas')).toHaveCSS('opacity', '1');
+  await expect(film).toHaveCSS('opacity', '0');
+  await button.click();
+  await expect(button).toHaveText('Pause');
+  await expect
+    .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(0.55);
+});
+
 // Simulate a device that does not advertise AVIF even when CI has the codec.
 test.describe('native picture fallback', () => {
   test.use({ javaScriptEnabled: false });

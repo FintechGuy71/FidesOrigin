@@ -2,14 +2,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { SEPOLIA_CHAIN_ID } from '@/lib/deployment';
+import { assemblyPlayer, type AssemblyState } from '@/lib/assembly-player';
 import { HeroFieldArt } from '@/components/art/HeroFieldArt';
 import type { Locale } from '@/i18n/locales';
 
+const cancel = { en: 'Cancel load', cn: '取消加载', tw: '取消載入', jp: '読み込みを中止' };
 const controls = {
-  en: ['Play assembly', 'Pause', 'Resume', 'Replay', 'Animation unavailable'],
-  cn: ['播放拆解', '暂停', '继续', '重播', '动画暂时不可用'],
-  tw: ['播放拆解', '暫停', '繼續', '重播', '動畫暫時無法播放'],
-  jp: ['分解を見る', '一時停止', '再開', 'もう一度', '動画を再生できません'],
+  en: ['Play assembly', 'Pause', 'Resume', 'Replay', 'Retry animation'],
+  cn: ['播放拆解', '暂停', '继续', '重播', '重新加载动画'],
+  tw: ['播放拆解', '暫停', '繼續', '重播', '重新載入動畫'],
+  jp: ['分解を見る', '一時停止', '再開', 'もう一度', '動画を再読み込み'],
 };
 const example = { en: 'Example', cn: '示例', tw: '範例', jp: '例' };
 const transfer = { en: 'Send 50', cn: '转出 50 枚', tw: '轉出 50 枚', jp: '50 枚を送金' };
@@ -43,7 +45,8 @@ export default function OriginField({ lang }: { lang: Locale }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const playback = useRef<HTMLVideoElement>(null);
-  const [state, setState] = useState<'idle' | 'playing' | 'paused' | 'ended' | 'error'>('idle');
+  const player = useRef<ReturnType<typeof assemblyPlayer> | null>(null);
+  const [state, setState] = useState<AssemblyState>('idle');
   const [play, pause, resume, replay, error] = controls[lang];
 
   useEffect(() => {
@@ -56,28 +59,19 @@ export default function OriginField({ lang }: { lang: Locale }) {
     let disposed = false;
     // Some native players advance the clock without exposing pixels from a
     // hidden video to drawImage. Let the browser composite the movie directly.
-    const start = () => setState('playing');
-    const stop = () => {
-      setState(
-        film.error ? 'error' : film.ended ? 'ended' : film.readyState >= 2 ? 'paused' : 'idle'
-      );
-    };
-    const fail = () => setState('error');
+    const assembly = assemblyPlayer(film, setState);
+    player.current = assembly;
     const hide = () => {
-      if (document.hidden) film.pause();
+      if (document.hidden) assembly.pause();
     };
     const observer =
       typeof IntersectionObserver === 'undefined'
         ? null
         : new IntersectionObserver(([entry]) => {
-            if (!entry.isIntersecting) film.pause();
+            if (!entry.isIntersecting) assembly.pause();
           });
     observer?.observe(canvas);
     document.addEventListener('visibilitychange', hide);
-    film.addEventListener('playing', start);
-    film.addEventListener('pause', stop);
-    film.addEventListener('ended', stop);
-    film.addEventListener('error', fail);
     // Also cover client-side navigation, where the inline script may not run.
     const drawPoster = () => {
       const ready = () => {
@@ -94,28 +88,12 @@ export default function OriginField({ lang }: { lang: Locale }) {
       still.removeEventListener('load', drawPoster);
       observer?.disconnect();
       document.removeEventListener('visibilitychange', hide);
-      film.removeEventListener('playing', start);
-      film.removeEventListener('pause', stop);
-      film.removeEventListener('ended', stop);
-      film.removeEventListener('error', fail);
-      film.pause();
+      player.current = null;
+      assembly.dispose();
     };
   }, []);
 
-  const toggle = () => {
-    const film = playback.current;
-    if (!film) return;
-    if (!film.paused) return film.pause();
-    // Request the 120-frame studio sequence only on an explicit play gesture.
-    if (!film.src)
-      film.src = film.canPlayType('video/mp4; codecs="avc1.64001f"')
-        ? '/studio/mechanism.mp4'
-        : '/studio/mechanism.webm';
-    film.play().catch((reason) => {
-      if (reason.name !== 'AbortError') setState('error');
-    });
-  };
-
+  const toggle = () => player.current?.toggle();
   const moving = state === 'playing' || state === 'paused';
   return (
     <div className="origin-field">
@@ -190,19 +168,29 @@ export default function OriginField({ lang }: { lang: Locale }) {
       </div>
       <div className="origin-key">
         <HeroFieldArt lang={lang} />
-        <button className="origin-play" type="button" onClick={toggle} disabled={state === 'error'}>
+        <button className="origin-play" type="button" onClick={toggle}>
           <svg viewBox="0 0 20 20" aria-hidden="true" fill="currentColor">
-            <path d={state === 'playing' ? 'M5 4h3v12H5zm7 0h3v12h-3z' : 'M5 3.5v13l11-6.5Z'} />
+            <path
+              d={
+                state === 'loading'
+                  ? 'M5 5h10v10H5z'
+                  : state === 'playing'
+                    ? 'M5 4h3v12H5zm7 0h3v12h-3z'
+                    : 'M5 3.5v13l11-6.5Z'
+              }
+            />
           </svg>
-          {state === 'idle'
-            ? play
-            : state === 'playing'
-              ? pause
-              : state === 'paused'
-                ? resume
-                : state === 'ended'
-                  ? replay
-                  : error}
+          {state === 'loading'
+            ? cancel[lang]
+            : state === 'idle'
+              ? play
+              : state === 'playing'
+                ? pause
+                : state === 'paused'
+                  ? resume
+                  : state === 'ended'
+                    ? replay
+                    : error}
         </button>
       </div>
     </div>
