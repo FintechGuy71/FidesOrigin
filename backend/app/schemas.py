@@ -175,8 +175,11 @@ class BatchRiskCheckResultItem(BaseResponse):
 
     index: int = Field(ge=0)
     error_code: Literal["timeout", "evaluation_failed", "invalid_address"] | None = None
-    record_scope: Literal["live", "historical_only"] = Field(
-        description="Whether this result contains current evidence or only a historical archive hit.",
+    evaluation_status: Literal["completed", "invalid", "unavailable"] = Field(
+        description="Completion of this item. A completed evaluation still requires evidence checks.",
+    )
+    record_scope: Literal["live", "historical_only", "unavailable"] = Field(
+        description="Provenance of a completed result, or unavailable for any item error.",
     )
     screening: ScreeningDecision
     address: str

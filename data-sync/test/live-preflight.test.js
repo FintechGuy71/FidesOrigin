@@ -128,8 +128,12 @@ test('a manual preview uses a public endpoint and receives no shared Redis or RP
 test('the live job reserves 15 minutes for setup, tests and archive upload', () => {
   const job = Number(workflow.match(/^    timeout-minutes: (\d+)/m)[1]);
   const steps = [...workflow.matchAll(/^        timeout-minutes: (\d+)/gm)].map(match => Number(match[1]));
-  assert.deepEqual(steps, [1, 3, 27, 30, 8, 2]);
-  assert.equal(job - steps.reduce((sum, limit) => sum + limit, 0), 15);
+  const [redisSetup, ...publication] = steps;
+  assert.match(workflow, /id: redis\s+timeout-minutes: 4\s+run: node scripts\/redis-runner.cjs start/);
+  assert.equal(redisSetup, 4);
+  assert.deepEqual(publication, [1, 3, 27, 30, 8, 2]);
+  assert.equal(job - publication.reduce((sum, limit) => sum + limit, 0), 15);
+  assert.ok(job - steps.reduce((sum, limit) => sum + limit, 0) >= 11);
 });
 
 test('an empty database error or a missing write receipt cannot pass a live job', async t => {

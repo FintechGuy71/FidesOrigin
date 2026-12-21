@@ -146,6 +146,12 @@ Chainalysis 是可选的独立交叉核验。仅在授权范围内交付[完整�
 
 激活后，公开验收按本轮名单选取官方及社区样本，历史参考地址按当前归属核对。逐个校验 `screening.v1` 的地址、链、分数字符串、决策摘要、来源、版本、根、区块号及哈希、操作和禁止放行的依据。摘要用于检查内容一致性，不能证明签署权。
 
+**只读完整性核对**
+
+在仓库的 `data-sync` 目录运行 `node --test test/screening-integrity-audit.test.js`，仅使用离线样本。数据库兼容作业另外运行 `node scripts/check-screening-integrity.cjs`，只接受本机一次性 `sync_test`，以临时表核验正式成员、待复核候选、来源摘要和与后端共用的异常案例。两项测试都不需要生产凭据。
+
+线上 `Screening integrity audit` 只读有效版本和汇总，不写入候选或清理历史。按[运维手册](../docs/SCREENING_OPERATIONS.md)解释原始行数、历史空行、异常新行和公开发布数。缺少证据时不能推定零异常。
+
 **故障恢复**
 
 - 每轮查看 `logs/sync-<run_id>.json` 的输入与去重数、各源健康状态、Chainalysis 缺口、下架结果、实际写库计数、各阶段差异及读取错误。验收须在 `runtimeVerification.checks` 中分别确认 chain 与 public 未跳过且通过。`null` 表示未获数据。工件按运行编号上传，只含获准的统计字段，排除原始地址和报错文本。

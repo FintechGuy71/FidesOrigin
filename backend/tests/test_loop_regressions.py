@@ -473,9 +473,9 @@ async def test_websocket_event_type_filtering() -> None:
 
 @pytest.mark.asyncio
 async def test_legacy_stream_never_alerts_on_the_imported_archive_score(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, db_session: AsyncSession
 ) -> None:
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock
 
     from app.controllers import monitor
     from app.core import security
@@ -490,15 +490,34 @@ async def test_legacy_stream_never_alerts_on_the_imported_archive_score(
         risk_level="MEDIUM",
         status="CONFIRMED",
     )
-    container = MagicMock()
-    container.get_address_repository.return_value.get_by_address = AsyncMock(return_value=row)
-    monkeypatch.setattr(monitor, "get_container", lambda: container)
+    empty = "0x" + "43" * 20
+    conflict = "0x" + "ab" * 20
+    db_session.add_all(
+        [
+            row,
+            AddressRisk(address=empty, chain="ethereum", risk_level="LOW"),
+            AddressRisk(
+                address=conflict, chain="ethereum", tags=["SCAM_SNIFFER", "scam"], risk_score=75
+            ),
+            AddressRisk(address="0x" + "AB" * 20, chain="ethereum", tags=["fraud"], risk_score=90),
+        ]
+    )
+    await db_session.commit()
     monkeypatch.setattr(security, "verify_api_key_record", AsyncMock(return_value=APIKey(id=701)))
     ws = FakeWebSocket([json.dumps({"type": "auth", "api_key": "synthetic"})])
-    await monitor.monitor_stream(ws, VALID_ADDRESS, 0.0, AsyncSession(), WebSocketManager())
-    first = ws.sent[1]["data"]
+    await monitor.monitor_stream(
+        ws, f"{conflict},{VALID_ADDRESS},{empty}", 0.0, db_session, WebSocketManager()
+    )
+    assert len(ws.sent) == 3
+    error = ws.sent[1]["data"]
+    assert isinstance(error, dict) and error["event"] == "error"
+    assert error["reason"] == "address_record_conflict" and error["index"] == 0
+    assert "risk_score" not in error and "address" not in error
+    first = ws.sent[2]["data"]
     assert isinstance(first, dict) and first["event"] == "initial_risk"
     assert first["risk_score"] == 0 and first["risk_level"] == "UNKNOWN"
+    assert first["record_scope"] == "historical_only"
+    await db_session.refresh(row)
     assert row.risk_score == 75
 
 
@@ -513,7 +532,7 @@ async def test_subscribe_and_partial_update_preserve_protocol_state(monkeypatch:
         return APIKey(id=701)
 
     class EmptyRepository:
-        async def get_by_address(self, _address: str) -> None:
+        async def get_visible_by_address(self, _address: str) -> None:
             return None
 
     class Container:

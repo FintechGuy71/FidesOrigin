@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import worker, { dispatch, WAKES, WORKER_TRIGGER } from './worker.mjs';
 
@@ -11,7 +14,60 @@ const repository = 'FintechGuy71/FidesOrigin';
 const env = { GITHUB_REPOSITORY: repository, GITHUB_TOKEN: 'test-token' };
 const afterAllWakes = Date.parse('2026-12-19T14:18:00Z');
 
-test('the Worker mirrors the eight approved daily wakes behind one free-plan trigger', () => {
+function runManual(args, time = '2026-12-21T08:16:59.999Z') {
+  // Execute the real CLI with isolated bindings. Capture its outbound JSON at the fetch boundary.
+  const setup = `
+    Date.now = () => ${Date.parse(time)};
+    globalThis.fetch = async (_url, { body }) => {
+      console.log(body);
+      return { status: 204 };
+    };`;
+  const cli = fileURLToPath(new URL('./run-wake.mjs', import.meta.url));
+  return spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(setup), cli, ...args],
+    { encoding: 'utf8', env, timeout: 5000 });
+}
+
+test('the manual runner rehearses by default, only --live requests a live wake and both identify the source', () => {
+  for (const [flags, rehearsal] of [[[], true], [['--live'], false]]) {
+    const result = runManual(['17 7 * * *', ...flags]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout.split(/\r?\n/)[0]), {
+      event_type: 'daily-wake',
+      client_payload: { cron: '17 7 * * *', scheduled_at: '2026-12-21T07:17:00.000Z', source: 'manual', rehearsal },
+    });
+  }
+});
+
+test('invalid flags and missing, future or closed manual slots exit with a clear error before dispatch', () => {
+  for (const [args, time, reason] of [
+    [[], undefined, /usage/],
+    [['17 7 * * *', 'false'], undefined, /usage/],
+    [['17 7 * * *', '--live', '--live'], undefined, /usage/],
+    [['53 7 * * *'], undefined, /usage/],
+    [['17 7 * * *', '--live'], '2026-12-21T07:16:59Z', /before its nominal minute/],
+    [['17 7 * * *', '--live'], '2026-12-21T08:17:00Z', /window/],
+    [['17 14 * * *'], '2026-12-21T15:17:00Z', /window/],
+  ]) {
+    const result = runManual(args, time);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, reason);
+    assert.doesNotMatch(result.stderr, /test-token/);
+  }
+});
+
+test('deployment binds only the intended repository and four Cron Triggers, with no public endpoint', () => {
+  const config = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.deepEqual(config.vars, { GITHUB_REPOSITORY: repository });
+  assert.deepEqual(config.triggers.crons, ['18 7-14 * * *', '53 7 * * *', '47 8 * * *', '17 9 * * *']);
+  assert.equal(config.workers_dev, false);
+  assert.equal(config.preview_urls, false);
+  assert.equal(config.routes, undefined);
+  assert.equal(config.route, undefined);
+  assert.equal(worker.fetch, undefined);
+});
+
+test('the Worker mirrors the eight approved daily wakes behind one range trigger', () => {
   assert.deepEqual(
     [...WAKES.keys()],
     wakes.map((wake) => wake.cron)
@@ -24,7 +80,8 @@ test('the Worker mirrors the eight approved daily wakes behind one free-plan tri
 });
 
 test('each scheduled trigger sends only its approved nominal wake', async (t) => {
-  t.mock.method(Date, 'now', () => afterAllWakes);
+  let scheduledTime;
+  t.mock.method(Date, 'now', () => scheduledTime + 2000);
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     requests.push({ url, init });
@@ -33,20 +90,44 @@ test('each scheduled trigger sends only its approved nominal wake', async (t) =>
 
   for (const cron of WAKES.keys()) {
     const hour = cron.split(' ')[1].padStart(2, '0');
-    await worker.scheduled(
-      { cron: WORKER_TRIGGER, scheduledTime: Date.parse(`2026-12-19T${hour}:18:00Z`) },
-      env
-    );
+    const scheduled_at = `2026-12-19T${hour}:18:00.000Z`;
+    scheduledTime = Date.parse(scheduled_at);
+    await worker.scheduled({ cron: WORKER_TRIGGER, scheduledTime }, env);
     const request = requests.at(-1);
     assert.equal(request.url, `https://api.github.com/repos/${repository}/dispatches`);
     assert.equal(request.init.method, 'POST');
+    assert.equal(request.init.redirect, 'error');
     assert.equal(request.init.headers.authorization, 'Bearer test-token');
     assert.deepEqual(JSON.parse(request.init.body), {
       event_type: 'daily-wake',
-      client_payload: { cron, rehearsal: false },
+      client_payload: { cron, scheduled_at, source: 'cloudflare-worker', rehearsal: false },
     });
   }
   assert.equal(requests.length, 8);
+});
+
+test('screening slots send only the original trigger, time and source to the read-only workflows', async (t) => {
+  const requests = [];
+  let now;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    return { status: 204 };
+  });
+  for (const [cron, time, event_type] of [
+    ['53 7 * * *', '07:53', 'screening-watch'],
+    ['47 8 * * *', '08:47', 'screening-watch'],
+    ['17 9 * * *', '09:17', 'screening-window-close'],
+  ]) {
+    const scheduled_at = '2026-12-21T' + time + ':00.000Z';
+    const scheduledTime = Date.parse(scheduled_at);
+    now = scheduledTime + 30000;
+    await worker.scheduled({ cron, scheduledTime }, env);
+    assert.deepEqual(requests.at(-1), {
+      event_type, client_payload: { cron, scheduled_at, source: 'cloudflare-worker' },
+    });
+  }
+  assert.equal(requests.length, 3);
 });
 
 test('a wake cannot be created before its nominal minute', async (t) => {
@@ -56,22 +137,79 @@ test('a wake cannot be created before its nominal minute', async (t) => {
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('a delayed Worker invocation keeps the latest elapsed nominal wake', async (t) => {
-  t.mock.method(Date, 'now', () => Date.parse('2026-12-19T15:01:00Z'));
+test('only the original UTC slot can send, including delayed invocations up to its exclusive deadline', async (t) => {
+  let now;
+  t.mock.method(Date, 'now', () => now);
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
     requests.push(JSON.parse(init.body));
     return { status: 204 };
   });
 
-  for (const [scheduledTime, cron] of [
-    ['2026-12-19T07:19:00Z', '17 7 * * *'],
-    ['2026-12-19T08:01:00Z', '17 7 * * *'],
-    ['2026-12-19T15:01:00Z', '17 14 * * *'],
+  for (const [cron, start, end] of [
+    [WORKER_TRIGGER, '07:18', '08:18'],
+    [WORKER_TRIGGER, '14:18', '15:18'],
+    ['53 7 * * *', '07:53', '08:47'],
+    ['47 8 * * *', '08:47', '09:17'],
+    ['17 9 * * *', '09:17', '10:17'],
   ]) {
-    await worker.scheduled({ cron: WORKER_TRIGGER, scheduledTime }, env);
-    assert.equal(requests.at(-1).client_payload.cron, cron);
+    const scheduled_at = '2026-12-19T' + start + ':00.000Z';
+    const scheduledTime = Date.parse(scheduled_at);
+    const deadline = Date.parse('2026-12-19T' + end + ':00Z');
+    const event = { cron, scheduledTime };
+    for (now of [scheduledTime - 1, deadline, scheduledTime + 86400000]) {
+      await assert.rejects(worker.scheduled(event, env), /window/);
+    }
+    now = deadline - 1;
+    await worker.scheduled(event, env);
+    assert.equal(requests.at(-1).client_payload.scheduled_at, scheduled_at);
+    for (const badTime of [scheduled_at, undefined, null, NaN, scheduledTime - 1, scheduledTime + 60000]) {
+      await assert.rejects(worker.scheduled({ cron, scheduledTime: badTime }, env), /unscheduled wake time/);
+    }
   }
+  assert.equal(requests.length, 5);
+});
+
+test('sub-minute jitter stays in its own UTC minute and cannot extend its window', async (t) => {
+  let now;
+  t.mock.method(Date, 'now', () => now);
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    return { status: 204 };
+  });
+  for (const [cron, start, end] of [
+    [WORKER_TRIGGER, '07:18', '08:18'],
+    ['53 7 * * *', '07:53', '08:47'],
+    ['47 8 * * *', '08:47', '09:17'],
+    ['17 9 * * *', '09:17', '10:17'],
+  ]) {
+    const scheduledTime = Date.parse('2026-12-21T' + start + ':57.123Z');
+    const event = { cron, scheduledTime };
+    now = scheduledTime - 1;
+    await assert.rejects(worker.scheduled(event, env), /window/);
+    now = scheduledTime;
+    await worker.scheduled(event, env);
+    assert.equal(requests.at(-1).client_payload.scheduled_at, '2026-12-21T' + start + ':00.000Z');
+    now = Date.parse('2026-12-21T' + end + ':00Z');
+    await assert.rejects(worker.scheduled(event, env), /window/);
+    for (const offset of [-60000, 60000]) {
+      await assert.rejects(worker.scheduled({ cron, scheduledTime: scheduledTime + offset }, env), /unscheduled/);
+    }
+  }
+  assert.equal(requests.length, 4);
+});
+
+test('a valid-looking different repository cannot receive any dispatch', async (t) => {
+  t.mock.method(Date, 'now', () => afterAllWakes);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => ({ status: 204 }));
+  for (const GITHUB_REPOSITORY of ['Acme/FidesOrigin', 'FintechGuy71/Staging', 'fintechguy71/FidesOrigin']) {
+    const bindings = { ...env, GITHUB_REPOSITORY };
+    await assert.rejects(dispatch(bindings, '17 14 * * *', true), /GITHUB_REPOSITORY/);
+    await assert.rejects(worker.scheduled({ cron: WORKER_TRIGGER, scheduledTime: afterAllWakes }, bindings),
+      /GITHUB_REPOSITORY/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test('unknown triggers, invalid bindings and failed GitHub responses fail closed', async (t) => {
@@ -83,9 +221,9 @@ test('unknown triggers, invalid bindings and failed GitHub responses fail closed
     /unscheduled cron/
   );
   for (const scheduledTime of [
-    '2026-12-19T06:18:00Z',
-    '2026-12-19T07:17:00Z',
-    '2026-12-19T15:18:00Z',
+    Date.parse('2026-12-19T06:18:00Z'),
+    Date.parse('2026-12-19T07:17:00Z'),
+    Date.parse('2026-12-19T15:18:00Z'),
     'invalid',
   ]) {
     await assert.rejects(
@@ -96,15 +234,35 @@ test('unknown triggers, invalid bindings and failed GitHub responses fail closed
   await assert.rejects(dispatch(env, '41 7 * * *', false), /unknown wake cron/);
   await assert.rejects(dispatch(env, '17 7 * * *', 'false'), /rehearsal must be a boolean/);
   await assert.rejects(
-    dispatch({ ...env, GITHUB_REPOSITORY: 'invalid' }, '17 7 * * *', false),
+    dispatch({ ...env, GITHUB_REPOSITORY: 'invalid' }, '17 14 * * *', false),
     /invalid GITHUB_REPOSITORY/
   );
   await assert.rejects(
-    dispatch({ ...env, GITHUB_TOKEN: '' }, '17 7 * * *', false),
+    dispatch({ ...env, GITHUB_TOKEN: '' }, '17 14 * * *', false),
     /missing GITHUB_TOKEN/
   );
   assert.equal(fetch.mock.callCount(), 0);
 
-  await assert.rejects(dispatch(env, '17 7 * * *', true), /github returned HTTP 403/);
+  await assert.rejects(dispatch(env, '17 14 * * *', true), /github returned HTTP 403/);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('ambiguous dispatch failures never retry, disclose credentials or log acceptance', async (t) => {
+  t.mock.method(Date, 'now', () => afterAllWakes);
+  const log = t.mock.method(console, 'log', () => {});
+  const event = { cron: WORKER_TRIGGER, scheduledTime: afterAllWakes };
+  let outcome;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { headers }) => {
+    if (!outcome) throw Error('network error ' + headers.authorization);
+    return outcome;
+  });
+  for (outcome of [null, { status: 200 }, { status: 302 }, { status: 204, redirected: true }]) {
+    await assert.rejects(worker.scheduled(event, env), (error) => {
+      assert.doesNotMatch(error.stack, /test-token/);
+      assert.equal(error.cause, undefined);
+      return true;
+    });
+  }
+  assert.equal(fetch.mock.callCount(), 4);
+  assert.equal(log.mock.callCount(), 0);
 });

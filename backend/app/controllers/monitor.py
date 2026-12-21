@@ -15,6 +15,7 @@ from app.controllers.request_types import HTTPRequest, WebSocketConnection
 from app.core.di import get_container, get_db, get_ws_manager
 from app.core.logging import get_logger
 from app.core.security import get_current_user, oauth2_scheme
+from app.repositories.address_repository import AddressRecordConflict
 from app.schemas import MonitorScope, MonitorStreamMessage, MonitorSubscription
 from app.services.evidence_health import (
     EvidenceHealth,
@@ -23,7 +24,6 @@ from app.services.evidence_health import (
     check_issuance,
     evidence_health,
 )
-from app.services.risk_engine_service import RiskListStrategy
 from app.services.websocket_manager import WebSocketManager
 from app.validators import validate_address
 
@@ -270,25 +270,31 @@ async def monitor_stream(
         for index, address in enumerate(address_list):
             if addr_repo is None:
                 break
-            addr_risk = await addr_repo.get_by_address(address)
-            if not addr_risk:
-                continue
-            archived = RiskListStrategy.archive_only(addr_risk)
-            delivered = await manager.send_message(
-                client_id,
-                MonitorStreamMessage(
+            try:
+                addr_risk = await addr_repo.get_visible_by_address(address)
+            except AddressRecordConflict:
+                # System frames cannot carry an address. The index refers
+                # to monitored_addresses in the preceding connected frame.
+                snapshot = MonitorStreamMessage(
+                    type="system",
+                    data={"event": "error", "index": index, "reason": AddressRecordConflict.reason},
+                )
+            else:
+                if not addr_risk:
+                    continue
+                snapshot = MonitorStreamMessage(
                     type="risk_alert",
                     data={
                         "event": "initial_risk",
                         "address": address,
-                        "risk_score": 0 if archived else addr_risk.risk_score,
-                        "risk_level": "UNKNOWN" if archived else getattr(
-                            addr_risk.risk_level, "value", addr_risk.risk_level
-                        ),
-                        "status": getattr(addr_risk.status, "value", addr_risk.status),
+                        "record_scope": addr_risk.record_scope,
+                        "risk_score": addr_risk.risk_score,
+                        "risk_level": addr_risk.risk_level,
+                        "status": addr_risk.status,
                     },
-                ),
-                bypass_rate_limit=True,
+                )
+            delivered = await manager.send_message(
+                client_id, snapshot, bypass_rate_limit=True
             )
             if not delivered:
                 # send_message 返回 False 时连接已被 disconnect()（发送超时或异常）。

@@ -7,7 +7,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { existsSync, mkdtempSync, readFileSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -36,6 +36,142 @@ const schedule = {
 const external = { ...schedule, GITHUB_EVENT_NAME: 'repository_dispatch', DAILY_WAKE_ACTION: EXTERNAL_WAKE };
 const config = { chainId: 11155111, riskRegistryAddress: RISK, merkleRegistryAddress: MERKLE };
 const created = '2026-12-19T07:17:00Z';
+const live = { ...external, WAKE_LIVE: 'true', WAKE_REHEARSAL: 'false', CREATED_AT: '2026-12-19T07:18:01Z' };
+const dispatch = {
+  action: EXTERNAL_WAKE,
+  repository: { full_name: repo },
+  client_payload: {
+    cron: live.DAILY_CRON, source: 'cloudflare-worker', scheduled_at: '2026-12-19T07:18:00.000Z', rehearsal: false,
+  },
+};
+
+test('the daily receiver preserves the original Worker time for all eight accepted dispatches', async t => {
+  const { default: worker, WORKER_TRIGGER } = await import('../../ops/daily-wake/worker.mjs');
+  const { validateWake } = await import('../../ops/daily-wake/validate-wake.mjs');
+  let request;
+  let now;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    request = JSON.parse(body);
+    return { status: 204 };
+  });
+  for (const { cron, minute } of wakes) {
+    const scheduledTime = Date.parse('2026-12-19T00:00:00Z') + (minute + 1) * 60000;
+    now = scheduledTime + 1000;
+    await worker.scheduled({ cron: WORKER_TRIGGER, scheduledTime }, {
+      GITHUB_REPOSITORY: repo, GITHUB_TOKEN: 'test-token',
+    });
+    const event = { repository: { full_name: repo }, action: request.event_type, client_payload: request.client_payload };
+    const env = { ...live, DAILY_CRON: cron, CREATED_AT: new Date(now).toISOString().replace('.000Z', 'Z') };
+    assert.deepEqual(validateWake(event, env, now), {
+      source: 'cloudflare-worker', scheduled_at: new Date(scheduledTime).toISOString(),
+    });
+  }
+});
+
+test('only the exact dispatch shape, repository, source, and typed mode can pass the receiver', async () => {
+  const { validateWake } = await import('../../ops/daily-wake/validate-wake.mjs');
+  const now = Date.parse(live.CREATED_AT);
+  function reject(event, env = live) {
+    assert.throws(() => validateWake(event, env, now), /Unexpected daily/, JSON.stringify({ event, env }));
+  }
+  for (const change of [
+    { action: undefined }, { action: 'screening-watch' }, { action: 'Daily-Wake' },
+    { repository: undefined }, { repository: { full_name: 'Example/FidesOrigin' } },
+    { client_payload: undefined }, { client_payload: null }, { client_payload: [] },
+  ]) reject({ ...dispatch, ...change });
+  for (const key of Object.keys(dispatch.client_payload)) {
+    const payload = { ...dispatch.client_payload };
+    delete payload[key];
+    reject({ ...dispatch, client_payload: payload });
+  }
+  for (const change of [
+    { source: 'github-schedule' }, { source: 'Cloudflare-Worker' }, { cron: '17 8 * * *' },
+    { cron: '18 7-14 * * *' }, { extra: true }, { rehearsal: null }, { rehearsal: 0 },
+    { rehearsal: 'false' }, { rehearsal: 'true' }, { rehearsal: [] }, { rehearsal: true },
+  ]) reject({ ...dispatch, client_payload: { ...dispatch.client_payload, ...change } });
+  for (const change of [
+    { GITHUB_REPOSITORY: 'Example/FidesOrigin' }, { GITHUB_RUN_ATTEMPT: '2' },
+    { GITHUB_REF: 'refs/heads/other' }, { DAILY_WAKE_ACTION: 'other' },
+    { WAKE_LIVE: 'false' }, { WAKE_REHEARSAL: 'true' }, { WAKE_REHEARSAL: undefined },
+  ]) reject(dispatch, { ...live, ...change });
+  const rehearsal = { ...live, WAKE_LIVE: 'false', WAKE_REHEARSAL: 'true' };
+  reject({ ...dispatch, client_payload: { ...dispatch.client_payload, rehearsal: true } }, rehearsal);
+
+  for (const mode of [true, false]) {
+    const scheduled_at = '2026-12-19T07:17:00.000Z';
+    const payload = { cron: live.DAILY_CRON, source: 'manual', scheduled_at, rehearsal: mode };
+    assert.deepEqual(validateWake({ ...dispatch, client_payload: payload }, mode ? rehearsal : live, now),
+      { source: 'manual', scheduled_at });
+    reject({ ...dispatch, client_payload: payload }, mode ? live : rehearsal);
+  }
+});
+
+test('the dispatch clock binds the exact UTC minute and checks age after queueing and setup', async () => {
+  const { validateWake } = await import('../../ops/daily-wake/validate-wake.mjs');
+  function reject(event, env = live, now = Date.parse(live.CREATED_AT)) {
+    assert.throws(() => validateWake(event, env, now), /Unexpected daily/);
+  }
+  for (const scheduled_at of [
+    '2026-12-18T07:18:00.000Z', '2026-12-20T07:18:00.000Z', '2026-12-19T08:18:00.000Z',
+    '2026-12-19T07:17:00.000Z', '2026-12-19T07:18:01.000Z', '2026-12-19T07:18:00.001Z',
+    '2026-12-19T07:18:00Z', '2026-12-19T15:18:00.000+08:00', '2026-12-19T07:18:00.000Z\n',
+    '2026-11-49T07:18:00.000Z', null, 1,
+  ]) reject({ ...dispatch, client_payload: { ...dispatch.client_payload, scheduled_at } });
+  for (const CREATED_AT of [
+    '2026-12-19T07:17:59Z', '2026-12-19T07:18:02Z', '2026-12-18T07:18:01Z',
+    '2026-12-19T07:18:01.000Z', '2026-12-19T07:18:00.123Z', 'invalid', undefined,
+  ]) reject(dispatch, { ...live, CREATED_AT });
+  reject(dispatch, live, Date.parse('2026-12-20T07:18:01Z'));
+  reject(dispatch, live, NaN);
+  const workerDeadline = Date.parse('2026-12-19T08:18:00Z');
+  assert.doesNotThrow(() => validateWake(dispatch, live, workerDeadline - 1));
+  reject(dispatch, live, workerDeadline);
+  for (const rehearsal of [true, false]) {
+    const env = { ...live, WAKE_REHEARSAL: String(rehearsal), WAKE_LIVE: String(!rehearsal) };
+    const manual = { ...dispatch.client_payload, source: 'manual', rehearsal };
+    reject({ ...dispatch, client_payload: manual }, env);
+    const event = { ...dispatch, client_payload: { ...manual, scheduled_at: '2026-12-19T07:17:00.000Z' } };
+    const manualDeadline = Date.parse('2026-12-19T08:17:00Z');
+    assert.doesNotThrow(() => validateWake(event, env, manualDeadline - 1));
+    reject(event, env, manualDeadline);
+  }
+});
+
+test('a delayed native schedule keeps its own UTC day and nominal time beyond the external deadline', async () => {
+  const { validateWake } = await import('../../ops/daily-wake/validate-wake.mjs');
+  const event = { schedule: schedule.DAILY_CRON };
+  const env = { ...schedule, CREATED_AT: '2026-12-19T14:03:12Z', WAKE_REHEARSAL: 'false', WAKE_LIVE: 'true' };
+  const now = Date.parse('2026-12-19T14:04:00Z');
+  assert.deepEqual(validateWake(event, env, now), {
+    source: 'github-schedule', scheduled_at: '2026-12-19T07:17:00.000Z',
+  });
+  for (const change of [
+    { CREATED_AT: '2026-12-19T07:16:59Z' }, { CREATED_AT: '2026-12-18T14:03:12Z' },
+    { WAKE_REHEARSAL: 'true' }, { WAKE_LIVE: 'false' }, { DAILY_CRON: '17 8 * * *' },
+  ]) assert.throws(() => validateWake(event, { ...env, ...change }, now), /Unexpected daily/);
+  assert.throws(() => validateWake(dispatch, env, now), /Unexpected daily/);
+  assert.throws(() => validateWake(event, env, Date.parse('2026-12-20T00:00:00Z')), /Unexpected daily/);
+});
+
+test('the clock command emits validated evidence only and fails closed on malformed input', () => {
+  const script = require.resolve('../../ops/daily-wake/validate-wake.mjs');
+  const clock = 'data:text/javascript,' + encodeURIComponent('Date.now = () => ' + Date.parse(live.CREATED_AT));
+  const check = input => spawnSync(process.execPath, ['--import', clock, script], {
+    input, env: live, encoding: 'utf8', timeout: 5000,
+  });
+  const result = check(JSON.stringify(dispatch));
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'source=cloudflare-worker\nscheduled_at=2026-12-19T07:18:00.000Z\n');
+  for (const input of ['', '{"private-marker"', JSON.stringify({ ...dispatch, action: 'private-marker' })]) {
+    const refused = check(input);
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stdout, '');
+    assert.match(refused.stderr, /::error::/);
+    assert.doesNotMatch(refused.stderr, /private-marker/);
+  }
+});
 
 test('only the workflow schedule and a daily-wake repository dispatch are wake triggers', () => {
   assert.equal(EXTERNAL_WAKE, 'daily-wake');
@@ -202,12 +338,20 @@ test('the daily workflow accepts a daily-wake repository dispatch and gates ever
   for (const cron of ['41 7 * * *', '23 8 * * *', '18 7 * * *']) {
     assert.equal(gate.includes("'" + cron + "'"), false, cron);
   }
-  assert.match(gate, /PAYLOAD_REHEARSAL/);
+  assert.ok(gate.includes('PAYLOAD_REHEARSAL: ${{ toJSON(github.event.client_payload.rehearsal) }}'));
+  assert.ok(gate.includes('PAYLOAD_SOURCE: ${{ github.event.client_payload.source }}'));
+  assert.ok(gate.includes('PAYLOAD_SCHEDULED_AT: ${{ github.event.client_payload.scheduled_at }}'));
+  assert.ok(gate.includes('EVENT_REPOSITORY: ${{ github.event.repository.full_name }}'));
+  assert.doesNotMatch(gate, /''\|true\|false/);
   assert.match(gate, /wake=\$wake/);
   assert.match(gate, /live=\$live/);
   assert.match(gate, /rehearsal=\$rehearsal/);
 
   assert.match(clock, /^        if: steps\.gate\.outputs\.wake == 'true'$/m);
+  assert.ok(clock.includes('WAKE_REHEARSAL: ${{ steps.gate.outputs.rehearsal }}'));
+  assert.ok(clock.includes('WAKE_LIVE: ${{ steps.gate.outputs.live }}'));
+  assert.ok(clock.includes('CREATED_AT="$created" node ops/daily-wake/validate-wake.mjs < "$GITHUB_EVENT_PATH"'));
+  assert.doesNotMatch(clock, /continue-on-error|secrets\.|BACKEND_DATABASE_URL/);
   assert.match(context, /^        if: steps\.gate\.outputs\.rehearsal == 'true'$/m);
   assert.match(context, /node scripts\/daily-attempt\.js verify-context/);
   assert.doesNotMatch(context, /secrets\.|BACKEND_DATABASE_URL/);
@@ -232,5 +376,9 @@ test('the daily workflow accepts a daily-wake repository dispatch and gates ever
   assert.match(evidence, /TRIGGER: \$\{\{ github\.event_name \}\}/);
   assert.match(evidence, /ACTION: \$\{\{ github\.event\.action \}\}/);
   assert.match(evidence, /REHEARSAL: \$\{\{ steps\.gate\.outputs\.rehearsal \}\}/);
+  assert.ok(evidence.includes('WAKE_SOURCE: ${{ steps.clock.outputs.source }}'));
+  assert.ok(evidence.includes('SCHEDULED_AT: ${{ steps.clock.outputs.scheduled_at }}'));
+  assert.ok(evidence.includes('source: e.WAKE_SOURCE || null'));
+  assert.ok(evidence.includes('scheduled_at: e.SCHEDULED_AT || null'));
   assert.doesNotMatch(evidence, /secrets\.|github\.token|PRIVATE_KEY|DATABASE_URL|toJSON\(/i);
 });

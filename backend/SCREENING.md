@@ -16,10 +16,23 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 
 - `GET /api/v1/address/{address}/risk?chain=sepolia&operation=screen`。旧请求省略链时沿用 ethereum。
 - `POST /api/v1/address/batch-check` 的请求体使用 `addresses`、`chainId`、`operation`、`asset`。旧请求省略链时沿用 11155111。每批最多 100 项，同一批共用链、资产、用途和快照。默认后端预算 8 秒。超时项保留输入顺序和从 0 开始的 `index`，其 `error_code` 为 `timeout`。
+- 批量结果逐项检查 `evaluation_status`。完成评估为 `completed`，仍需核对证据质量和时效。地址无效时返回 `invalid` 和 `error_code=invalid_address`。超时和评估失败时返回 `unavailable`，对应 `timeout` 或 `evaluation_failed`。这三种错误的 `record_scope` 均为 `unavailable`，即使兼容评分字段为 0 也不能作为未命中或放行依据。
 - 使用 `operation=transfer` 时，必须同时显式提供链和 `asset`。资产可为合约地址或 `native`。该用途只返回 `block` 或 `review`。
 - `list_status` 为 `match`、`no_match` 或 `unknown`。检查 `quality`、`degraded`、`sources`、`covered_sources`、`evidence_at`、`expires_at`、`registry_read_at`、`block_hash`、`policy_version` 和 `data_version`。版本限于所述快照，不证明其后发生的变化。即使 `action=allow` 也只代表本次只读筛查通过，`transaction_authorized` 永远为 false。
-- 没有任何当前或历史证据、且数据库中不存在既有记录的个人查询只返回 `status=NOT_STORED` 的临时结果，不写入 `address_risks`，因此不会进入搜索、仪表盘或公开总数。已有记录仍会被更新，以便已核实的撤回清除旧证据。
+- 单查没有可展示的记录时返回 `status=NOT_STORED`。完成筛查且未命中可以返回 `record_scope=live`。查询本身不建立空白风险记录，也不刷新遗留空行的时间。已核实的撤回仍可清除失效分数和因子。
 - `screening.v1` 的 `decision_digest` 是移除该字段后，保留 null、递归按键排序、无多余空格、UTF-8 JSON 的 SHA-256 小写十六进制。摘要可用于复算和核对内容，不证明签发人身份。复核需要保留原始响应、规则定义和日更版本。
+
+### 登录后检索已存记录
+
+后端 `GET /api/v1/address/search` 需要认证，默认 `record_scope=live`。单独查询历史档案请传 `record_scope=historical_only`。这两个范围分别计数、筛选和分页。搜索按链和地址区分记录，同一地址的两条链记录不能相互提供证据。搜索总数不能代替某个版本的去重名单数。
+
+旧的零分 `LOW` 或 `UNKNOWN` 空行没有独立依据时不返回。当前名单、待复核和待移除条目按 Sepolia 版本核对。仅来自停更档案的记录，包括已清零的旧行和旧导入器写入的 75 分，统一展示为 `historical_only`、0 分和 `UNKNOWN`。同链举报或风险事件、早期未标链的风险事件可以保留记录，但不能恢复旧导入分数。独立风险标签和因子仍按各自证据处理。交易关联和 WebSocket 初始快照也遵循这一规则。
+
+检索展示已存记录，单查和批量请求则按本次 `screening` 判断结果来源。保留一条有举报的记录不代表举报已经核实，也不会把一次只命中历史档案的筛查升级为实时风险。
+
+旧导入器同时写入 `scam` 与 `SCAM_SNIFFER` 或 `SCAM_SNIFFER_STATIC` 来源标记。只有成对出现时才移除旧导入的 `scam` 标签。即使地址命中档案，单独的 `scam` 标签仍是独立证据。
+
+同一条链上仅大小写不同的多条记录存在身份冲突。检索保留每条可见记录的 ID 和各自证据，分数筛选和分页前将展示状态标为 `UNDER_REVIEW`。单查和涉及冲突地址的交易分析返回 HTTP 409，批量中对应项返回 `evaluation_failed` 和 `address_record_conflict`。旧版 WebSocket 初始快照通过系统错误帧返回 `reason=address_record_conflict`，`index` 从连接回执中 `monitored_addresses` 的第 0 项开始，其他地址继续发送。筛查不会自动合并或改写冲突记录。
 
 ### 历史区块的成员复查
 

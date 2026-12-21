@@ -1,0 +1,55 @@
+name: Screening deadline and 30-day acceptance
+run-name: Screening deadline ${{ github.event.schedule || github.event.client_payload.cron }}
+
+on:
+  repository_dispatch:
+    types: [screening-watch, screening-window-close]
+  schedule:
+    - cron: '47 8 * * *'
+    - cron: '17 9 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'FintechGuy71/FidesOrigin' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'repository_dispatch' &&
+      (github.event.action == 'screening-window-close' ||
+      (github.event.action == 'screening-watch' && github.event.client_payload.cron == '47 8 * * *'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/api/lib/decision.js
+            /apps/api/lib/record-scope.js
+            /data-sync/src/services/evidenceJson.js
+            /scripts/verify-screening-release.cjs
+            /scripts/screening-observations.cjs
+            /scripts/screening-window.cjs
+            /scripts/acceptance-ledger.cjs
+            /scripts/collect-acceptance.cjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Reconcile original first attempts, public windows and completed UTC days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/collect-acceptance.cjs
+      - name: Preserve deadline results even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 [pin]
+        with:
+          name: screening-acceptance-${{ github.run_id }}-1
+          path: acceptance/*.json
+          retention-days: 35
+          if-no-files-found: error

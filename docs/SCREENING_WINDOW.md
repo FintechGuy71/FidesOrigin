@@ -4,6 +4,17 @@
 
 这里统计的是固定样本的探测结果。它不能证明全量用户请求的可用率、各地区延迟、通知已送达或日更已完成签名和发布。实际发布要另核对[认领与结算](DAILY_FRESHNESS.md)，上线验收见[筛查发布与验收](SCREENING_OPERATIONS.md)。
 
+## 两个截止检查与连续 30 天记录
+
+[独立调度器](../ops/daily-wake/README.md)按上述两个时点发送 `screening-watch`。接收端验证主分支、首次尝试、事件类型、来源、UTC 时间及各自时段。GitHub 原生定时入口继续保留。两种来源的有效回执均写入 `receipts`。同一时段只取最早结束的一份计入覆盖。迟到的另一份仍保留，不能挤占后续时段。同源重复、结果不符、两端或两来源版本冲突和缺档都须复核。样本只保留公开版本、块号、块哈希、名单根和证据起止时间组成的摘要，不导出被查地址或决策内容。
+
+[验收作业](../.github/workflows/screening-acceptance.yml)使用 Actions 及仓库读取权限，不持有签名凭据、数据库连接或发布权限。08:47 的第二次唤醒还检查首窗，09:17 的 `screening-window-close` 检查两窗。两个时点都有原生计划兜底。检查按原始时间边界计算，晚到的检查不能把迟到样本变成按时。首窗要求已有带版本摘要的有效样本。收窗再把两窗摘要与当日唯一成功的自然日更逐项比对，核对认领、同步、终局、激活及结算。已覆盖时，尚在运行的备份单列，次日必须查清。任何一路失败都不能当作未发生。
+
+- 每次运行保存 `screening-acceptance-<run_id>-1`，保留 35 天。首窗看 `first-window.json`，两窗看 `current.json`。档案按 Actions 运行、工作流路径、提交、工件名及 SHA-256 核对。失败时检查日志注解和已有报告。若无可用清单，`incomplete.json` 仅标记缺测。
+- 从 2026-12-21 UTC 开始，次日收窗生成上一完整 UTC 日的 `closed.json`。每日必须有且只有一次自然激活，后续确认为跳过，并有一次成功的定时完整性审计。周一还要有当周唯一的自动 FATF 检查点，零增量与有增量分列。有增量时要求全部批次终局、索引数量一致和剩余差异为零。推送预演、手工演练和重新执行不作自然运行证据。外部来源字段是请求方声明，审查时另与 Cloudflare 执行日志核对。
+- `ledger.json` 独立读取每天的收窗工件，重新计算最近 30 个已结束的 UTC 日。当天 `observing` 不计入连续数，缺日为 `unobserved`，问题日为 `review`。两份有效收窗结论冲突时保留双方运行及摘要。只有 30 个日期连续为 `accepted` 才会出现 `passed=true`。第一段最早覆盖 2026-12-21 至 2027-01-19，在 2027-01-20 收窗后判断。可选 Chainalysis 核验缺口独立显示，缺失不代表零命中。
+- GitHub 失败检查和注解是平台告警记录。通知送达个人邮箱或其他渠道须另有回执。两路调度均依赖 GitHub 执行，平台整体停摆时恢复后必须核对 `unobserved`，不能以补跑填补。
+
 ## 用已下载的工件离线复算
 
 在仓库根目录使用 Node.js 22 或更高版本。指定 UTC 首日、末日和本地证据目录，首尾日期均计入，最多 30 天。末日须已过 UTC 09:17。
@@ -32,9 +43,9 @@ $from = '2026-12-17'
 $through = '2026-12-17'
 $repo = 'FintechGuy71/FidesOrigin'
 $directory = New-Item -ItemType Directory -Path './watch-evidence' -ErrorAction Stop
-$endpoint = "repos/$repo/actions/workflows/screening-freshness.yml/runs?event=schedule&branch=main&created=$from..$through&per_page=100"
-$fields = '{total_count,runs:[.workflow_runs[]|{id,run_attempt,event,path,head_branch,head_sha,created_at,updated_at,status,conclusion,repository:.repository.full_name}]}'
-$inventory = gh api $endpoint --jq $fields
+$endpoint = "repos/$repo/actions/workflows/screening-freshness.yml/runs?branch=main&created=$from..$through&per_page=100"
+$fields = '{total_count:.[0].total_count,runs:[.[].workflow_runs[]|{id,run_attempt,event,path,head_branch,head_sha,created_at,updated_at,status,conclusion,repository:.repository.full_name}]}'
+$inventory = gh api $endpoint --paginate --slurp --jq $fields
 if ($LASTEXITCODE -ne 0) { throw '读取运行清单失败' }
 $inventory | Set-Content -LiteralPath (Join-Path $directory.FullName 'runs.json') -Encoding utf8NoBOM
 $listed = $inventory | ConvertFrom-Json
@@ -48,7 +59,7 @@ foreach ($run in $listed.runs) {
 node scripts/screening-window.cjs $from $through $directory.FullName
 ```
 
-每次查询限定为同一日期范围和同一工作流。保留失败和中断记录。30 天通常预期 60 个时段。若 `total_count` 大于清单实际条数，`unlistedRuns` 会显示差额，需分段查询后分别复核。只读巡检的工件保留期为 35 天。不要以同名部署工件、重跑、手工预演或后来补测填补缺失。
+每次查询限定为同一日期范围和同一工作流，清单最多接收 256 条。保留失败和中断记录。30 天通常预期 60 个时段。若 `total_count` 大于清单实际条数，`unlistedRuns` 会显示差额，需分段查询后分别复核。只读巡检的工件保留期为 35 天。不要以同名部署工件、重跑、手工预演或后来补测填补缺失。
 
 ## 指标和故障处置
 
@@ -59,7 +70,7 @@ node scripts/screening-window.cjs $from $through $directory.FullName
 | `coveragePercent`、`complete` | 覆盖率按取得有效结果的时段数除以预期时段数。协议失败的真实样本也占分母。缺档、重复运行、重复探测编号、同一时段冲突、旧档、超时、未列完及结果矛盾都会使完整窗口指标 `metrics` 为空。即使覆盖率为 100%，也要检查额外异常。 |
 | `metrics` | 仅在完整窗口中给出协议就绪、有效版本就绪和本期已更新的探测比例。上一周期仍有效的快照可能满足前两项，却不满足第三项。 |
 | `observed.groups` | 按主机、动作、边缘缓存类别分别列出有效版本的样本数、最大证据年龄和最近秩 p95、p99 毫秒数。缓存未知单列。缺失或失败不补零。样本量很小时，高分位数可能等于最大值。 |
-| `slots` 的 `unobserved`、`delayed` 或 `duplicate` | 对照工作流的创建和排队时间，检查当日是否未触发、错过时段或重复。再看 `exceptions` 区分未完成运行、缺档及格式错误。重复冲突各方都排除。 |
+| `slots` 的 `unobserved`、`delayed` 或 `duplicate` | 对照工作流的创建和排队时间，检查当日是否未触发、错过时段或重复。再看 `exceptions` 区分未完成运行、缺档及格式错误。同源重复或跨来源冲突时排除整个时段。 |
 | `protocol-failure`、`degraded`、`expired`、`overdue` | 先对比官网、独立 API 和后台健康状态，再核对活动清单、当日自然任务、终局与撤销状态。协议失败应退出 1，其余三种应退出 2，Actions 应显示失败。 |
 | `expiring` 或 `expiryWarning=true` | 剩余有效时间不足两小时。仍有效的本期版本只发工作流警告，可能同时显示作业成功。检查原始警告注解及第二次观测，确认恢复时点。 |
 | `outcome-mismatch` | 探测预期退出码与 Actions 成败矛盾。检查探测步骤、警告注解、归档步骤及作业结论，不能由作业状态推断通知送达。 |

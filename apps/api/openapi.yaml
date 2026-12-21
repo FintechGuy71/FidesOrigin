@@ -82,6 +82,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/ScreeningConflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -172,6 +174,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/ScreeningConflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -209,6 +213,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ScreeningConflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -221,7 +227,8 @@ paths:
         GET /api/v1/dashboard/summary and returns the body verbatim.
 
         Admin-only: requires a JWT with role=admin. Static API keys are rejected.
-        The backend caches the payload for 30 seconds.
+        Operational counts may be cached for 30 seconds. The release and
+        its expiration are checked again for every response.
       operationId: getDashboardStats
       tags:
         - Dashboard
@@ -974,6 +981,14 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ApiError'
+    ScreeningConflict:
+      description: |
+        Address records conflict or the release or policy changed during the check.
+        Do not substitute a cached result. Repeat the check and review persistent conflicts.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     MethodNotAllowed:
       description: |
         Wrong HTTP method for this route. Note the gateway reuses code BAD_REQUEST
@@ -1488,8 +1503,7 @@ components:
           type: number
           nullable: true
           description: |
-            Metric value. null when it cannot be computed from the current tables
-            (compliance_rate with no address_risks rows).
+            Null when the measurement is unavailable or has no valid denominator.
         change:
           type: number
           nullable: true
@@ -1503,11 +1517,36 @@ components:
         [today_blocked, risk_addresses, compliance_rate, monitored_transactions, generated_at]
       properties:
         today_blocked:
-          $ref: '#/components/schemas/DashboardMetric'
+          description: High or critical risk events today. This count does not establish transaction outcomes.
+          allOf:
+            - $ref: '#/components/schemas/DashboardMetric'
         risk_addresses:
-          $ref: '#/components/schemas/DashboardMetric'
+          description: Distinct members of the current Sepolia screening release. Value is null unless current.
+          allOf:
+            - $ref: '#/components/schemas/DashboardMetric'
+            - type: object
+              required:
+                [
+                  methodology,
+                  data_version,
+                  block_number,
+                  root,
+                  evidence_at,
+                  expires_at,
+                  release_status,
+                ]
+              properties:
+                methodology: { type: string, enum: [sepolia-attributed-v2] }
+                release_status: { type: string, enum: [unverified, current, expired] }
+                data_version: { type: string, nullable: true }
+                block_number: { type: integer, minimum: 1, nullable: true }
+                root: { type: string, nullable: true }
+                evidence_at: { type: string, format: date-time, nullable: true }
+                expires_at: { type: string, format: date-time, nullable: true }
         compliance_rate:
-          $ref: '#/components/schemas/DashboardMetric'
+          description: No compliance decision sample is available. Both value and change are null.
+          allOf:
+            - $ref: '#/components/schemas/DashboardMetric'
         monitored_transactions:
           $ref: '#/components/schemas/DashboardMetric'
         generated_at:
@@ -1591,7 +1630,27 @@ components:
         risk_addresses_total:
           type: integer
           minimum: 0
-          description: Distinct addresses with sanctions-related attribution. Equal to sanctions_addresses.
+          description: Distinct addresses in screening, including review cases. Equal to sanctions_addresses.
+        official_list_addresses:
+          type: integer
+          minimum: 0
+          description: Distinct OFAC or UKSL members without an outstanding review flag.
+        review_required_addresses:
+          type: integer
+          minimum: 0
+          description: Other members and pending candidates. Together the two groups sum to risk_addresses_total.
+        data_version:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: Version of the displayed release. Published with block_number and root.
+        block_number:
+          type: integer
+          minimum: 1
+          description: Sepolia block associated with this activation.
+        root:
+          type: string
+          pattern: '^0x[0-9a-fA-F]{64}$'
+          description: Merkle root of this release at block_number.
         risk_addresses_high:
           type: integer
           minimum: 0
@@ -1599,7 +1658,7 @@ components:
         sanctions_addresses:
           type: integer
           minimum: 0
-          description: Distinct addresses from OFAC, UKSL and OpenSanctions, including candidates under review.
+          description: Compatibility alias for risk_addresses_total. Use official_list_addresses to exclude review cases.
         phishing_addresses:
           type: integer
           enum: [0]
