@@ -262,7 +262,7 @@ function checkUnmatched(row) {
   check(total === legacy + unexpected, 'unmatched_row_counts');
   check(unexpected === 0, 'unmatched_risk_rows');
   const fields = [
-    'total_rows', 'null_score_rows', 'null_level_rows', 'null_status_rows',
+    'total_rows', 'case_conflict_groups', 'null_score_rows', 'null_level_rows', 'null_status_rows',
     'archive_rows', 'archive_first_seen_rows', 'archive_null_score_rows',
     'archive_null_level_rows', 'archive_null_status_rows',
   ];

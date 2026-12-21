@@ -62,6 +62,6 @@ Scam Sniffer 地址文件只作历史复核。核验成功后，在激活事务�
 
 - `database.unmatched_rows` 是原始待定空行数。要求零分、LOW 或 UNKNOWN、无标签、因子、独立举报、事件或首次发现时间，且无同链清单或档案依据。其他链的证据不能为本链背书，未归属网络的历史事件保留保护。空分数不会当作零。
 - `legacy_unmatched_rows` 仅统计 2026-12-19 11:32 UTC 前创建的 Ethereum LOW 空行。`unexpected_unmatched_rows` 包含其余空行，创建时间缺失也不能归入历史。两项必须与总数相加吻合，后者必须为零。历史保留量不设固定值。
-- `chain_diagnostics` 分别列出 Ethereum 和 Sepolia 的物理记录、分数/等级/状态缺失数，以及与历史档案地址重合的行数、其中首次发现时间非空和三个字段缺失的行数。跨链同名仅用于定位旧数据。诊断数不表示风险地址数，也不代表登录搜索的可见量。
+- `chain_diagnostics` 分别列出 Ethereum 和 Sepolia 的物理记录、同链地址统一为小写后对应多条记录的组数（`case_conflict_groups`）、分数/等级/状态缺失数，以及与历史档案地址重合的行数、其中首次发现时间非空和三个字段缺失的行数。跨链同名仅用于定位旧数据。诊断数不表示风险地址数，也不代表登录搜索的可见量。
 - `live_projection_rows` 和 `historical_projection_rows` 按搜索规则推算全部网络中可见的当前行与历史行，未命中空行进入任一范围都会使 `exposed_unmatched_rows` 报警。审计没有登录后台执行用户查询。带来源标记的历史 0 分或 75 分行按 0 分投影，独立举报或事件可以保留其可见性。独立标签和因子保留原评分，只有在同时存在归档来源标记时，才会把单独的 `scam` 标签视作旧导入附带的标记。
 - 搜索与审计共用 [风险可见性样例](../data-sync/test/fixtures/risk-visibility.json)。后端测试验证实际 HTTP 返回和计数，数据库兼容测试在临时 PostgreSQL 表中运行生产只读 SQL。

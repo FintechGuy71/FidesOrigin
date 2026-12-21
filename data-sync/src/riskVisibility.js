@@ -71,10 +71,17 @@ const UNMATCHED_COUNT_SQL = `
     SELECT (chain = 'ethereum' AND upper(risk_level) = 'LOW'
       AND created_at < timestamptz '2026-12-19T11:32:00Z') IS TRUE AS legacy
     FROM classified WHERE pending_unmatched
+  ), conflicts AS (
+    SELECT chain, lower(address)
+    FROM address_risks
+    WHERE address IS NOT NULL
+    GROUP BY chain, lower(address)
+    HAVING count(*) > 1
   ), diagnostics AS (
     -- Address overlap is diagnostic only. A Sepolia archive entry never
     -- establishes evidence for the same address on a different network.
     SELECT network.chain, count(r.address) AS total_rows,
+      (SELECT count(*) FROM conflicts c WHERE c.chain = network.chain) AS case_conflict_groups,
       count(r.address) FILTER (WHERE r.risk_score IS NULL) AS null_score_rows,
       count(r.address) FILTER (WHERE r.risk_level IS NULL) AS null_level_rows,
       count(r.address) FILTER (WHERE r.status IS NULL) AS null_status_rows,

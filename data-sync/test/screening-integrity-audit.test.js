@@ -69,7 +69,7 @@ function stats(overrides = {}) {
 
 function diagnostics(overrides = {}) {
   return {
-    total_rows: 0, null_score_rows: 0, null_level_rows: 0, null_status_rows: 0,
+    total_rows: 0, case_conflict_groups: 0, null_score_rows: 0, null_level_rows: 0, null_status_rows: 0,
     archive_rows: 0, archive_first_seen_rows: 0, archive_null_score_rows: 0,
     archive_null_level_rows: 0, archive_null_status_rows: 0, ...overrides,
   };
@@ -238,7 +238,7 @@ test('pre-cutover rows remain visible in the audit but new unsubstantiated rows 
 });
 
 test('archive overlap and null fields are diagnostic aggregates only, never row data', async () => {
-  const ethereum = diagnostics({ total_rows: 4, archive_rows: 2, archive_first_seen_rows: 1 });
+  const ethereum = diagnostics({ total_rows: 4, case_conflict_groups: 1, archive_rows: 2, archive_first_seen_rows: 1 });
   const sepolia = diagnostics({ total_rows: 2, null_level_rows: 1, archive_rows: 1, archive_null_level_rows: 1 });
   const result = await run({ unmatched: unmatched({ chain_diagnostics: {
     ethereum: { ...ethereum, private_key: 'never-print-this' }, sepolia, other: { address: 'never-print-this' },

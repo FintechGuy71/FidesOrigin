@@ -143,6 +143,7 @@ async function checkManifest(client) {
 }
 
 async function checkVisibility(client) {
+  const read = async () => (await client.query(UNMATCHED_COUNT_SQL)).rows[0];
   await client.query('CREATE TEMP TABLE address_reports (address text, chain text)');
   await client.query('CREATE TEMP TABLE risk_events (address text, details json)');
   for (const [index, row] of visibility.entries()) {
@@ -165,7 +166,6 @@ async function checkVisibility(client) {
       [key.toUpperCase(), row.report_chain ?? chain]);
     if (row.has_event) await client.query('INSERT INTO risk_events VALUES ($1, $2)',
       [key.toUpperCase(), { chain: row.event_chain }]);
-    const read = async () => (await client.query(UNMATCHED_COUNT_SQL)).rows[0];
     const result = await read();
     assert.equal(result.unmatched_rows, Number(row.expected.unmatched), row.id);
     const projection = normalizeProjection((await client.query(PROJECTION_SQL)).rows[0]);
@@ -210,6 +210,14 @@ async function checkVisibility(client) {
     await client.query('ROLLBACK TO SAVEPOINT visibility_case');
     await client.query('RELEASE SAVEPOINT visibility_case');
   }
+  await client.query('SAVEPOINT conflicts');
+  const account = '0x' + 'a'.repeat(40);
+  await client.query(`INSERT INTO address_risks (chain, address) VALUES
+    ('ethereum',$1),('ethereum',$2),('sepolia',$1)`, [account, account.toUpperCase()]);
+  const conflicts = (await read()).chain_diagnostics;
+  assert.equal(conflicts.ethereum.case_conflict_groups, 1);
+  assert.equal(conflicts.sepolia.case_conflict_groups, 0);
+  await client.query('ROLLBACK TO SAVEPOINT conflicts');
 }
 
 async function exercise(client) {
