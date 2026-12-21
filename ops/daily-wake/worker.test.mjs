@@ -61,7 +61,7 @@ test('deployment binds only the intended repository and four Cron Triggers, with
   assert.deepEqual(config.vars, { GITHUB_REPOSITORY: repository });
   assert.deepEqual(config.triggers.crons, ['18 7-14 * * *', '53 7 * * *', '47 8 * * *', '17 9 * * *']);
   assert.equal(config.workers_dev, false);
-  assert.deepEqual(config.observability, { enabled: true, head_sampling_rate: 1 });
+  assert.equal(Object.hasOwn(config, 'observability'), false);
   assert.equal(config.preview_urls, false);
   assert.equal(config.routes, undefined);
   assert.equal(config.route, undefined);
