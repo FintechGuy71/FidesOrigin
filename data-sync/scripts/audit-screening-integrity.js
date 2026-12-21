@@ -123,8 +123,24 @@ const RELEASE_SQL = `
 
 const PROJECTION_SQL = `
   -- name: database-projection
-  ${VISIBILITY_CTE}
+  ${VISIBILITY_CTE}, ranked_archive AS (
+    -- Position in the complete archive, before removing any live overlaps.
+    SELECT address, (row_number() OVER (ORDER BY address COLLATE "C") - 1)::integer AS position
+    FROM archive
+  ), overlapping AS (
+    SELECT jsonb_array_elements_text(manifest->'community'->'excluded') AS address FROM active
+    UNION SELECT address FROM evidence WHERE chain = 'sepolia' OR chain IS NULL
+    UNION SELECT address FROM projected WHERE chain = 'sepolia'
+      AND record_scope IS DISTINCT FROM 'historical_only'
+  ), eligible AS (
+    SELECT array_agg(position ORDER BY position) AS positions
+    FROM ranked_archive a
+    WHERE NOT EXISTS (SELECT 1 FROM overlapping o WHERE o.address = a.address)
+  )
   SELECT
+    (SELECT CASE WHEN cardinality(positions) >= 3 THEN ARRAY[
+        positions[1], positions[(cardinality(positions) + 1) / 2], positions[cardinality(positions)]
+      ] ELSE ARRAY[]::integer[] END FROM eligible) AS archive_sample_indices,
     count(*) FILTER (WHERE record_scope = 'live') AS live_projection_rows,
     count(*) FILTER (WHERE record_scope = 'historical_only') AS historical_projection_rows,
     count(*) FILTER (WHERE pending_unmatched AND record_scope IS NOT NULL) AS exposed_unmatched_rows,
@@ -462,7 +478,7 @@ async function readPublicArchiveSample(url, address, request, {
   return sample;
 }
 
-function fingerprintArchive(rows) {
+function fingerprintArchive(rows, sampleIndices) {
   check(Array.isArray(rows) && rows.length > 0 &&
     rows.every(value => typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(value) &&
       !/^0x0{40}$/i.test(value)), 'archive_source_invalid');
@@ -470,7 +486,7 @@ function fingerprintArchive(rows) {
   const sorted = [...members].sort();
   const sha256 = createHash('sha256').update(sorted.join('\n')).digest('hex');
   check(members.size === rows.length, 'archive_source_invalid');
-  const indexes = [0, Math.floor((sorted.length - 1) / 2), sorted.length - 1];
+  const indexes = sampleIndices ?? [0, Math.floor((sorted.length - 1) / 2), sorted.length - 1];
   return {
     address_count: members.size,
     sha256,
@@ -478,7 +494,7 @@ function fingerprintArchive(rows) {
   };
 }
 
-async function verifySourceArchive(request = fetch) {
+async function verifySourceArchive(request = fetch, sampleIndices) {
   for (const [url, accept] of [
     [ARCHIVE_SOURCE_URL, 'application/json'],
     [ARCHIVE_CONTENTS_URL, 'application/vnd.github.raw+json'],
@@ -494,7 +510,7 @@ async function verifySourceArchive(request = fetch) {
       continue;
     }
     if (response.status !== 200) continue;
-    const proof = fingerprintArchive(await response.json());
+    const proof = fingerprintArchive(await response.json(), sampleIndices);
     check(proof.address_count === ARCHIVE_COUNT && proof.sha256 === ARCHIVE_SHA256,
       'archive_source_mismatch');
     return proof;
@@ -555,10 +571,18 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
     official_list_addresses, review_required_addresses, ...other }) => other);
   check(isDeepStrictEqual(comparable[0], comparable[1]), 'public_routes_disagree');
 
-  const source = await verifyArchive(request);
+  // SQL never returns addresses. Resolve positions against the independently
+  // downloaded full list and require both hashes before querying any sample.
+  const indices = database.projection[0].archive_sample_indices;
+  check(Array.isArray(indices) && indices.length === 3 && indices.every((index, i) =>
+    Number.isSafeInteger(index) && index >= 0 && index < ARCHIVE_COUNT && (!i || indices[i - 1] < index)
+  ), 'archive_sample_selection');
+  const source = await verifyArchive(request, indices);
   check(source.address_count === ARCHIVE_COUNT && source.sha256 === ARCHIVE_SHA256,
     'archive_source_mismatch');
-  check(Array.isArray(source.samples) && source.samples.length > 0, 'archive_source_invalid');
+  check(Array.isArray(source.samples) && source.samples.length === 3 && new Set(source.samples).size === 3 &&
+    source.samples.every(address => typeof address === 'string' && /^0x[0-9a-f]{40}$/.test(address) &&
+      !/^0x0+$/.test(address)), 'archive_source_invalid');
   const archiveSamples = await Promise.all(PUBLIC_RISK_URLS.flatMap(url =>
     source.samples.map(address => readPublicArchiveSample(url, address, request, {
       release, clock,

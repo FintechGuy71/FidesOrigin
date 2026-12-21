@@ -57,6 +57,32 @@ async function checkManifest(client) {
   assert.equal(active.source_memberships_valid, true);
   assert.equal(active.manifest_scope_valid, true);
 
+  // The full archive's endpoints and middle now have independent signals.
+  // A current candidate is still in risk_only. Formal members are excluded.
+  await client.query('SAVEPOINT overlapping_archive');
+  const overlap = exampleRelease();
+  const accounts = Array.from({ length: 11 }, (_, i) => address(i + 10));
+  overlap.community.excluded = accounts.slice(0, 2);
+  overlap.risk_only = accounts.slice(2);
+  overlap.community.archive.address_count = accounts.length;
+  overlap.community.archive.sha256 = createHash('sha256').update(accounts.join('\n')).digest('hex');
+  const composite = await release(overlap);
+  assert.equal(composite.archive_members_sha256, overlap.community.archive.sha256);
+  assert.equal(composite.manifest_scope_valid, true);
+  assert.equal(composite.source_memberships_valid, true);
+  await client.query(`INSERT INTO address_risks (chain,address,risk_score,risk_level,status,tags,report_count)
+    VALUES ('sepolia',$1,75,'MEDIUM','CONFIRMED','["scam"]',0),
+           ('sepolia',$2,0,'UNKNOWN','CONFIRMED','[]',0),
+           ('sepolia',$3,75,'MEDIUM','CONFIRMED','["SCAM_SNIFFER"]',1),
+           ('sepolia',$4,80,'HIGH','CONFIRMED','["fraud"]',0)`,
+  [address(13), address(14), address(18), address(20)]);
+  await client.query("INSERT INTO address_reports VALUES ($1,'sepolia')", [address(15)]);
+  await client.query(`INSERT INTO risk_events VALUES ($1,'{}'), ($2,'{"chain":"ethereum"}')`,
+    [address(16), address(17)]);
+  const mixed = await one(PROJECTION_SQL);
+  assert.deepEqual(mixed.archive_sample_indices, [4, 7, 9]);
+  await client.query('ROLLBACK TO SAVEPOINT overlapping_archive');
+
   for (const mutate of [
     m => { m.review_candidates = [address(12), address(12)]; },
     m => { m.review_candidates = [address(0)]; },

@@ -23,6 +23,7 @@ const { UNMATCHED_COUNT_SQL } = require('../src/riskVisibility');
 const NOW = Date.parse('2026-12-19T10:00:00Z');
 const BLOCK_HASH = '0x' + '1'.repeat(64);
 const ROOT = '0x' + '2'.repeat(64);
+const SAMPLES = ['1', '2', '3'].map(value => '0x' + value.repeat(40));
 
 function release(overrides = {}) {
   return {
@@ -45,6 +46,7 @@ function release(overrides = {}) {
 function projection(overrides = {}) {
   return {
     active_scam_sniffer_rows: 0,
+    archive_sample_indices: [0, 1264, ARCHIVE_COUNT - 1],
     live_projection_rows: 144, historical_projection_rows: ARCHIVE_COUNT, exposed_unmatched_rows: 0,
     legacy_75_exposed_rows: 0,
     legacy_75_archived_rows: ARCHIVE_COUNT,
@@ -167,7 +169,7 @@ async function run(options = {}) {
     request: options.request ?? request(rows),
     verifyArchive: options.verifyArchive ?? (async () => ({
       address_count: ARCHIVE_COUNT, sha256: ARCHIVE_SHA256,
-      samples: ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40)],
+      samples: SAMPLES,
     })),
   });
 }
@@ -189,7 +191,7 @@ test('the audit proves database, public routes and chain state with aggregate ou
     publicRetryDelay: 0,
     verifyArchive: async () => ({
       address_count: ARCHIVE_COUNT, sha256: ARCHIVE_SHA256,
-      samples: ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40)],
+      samples: SAMPLES,
     }),
   });
   assert.equal(result.schema, 'screening-integrity-audit.v1');
@@ -198,7 +200,8 @@ test('the audit proves database, public routes and chain state with aggregate ou
   assert.equal(result.archive.source_verified, true);
   assert.equal(result.database.legacy_75_archived_rows, ARCHIVE_COUNT);
   assert.equal(result.public.routes, 2);
-  assert.equal(result.public.archive_samples, 4);
+  assert.equal(result.public.archive_samples, 6);
+  assert.ok(!Object.hasOwn(result.database, 'archive_sample_indices'));
   assert.deepEqual(result.chain, { readers: 2, root_matches: true });
   assert.deepEqual(db.queries.slice(0, 3), ['CONNECT', 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', RELEASE_SQL]);
   assert.ok(db.queries.every(sql => !/\b(?:DELETE|UPDATE|DROP|INSERT|TRUNCATE|COMMIT)\b/i.test(sql)));
@@ -427,6 +430,39 @@ test('only the two distinct official statistics routes can constitute a public p
   assert.equal((await run({ publicUrls: [...PUBLIC_STATS_URLS].reverse() })).public.routes, 2);
 });
 
+test('both routes use three distinct, eligible positions from the same verified archive', async () => {
+  const { fingerprintArchive } = require('../scripts/audit-screening-integrity');
+  const all = Array.from({ length: ARCHIVE_COUNT }, (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0'));
+  const indices = [1, 1265, ARCHIVE_COUNT - 2];
+  const selected = indices.map(index => all[index]);
+  const seen = [];
+  const result = await run({
+    projection: projection({ archive_sample_indices: indices }),
+    verifyArchive: async (_, positions) => {
+      assert.deepEqual(positions, indices);
+      const proof = fingerprintArchive([...all].reverse(), positions);
+      assert.deepEqual(proof.samples, selected);
+      assert.equal(proof.sha256, createHash('sha256').update(all.join('\n')).digest('hex'));
+      return { ...proof, sha256: ARCHIVE_SHA256 };
+    },
+    stats: { default: stats(), archiveSample: address => {
+      seen.push(address);
+      return archiveSample({}, address);
+    } },
+  });
+  assert.equal(result.public.archive_samples, 6);
+  assert.deepEqual(seen.sort(), [...selected, ...selected].sort());
+  for (const invalid of [null, [], [0, 1], [1, 1, 2], [-1, 0, 1], [1, 2, ARCHIVE_COUNT], ['1', 2, 3]]) {
+    await assert.rejects(run({ projection: projection({ archive_sample_indices: invalid }) }),
+      { code: 'archive_sample_selection' });
+  }
+  for (const samples of [[SAMPLES[0]], [SAMPLES[0], SAMPLES[0], SAMPLES[1]]]) {
+    await assert.rejects(run({ verifyArchive: async () => ({
+      address_count: ARCHIVE_COUNT, sha256: ARCHIVE_SHA256, samples,
+    }) }), { code: 'archive_source_invalid' });
+  }
+});
+
 test('rolling deployments are retried only while the additive scope is absent', async () => {
   const calls = new Map();
   const result = await run({
@@ -441,9 +477,9 @@ test('rolling deployments are retried only while the additive scope is absent', 
       return Response.json(count === 1 ? { ...sample, record_scope: undefined } : sample);
     },
   });
-  assert.equal(result.public.archive_samples, 4);
-  assert.equal(calls.size, 4);
-  assert.deepEqual([...calls.values()], [2, 2, 2, 2]);
+  assert.equal(result.public.archive_samples, 6);
+  assert.equal(calls.size, 6);
+  assert.deepEqual([...calls.values()], [2, 2, 2, 2, 2, 2]);
 
   await assert.rejects(run({
     stats: {
@@ -462,12 +498,12 @@ test('rate limits and transient gateway failures are retried without hiding bad 
       const target = new URL(url);
       if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
       calls += 1;
-      if (calls <= 4) return new Response(null, { status: calls % 2 === 0 ? 429 : 503 });
+      if (calls <= 6) return new Response(null, { status: calls % 2 === 0 ? 429 : 503 });
       return Response.json(archiveSample({}, target.searchParams.get('address')));
     },
   });
-  assert.equal(result.public.archive_samples, 4);
-  assert.equal(calls, 8);
+  assert.equal(result.public.archive_samples, 6);
+  assert.equal(calls, 12);
 
   await assert.rejects(run({
     request: async url => {
