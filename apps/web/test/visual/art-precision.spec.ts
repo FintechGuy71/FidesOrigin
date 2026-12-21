@@ -224,6 +224,8 @@ test('art precision: reduced motion keeps an interactive, static poster until re
   expect(await frame()).toBe(still);
   await resume.click();
   await expect(pause).toBeVisible();
+  await expect(film).toHaveCSS('opacity', '1');
+  await expect(canvas).toHaveCSS('opacity', '0');
   await expect
     .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
     .toBeGreaterThan(at);

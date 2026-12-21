@@ -72,6 +72,26 @@ describe('assembly playback recovery', () => {
     player.dispose();
   });
 
+  it('restores pause on real progress when WebKit resumes without a playing event', () => {
+    const { film, player, show } = stalledFilm();
+    player.toggle();
+    expect(show).toHaveBeenLastCalledWith('paused');
+    player.toggle();
+    film.dispatchEvent(new Event('waiting'));
+    film.dispatchEvent(new Event('timeupdate'));
+    expect(show).toHaveBeenLastCalledWith('loading');
+    film.currentTime = 0.56;
+    film.dispatchEvent(new Event('timeupdate'));
+    expect(show).toHaveBeenLastCalledWith('playing');
+    player.toggle();
+    expect(show).toHaveBeenLastCalledWith('paused');
+    film.currentTime = 0.9;
+    film.dispatchEvent(new Event('timeupdate'));
+    expect(show).toHaveBeenLastCalledWith('paused');
+    player.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('rechecks buffer progress after waiting without needing another canplay event', async () => {
     const fetch = vi.fn(
       async () => new Response('movie', { headers: { 'content-type': 'video/mp4' } })

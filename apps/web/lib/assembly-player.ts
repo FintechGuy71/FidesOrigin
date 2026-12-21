@@ -3,6 +3,7 @@ export type AssemblyState = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' 
 export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblyState) => void) {
   let active = false;
   let playing = false;
+  let playFrom = 0;
   let disposed = false;
   let timer = 0;
   let generation = 0;
@@ -39,6 +40,7 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
 
   function play() {
     const request = ++generation;
+    playFrom = film.ended ? 0 : film.currentTime;
     playing = false;
     show('loading');
     watch();
@@ -87,6 +89,11 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
     }
   }
 
+  // WebKit can advance at HAVE_CURRENT_DATA even when no future frame is ready.
+  function advancing(from: number) {
+    return film.currentTime > from + 0.02 && film.readyState >= film.HAVE_CURRENT_DATA;
+  }
+
   function watch() {
     if (!active || recovery) return;
     window.clearTimeout(timer);
@@ -94,10 +101,7 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
     const deadline = performance.now() + 30000;
     const check = () => {
       if (!active || film.ended || recovery) return;
-      // WebKit can report only the current frame while playback is advancing.
-      // Future decoded frames are not required to prove forward progress.
-      if (film.currentTime > time + 0.02 && film.readyState >= film.HAVE_CURRENT_DATA)
-        return watch();
+      if (advancing(time)) return watch();
       // The last bytes can arrive without a second canplaythrough event.
       const ranges = film.buffered;
       const end = ranges.length && ranges.end(ranges.length - 1);
@@ -131,10 +135,15 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
   }
 
   const started = () => {
-    if (!active || recovery || film.paused) return;
+    if (!active || recovery || film.paused || film.ended || film.error) return;
     playing = true;
     show('playing');
     watch();
+  };
+  // On resume, WebKit may emit timeupdate but defer playing until the clip ends.
+  // A stale event at the paused position must not dismiss the loading control.
+  const progressed = () => {
+    if (!playing && !film.seeking && advancing(playFrom)) started();
   };
   const ended = () => {
     if (!active || !film.ended) return;
@@ -149,6 +158,7 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
     if (!recovery && film.paused && !film.ended && !film.error) pause();
   };
   film.addEventListener('playing', started);
+  film.addEventListener('timeupdate', progressed);
   film.addEventListener('pause', interrupted);
   film.addEventListener('waiting', watch);
   film.addEventListener('canplaythrough', watch);
@@ -161,6 +171,7 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
       active = false;
       disposed = true;
       film.removeEventListener('playing', started);
+      film.removeEventListener('timeupdate', progressed);
       film.removeEventListener('pause', interrupted);
       film.removeEventListener('waiting', watch);
       film.removeEventListener('canplaythrough', watch);

@@ -9,6 +9,12 @@ for (const scenario of ['newer', 'unchanged', 'draft', 'during-check', 'recent',
     'a retired chunk at first paint respects the document and user state ' + scenario,
     async ({ page }) => {
       let navigations = 0;
+      let committed = 0;
+      page.on('framenavigated', (frame) => {
+        if (frame === page.mainFrame() && new URL(frame.url()).pathname === path) {
+          committed = navigations;
+        }
+      });
       let checks = 0;
       let failures = 0;
       let chunk = '';
@@ -77,11 +83,8 @@ for (const scenario of ['newer', 'unchanged', 'draft', 'during-check', 'recent',
       if (scenario === 'newer') {
         await expect.poll(() => navigations).toBe(2);
         // The route handler sees the request before the second document commits.
-        // Wait for its revision before reading storage in the new execution context.
-        await expect(page.locator('meta[name="fidesorigin-revision"]')).toHaveAttribute(
-          'content',
-          current
-        );
+        // Reading sessionStorage before commit races with the old document's disposal.
+        await expect.poll(() => committed).toBe(2);
         expect(
           await page.evaluate(() => Number(sessionStorage.getItem('fo:asset-reload')))
         ).toBeGreaterThan(0);
