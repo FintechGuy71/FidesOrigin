@@ -189,6 +189,12 @@ async function checkVisibility(client) {
     const summary = result.chain_diagnostics[chain];
     const archived = ['archive', 'excluded'].includes(membership);
     assert.equal(summary.total_rows, 1, row.id);
+    assert.equal(summary.live_rows, projection.live_projection_rows, row.id);
+    assert.equal(summary.historical_rows, projection.historical_projection_rows, row.id);
+    assert.equal(summary.hidden_rows, Number(row.expected.scope === null), row.id);
+    const zero = row.expected.scope === 'live' && (row.expected.score ?? score) === 0;
+    assert.equal(summary.live_zero_rows, Number(zero), row.id);
+    assert.equal(summary.live_zero_with_factors, Number(zero && !!row.factors?.length), row.id);
     assert.equal(summary.archive_rows, Number(archived), row.id);
     assert.equal(summary.archive_first_seen_rows, Number(archived && !!row.first_seen), row.id);
     assert.equal(summary.null_score_rows, Number(score === null), row.id);

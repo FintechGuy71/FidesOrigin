@@ -263,6 +263,8 @@ function checkUnmatched(row) {
   check(unexpected === 0, 'unmatched_risk_rows');
   const fields = [
     'total_rows', 'case_conflict_groups', 'null_score_rows', 'null_level_rows', 'null_status_rows',
+    'live_rows', 'historical_rows', 'hidden_rows', 'live_zero_rows',
+    'live_zero_with_factors', 'live_zero_with_list_factor', 'live_zero_protected',
     'archive_rows', 'archive_first_seen_rows', 'archive_null_score_rows',
     'archive_null_level_rows', 'archive_null_status_rows',
   ];
