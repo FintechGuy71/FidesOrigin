@@ -61,6 +61,7 @@ test('deployment binds only the intended repository and four Cron Triggers, with
   assert.deepEqual(config.vars, { GITHUB_REPOSITORY: repository });
   assert.deepEqual(config.triggers.crons, ['18 7-14 * * *', '53 7 * * *', '47 8 * * *', '17 9 * * *']);
   assert.equal(config.workers_dev, false);
+  assert.deepEqual(config.observability, { enabled: true, head_sampling_rate: 1 });
   assert.equal(config.preview_urls, false);
   assert.equal(config.routes, undefined);
   assert.equal(config.route, undefined);
@@ -265,4 +266,53 @@ test('ambiguous dispatch failures never retry, disclose credentials or log accep
   }
   assert.equal(fetch.mock.callCount(), 4);
   assert.equal(log.mock.callCount(), 0);
+});
+
+test('a fractional epoch is normalized to its real UTC millisecond, never a later slot', async t => {
+  const epoch = Date.parse('2026-12-21T07:18:57.160Z');
+  t.mock.method(Date, 'now', () => epoch + 10);
+  const send = t.mock.method(globalThis, 'fetch', async () => ({ status: 204 }));
+  await worker.scheduled({ cron: WORKER_TRIGGER, scheduledTime: epoch + 0.125 }, env);
+  const body = JSON.parse(send.mock.calls[0].arguments[1].body);
+  assert.equal(body.client_payload.scheduled_at, '2026-12-21T07:18:00.000Z');
+  await assert.rejects(worker.scheduled({ cron: WORKER_TRIGGER, scheduledTime: String(epoch) }, env));
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test('small same-minute clock skew waits once and rechecks without an early dispatch', async t => {
+  const epoch = Date.parse('2026-12-21T07:53:57.000Z');
+  let now = epoch - 2, waits = 0;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    assert.ok(delay >= 2 && delay <= 1000);
+    waits++;
+    now += delay;
+    callback();
+  });
+  const send = t.mock.method(globalThis, 'fetch', async () => {
+    assert.ok(now >= epoch);
+    return { status: 204 };
+  });
+  const event = { cron: '53 7 * * *', scheduledTime: epoch };
+  await worker.scheduled(event, env);
+  now = epoch - 1100;
+  await assert.rejects(worker.scheduled(event, env), /window/);
+  assert.equal(waits, 1);
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test('the request header trims only surrounding HTTP whitespace and never logs credentials', async t => {
+  t.mock.method(Date, 'now', () => afterAllWakes);
+  const send = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    assert.equal(init.headers.authorization, 'Bearer test-token');
+    return { status: 204 };
+  });
+  const logger = t.mock.method(console, 'log', msg => assert.doesNotMatch(msg, /test-token/));
+  const event = { cron: WORKER_TRIGGER, scheduledTime: afterAllWakes };
+  await worker.scheduled(event, { ...env, GITHUB_TOKEN: ' \ttest-token\r\n' });
+  for (const GITHUB_TOKEN of [' \r\n', 'x\tbad', 'x\r\ny', 'x\u0000y', '\u00a0test-token', 'x\u007fy']) {
+    await assert.rejects(worker.scheduled(event, { ...env, GITHUB_TOKEN }), /missing GITHUB_TOKEN/);
+  }
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(logger.mock.callCount(), 1);
 });
