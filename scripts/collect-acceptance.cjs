@@ -8,6 +8,7 @@ const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { parseEvidenceJson } = require('../data-sync/src/services/evidenceJson');
 const { repository } = require('./screening-observations.cjs');
+const { readDeadlines, onTime } = require('./screening-deadlines.cjs');
 const { buildWindow } = require('./screening-window.cjs');
 const { startDay, dateAt, dayAt, trustedRun, boundary, dailyEvidence, weeklyEvidence, buildDay, rolling } =
   require('./acceptance-ledger.cjs');
@@ -68,11 +69,26 @@ function reader(token, request = fetch) {
         assert.ok(!ids.has(r.id));
         ids.add(r.id);
         if (!['repository_dispatch','schedule'].includes(r.event)) continue;
-        if (workflow === 'screening-acceptance' && r.run_attempt !== 1) continue;
-        trustedRun(r, workflow);
+        let original = r;
+        if (Number.isSafeInteger(r.run_attempt) && r.run_attempt > 1) {
+          if (workflow === 'screening-acceptance' &&
+              !['Screening deadline 47 8 * * *','Screening deadline 17 9 * * *'].includes(r.display_title)) continue;
+          assert.ok(Number.isSafeInteger(r.id) && r.id > 0);
+          try {
+            original = await get('runs/' + r.id + '/attempts/1?exclude_pull_requests=true');
+            trustedRun(original,workflow);
+            for (const key of ['id','event','path','head_sha','created_at','display_title','run_number'])
+              assert.equal(original[key], r[key]);
+            assert.equal(original.status, 'completed');
+          } catch {
+            // Keep the original date and the actual retry number. An
+            // inaccessible attempt can never count as an observed success.
+            original = { ...r, status: 'completed', conclusion: 'unverified' };
+          }
+        } else trustedRun(r, workflow);
         const day = r.created_at.slice(0,10);
         assert.ok(day >= from && day <= through);
-        records.push(r);
+        records.push(original);
       }
       if (ids.size === total) return records.sort((a,b) => a.id - b.id);
       assert.equal(result.workflow_runs.length, 100);
@@ -180,19 +196,27 @@ async function collectDay(client, day, now) {
     runId: run.id, status: run.status === 'completed' && run.conclusion === 'success' ? 'success' : 'failure',
   }));
   const weeks = await inspectRuns(client,'weekly-fatf',day,now,weekly);
-  return buildDay({ day, probe, attempts, audits, weeks },now);
+  const deadlines = await readDeadlines(client, day, day === dateAt(now));
+  return buildDay({ day, probe, attempts, audits, weeks, deadlines },now);
 }
 
 // Every UTC day is sealed by the following day's close. Read that day's
 // authenticated artifact directly instead of recursively trusting a rolling total.
-async function history(client, today) {
-  const first = dayAt(today,-29) < startDay ? dayAt(startDay,1) : dayAt(today,-29);
-  const last = dayAt(today,-1);
+async function history(client, today, local) {
+  const first = dayAt(today,-29) <= startDay ? dayAt(startDay,1) : dayAt(today,-29);
+  const last = local ? today : dayAt(today,-1);
   if (first > last) return [];
   const runs = await client.runs('screening-acceptance',first,last);
   const saved = new Map();
+  // The other scheduler may already have sealed yesterday. Compare our report
+  // in its on-disk JSON form before counting the day, including on day 30.
+  if (local) {
+    const verified = JSON.parse(JSON.stringify(local.closed));
+    assert.equal(verified.day, dayAt(today,-1));
+    saved.set(verified.day, [{ verified, runId: local.runId, digest: null }]);
+  }
   for (const run of runs) {
-    if (run.display_title !== 'Screening deadline 17 9 * * *' || run.status !== 'completed' ||
+    if (run.id === local?.runId || run.display_title !== 'Screening deadline 17 9 * * *' || run.status !== 'completed' ||
         !['success','failure'].includes(run.conclusion)) continue;
     const closedDay = dayAt(run.created_at.slice(0,10), -1);
     try {
@@ -237,40 +261,48 @@ async function main(env = process.env) {
       /^[1-9]\d*$/.test(context.runId) && /^[a-f0-9]{40}$/.test(context.sha));
     const scope = boundary(env.GITHUB_EVENT_NAME, json(fs.readFileSync(env.GITHUB_EVENT_PATH)), now);
     const client = reader(env.GH_TOKEN);
+    const prefix = day + ' ' + scope + ' run ' + context.runId + ' ';
+    const timely = onTime(day, scope, now);
+    if (!timely) announce('warning',prefix + 'late deadline check. Only timely original checks can certify the day.');
     if (scope === 'first') {
       const probe = await collectWindow(client,day,now,true);
       save('first-window', { ...context,day,probe });
       if (probe.needsReview) {
-        announce('error',day + ' first UTC screening window is incomplete or unhealthy. Inspect original runs.');
+        announce('error',prefix + 'first UTC screening window is incomplete or unhealthy. Inspect original runs.');
         return 2;
       }
-      announce('notice',day + ' first UTC screening window confirmed at the deadline.');
+      announce('notice',prefix + 'first UTC screening window confirmed from original samples.');
       return 0;
     }
     const current = await collectDay(client,day,now);
     save('current', { ...context,current });
+    // Do not let a later inventory failure mask the result of this window.
+    if (current.state === 'review') announce('error',prefix + 'current screening needs review. Inspect current.json.');
+    if (current.chainalysis?.gap) announce('warning',prefix +
+      'optional Chainalysis evidence missing or unverified. Eligible addresses ' +
+      (current.chainalysis.eligible ?? 'unknown') + '. Coverage remains incomplete.');
     const previous = dayAt(day,-1);
     let closed;
     if (previous >= startDay) {
       closed = await collectDay(client,previous,now);
       save('closed', { ...context,closed });
     }
-    const prior = await history(client,day);
-    if (closed) prior.push({ ...closed, evidenceRun: Number(context.runId) });
+    const prior = await history(client,day,closed && { closed, runId: Number(context.runId) });
     const ledger = rolling(previous,prior);
     save('ledger', { ...context, ...ledger, observing: day });
     const gaps = ledger.days.filter(d => d.state === 'unobserved').length;
     announce(gaps ? 'warning' : 'notice',ledger.consecutive + '/30 consecutive closed UTC days accepted. ' +
       gaps + ' missing records. Current day remains open.');
-    if (current.state === 'review' || closed?.state === 'review') {
-      announce('error',day + ' deadline or prior UTC day needs review. Check current.json and closed.json before taking action.');
+    if (current.state === 'review' || ledger.days.at(-1)?.state === 'review') {
+      if (ledger.days.at(-1)?.state === 'review')
+        announce('error',prefix + 'prior UTC day needs review. Inspect closed.json and ledger.json.');
       return 2;
     }
     announce('notice',day + ' both public windows agree with the unique natural activation so far.');
     return 0;
   } catch {
     save('incomplete', { ...context, state: 'unobserved' });
-    announce('error','Unable to verify the complete Actions inventory or deadline context. No acceptance inferred.');
+    announce('error',day + ' unable to verify the complete Actions inventory or deadline context. No acceptance inferred.');
     return 1;
   }
 }

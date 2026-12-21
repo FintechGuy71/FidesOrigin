@@ -204,7 +204,7 @@ jobs:
       - name: Check the wake schedule and Redis runner offline
         run: node --test ops/daily-wake/worker.test.mjs scripts/redis-runner.test.cjs scripts/data-sync-ci.test.cjs
       - name: Check the screening release and acceptance evidence offline
-        run: node --test scripts/verify-screening-release.test.cjs scripts/acceptance-ledger.test.cjs
+        run: node --test scripts/verify-screening-release.test.cjs scripts/acceptance-ledger.test.cjs scripts/weekly-acceptance.test.cjs
 
   credential-pilot:
     runs-on: ubuntu-latest

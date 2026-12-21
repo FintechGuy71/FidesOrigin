@@ -4,6 +4,8 @@
 // sanitized report. A running day is never a completed acceptance day.
 const assert = require('node:assert/strict');
 const { slots, repository, dispatchSlot, fingerprint } = require('./screening-observations.cjs');
+const { phases, confirmed } = require('./screening-deadlines.cjs');
+const { validateWeeklyReport } = require('./weekly-acceptance.cjs');
 const startDay = '2026-12-21';
 const dayMs = 86400000;
 const dateAt = ms => new Date(ms).toISOString().slice(0,10);
@@ -11,7 +13,7 @@ const dayAt = (day, offset) => dateAt(Date.parse(day) + offset * dayMs);
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const hash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value) && !/^0x0+$/.test(value);
 const validId = value => Number.isSafeInteger(value) && value > 0;
-const closing = { cron: '17 9 * * *', start: '09:17', end: '10:17' };
+const closing = phases.both;
 
 function boundary(trigger, event, now) {
   if (trigger === 'repository_dispatch') {
@@ -55,8 +57,9 @@ function dailyEvidence(run, wake, release, sync) {
     wake.created_at === run.created_at && typeof wake.rehearsal === 'boolean');
   const row = { runId: run.id, source: wake.source, scheduledAt: scheduled, createdAt: run.created_at };
   if (wake.rehearsal) {
-    assert.ok(manual && wake.context === 'success' && wake.claim === 'skipped' && wake.admitted == null &&
-      ['activate','sync','finish','finality'].every(k => wake[k] === 'skipped') && !release);
+    assert.ok(manual && wake.admitted === null && sync?.dryRun === true && release === undefined &&
+      ['context','tests','sync'].every(k => wake[k] === 'success') &&
+      ['claim','preflight','activate','finish','finality'].every(k => wake[k] === 'skipped'));
     return { ...row, status: 'rehearsal' };
   }
   assert.ok(wake.claim === 'success' && typeof wake.admitted === 'boolean');
@@ -85,23 +88,19 @@ function dailyEvidence(run, wake, release, sync) {
 function weeklyEvidence(run, checkpoint, preview, final) {
   requireSuccess(run, 'weekly-fatf');
   const week = checkpoint.week;
+  // The publishing budget covers a week. Daily acceptance cannot backfill a
+  // missing Monday with a scheduled run that first appeared on a later day.
+  const created = Date.parse(run.created_at);
   assert.ok(checkpoint.runId === String(run.id) && checkpoint.sha === run.head_sha &&
-    hex(checkpoint.plan) && checkpoint.verification && new Date(week).getUTCDay() === 1 &&
-    Date.parse(run.created_at) >= Date.parse(week + 'T03:17:00Z') &&
-    Date.parse(run.created_at) < Date.parse(week) + 7 * dayMs);
-  const { inputs, changed, unresolved, batches } = preview;
-  assert.ok(validId(inputs) && Number.isSafeInteger(changed) && changed >= 0 && changed <= inputs &&
-    Number.isSafeInteger(unresolved) && unresolved >= 0 && unresolved <= inputs && Array.isArray(batches));
-  if (changed) {
-    assert.ok(batches.length > 0 && final?.chainId === 11155111 && final.complete === true &&
-      final.errors?.length === 0 && final.verified?.length === batches.length && final.remaining === 0 &&
-      final.indexed === changed);
-  } else assert.ok(!batches.length && !final);
-  return { runId: run.id, week, sha: run.head_sha, plan: checkpoint.plan, inputs, changed, unresolved,
-    batches: batches.length, status: changed ? 'finalized' : 'no-change' };
+    hex(checkpoint.plan) && checkpoint.verification && week === dateAt(created) && week >= startDay &&
+    new Date(created).getUTCDay() === 1 && created >= Date.parse(week + 'T03:17:00Z'));
+  const simulated = Date.parse(preview.checkedAt);
+  assert.ok(created <= simulated && simulated < Date.parse(run.updated_at) + 1000);
+  return { runId: run.id, week, sha: run.head_sha, plan: checkpoint.plan,
+    ...validateWeeklyReport(checkpoint, preview, final) };
 }
 
-function buildDay({ day, probe, attempts, audits, weeks }, now) {
+function buildDay({ day, probe, attempts, audits, weeks, deadlines = [] }, now) {
   assert.ok(dayAt(day, 0) === day && day >= startDay && day <= dateAt(now));
   const closed = day < dateAt(now);
   const issues = [];
@@ -115,12 +114,14 @@ function buildDay({ day, probe, attempts, audits, weeks }, now) {
       probe.slots.some(s => s.releaseFingerprint !== primary?.releaseFingerprint ||
         s.state !== 'observed' || s.signal !== 'current')) issues.push('public-observation');
   if (audits.length > 1 || audits.some(a => !pending(a) && a.status !== 'success') || (closed && !audits.length)) issues.push('integrity');
+  if (!confirmed(day, deadlines, primary?.releaseFingerprint, !closed)) issues.push('deadline');
   const monday = new Date(day).getUTCDay() === 1;
-  if (weeks.length > 1 || weeks.some(w => !pending(w) && (w.week !== day || !['no-change', 'finalized'].includes(w.status))) ||
+  if (weeks.length > (monday ? 1 : 0) ||
+      weeks.some(w => !pending(w) && (w.week !== day || !['no-change', 'finalized'].includes(w.status))) ||
       (closed && monday && !weeks.length)) issues.push('weekly');
   return { schema: 'acceptance-day.v1', day, state: issues.length ? 'review' : closed ? 'accepted' : 'observing',
     issues, releaseFingerprint: primary?.releaseFingerprint ?? null, chainalysis: primary?.chainalysis ?? null,
-    attempts, audits, weeks, weeklyDue: monday, probe };
+    attempts, audits, weeks, deadlines, weeklyDue: monday, probe };
 }
 
 function rolling(through, records) {
@@ -139,6 +140,7 @@ function rolling(through, records) {
     const row = map.get(day);
     days.push({ day, state: row?.state || 'unobserved', issues: row?.issues || ['missing-evidence'],
       evidenceRun: row?.evidenceRun ?? null, evidenceDigest: row?.evidenceDigest ?? null,
+      deadlineRuns: row?.deadlines?.map(d => d.runId) ?? [],
       receipts: row?.receipts ?? [], coveragePercent: row?.probe.coveragePercent ?? null, releaseFingerprint: row?.releaseFingerprint ?? null,
       chainalysis: row?.chainalysis ?? null, dailyRun: row?.attempts.find(a => a.status === 'activated')?.runId ?? null,
       auditRun: row?.audits[0]?.runId ?? null, weeklyRun: row?.weeks[0]?.runId ?? null });
