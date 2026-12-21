@@ -33,6 +33,7 @@ function release(overrides = {}) {
     root: ROOT, member_count: 144, review_count: 0, pending_count: 0, high_count: 144,
     ofac_count: 127, uksl_count: 6, opensanctions_count: 144, official_count: 129,
     source_key_count: 3, source_has_scam_sniffer: false, active_scam_members: 0,
+    manifest_scope_valid: true, source_memberships_valid: true,
     archive_scope: 'historical_only', archive_count: ARCHIVE_COUNT, archive_sha256: ARCHIVE_SHA256,
     archive_member_count: ARCHIVE_COUNT, archive_members_sha256: ARCHIVE_SHA256, archive_healthy: true,
     archive_updated_at: '2024-02-28T16:32:49Z',
@@ -286,6 +287,31 @@ test('database projection and public statistics must agree with the active relea
       [PUBLIC_STATS_URLS[1]]: stats({ blocked_today: 1 }),
     },
   }), { code: 'public_routes_disagree' });
+});
+
+test('review candidates are verified in the manifest without manufacturing risk rows', async () => {
+  const active = release({ review_count: 1, opensanctions_count: 145 });
+  const rows = { default: stats({
+    risk_addresses_total: 145, sanctions_addresses: 145,
+    official_list_addresses: 129, review_required_addresses: 16,
+    sources: { ...stats().sources, opensanctions: 145 },
+  }) };
+  for (const review_rows of [0, 1]) {
+    const result = await run({ release: active, projection: projection({ review_rows }), stats: rows });
+    assert.equal(result.database.review_rows, review_rows);
+    assert.equal(result.database.review_candidates, 1);
+    assert.equal(result.totals.review_required_addresses, 16);
+    assert.equal(result.totals.risk_addresses_total, 145);
+  }
+  await assert.rejects(run({ release: active, projection: projection({ review_rows: 2 }), stats: rows }),
+    { code: 'review_projection_count' });
+  for (const [field, code] of [
+    ['manifest_scope_valid', 'invalid_manifest_scope'], ['source_memberships_valid', 'source_membership_mismatch'],
+  ]) {
+    for (const invalid of [false, null]) {
+      await assert.rejects(run({ release: { ...active, [field]: invalid }, stats: rows }), { code });
+    }
+  }
 });
 
 test('both public routes must exist and retained archive samples must be publicly zero-score', async () => {

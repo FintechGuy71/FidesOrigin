@@ -34,6 +34,31 @@ const rootAbi = new Interface(['function merkleRoot() view returns(bytes32)']);
 
 const RELEASE_SQL = `
   -- name: active-release
+  WITH active AS (
+    SELECT version, chain, status, activated_at, block_number, block_hash, manifest
+    FROM daily_sync_releases
+    WHERE chain = 'sepolia' AND status = 'active'
+  ), members AS (
+    SELECT member.* FROM active
+    CROSS JOIN LATERAL jsonb_each(manifest->'members') AS member(address, entry)
+  ), candidates AS (
+    SELECT jsonb_array_elements_text(manifest->'review_candidates') AS address FROM active
+  ), published AS (
+    SELECT address FROM members
+    UNION ALL SELECT address FROM candidates
+    UNION ALL SELECT jsonb_array_elements_text(manifest->'pending_removals') FROM active
+    UNION ALL SELECT jsonb_array_elements_text(manifest->'removed') FROM active
+  ), attributed AS (
+    SELECT address, jsonb_array_elements_text(entry->'sources') AS source FROM members
+    UNION ALL SELECT address, 'openSanctions' FROM candidates
+  ), membership AS (
+    -- Reproduce dailyRelease.digest(sortedAddresses) over the canonical JSON
+    -- string array, independently of source counts and physical risk rows.
+    SELECT source, count(*) AS total, count(DISTINCT address) AS unique_count,
+      encode(sha256(convert_to('[' || string_agg(to_json(address)::text, ',' ORDER BY address COLLATE "C")
+        || ']', 'UTF8')), 'hex') AS digest
+    FROM attributed GROUP BY source
+  )
   SELECT
     version, chain, status, activated_at, block_number, block_hash,
     manifest->>'schema' AS format_id,
@@ -54,6 +79,28 @@ const RELEASE_SQL = `
     (manifest->'sources'->'hmt'->>'count')::integer AS uksl_count,
     (manifest->'sources'->'openSanctions'->>'count')::integer AS opensanctions_count,
     (SELECT count(*) FROM jsonb_object_keys(manifest->'sources')) AS source_key_count,
+    (manifest->>'chain' = chain AND jsonb_typeof(manifest->'removed') = 'array'
+      AND (SELECT count(*) = count(DISTINCT address) AND bool_and(
+        address ~ '^0x[0-9a-f]{40}$' AND address <> '0x' || repeat('0', 40)
+      ) FROM published)
+      AND (SELECT bool_and((
+        jsonb_typeof(entry->'review') = 'boolean' AND jsonb_typeof(entry->'score') = 'number'
+        AND (entry->>'score')::integer BETWEEN 0 AND 100
+        AND jsonb_array_length(entry->'sources') > 0
+        AND entry->'sources' <@ '["ofac","hmt","openSanctions"]'::jsonb
+      ) IS TRUE) FROM members)
+    ) IS TRUE AS manifest_scope_valid,
+    (SELECT bool_and((
+        id IN ('ofac','hmt','openSanctions') AND m.unique_count = m.total AND m.total > 0
+        AND proof->'count' = to_jsonb(m.total) AND proof->>'digest' = m.digest
+        AND proof->'healthy' = 'true'::jsonb
+        AND proof->>'authority' = CASE WHEN id = 'openSanctions' THEN 'aggregator' ELSE 'official' END
+        AND (proof->>'observed_at')::timestamptz <= (manifest->>'evidence_at')::timestamptz
+        AND (manifest->>'expires_at')::timestamptz <= (proof->>'observed_at')::timestamptz + interval '26 hours'
+      ) IS TRUE)
+      FROM jsonb_each(manifest->'sources') AS src(id, proof)
+      LEFT JOIN membership m ON m.source = src.id
+    ) IS TRUE AS source_memberships_valid,
     (manifest->'sources' ? 'scam_sniffer') AS source_has_scam_sniffer,
     (SELECT count(*) FROM jsonb_each(manifest->'members') AS member
       WHERE EXISTS (
@@ -71,8 +118,7 @@ const RELEASE_SQL = `
       AS archive_members_sha256,
     (manifest->'community'->>'healthy')::boolean AS archive_healthy,
     (manifest->'community'->>'observed_at')::timestamptz AS archive_checked_at
-  FROM daily_sync_releases
-  WHERE chain = 'sepolia' AND status = 'active'
+  FROM active
 `;
 
 const PROJECTION_SQL = `
@@ -113,11 +159,11 @@ const PROJECTION_SQL = `
       AS legacy_75_exposed_rows,
     (SELECT count(*) FROM classified WHERE archived AND risk_score = 75 AND archive_only)
       AS legacy_75_archived_rows,
-    (SELECT count(*) FROM address_risks risk
+    (SELECT CASE WHEN count(*) = count(DISTINCT lower(risk.address)) THEN count(*) END FROM address_risks risk
       CROSS JOIN active
       CROSS JOIN LATERAL jsonb_object_keys(active.manifest->'members') AS member(address)
       WHERE risk.chain = 'sepolia' AND lower(risk.address) = member.address) AS member_rows,
-    (SELECT count(*) FROM address_risks risk
+    (SELECT CASE WHEN count(*) = count(DISTINCT lower(risk.address)) THEN count(*) END FROM address_risks risk
       CROSS JOIN active
       CROSS JOIN LATERAL jsonb_array_elements_text(active.manifest->'review_candidates') AS review(address)
       WHERE risk.chain = 'sepolia' AND lower(risk.address) = review.address) AS review_rows,
@@ -192,6 +238,8 @@ function normalizeRelease(row) {
     uksl_count: integer(row.uksl_count),
     opensanctions_count: integer(row.opensanctions_count),
     source_key_count: integer(row.source_key_count),
+    manifest_scope_valid: row.manifest_scope_valid,
+    source_memberships_valid: row.source_memberships_valid,
     source_has_scam_sniffer: row.source_has_scam_sniffer,
     active_scam_members: integer(row.active_scam_members),
     archive_scope: row.archive_scope,
@@ -229,6 +277,8 @@ function validateRelease(release, now) {
     release.official_count <= release.member_count, 'release_totals');
   check(release.source_key_count === 3 && release.source_has_scam_sniffer === false, 'live_source_scope');
   check(release.active_scam_members === 0, 'active_scam_sniffer_member');
+  check(release.manifest_scope_valid === true, 'invalid_manifest_scope');
+  check(release.source_memberships_valid === true, 'source_membership_mismatch');
   check(release.archive_scope === 'historical_only' && release.archive_healthy === true, 'archive_scope');
   check(release.archive_count === ARCHIVE_COUNT && release.archive_member_count === ARCHIVE_COUNT, 'archive_count');
   check(release.archive_sha256 === ARCHIVE_SHA256 && release.archive_members_sha256 === ARCHIVE_SHA256, 'archive_hash');
@@ -241,7 +291,9 @@ function validateProjection(release, projection) {
   check(projection.active_scam_sniffer_rows === 0, 'active_scam_sniffer_row');
   check(projection.legacy_75_exposed_rows === 0, 'legacy_75_exposed_row');
   check(projection.member_rows === release.member_count, 'member_projection_count');
-  check(projection.review_rows === release.review_count, 'review_projection_count');
+  // Publication signs and writes only formal members. A review candidate can
+  // already have an independent row but publication must never create one.
+  check(projection.review_rows <= release.review_count, 'review_projection_count');
   check(projection.member_score_mismatches === 0, 'member_projection_score');
 }
 
@@ -545,7 +597,7 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
       sha256: ARCHIVE_SHA256,
       source_verified: true,
     },
-    database: { ...projection, unmatched_rows: unmatchedRows },
+    database: { ...projection, review_candidates: release.review_count, unmatched_rows: unmatchedRows },
     public: { routes: stats.length, consistent: true, archive_samples: archiveSamples.length },
     chain,
   };
