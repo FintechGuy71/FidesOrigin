@@ -13,7 +13,7 @@
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0",
     "prebuild": "node scripts/sync-sdk-docs-example.mjs --check && node scripts/fetch-metrics.mjs",
-    "build": "next build",
+    "build": "next build && node scripts/guard-static-rollouts.mjs",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

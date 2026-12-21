@@ -1,7 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata } from 'next';
 
-import type { Locale } from "@/i18n/locales";
-import { canonicalUrl, ogLocale } from "@/i18n/locales";
+import type { Locale } from '@/i18n/locales';
+import { canonicalUrl, ogLocale } from '@/i18n/locales';
+import { siteMetrics } from '@/i18n/metrics.generated';
 
 /**
  * 站点级默认 metadata 与 JSON-LD。
@@ -20,67 +21,69 @@ import { canonicalUrl, ogLocale } from "@/i18n/locales";
  * og:site_name 的单一真源。四个 openGraph 构造点（layout 兜底 / 英文首页 /
  * 多语言首页 / legacy 路由）都从这里取，避免字面量在四处漂移。
  */
-export const SITE_NAME = "FidesOrigin";
+export const SITE_NAME = 'FidesOrigin';
 
 export const siteMetadata: Metadata = {
-  metadataBase: new URL("https://fidesorigin.com"),
-  other: process.env.VERCEL_GIT_COMMIT_SHA
-    ? { "fidesorigin-revision": process.env.VERCEL_GIT_COMMIT_SHA }
-    : undefined,
-  title: "FidesOrigin — Programmable On-Chain Compliance",
+  metadataBase: new URL('https://fidesorigin.com'),
+  other: {
+    'fidesorigin-snapshot': JSON.stringify(siteMetrics),
+    ...(process.env.VERCEL_GIT_COMMIT_SHA
+      ? { 'fidesorigin-revision': process.env.VERCEL_GIT_COMMIT_SHA }
+      : {}),
+  },
+  title: 'FidesOrigin — Programmable On-Chain Compliance',
   description:
-    "Execution-grade programmable compliance protocol for tokenized assets, stablecoins, and DeFi. Real-time risk control, autonomous policy enforcement, immutable audit trails.",
+    'Execution-grade programmable compliance protocol for tokenized assets, stablecoins, and DeFi. Real-time risk control, autonomous policy enforcement, immutable audit trails.',
   /* [R17] 图标套件：apple-touch-icon（180 不透明 ink 底）+ PWA 192/512 */
   icons: {
     icon: [
-      { url: "/favicon.ico" },
-      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: '/favicon.ico' },
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
     ],
-    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
-    title: "FidesOrigin — Programmable On-Chain Compliance",
-    description:
-      "Execution-grade programmable compliance protocol for on-chain finance.",
-    type: "website",
+    title: 'FidesOrigin — Programmable On-Chain Compliance',
+    description: 'Execution-grade programmable compliance protocol for on-chain finance.',
+    type: 'website',
     siteName: SITE_NAME,
-    images: ["https://fidesorigin.com/brand/og-image.jpg"],
+    images: ['https://fidesorigin.com/brand/og-image.jpg'],
   },
   twitter: {
-    card: "summary_large_image",
-    site: "@fidesorigin",
-    images: ["https://fidesorigin.com/brand/og-image.jpg"],
+    card: 'summary_large_image',
+    site: '@fidesorigin',
+    images: ['https://fidesorigin.com/brand/og-image.jpg'],
   },
 };
 
 /** 各语言的 title / description —— 供多语言 root layout 使用。 */
 const localeCopy: Record<Locale, { title: string; description: string }> = {
   en: {
-    title: "FidesOrigin — Programmable On-Chain Compliance",
+    title: 'FidesOrigin — Programmable On-Chain Compliance',
     description:
-      "Execution-grade programmable compliance protocol for tokenized assets, stablecoins, and DeFi. Real-time risk control, autonomous policy enforcement, immutable audit trails.",
+      'Execution-grade programmable compliance protocol for tokenized assets, stablecoins, and DeFi. Real-time risk control, autonomous policy enforcement, immutable audit trails.',
   },
   cn: {
-    title: "FidesOrigin — 可编程的链上合规",
+    title: 'FidesOrigin — 可编程的链上合规',
     description:
-      "面向代币化资产、稳定币与 DeFi 的执行级可编程合规协议。实时风控、策略自动执行、不可篡改的审计留痕。",
+      '面向代币化资产、稳定币与 DeFi 的执行级可编程合规协议。实时风控、策略自动执行、不可篡改的审计留痕。',
   },
   tw: {
-    title: "FidesOrigin — 可編程的鏈上合規",
+    title: 'FidesOrigin — 可編程的鏈上合規',
     description:
-      "面向代幣化資產、穩定幣與 DeFi 的執行級可編程合規協議。即時風控、策略自動執行、不可篡改的審計留痕。",
+      '面向代幣化資產、穩定幣與 DeFi 的執行級可編程合規協議。即時風控、策略自動執行、不可篡改的審計留痕。',
   },
   jp: {
-    title: "FidesOrigin — プログラマブルなオンチェーン・コンプライアンス",
+    title: 'FidesOrigin — プログラマブルなオンチェーン・コンプライアンス',
     description:
-      "トークン化資産・ステーブルコイン・DeFi 向けの実行級プログラマブル・コンプライアンスプロトコル。リアルタイムリスク管理、自律的ポリシー執行、改ざん不可能な監査証跡。",
+      'トークン化資産・ステーブルコイン・DeFi 向けの実行級プログラマブル・コンプライアンスプロトコル。リアルタイムリスク管理、自律的ポリシー執行、改ざん不可能な監査証跡。',
   },
 };
 
 /** 按语言返回本地化 OG 分享卡（public/brand/og-image*.jpg，重绘后的版本） */
 export function ogImageFor(lang: Locale): string {
-  return `https://fidesorigin.com/brand/og-image${lang === "en" ? "" : `-${lang}`}.jpg`;
+  return `https://fidesorigin.com/brand/og-image${lang === 'en' ? '' : `-${lang}`}.jpg`;
 }
 
 /**
@@ -105,13 +108,13 @@ export function localeMetadata(lang: Locale): Metadata {
       images: [ogImageFor(lang)],
     },
     alternates: {
-      canonical: canonicalUrl("/", lang),
+      canonical: canonicalUrl('/', lang),
       languages: {
-        en: canonicalUrl("/", "en"),
-        "zh-CN": canonicalUrl("/", "cn"),
-        "zh-TW": canonicalUrl("/", "tw"),
-        ja: canonicalUrl("/", "jp"),
-        "x-default": canonicalUrl("/", "en"),
+        en: canonicalUrl('/', 'en'),
+        'zh-CN': canonicalUrl('/', 'cn'),
+        'zh-TW': canonicalUrl('/', 'tw'),
+        ja: canonicalUrl('/', 'jp'),
+        'x-default': canonicalUrl('/', 'en'),
       },
     },
   };
@@ -123,8 +126,8 @@ export function localeMetadata(lang: Locale): Metadata {
  *   收录，也不应带营销 OG 卡片。
  */
 export const adminMetadata: Metadata = {
-  title: "FidesOrigin Admin",
-  description: "FidesOrigin operations console.",
+  title: 'FidesOrigin Admin',
+  description: 'FidesOrigin operations console.',
   robots: { index: false, follow: false, nocache: true },
 };
 
@@ -140,15 +143,15 @@ export const homeMeta: Record<Locale, { title: string; description: string }> = 
     description: siteMetadata.description as string,
   },
   cn: {
-    title: "FidesOrigin — 实时链上合规",
-    description: "原生链上执行的可编程合规。面向稳定币、RWA和AI智能体。",
+    title: 'FidesOrigin — 实时链上合规',
+    description: '原生链上执行的可编程合规。面向稳定币、RWA和AI智能体。',
   },
   tw: {
-    title: "FidesOrigin — 可程式化鏈上合規",
-    description: "原生鏈上執行的可程式合規。面向穩定幣、RWA和AI智能體。",
+    title: 'FidesOrigin — 可程式化鏈上合規',
+    description: '原生鏈上執行的可程式合規。面向穩定幣、RWA和AI智能體。',
   },
   jp: {
-    title: "FidesOrigin — プログラマブル・オンチェーン・コンプライアンス",
+    title: 'FidesOrigin — プログラマブル・オンチェーン・コンプライアンス',
     /* [AUDIT FIX 2026-12-10] 旧文案含两处全站内容规范明令禁止的表述：
        「すべての取引を即時スクリーニング」（全覆盖筛查，与
        verify-content.mjs 禁用的「すべての送金は実行前に評価しなければならない」
@@ -156,26 +159,25 @@ export const homeMeta: Record<Locale, { title: string; description: string }> = 
        「リスクデータ → エンジン → オンチェーンアクション」的链下情报架构矛盾）。
        改为与本页 hero 导语一致的措辞：只陈述引擎做什么，不承诺覆盖范围。 */
     description:
-      "規制対象デジタル資産のためのオンチェーンリスクコントロールエンジン。取引をスクリーニングし、疑わしい資金を隔離し、ポリシーを決定論的に実行。オンチェーン状態は独立して検証できます。",
+      '規制対象デジタル資産のためのオンチェーンリスクコントロールエンジン。取引をスクリーニングし、疑わしい資金を隔離し、ポリシーを決定論的に実行。オンチェーン状態は独立して検証できます。',
   },
 };
 
 /** JSON-LD structured data for SEO */
 export const jsonLd = {
-  "@context": "https://schema.org",
-  "@graph": [
+  '@context': 'https://schema.org',
+  '@graph': [
     {
-      "@type": "Organization",
-      name: "FidesOrigin",
-      url: "https://fidesorigin.com",
-      logo: "https://fidesorigin.com/brand/logo-dark-icon.png",
-      description:
-        "Programmable on-chain compliance protocol for tokenized assets and DeFi.",
+      '@type': 'Organization',
+      name: 'FidesOrigin',
+      url: 'https://fidesorigin.com',
+      logo: 'https://fidesorigin.com/brand/logo-dark-icon.png',
+      description: 'Programmable on-chain compliance protocol for tokenized assets and DeFi.',
     },
     {
-      "@type": "WebSite",
-      url: "https://fidesorigin.com",
-      name: "FidesOrigin",
+      '@type': 'WebSite',
+      url: 'https://fidesorigin.com',
+      name: 'FidesOrigin',
       /* [AUDIT FIX 2026-09-17 B2-011] 移除 potentialAction SearchAction：
          全站不存在搜索功能，?q= 无消费者——虚假结构化数据可被 Google
          判为 spammy markup。 */
