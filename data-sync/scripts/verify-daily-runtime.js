@@ -37,6 +37,17 @@ function observe(base, address) {
   return fetchJson(`${base}/risk-observation?${query}`, { observation: true });
 }
 
+async function observeSamples(base, addresses) {
+  // Each sample can require historical RPC reads plus a conflict-store check.
+  // Keep two in flight at most, including when several services start cold.
+  const rows = [];
+  for (let offset = 0; offset < addresses.length; offset += 2) {
+    const pair = addresses.slice(offset, offset + 2);
+    rows.push(...await Promise.all(pair.map(async address => [address, await observe(base, address)])));
+  }
+  return rows;
+}
+
 async function checkChain(summary, initialProfiles) {
   const rpcUrl = process.env.RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com';
   // 先用不带 network 的探针向节点实取 chainId，不符立即抛错（该检查项记为失败）。
@@ -123,9 +134,7 @@ async function checkPublic(context = {}) {
     if (official) samples.add(official);
     if (m.risk_only.length) samples.add(m.risk_only[0]);
   }
-  const rows = await Promise.all([...samples].map(async address => [
-    address, await observe(base, address),
-  ]));
+  const rows = await observeSamples(base, [...samples]);
   let pass = verifySamples(rows, context);
   if (pass && m && !context.preflight) {
     // Redis and the gateway can briefly hold the prior version after COMMIT.
@@ -145,10 +154,11 @@ async function checkPublic(context = {}) {
 // release pointer and cannot produce a versioned publication verdict.
 async function legacyLocalSamples() {
   const base = process.env.PUBLIC_API_BASE || 'https://fidesorigin.com/api/v1/public';
-  const [sanctioned, scam, zero, stats] = await Promise.all([
-    ...[SANCTIONED, SCAM, ZERO].map(address => observe(base, address)),
+  const [rows, stats] = await Promise.all([
+    observeSamples(base, [SANCTIONED, SCAM, ZERO]),
     fetchJson(`${base}/stats`),
   ]);
+  const [sanctioned, scam, zero] = rows.map(([, sample]) => sample);
   const s = scam.screening;
   const pass = sanctioned.risk_score === 100 && zero.risk_score === 0 &&
     s?.community_scope === 'historical_only' && typeof s.community_listed === 'boolean' &&

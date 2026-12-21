@@ -59,6 +59,7 @@ function responses(t, ctx, mutate = () => {}) {
       });
     }
     assertObservation({ pathname, searchParams }, options);
+    if (ctx.beforeObservation) await ctx.beforeObservation();
     assert.equal(searchParams.get('chainId'), '11155111');
     const address = searchParams.get('address');
     seen.add(address);
@@ -147,6 +148,21 @@ test('daily probes fail closed when the server cannot confirm a non-persisting r
   }
   assert.deepEqual([...seen], [ZERO]);
   assert.equal(global.fetch.mock.callCount(), 3);
+});
+
+test('post-publication probes bound the simultaneous load on the conflict store', async t => {
+  const ctx = context();
+  let inFlight = 0;
+  let peak = 0;
+  ctx.beforeObservation = async () => {
+    peak = Math.max(peak, ++inFlight);
+    await new Promise(resolve => setImmediate(resolve));
+    inFlight--;
+  };
+  const seen = responses(t, ctx);
+  assert.equal((await checkPublic(ctx)).pass, true);
+  assert.equal(seen.size, 5);
+  assert.ok(peak > 0 && peak <= 2, `concurrent observations: ${peak}`);
 });
 
 test('post-publication stats cannot be accepted from another release or with a misleading split', async t => {
