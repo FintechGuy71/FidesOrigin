@@ -5,7 +5,10 @@ const { randomUUID, createHash } = require('node:crypto');
 const fs = require('node:fs');
 const { verify } = require('./verify-screening-release.cjs');
 
-const routes = ['fidesorigin.com', 'fidesorigin-api.vercel.app'];
+const routes = ['fidesorigin.com', 'api.fidesorigin.com'];
+// Historical exports used the Vercel alias. Keep their original bucket, and
+// require both operations to come from the same gateway in each observation.
+const legacyGateway = 'fidesorigin-api.vercel.app';
 const operations = ['screen', 'transfer'];
 const caches = ['HIT', 'MISS', 'STALE', 'BYPASS', 'unknown'];
 const repository = 'FintechGuy71/FidesOrigin';
@@ -108,8 +111,9 @@ function summarize(records) {
     assert.equal(record.readings.length, record.protocolReady ? 4 : 0);
     protocolReady += Number(record.protocolReady);
     releaseReady += Number(record.releaseReady);
+    const gateway = record.readings.some(r => r.path === legacyGateway) ? legacyGateway : routes[1];
     for (const {path, operation, cache, ms, ageSeconds} of record.readings) {
-      assert.ok(routes.includes(path) && operations.includes(operation) && caches.includes(cache));
+      assert.ok((path === routes[0] || path === gateway) && operations.includes(operation) && caches.includes(cache));
       assert.ok(Number.isSafeInteger(ms) && ms >= 0);
       assert.ok(ageSeconds === null || (Number.isSafeInteger(ageSeconds) && ageSeconds >= 0));
       const pair = path + '/' + operation;

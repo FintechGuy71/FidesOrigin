@@ -6,7 +6,7 @@ const { matchesScope } = require('../apps/api/lib/decision');
 
 const routes = [
   'https://fidesorigin.com/api/v1/public/risk-check',
-  'https://fidesorigin-api.vercel.app/v1/public/risk-check',
+  'https://api.fidesorigin.com/v1/public/risk-check',
 ];
 const address = '0x101ce0cedd142f199c9ef61739ae59b6611a0fc0';
 

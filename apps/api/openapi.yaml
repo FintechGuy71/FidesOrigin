@@ -1247,6 +1247,7 @@ components:
         id:
           type: string
           format: uuid
+          description: With NOT_STORED this is a deterministic chain/address identifier, not a stored row ID.
         address:
           type: string
         chain:
@@ -1266,8 +1267,8 @@ components:
         known_address:
           type: boolean
           description: |
-            Whether an authoritative risk profile exists for this address - true when
-            any rule produced a factor or the row carries tags.
+            Evidence can include a historical address. Check record_scope and
+            screening before interpreting risk. A known address alone is not a live match.
         confidence:
           type: number
           minimum: 0
@@ -1277,10 +1278,10 @@ components:
         status:
           type: string
           description: |
-            AddressRisk.status. Rows are created with RiskStatus.PENDING
-            (address_repository.py:219); the model declared domain is PENDING /
-            CONFIRMED / FALSE_POSITIVE / UNDER_REVIEW, but no code path currently
-            writes a value other than PENDING.
+            NOT_STORED means no publishable risk record backs this response.
+            A current no-match can be live and NOT_STORED. Reading it does not
+            create a risk record. Stored states include PENDING, CONFIRMED,
+            FALSE_POSITIVE and UNDER_REVIEW. None grants permission to transact.
         tags:
           type: array
           items:
@@ -1349,13 +1350,15 @@ components:
     BatchRiskCheckItem:
       type: object
       description: |
-        Backend BatchRiskCheckResultItem. Degraded entries (batch deadline exceeded or
-        per-address calculation failure) come back with risk_score 0, risk_level
-        UNKNOWN, an empty risk_factors array and known_address false.
+        Inspect evaluation_status before using a result. An invalid input, timeout
+        or evaluation failure carries unavailable scope, UNKNOWN, a placeholder
+        zero score, no factors and no transaction authorization. A completed
+        evaluation can still require review. Check screening for evidence quality.
       required:
         - address
         - chain
         - record_scope
+        - evaluation_status
         - risk_score
         - risk_level
         - risk_factors
@@ -1363,13 +1366,18 @@ components:
       properties:
         screening: { $ref: '#/components/schemas/Screening' }
         index: { type: integer, minimum: 0, description: Zero-based original input position. }
-        record_scope: { $ref: '#/components/schemas/RecordScope' }
+        record_scope:
+          type: string
+          enum: [live, historical_only, unavailable]
+          description: Unavailable is reserved for items that could not be evaluated.
+        evaluation_status:
+          type: string
+          enum: [completed, invalid, unavailable]
         error_code:
-          {
-            type: string,
-            nullable: true,
-            description: Machine-readable per-item failure such as timeout or evaluation_failed.,
-          }
+          type: string
+          nullable: true
+          enum: [invalid_address, timeout, evaluation_failed, null]
+          description: Invalid input is invalid_address. Timeout and evaluation_failed mean unavailable.
         address:
           type: string
         chain:
@@ -1431,7 +1439,13 @@ components:
       required:
         - address
         - error
+        - error_code
+        - evaluation_status
+        - record_scope
       properties:
+        error_code: { type: string, enum: [invalid_address] }
+        evaluation_status: { type: string, enum: [invalid] }
+        record_scope: { type: string, enum: [unavailable] }
         index: { type: integer, minimum: 0, description: Zero-based original input position. }
         address:
           type: string

@@ -50,7 +50,7 @@ async function handler(req, res) {
   try {
     const response = await proxyToBackend(
       `/api/v1/address/${address}/risk?${resolved.query}`,
-      { timeoutMs: 25000, retries: 1, retryDelayMs: 1000 }
+      { timeoutMs: 35000, retries: 1, retryDelayMs: 1000, retryTimeoutMs: 15000 }
     );
     const data = await response.json().catch(() => null);
     // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}

@@ -1,5 +1,5 @@
 const { screeningContext, matchesScope } = require('../../../lib/screening');
-const { withRecordScope } = require('../../../lib/record-scope');
+const { withBatchRecordScope } = require('../../../lib/record-scope');
 const { proxyToBackend } = require('../../_lib/proxy');
 const {
   withMiddleware,
@@ -36,7 +36,10 @@ async function handler(req, res) {
   const positions = [];
   for (const [index, rawAddr] of addresses.entries()) {
     if (typeof rawAddr !== 'string' || !isValidEthereumAddress(rawAddr)) {
-      errors.push({ index, address: rawAddr, error: 'Invalid Ethereum address format' });
+      errors.push({
+        index, address: rawAddr, error: 'Invalid Ethereum address format',
+        error_code: 'invalid_address', evaluation_status: 'invalid', record_scope: 'unavailable',
+      });
       failed.push(rawAddr);
     } else {
       positions.push(index);
@@ -68,7 +71,7 @@ async function handler(req, res) {
     const results = [];
     for (const [position, row] of data.results.entries()) {
       const i = indexed ? row?.index : position;
-      const scoped = withRecordScope(row);
+      const scoped = withBatchRecordScope(row);
       if (!Number.isSafeInteger(i) || i < 0 || i >= positions.length || results[i] ||
           !scoped || !matchesScope(scoped, validAddresses[i], context)) {
         return sendError(res, 502, 'SCREENING_MISMATCH', 'Unverified batch response scope');

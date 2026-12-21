@@ -20,9 +20,9 @@ function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, auth
       action: 'review', address: q.get('address'), asset: q.get('asset'), chain: 'sepolia',
       block_hash: '0x' + '1'.repeat(64), block_number: 12345,
       community_listed: false, registry_flag: false, covered_sources: ['ofac', 'hmt', 'openSanctions'],
-      data_version: noVersion ? null : (mismatched && url.hostname.startsWith('fidesorigin-api') ? 'v2' : 'v1'),
+      data_version: noVersion ? null : (mismatched && url.hostname === 'api.fidesorigin.com' ? 'v2' : 'v1'),
       degraded: Boolean(noVersion),
-      evidence_at: new Date(now - (mixedClock && url.hostname.startsWith('fidesorigin-api') ? 3000 : 2000)).toISOString(),
+      evidence_at: new Date(now - (mixedClock && url.hostname === 'api.fidesorigin.com' ? 3000 : 2000)).toISOString(),
       expires_at: new Date(now + (stale ? -1000 : 60000)).toISOString(),
       list_status: (noVersion || reviewOnly) ? 'unknown' : 'no_match', operation: q.get('operation'),
       policy_version: 'p1', quality: noVersion ? 'unavailable' : 'valid',
@@ -43,7 +43,7 @@ function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, auth
         s.reason_codes = [];
       }
     }
-    if (conflictingAdvice && s.operation === 'screen' && url.host.startsWith('fidesorigin-api')) s.action = 'block';
+    if (conflictingAdvice && s.operation === 'screen' && url.host === 'api.fidesorigin.com') s.action = 'block';
     const decision_digest = createHash('sha256').update(JSON.stringify(s, Object.keys(s).sort())).digest('hex');
     return Response.json({
       address: s.address, chain: s.chain, risk_score: tampered ? 1 : Number(s.risk_score),
@@ -55,6 +55,9 @@ function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, auth
 test('code deployment and usable release are reported separately', async () => {
   const observed = await verify(mock());
   assert.equal(observed.releaseReady, true);
+  assert.deepEqual([...new Set(observed.observations.map(o => o.path))].sort(),
+    ['api.fidesorigin.com', 'fidesorigin.com']);
+  assert.equal(summarize([await sample(mock())]).protocolReady, 1);
   for (const flag of ['noVersion', 'stale', 'mismatched', 'reviewOnly', 'conflictingAdvice', 'mixedClock']) {
     const partial = await verify(mock({[flag]: true}));
     assert.equal(partial.protocolReady, true);
@@ -83,6 +86,16 @@ test('a rate-limited probe fails with its own cause and never looks like a gatew
 });
 
 const { sample, summarize, releaseWindow, probeStatus } = require('./screening-observations.cjs');
+
+test('historical gateway readings stay separate and mixed routes cannot fill a sample', async () => {
+  const record = await sample(mock());
+  const gateway = record.readings.filter(r => r.path === 'api.fidesorigin.com');
+  assert.equal(gateway.length, 2);
+  gateway[0].path = 'fidesorigin-api.vercel.app';
+  assert.throws(() => summarize([record]));
+  gateway[1].path = gateway[0].path;
+  assert.equal(summarize([record]).protocolReady, 1);
+});
 
 test('a still-valid prior snapshot cannot conceal an overdue refresh', () => {
   const observed = Date.parse('2026-12-16T07:50:00Z');
