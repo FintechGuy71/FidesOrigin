@@ -79,6 +79,15 @@ const XADD_TRIM_OPTIONS = {
 };
 const RETRY_STATE_TTL_SECONDS = 24 * 60 * 60;
 const RECLAIM_IDLE_MS = 60_000;
+const REDIS_FAILURE_WINDOW_MS = 3 * RECLAIM_IDLE_MS;
+type RedisStep = 'claim' | 'flush' | 'counter' | 'ack' | 'spent' | 'dlq' | 'defer';
+
+interface DeliveryRecovery {
+  expires: number;
+  completed?: true;
+  spent?: number;
+  firstDeferred?: true;
+}
 
 export class MessageQueue {
   private redis: RedisClientType | null = null;
@@ -94,6 +103,15 @@ export class MessageQueue {
   private lastPollError?: string;
   private deferTimer: NodeJS.Timeout | null = null;
   private deferInFlight: Promise<void> | null = null;
+  // Only incomplete Redis bookkeeping is retained. Never cache payloads.
+  private readonly recovery = new Map<string, DeliveryRecovery>();
+  private readonly redisFailures = new Map<RedisStep, { at: number; repeated: boolean }>();
+
+  private redisFailure(step: RedisStep): void {
+    const last = this.redisFailures.get(step);
+    const at = Date.now();
+    this.redisFailures.set(step, { at, repeated: !!last && at - last.at <= REDIS_FAILURE_WINDOW_MS });
+  }
 
   private async getRedis(): Promise<RedisClientType> {
     if (this.redis) return this.redis;
@@ -121,6 +139,11 @@ export class MessageQueue {
 
   isHealthy(): boolean {
     if (!this.isRunning || !this.redis || !this.redis.isOpen) return false;
+    // A successful idle read says nothing about a blocked claim or handoff.
+    // Forget isolated incidents when the operation succeeds or goes quiet.
+    for (const { at, repeated } of this.redisFailures.values()) {
+      if (repeated && Date.now() - at <= REDIS_FAILURE_WINDOW_MS) return false;
+    }
     const lastProgress = this.lastPollSuccess || this.subscriberStartedAt;
     // 链上确认本身允许 120s；在途批次使用 180s 卡死阈值，空闲轮询仍按 10s。
     const stallBudget = this.isPolling ? 180000 : 10000;
@@ -329,7 +352,9 @@ export class MessageQueue {
     this.deferTimer = setInterval(() => {
       if (this.deferInFlight) return;
       const operation = this.flushDeferred()
+        .then(() => { this.redisFailures.delete('flush'); })
         .catch((error) => {
+          this.redisFailure('flush');
           logger.error('Deferred message flush failed', { error: (error as Error).message });
         })
         .finally(() => {
@@ -376,6 +401,7 @@ export class MessageQueue {
   }
 
   private async clearRetryMetadata(redis: RedisClientType, streamId: string): Promise<void> {
+    this.recovery.delete(streamId);
     try {
       const key = this.retryKey(streamId);
       await redis.del([key, key + ':reserved']);
@@ -388,10 +414,48 @@ export class MessageQueue {
     const redis = await this.getRedis();
     const result = await redis.xAck(STREAM_KEY, CONSUMER_GROUP, streamId);
     if (result > 0) {
+      this.redisFailures.delete('ack');
       await this.clearRetryMetadata(redis, streamId);
       logger.debug('Message acknowledged', { streamId });
     }
     return result > 0;
+  }
+
+  private remember(streamId: string, state: Omit<DeliveryRecovery, 'expires'>): void {
+    this.recovery.delete(streamId);
+    this.recovery.set(streamId, { ...state, expires: Date.now() + RETRY_STATE_TTL_SECONDS * 1000 });
+  }
+
+  private async finishSuccessfulDelivery(streamId: string, recovering: boolean): Promise<void> {
+    if (!recovering) {
+      try {
+        if (await this.acknowledgeMessage(streamId)) return;
+      } catch { /* Resolve the pending ID before another ACK. */ }
+    }
+    this.remember(streamId, { completed: true });
+    try {
+      const redis = await this.getRedis();
+      // The ACK may already have committed. If it is refused, leave a
+      // completion marker for the next owner, even after process restart.
+      const done = await redis.eval(
+        `local p = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[3], ARGV[3], 1)
+         if #p == 0 then return 1 end
+         if p[1][1] ~= ARGV[3] or p[1][2] ~= ARGV[2] then return 0 end
+         if redis.acl_check_cmd('XACK', KEYS[1], ARGV[1], ARGV[3]) then
+           return redis.call('XACK', KEYS[1], ARGV[1], ARGV[3])
+         end
+         redis.call('SET', KEYS[2], 'completed', 'EX', ARGV[4])
+         return 0`,
+        { keys: [STREAM_KEY, this.retryKey(streamId) + ':reserved'],
+          arguments: [CONSUMER_GROUP, CONSUMER_NAME, streamId, String(RETRY_STATE_TTL_SECONDS)] }
+      );
+      if (done === 1) {
+        this.redisFailures.delete('ack');
+        return this.clearRetryMetadata(redis, streamId);
+      }
+    } catch { /* A disconnected consumer can remember completion only locally. */ }
+    this.redisFailure('ack');
+    logger.error('Successful delivery awaits ACK; reconcile before replay', { streamId });
   }
 
   private dlqEntry(message: MessageEnvelope, reason: string): DLQEntry {
@@ -575,6 +639,7 @@ export class MessageQueue {
         '0-0',
         { COUNT: 10 },
       );
+      this.redisFailures.delete('claim');
       for (const message of claimed.messages || []) {
         if (!message) continue;
         try {
@@ -587,6 +652,7 @@ export class MessageQueue {
         }
       }
     } catch (error) {
+      this.redisFailure('claim');
       logger.warn('Pending stream reclaim failed', { error: (error as Error).message });
     }
 
@@ -600,7 +666,12 @@ export class MessageQueue {
     if (!messages) return;
     for (const stream of messages) {
       for (const message of stream.messages) {
-        await this.handleStreamMessage(message.id, message.message);
+        try {
+          await this.handleStreamMessage(message.id, message.message);
+        } catch (error) {
+          // XREADGROUP has already put the entire batch into the PEL.
+          logger.error('Stream delivery failed', { streamId: message.id, error: (error as Error).message });
+        }
       }
     }
   }
@@ -623,7 +694,7 @@ export class MessageQueue {
     return parsed as MessageEnvelope;
   }
 
-  private async nextRetryCount(streamId: string): Promise<number> {
+  private async nextRetryCount(streamId: string, spent?: number): Promise<number | 'completed'> {
     const redis = await this.getRedis();
     const key = this.retryKey(streamId);
     // Hold the same attempt across a lost EVAL reply. Only a real handler
@@ -633,6 +704,7 @@ export class MessageQueue {
     const result = await redis.eval(
       `local current = redis.call('GET', KEYS[1])
        local held = redis.call('GET', KEYS[2])
+       if held == 'completed' then return held end
        if (current and not string.match(current, '^[1-9]%d*$'))
          or (held and held ~= 'spent' and held ~= current) then
          return redis.error_reply('Invalid retry counter state')
@@ -646,15 +718,18 @@ export class MessageQueue {
          or not redis.acl_check_cmd('SET', KEYS[2], '1', mode, deadline) then
          return redis.error_reply('NOPERM retry counter update denied')
        end
-       if held and held ~= 'spent' then return tonumber(held) end
+       -- A failed SET may leave the old reservation in place. Advance it
+       -- only if its exact count matches the locally witnessed failure.
+       if held and held ~= 'spent' and held ~= ARGV[2] then return tonumber(held) end
        local count = redis.call('INCR', KEYS[1])
        redis.call('EXPIRE', KEYS[1], ARGV[1], 'NX')
        redis.call('SET', KEYS[2], tostring(count), mode, deadline)
        return count`,
-      { keys: [key, key + ':reserved'], arguments: [String(RETRY_STATE_TTL_SECONDS)] },
+      { keys: [key, key + ':reserved'], arguments: [String(RETRY_STATE_TTL_SECONDS), String(spent ?? '')] },
     );
     // The Lua script returns the integer from INCR. Coercion could turn a
     // missing or malformed reply into an attempt number or a DLQ decision.
+    if (result === 'completed') return result;
     if (typeof result !== 'number' || !Number.isSafeInteger(result) || result < 1) {
       throw new Error('Invalid delivery counter reply');
     }
@@ -666,6 +741,16 @@ export class MessageQueue {
     fields: Record<string, string>,
     reclaimed = false,
   ): Promise<void> {
+    for (const [id, state] of this.recovery) {
+      if (state.expires > Date.now()) break;
+      this.recovery.delete(id);
+    }
+    const recovery = this.recovery.get(streamId);
+    if (recovery?.completed) return this.finishSuccessfulDelivery(streamId, true);
+    if (!recovery && this.recovery.size >= STREAM_MAXLEN) {
+      logger.error('Delivery recovery buffer full; leaving message pending', { streamId });
+      return;
+    }
     let envelope: MessageEnvelope;
     try {
       envelope = this.parseEnvelope(fields);
@@ -680,11 +765,22 @@ export class MessageQueue {
 
     // Preserve the original envelope if there is no handler to retry.
     const handlers = this.handlers.get(envelope.type) || [];
+    // A deferred envelope may already carry failures from an earlier stream ID.
+    // Keep the handler's historical delivery number separate from that budget.
+    let failures = envelope.retry_count ?? 0;
+    let reservation: number | undefined;
     if (reclaimed && handlers.length > 0) {
       try {
-        const persistentCount = await this.nextRetryCount(streamId);
+        const persistentCount = await this.nextRetryCount(streamId, recovery?.spent);
+        this.redisFailures.delete('counter');
+        if (recovery?.spent) this.redisFailures.delete('spent');
+        if (persistentCount === 'completed') return this.finishSuccessfulDelivery(streamId, true);
+        reservation = persistentCount;
+        if (recovery) delete recovery.spent;
+        failures += persistentCount - (recovery?.firstDeferred ? 1 : 0);
         envelope.retry_count = Math.max((envelope.retry_count ?? 0) + 1, persistentCount);
       } catch (error) {
+        this.redisFailure('counter');
         // A valid delivery stays in the pending list until its retry budget
         // can be established. The next XAUTOCLAIM will pick it up again.
         logger.error('Cannot verify delivery counter; leaving message pending', {
@@ -707,7 +803,7 @@ export class MessageQueue {
     // exhausted its retries is dead-lettered immediately (without running the
     // handlers again); every other failure leaves the message pending for the
     // reclaim path, which is what raises retry_count.
-    const retriesExhausted = (envelope.retry_count ?? 0) >= MAX_RETRY_COUNT;
+    const retriesExhausted = failures >= MAX_RETRY_COUNT;
 
     logger.debug('Stream message received', {
       streamId,
@@ -716,10 +812,13 @@ export class MessageQueue {
       source: envelope.source,
     });
     if (handlers.length === 0 || retriesExhausted) {
+      if (handlers.length) envelope.retry_count = failures;
       const reason = handlers.length === 0 ? 'No handler registered' : 'Max processing attempts exceeded';
       try {
         await this.deadLetterDelivery(streamId, envelope, reason);
+        this.redisFailures.delete('dlq');
       } catch {
+        this.redisFailure('dlq');
         logger.error('Dead-letter transfer unconfirmed; check pending and dead-letter queues', { streamId, reason });
       }
       return;
@@ -760,9 +859,15 @@ export class MessageQueue {
     }
 
     if (deferredError) {
+      // If the first transfer fails, the first reclaim replaces a scheduling
+      // decision, not a failed business attempt. Only carry actual failures.
+      if (!reclaimed) this.remember(streamId, { firstDeferred: true });
+      else envelope.retry_count = failures;
       try {
         await this.deferDelivery(streamId, envelope, deferredError.retryAfterMs);
+        this.redisFailures.delete('defer');
       } catch (error) {
+        this.redisFailure('defer');
         // Never send a second write or ACK on an uncertain receipt. Only
         // deliveries actually left pending can be reclaimed by the poller.
         logger.error('Deferred transfer unconfirmed; check pending and deferred queues', {
@@ -775,10 +880,9 @@ export class MessageQueue {
     }
 
     if (allSucceeded) {
-      // Exactly one ACK, and only after every handler has succeeded.
-      await this.acknowledgeMessage(streamId);
+      await this.finishSuccessfulDelivery(streamId, false);
     } else {
-      if (reclaimed) {
+      if (reservation !== undefined) {
         try {
           const redis = await this.getRedis();
           // An ACL may allow counting but forbid cleanup. Mark an actual
@@ -787,7 +891,10 @@ export class MessageQueue {
             XX: true, KEEPTTL: true,
           });
           if (spent !== 'OK') throw new Error('Missing retry reservation');
+          this.redisFailures.delete('spent');
         } catch {
+          this.redisFailure('spent');
+          this.remember(streamId, { ...recovery, spent: reservation });
           logger.error('Failed to confirm consumed retry; verify pending delivery', { streamId });
         }
       }

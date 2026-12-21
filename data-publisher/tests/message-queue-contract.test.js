@@ -32,7 +32,7 @@ function redisFake() {
         return 1;
       }
       const held = this.retryCounts.get(keys[1]);
-      if (held && held !== 'spent') return held;
+      if (held && held !== 'spent' && String(held) !== args[1]) return held;
       const count = (this.retryCounts.get(keys[0]) || 0) + 1;
       this.retryCounts.set(keys[0], count);
       if (keys[1]) this.retryCounts.set(keys[1], count);
@@ -61,6 +61,82 @@ describe('message queue reliability contract', () => {
       data: JSON.stringify({ type: 'risk_update', payload: {}, message_id: 'm1' }),
     });
     expect(redis.calls.filter(([name]) => name === 'xAck')).toHaveLength(1);
+  });
+
+  it.each(['before', 'after', 'offline'])('finishes only the ACK after %s-commit interruption and continues the batch', async mode => {
+    const q = new MessageQueue();
+    const redis = redisFake();
+    const pending = new Set(['11-1', '11-2']);
+    const batch = [...pending].map(id => ({ id, message: {
+      data: JSON.stringify({ type: 'risk_update', message_id: id, payload: {} }),
+    } }));
+    let online = false;
+    const handler = jest.fn();
+    const counter = redis.eval.bind(redis);
+    Object.assign(redis, {
+      xReadGroup: jest.fn().mockResolvedValueOnce([{ messages: batch }]).mockResolvedValue(null),
+      xAutoClaim: async () => ({ messages: online ? batch.filter(m => pending.has(m.id)) : [] }),
+      xAck: async (_, group, id) => {
+        if (id === '11-1' && !online) {
+          if (mode === 'after') pending.delete(id);
+          throw Error('connection lost');
+        }
+        return Number(pending.delete(id));
+      },
+      eval: async (lua, params) => {
+        const { keys, arguments: args } = params;
+        if (keys[0] !== 'fides:stream:risk_updates') return counter(lua, params);
+        if (mode === 'offline' && !online) throw Error('Redis offline');
+        if (!pending.has(args[2])) return 1;
+        redis.retryCounts.set(keys[1], 'completed');
+        if (!online) return 0;
+        return Number(pending.delete(args[2]));
+      },
+    });
+    q.redis = redis;
+    q.isRunning = true;
+    q.onMessage('risk_update', handler);
+    await q.pollSerialized();
+    expect(handler.mock.calls.map(([message]) => message.message_id)).toEqual(['11-1', '11-2']);
+    expect(pending.has('11-2')).toBe(false);
+    online = true;
+    const recovering = mode === 'before' ? new MessageQueue() : q;
+    if (recovering !== q) {
+      recovering.redis = redis;
+      recovering.isRunning = true;
+      recovering.onMessage('risk_update', handler);
+    }
+    await recovering.pollSerialized();
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(pending.size).toBe(0);
+    expect(redis.retryCounts.size).toBe(0);
+  });
+
+  it('keeps a successful delivery local during an outage, then clears it on confirmation', async () => {
+    const queue = new MessageQueue();
+    const redis = redisFake();
+    const handler = jest.fn();
+    queue.redis = redis;
+    queue.isRunning = true;
+    queue.subscriberStartedAt = Date.now();
+    queue.onMessage('risk_update', handler);
+    const fields = { data: JSON.stringify({ type: 'risk_update', payload: { score: 87 } }) };
+    redis.isOpen = true;
+    redis.xAck = jest.fn().mockRejectedValue(Error('offline'));
+    redis.eval = jest.fn().mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    await queue.handleStreamMessage('13-1', fields);
+    expect(queue.isHealthy()).toBe(true);
+    await queue.handleStreamMessage('13-1', fields, true);
+    expect(queue.isHealthy()).toBe(false);
+    await queue.handleStreamMessage('13-1', fields, true);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(redis.xAck).toHaveBeenCalledTimes(1);
+    expect(queue.isHealthy()).toBe(true);
+    expect(queue.recovery.size).toBe(0);
+    for (const [, params] of redis.eval.mock.calls) {
+      expect(params.keys).toEqual(['fides:stream:risk_updates', queue.retryKey('13-1') + ':reserved']);
+      expect(params.arguments).toEqual(['fides:cg:publisher', expect.stringMatching(/^consumer-/), '13-1', '86400']);
+    }
   });
 
   it('does not let an early handler success ACK a later failure', async () => {
@@ -126,6 +202,56 @@ describe('message queue reliability contract', () => {
       expect(redis.calls.some(([name]) => name === 'del')).toBe(moved);
     }
   );
+
+  it('does not charge a busy lock when a denied transfer must be reclaimed in successive windows', async () => {
+    const queue = new MessageQueue();
+    const redis = redisFake();
+    let fields = { data: JSON.stringify({ type: 'risk_update', message_id: 'waiting', retry_count: 0, payload: {} }) };
+    const count = redis.eval.bind(redis);
+    const parked = [];
+    let refused = false;
+    redis.eval = async (lua, params) => {
+      if (params.keys[1] !== 'fides:mq:deferred') return count(lua, params);
+      refused = !refused;
+      if (refused) throw new ErrorReply('NOPERM ZADD');
+      fields = { data: params.arguments[4] };
+      parked.push(JSON.parse(fields.data).retry_count);
+      return 1;
+    };
+    queue.redis = redis;
+    queue.onMessage('risk_update', async () => { throw new DeferredUpdateError('busy', 60000); });
+    for (const id of ['21-1', '21-2', '21-3', '21-4']) {
+      await queue.handleStreamMessage(id, fields);
+      await queue.handleStreamMessage(id, fields, true);
+    }
+    expect(parked).toEqual([0, 0, 0, 0]);
+    expect(redis.calls.filter(([command]) => command === 'lPush')).toHaveLength(0);
+  });
+
+  it('keeps the original business failure budget across a successful deferral and new stream ID', async () => {
+    const queue = new MessageQueue();
+    const redis = redisFake();
+    const first = { data: JSON.stringify({ type: 'risk_update', message_id: 'partial', payload: {} }) };
+    const count = redis.eval.bind(redis);
+    let parked;
+    redis.eval = async (lua, params) => {
+      if (params.keys[1] !== 'fides:mq:deferred') return count(lua, params);
+      parked = { data: params.arguments[4] };
+      return 1;
+    };
+    queue.redis = redis;
+    const handler = jest.fn().mockRejectedValueOnce(Error('first business failure'))
+      .mockRejectedValueOnce(new DeferredUpdateError('busy', 60000)).mockRejectedValue(Error('still failing'));
+    queue.onMessage('risk_update', handler);
+    await queue.handleStreamMessage('22-1', first);
+    await queue.handleStreamMessage('22-1', first, true);
+    expect(JSON.parse(parked.data).retry_count).toBe(1);
+    for (let i = 0; i < 3; i++) await queue.handleStreamMessage('22-2', parked, i > 0);
+    expect(handler).toHaveBeenCalledTimes(4); // Three failures and one frequency-limit delay.
+    const dead = redis.calls.filter(([name]) => name === 'lPush');
+    expect(dead).toHaveLength(1);
+    expect(JSON.parse(dead[0][2]).message.retry_count).toBe(3);
+  });
 
   it('does not append a deferred message twice after a lost Redis reply', async () => {
     jest.useFakeTimers();
@@ -358,6 +484,49 @@ describe('message queue reliability contract', () => {
     expect(redis.retryCounts.size).toBe(0);
   });
 
+  it.each(['before', 'after'])('charges one actual failure if SET spent disconnects %s commit', async mode => {
+    const queue = new MessageQueue();
+    const redis = redisFake();
+    const set = redis.set.bind(redis);
+    redis.set = jest.fn(set).mockImplementationOnce(async (...args) => {
+      if (mode === 'after') await set(...args);
+      throw Error('connection lost during SET');
+    });
+    const handler = jest.fn().mockRejectedValue(Error('actual business failure'));
+    queue.redis = redis;
+    queue.onMessage('risk_update', handler);
+    const fields = { data: JSON.stringify({ type: 'risk_update', message_id: 'm12', payload: {} }) };
+    for (let i = 0; i < 4; i++) await queue.handleStreamMessage('12-1', fields, i > 0);
+    expect(handler.mock.calls.map(([msg]) => msg.retry_count ?? 0)).toEqual([0, 1, 2]);
+    expect(redis.calls.filter(([command]) => command === 'lPush')).toHaveLength(1);
+    expect(redis.retryCounts.size).toBe(0);
+  });
+
+  it('does not spend a new reservation twice if the spent write and recovery reply are both lost', async () => {
+    const queue = new MessageQueue();
+    const redis = redisFake();
+    redis.set = jest.fn(redis.set.bind(redis)).mockRejectedValueOnce(Error('SET interrupted'));
+    const commit = redis.eval.bind(redis);
+    let lost = false;
+    redis.eval = async (...args) => {
+      const result = await commit(...args);
+      if (!lost && result === 2) {
+        lost = true;
+        throw Error('second reservation committed without a reply');
+      }
+      return result;
+    };
+    queue.redis = redis;
+    const handler = jest.fn().mockRejectedValue(Error('genuine failure'));
+    queue.onMessage('risk_update', handler);
+    const fields = { data: JSON.stringify({ type: 'risk_update', payload: {}, retry_count: 0 }) };
+    for (let i = 0; i < 5; i++) await queue.handleStreamMessage('12-2', fields, i > 0);
+    expect(lost).toBe(true);
+    expect(handler.mock.calls.map(([msg]) => msg.retry_count)).toEqual([0, 1, 2]);
+    expect(redis.calls.filter(([command]) => command === 'lPush')).toHaveLength(1);
+    expect(queue.recovery.size).toBe(0);
+  });
+
   it('honors the retry budget even if Redis refuses to delete retry metadata', async () => {
     const queue = new MessageQueue();
     const redis = redisFake();
@@ -506,6 +675,71 @@ describe('message queue reliability contract', () => {
 
 
 describe('message queue health timing', () => {
+  it.each(['claim', 'counter', 'dead-letter', 'flush'])(
+    'turns unhealthy only on repeated Redis %s failures, then recovers', async step => {
+      jest.useFakeTimers();
+      const q = new MessageQueue();
+      const redis = redisFake();
+      const delivery = { id: '31-1', message: { data: JSON.stringify({ type: 'risk_update', payload: {} }) } };
+      let broken = true;
+      const execute = redis.eval.bind(redis);
+      Object.assign(redis, {
+        isOpen: true,
+        xReadGroup: async () => null,
+        xAutoClaim: async () => {
+          if (step === 'claim' && broken) throw Error('claim offline');
+          return { messages: ['counter', 'dead-letter'].includes(step) ? [delivery] : [] };
+        },
+        eval: async (lua, params) => {
+          if (broken) throw new ErrorReply('NOPERM EVAL');
+          if (step === 'flush') return 0;
+          return execute(lua, params);
+        },
+      });
+      q.redis = redis;
+      q.isRunning = true;
+      q.subscriberStartedAt = Date.now();
+      if (step !== 'dead-letter') q.onMessage('risk_update', async () => {});
+      if (step === 'flush') q.startDeferPoller();
+      const poll = async () => {
+        await jest.advanceTimersByTimeAsync(5000);
+        await q.pollSerialized();
+      };
+      try {
+        await poll();
+        expect(q.isHealthy()).toBe(true);
+        await poll();
+        expect(q.isHealthy()).toBe(false);
+        broken = false;
+        await poll();
+        expect(q.isHealthy()).toBe(true);
+      } finally {
+        q.stopDeferPoller();
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  it('business rejections and idle reads are healthy Redis polls', async () => {
+    const queue = new MessageQueue();
+    queue.redis = Object.assign(redisFake(), {
+      isOpen: true,
+      xAutoClaim: async () => ({ messages: [] }),
+      xReadGroup: jest.fn().mockResolvedValue(null),
+    });
+    queue.isRunning = true;
+    queue.onMessage('risk_update', async () => { throw Error('business failure'); });
+    for (const id of ['32-1','32-2']) {
+      queue.redis.xReadGroup.mockResolvedValueOnce([{ messages: [
+        { id, message: { data: JSON.stringify({ type: 'risk_update', payload: {} }) } },
+      ] }]);
+      await queue.pollSerialized();
+      expect(queue.isHealthy()).toBe(true);
+    }
+    await queue.pollSerialized();
+    expect(queue.isHealthy()).toBe(true);
+  });
+
   it('does not mark a normal long chain transaction as stalled at ten seconds', () => {
     const queue = new MessageQueue();
     queue.isRunning = true;
