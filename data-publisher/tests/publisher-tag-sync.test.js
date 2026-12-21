@@ -2,7 +2,7 @@
 
 jest.mock('../dist/src/config', () => ({
   config: {
-    publisher: { dryRun: false, chainId: 1, batchSize: 8, txInterval: 0, gasLimit: 200000 },
+    publisher: { riskRegistryAddress: '0x' + '11'.repeat(20), dryRun: false, chainId: 1, batchSize: 8, txInterval: 0, gasLimit: 200000 },
     cluster: { instanceId: 'fixture' }, fatf: { only: false },
   },
 }));
@@ -14,6 +14,8 @@ jest.mock('../dist/src/logger', () => ({
 const { encodeBytes32String: tag } = require('ethers');
 const { ErrorReply } = require('redis');
 const { BlockchainPublisher } = require('../dist/src/publisher');
+const { testLock, enqueueGuard } = require('./publisher-guard-fixture');
+const transactionHash = '0x' + 'ab'.repeat(32);
 const { DataProcessor } = require('../dist/src/processor');
 const { JobScheduler } = require('../dist/src/scheduler');
 const { MessageQueue } = require('../dist/src/message-queue');
@@ -27,25 +29,25 @@ const opaque = '0x' + 'ff'.repeat(32);
 function fixture(input = {}, stored = {}) {
   const row = { address, source: 'Elliptic', riskScore: 80, tags: ['new'], isSanctioned: false, ...input };
   const chain = { score: 80, tier: 3, tags: [], sanctioned: false, ...stored };
-  const redis = { xAdd: jest.fn().mockResolvedValue('1-1'), zAdd: jest.fn().mockResolvedValue(1) };
+  const redis = { ...enqueueGuard(), xAdd: jest.fn().mockResolvedValue('1-1'), zAdd: jest.fn().mockResolvedValue(1) };
   const queue = new MessageQueue();
   queue.redis = redis;
   const contract = {
     getRiskProfile: jest.fn(async () => [chain.score, chain.tier, [...chain.tags], 0, chain.sanctioned]),
     riskProfiles: jest.fn(async () => [chain.score, address, 0, chain.tier, 100, chain.sanctioned, true]),
     updateRiskProfile: jest.fn(async (_address, score, tier, tags, sanctioned) => ({
-      hash: '0xabc',
+      hash: transactionHash,
       async wait() {
         Object.assign(chain, { score, tier, tags, sanctioned });
-        return { status: 1, gasUsed: 1n, blockNumber: 42 };
+        return { status: 1, hash: transactionHash, gasUsed: 1n, blockNumber: 42 };
       },
     })),
   };
-  const lockManager = {
+  const lockManager = testLock({
     isLocked: jest.fn().mockResolvedValue(false),
     acquireLock: jest.fn().mockResolvedValue('lease'),
     releaseLock: jest.fn().mockResolvedValue(true),
-  };
+  });
   const publisher = Object.assign(Object.create(BlockchainPublisher.prototype), {
     isReady: true, lockEnabled: true, lockManager, contract, messageQueue: queue,
     provider: { getFeeData: async () => ({ gasPrice: 1n }) },

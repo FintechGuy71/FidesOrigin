@@ -9,6 +9,7 @@ process.env.FATF_RISK_REGISTRY_ADDRESS = process.env.RISK_REGISTRY_ADDRESS;
 process.env.PUBLISHER_PRIVATE_KEY = '0x' + '11'.repeat(32);
 
 const { BlockchainPublisher, DistributedLockManager } = require('../dist/src/publisher');
+const { testLock } = require('./publisher-guard-fixture');
 const { DeferredUpdateError } = require('../dist/src/deferred');
 const { config } = require('../dist/src/config');
 
@@ -41,7 +42,7 @@ describe('publisher lock contention deferral', () => {
     const publisher = Object.create(BlockchainPublisher.prototype);
     publisher.isReady = true;
     publisher.lockEnabled = true;
-    publisher.lockManager = lockManager;
+    publisher.lockManager = testLock(lockManager);
     publisher.messageQueue = { publishRiskUpdate: jest.fn(async () => {}) };
     publisher.publishSingle = jest.fn(async () => ({ hash: '0xabc', status: 'success' }));
     return publisher;
@@ -74,7 +75,7 @@ describe('publisher lock contention deferral', () => {
       'HIGH',
       'sepolia',
       'publisher-retry',
-      { isSanctioned: true, tags: ['OFAC_SDN'] }
+      { messageId: expect.any(String), isSanctioned: true, tags: ['OFAC_SDN'] }
     );
     expect(publisher.messageQueue.publishRiskUpdate).toHaveBeenNthCalledWith(
       2,
@@ -83,7 +84,7 @@ describe('publisher lock contention deferral', () => {
       'HIGH',
       'sepolia',
       'publisher-retry',
-      { isSanctioned: true, tags: ['OFAC_SDN'] }
+      { messageId: expect.any(String), isSanctioned: true, tags: ['OFAC_SDN'] }
     );
   });
 
@@ -109,7 +110,7 @@ describe('publisher lock contention deferral', () => {
       'HIGH',
       'sepolia',
       'publisher-retry',
-      { isSanctioned: true, tags: ['OFAC_SDN'], delayMs: 60000 }
+      { messageId: expect.any(String), isSanctioned: true, tags: ['OFAC_SDN'], delayMs: 60000 }
     );
   });
 

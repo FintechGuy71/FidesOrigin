@@ -19,6 +19,9 @@ import {
 } from './types';
 import { config } from './config';
 import { MAX_SYNC_TAGS, mergeSyncTags } from './profile-tags';
+import {
+  isPublisherMessageId, PendingPublication, PublicationScope, PublisherReconciliationError, transactionHash,
+} from './publisher-reconciliation';
 import logger from './logger';
 import { createKeyManager } from './kms-key-manager';
 import {
@@ -114,6 +117,10 @@ export class DistributedLockManager {
   private readonly watchdogRenewals = new Map<string, Promise<void>>();
 
   constructor(private redisUrl: string, private readonly failFast = false) {}
+
+  publication(scope: PublicationScope, address: string, messageId: string): PendingPublication {
+    return new PendingPublication(() => this.getRedis(), scope, address, messageId);
+  }
 
   private async getRedis(): Promise<RedisClientType> {
     if (this.redis) return this.redis;
@@ -367,6 +374,7 @@ export class DistributedLockManager {
  * P1-2 Fix: 集成消息队列，backend 发布消息后 publisher 订阅处理
  */
 export class BlockchainPublisher {
+  private readonly publicationScope: PublicationScope;
   private provider: JsonRpcProvider;
   private contract: Contract;
   private riskOracle?: Contract;
@@ -391,6 +399,7 @@ export class BlockchainPublisher {
   private deferredCountPoll: Promise<void> | null = null;
 
   constructor(cfg: PublisherConfig) {
+    this.publicationScope = { chainId: cfg.chainId, riskRegistryAddress: cfg.riskRegistryAddress };
     const rpcUrls = cfg.rpcUrls && cfg.rpcUrls.length > 0 ? cfg.rpcUrls : [cfg.rpcUrl];
     const providers = rpcUrls.map((url) => new JsonRpcProvider(url, cfg.chainId));
     this.provider =
@@ -537,7 +546,7 @@ export class BlockchainPublisher {
         };
 
         // 使用锁保护发布
-        const result = await this.publishSingleWithLock(profile);
+        const result = await this.publishSingleWithLock(profile, envelope.message_id);
 
         if (result.status !== 'success' && result.hash !== 'skipped') {
           throw new Error(result.error || 'Publish failed');
@@ -788,6 +797,7 @@ export class BlockchainPublisher {
       );
 
       for (const profile of batch) {
+        const resultIndex = results.length;
         // [Audit 2026-12-07 #12 P2] The batch used to hold the global
         // chain:write lock for the WHOLE batch. Queued updates therefore hit
         // the 30s lock timeout while the batch was running, failed and were
@@ -849,7 +859,9 @@ export class BlockchainPublisher {
           if ((error as { fencing?: boolean })?.fencing === true) {
             throw error;
           }
-          if (isDeferredError(error)) {
+          if (error instanceof PublisherReconciliationError) {
+            results.push(this.unresolvedResult(profile.address, error));
+          } else if (isDeferredError(error)) {
             // [Audit 2026-12-07 #12 P1] A contract frequency-limit rejection
             // is a delay, not a failure: requeue instead of dropping it.
             logger.warn('Publish deferred', {
@@ -873,7 +885,7 @@ export class BlockchainPublisher {
           }
         } finally {
           if (lockToken) {
-            const released = await this.lockManager.releaseLock('chain:write', lockToken);
+            const released = await this.releasePublicationLock(lockToken, profile.address, results[resultIndex]?.messageId);
             logger.debug('Released chain write lock after address publish', {
               address: profile.address,
               released,
@@ -1010,7 +1022,8 @@ export class BlockchainPublisher {
    */
   private async publishSingle(
     profile: PublishableProfile,
-    mode: 'sync' | 'patch' = profile.source === 'publisher-retry' ? 'sync' : 'patch'
+    mode: 'sync' | 'patch' = profile.source === 'publisher-retry' ? 'sync' : 'patch',
+    messageId: string = randomUUID(),
   ): Promise<TxResult> {
     if (config.fatf.only) throw new Error('Regular writes disabled in FATF-only mode');
     // Final write-boundary guard: every caller, including queue subscribers, is dry-run safe.
@@ -1019,6 +1032,9 @@ export class BlockchainPublisher {
       return { hash: `dryrun-${profile.address}`, status: 'success' };
     }
 
+    // A matching latest state is not proof that a pending transaction settled.
+    const publication = this.lockManager.publication(this.publicationScope, profile.address, messageId);
+    await publication.assertClear();
     // Any actual read failure must stop the write: treating an RPC outage as
     // "not registered" can overwrite valid state or waste gas.
     const onChain = await this.readOnChainProfile(profile.address, mode === 'patch');
@@ -1076,7 +1092,8 @@ export class BlockchainPublisher {
       gasParams.gasPrice = feeData.gasPrice;
     }
 
-    // Send transaction
+    // Reserve only at the actual send boundary, after all read-only checks.
+    await publication.reserve();
     let tx: TransactionResponse;
     try {
       tx = await this.contract.updateRiskProfile(
@@ -1088,8 +1105,16 @@ export class BlockchainPublisher {
         gasParams
       );
     } catch (error) {
-      // The contract rejected the update because of MIN_UPDATE_INTERVAL.
-      // That is a delay, not a failure: the queue re-enqueues the message.
+      // A transport error can follow a successful broadcast. Only a definite
+      // pre-send rejection may discard a reservation without a receipt.
+      const failure = error as { code?: string; action?: string; transactionHash?: string; hash?: string };
+      const hash = transactionHash(failure?.transactionHash) ?? transactionHash(failure?.hash);
+      if (hash) await publication.submitted(hash);
+      if (hash || !(failure?.code === 'ACTION_REJECTED' ||
+          (failure?.code === 'CALL_EXCEPTION' && ['estimateGas', 'call'].includes(failure.action ?? '')))) {
+        throw publication.unresolved();
+      }
+      await publication.resolved();
       if (isUpdateTooFrequentError(error)) {
         throw new DeferredUpdateError(
           `Contract rejected ${effective.address}: UpdateTooFrequent`,
@@ -1099,6 +1124,9 @@ export class BlockchainPublisher {
       throw error;
     }
 
+    const hash = transactionHash(tx?.hash);
+    if (!hash) throw publication.unresolved();
+    await publication.submitted(hash);
     logger.debug(`Transaction sent: ${tx.hash}`, {
       address: effective.address,
       score: effective.riskScore,
@@ -1111,18 +1139,31 @@ export class BlockchainPublisher {
     // so the process could not exit and every retry leaked another poller.
     // ethers cancels its poller when the timeout fires.
     let receipt;
+    let frequencyRevert = false;
     try {
       receipt = await tx.wait(1, CONFIRMATION_TIMEOUT_MS);
     } catch (error) {
-      throw new Error(
-        `Transaction confirmation failed for ${effective.address}: ${(error as Error).message}`
+      // ethers throws CALL_EXCEPTION for a mined revert. A replacement,
+      // timeout or provider outage does not prove the original disposition.
+      if (!ethers.isError(error, 'CALL_EXCEPTION') || error.receipt?.status !== 0) {
+        throw publication.unresolved();
+      }
+      receipt = error.receipt;
+      frequencyRevert = isUpdateTooFrequentError(error);
+    }
+
+    if (!receipt || receipt.hash?.toLowerCase() !== hash.toLowerCase() ||
+        (receipt.status !== 1 && receipt.status !== 0)) {
+      throw publication.unresolved();
+    }
+
+    await publication.resolved();
+    if (frequencyRevert) {
+      throw new DeferredUpdateError(
+        `Contract rejected ${effective.address}: UpdateTooFrequent`,
+        MIN_UPDATE_INTERVAL_MS + UPDATE_DEFER_MARGIN_MS
       );
     }
-
-    if (!receipt) {
-      throw new Error('Transaction receipt not received');
-    }
-
     const status = receipt.status === 1 ? 'success' : 'failed';
 
     logger.info(`Transaction confirmed: ${tx.hash}`, {
@@ -1137,6 +1178,24 @@ export class BlockchainPublisher {
       gasUsed: receipt.gasUsed,
       blockNumber: receipt.blockNumber,
     };
+  }
+
+  private unresolvedResult(address: string, error: PublisherReconciliationError): TxResult {
+    const { messageId, txHash } = error;
+    logger.error('Publisher task requires manual reconciliation', { address, messageId, txHash });
+    return { hash: txHash ?? '', messageId, status: 'failed', error: error.message,
+      ...(error.queuePending ? { queueOutcome: 'unknown' as const } : {}) };
+  }
+
+  private async releasePublicationLock(token: string, address: string, messageId?: string): Promise<boolean> {
+    try {
+      return await this.lockManager.releaseLock('chain:write', token);
+    } catch (error) {
+      // A concurrent Redis outage must not replace the original reconciliation signal.
+      if (!messageId) throw error;
+      logger.error('Unconfirmed write lease release during reconciliation', { address, messageId });
+      return false;
+    }
   }
 
   /** Preserve the batch order, including when only one enqueue fails. */
@@ -1155,22 +1214,30 @@ export class BlockchainPublisher {
     if (profile.tags.length && profile.projectedTagCount === undefined && hash !== 'deferred') {
       logger.info('Tag capacity pending verification under the write lock', { address: profile.address });
     }
+    // The caller must know the original envelope ID even when Redis never replies.
+    const requestedId = randomUUID();
+    const options = {
+      messageId: requestedId,
+      isSanctioned: profile.isSanctioned,
+      tags: profile.tags,
+      ...(profile.tagsOnly ? { tagsOnly: true as const } : {}),
+      ...(delayMs === undefined ? {} : { delayMs }),
+    };
     try {
+      await this.lockManager.publication(this.publicationScope, profile.address, requestedId).assertClear();
       await this.messageQueue.publishRiskUpdate(
         profile.address,
         profile.riskScore,
         this.tierNumberToString(profile.tier),
         chain,
         'publisher-retry',
-        {
-          isSanctioned: profile.isSanctioned,
-          tags: profile.tags,
-          ...(profile.tagsOnly ? { tagsOnly: true } : {}),
-          ...(delayMs === undefined ? {} : { delayMs }),
-        }
+        options
       );
       return { hash, status: 'skipped', error: delayMs === undefined ? reason + ', queued for later' : reason };
     } catch (error) {
+      if (error instanceof PublisherReconciliationError) return this.unresolvedResult(profile.address, error);
+      const previous = (error as { messageId?: unknown } | null)?.messageId;
+      const messageId = isPublisherMessageId(previous) ? previous : requestedId;
       // XADD and ZADD can succeed on Redis before the connection drops. Only
       // explicit server refusals and local pre-send failures prove rejection.
       const refused = error instanceof ErrorReply || error instanceof ClientClosedError ||
@@ -1180,13 +1247,14 @@ export class BlockchainPublisher {
         ? `could not be ${action} (${error.message}). No write was made on chain and no retry is scheduled`
         : 'has an unknown queue outcome. Reconcile the queue and chain before any retry';
       const result: TxResult = {
+        messageId,
         hash: '',
         status: 'failed',
         queueOutcome: refused ? 'refused' : 'unknown',
-        error: `${reason}. Profile ${profile.address} ${outcome}`,
+        error: `Message ${messageId}. ${reason}. Profile ${profile.address} ${outcome}`,
       };
       logger.error('Failed to confirm risk update enqueue', {
-        address: profile.address, queueOutcome: result.queueOutcome, error: result.error,
+        address: profile.address, messageId, queueOutcome: result.queueOutcome, error: result.error,
       });
       return result;
     }
@@ -1196,9 +1264,9 @@ export class BlockchainPublisher {
    * P0-3 Fix: 使用锁保护的单条发布
    * - 如果 backend 正在写入，等待或跳过
    */
-  private async publishSingleWithLock(profile: PublishableProfile): Promise<TxResult> {
+  private async publishSingleWithLock(profile: PublishableProfile, messageId: string = randomUUID()): Promise<TxResult> {
     if (!this.lockEnabled) {
-      return this.publishSingle(profile);
+      return this.publishSingle(profile, undefined, messageId);
     }
 
     // 检查 backend 是否正在写入
@@ -1217,6 +1285,9 @@ export class BlockchainPublisher {
       CHAIN_WRITE_LOCK_WAIT_SECONDS
     );
     if (!lockToken) {
+      if (!config.publisher.dryRun) {
+        await this.lockManager.publication(this.publicationScope, profile.address, messageId).assertClear();
+      }
       // [Audit 2026-12-07 #12 P2] The queued update must not fail (and end up
       // in the DLQ) just because a batch currently holds the write lock.
       // Defer it instead.
@@ -1229,11 +1300,14 @@ export class BlockchainPublisher {
       );
     }
 
+    let unresolvedId: string | undefined;
     try {
-      return await this.publishSingle(profile);
+      return await this.publishSingle(profile, undefined, messageId);
+    } catch (error) {
+      if (error instanceof PublisherReconciliationError) unresolvedId = error.messageId;
+      throw error;
     } finally {
-      // 确保锁被释放
-      await this.lockManager.releaseLock('chain:write', lockToken);
+      await this.releasePublicationLock(lockToken, profile.address, unresolvedId);
     }
   }
 

@@ -2,6 +2,8 @@ import { createClient, ErrorReply, RedisClientType } from 'redis';
 import { randomUUID } from 'crypto';
 import logger from './logger';
 import { config } from './config';
+import { publicationKeys } from './publisher-reconciliation';
+import { appendOnce, guardedEnqueue, parkOnce } from './queue-receipt';
 import { isDeferredError } from './deferred';
 
 /** Redis Streams at-least-once queue shared with the backend. */
@@ -30,6 +32,8 @@ export interface RiskUpdatePayload {
 export interface RiskUpdateOptions extends Pick<RiskUpdatePayload, 'isSanctioned' | 'tags' | 'tagsOnly'> {
   /** Delay the delivery by this many milliseconds (contract frequency limit). */
   delayMs?: number;
+  /** Preallocated by the producer so it can report an unknown enqueue outcome. */
+  messageId?: string;
 }
 
 export interface MessageEnvelope {
@@ -38,6 +42,8 @@ export interface MessageEnvelope {
   timestamp: number;
   source: string;
   message_id: string;
+  /** ID of the dead-letter message from which this manual retry was created. */
+  original_message_id?: string;
   retry_count?: number;
 }
 
@@ -86,7 +92,6 @@ interface DeliveryRecovery {
   expires: number;
   completed?: true;
   spent?: number;
-  firstDeferred?: true;
 }
 
 export class MessageQueue {
@@ -164,13 +169,32 @@ export class MessageQueue {
   /** Only idle, zero-pending consumers are stale; active peers are never deleted. */
   private async removeStaleConsumers(): Promise<void> {
     const redis = await this.getRedis();
-    const consumers = await redis.xInfoConsumers(STREAM_KEY, CONSUMER_GROUP);
-    for (const consumer of consumers) {
-      if (consumer.name === CONSUMER_NAME || consumer.pending > 0 || consumer.idle < RECLAIM_IDLE_MS) {
-        continue;
-      }
-      await redis.xGroupDelConsumer(STREAM_KEY, CONSUMER_GROUP, consumer.name);
-      logger.info('Removed stale Redis Stream consumer', { consumer: consumer.name, idle: consumer.idle });
+    try {
+      const candidates = (await redis.xInfoConsumers(STREAM_KEY, CONSUMER_GROUP))
+        .filter(c => c.name !== CONSUMER_NAME && c.pending === 0 && c.idle >= RECLAIM_IDLE_MS)
+        .map(c => c.name);
+      if (!candidates.length) return;
+      // DELCONSUMER discards its PEL. Recheck both conditions in the same
+      // Redis operation as deletion so a peer can safely resume after discovery.
+      const removed = await redis.eval(
+        `local wanted = {}
+         for i = 3, #ARGV do wanted[ARGV[i]] = true end
+         local removed = 0
+         for _, row in ipairs(redis.call('XINFO', 'CONSUMERS', KEYS[1], ARGV[1])) do
+           local c = {}
+           for i = 1, #row, 2 do c[row[i]] = row[i + 1] end
+           if wanted[c.name] and c.pending == 0 and c.idle and c.idle >= tonumber(ARGV[2]) then
+             redis.call('XGROUP', 'DELCONSUMER', KEYS[1], ARGV[1], c.name)
+             removed = removed + 1
+           end
+         end
+         return removed`,
+        { keys: [STREAM_KEY], arguments: [CONSUMER_GROUP, String(RECLAIM_IDLE_MS), ...candidates] }
+      );
+      if (removed) logger.info('Removed stale Redis Stream consumers', { removed });
+    } catch {
+      // Cleanup is optional. Never fall back to an unguarded DELCONSUMER.
+      logger.warn('Skipped stale Redis Stream consumer cleanup');
     }
   }
 
@@ -206,41 +230,29 @@ export class MessageQueue {
       payload,
       timestamp: Math.floor(Date.now() / 1000),
       source,
-      message_id: randomUUID(),
+      message_id: options.messageId ?? randomUUID(),
       retry_count: 0,
     };
 
     const serialized = JSON.stringify(message);
-    if (options.delayMs && options.delayMs > 0) {
-      await this.deferMessage(serialized, options.delayMs);
-      logger.info('Message deferred on publish', {
-        source,
-        address,
-        score,
-        tier,
-        chain,
-        delayMs: options.delayMs,
-      });
-      return message.message_id;
-    }
-
     const redis = await this.getRedis();
-    const id = await redis.xAdd(STREAM_KEY, '*', { data: serialized }, XADD_TRIM_OPTIONS);
-    if (typeof id !== 'string' || !/^\d+-\d+$/.test(id) || id === '0-0') {
-      throw new Error('Invalid stream write acknowledgement');
-    }
-    logger.info('Message published to Redis Stream', {
-      stream: STREAM_KEY,
-      messageId: id,
-      source,
-      address,
-      score,
-      tier,
-      chain,
-      isSanctioned: payload.isSanctioned,
-      hasTags: Array.isArray(payload.tags),
+    const enqueue = async () => {
+      if (options.delayMs && options.delayMs > 0) {
+        await this.deferMessage(serialized, options.delayMs);
+        return message.message_id;
+      }
+      return appendOnce(redis, STREAM_KEY, serialized, () =>
+        redis.xAdd(STREAM_KEY, '*', { data: serialized }, XADD_TRIM_OPTIONS));
+    };
+    const keys = source === 'publisher-retry' ? publicationKeys(config.publisher, address) : undefined;
+    if (keys && chain.toLowerCase() !== keys.chain) throw new Error('Invalid publisher retry chain');
+    const result = keys
+      ? await guardedEnqueue(redis, keys.queue, keys.transaction, message.message_id, enqueue)
+      : await enqueue();
+    logger.info('Risk update queued', {
+      messageId: message.message_id, source, address, chain, delayMs: options.delayMs,
     });
-    return id;
+    return result;
   }
 
   /**
@@ -251,9 +263,7 @@ export class MessageQueue {
   private async deferMessage(serialized: string, delayMs: number): Promise<void> {
     const redis = await this.getRedis();
     const dueAt = Date.now() + Math.max(0, Math.floor(delayMs));
-    const added = await redis.zAdd(DEFERRED_KEY, { score: dueAt, value: serialized });
-    // A zero reply updates the due time of an existing sorted-set member.
-    if (added !== 0 && added !== 1) throw new Error('Invalid deferred write acknowledgement');
+    await parkOnce(redis, DEFERRED_KEY, serialized, dueAt);
   }
 
   /**
@@ -556,32 +566,75 @@ export class MessageQueue {
   }
 
   async retryDLQMessage(messageId: string): Promise<string | null> {
+    if (typeof messageId !== 'string' || !messageId.trim()) return null;
     const redis = await this.getRedis();
-    const messages = await redis.lRange(DLQ_KEY, 0, -1);
+    // Fetch one extra row so an over-capacity list cannot hide a duplicate.
+    const messages = await redis.lRange(DLQ_KEY, 0, 1000);
+    if (messages.length > 1000) return null;
+    let original: string | undefined;
+    let message: MessageEnvelope | undefined;
     for (const msgData of messages) {
+      let entry: DLQEntry;
       try {
-        const entry: DLQEntry = JSON.parse(msgData);
-        if (entry.message.message_id !== messageId) continue;
-        const retryMessage: MessageEnvelope = {
-          ...entry.message,
-          retry_count: 0,
-          message_id: randomUUID(),
-          timestamp: Math.floor(Date.now() / 1000),
-        };
-        // Publish before removal: an XADD failure must never lose the DLQ entry.
-        const id = await redis.xAdd(STREAM_KEY, '*', { data: JSON.stringify(retryMessage) }, XADD_TRIM_OPTIONS);
-        const removed = await redis.lRem(DLQ_KEY, 1, msgData);
-        if (removed !== 1) logger.warn('DLQ entry changed during retry', { messageId });
-        logger.info('DLQ message retried', {
-          originalMessageId: messageId,
-          newMessageId: retryMessage.message_id,
-        });
-        return id;
-      } catch (error) {
-        logger.error('Failed to retry DLQ message', { error: (error as Error).message });
+        entry = JSON.parse(msgData);
+      } catch {
+        continue;
       }
+      if (entry?.message?.message_id !== messageId) continue;
+      if (original) return null;
+      original = msgData;
+      message = entry.message;
     }
-    return null;
+    if (!original || !message) return null;
+    try {
+      this.parseEnvelope({ data: JSON.stringify(message) });
+    } catch {
+      return null;
+    }
+    const retry: MessageEnvelope = {
+      ...message, original_message_id: messageId, retry_count: 0,
+      message_id: randomUUID(), timestamp: Math.floor(Date.now() / 1000),
+    };
+    const data = JSON.stringify(retry);
+    try {
+      // Lua does not roll back a successful XADD. Verify uniqueness, exact
+      // bytes and both write permissions before modifying either key.
+      const id = await redis.eval(
+        `local entries = redis.call('LRANGE', KEYS[1], 0, 1000)
+         if #entries > 1000 then return false end
+         local found = false
+         for _, raw in ipairs(entries) do
+           local ok, entry = pcall(cjson.decode, raw)
+           if ok and type(entry) == 'table' and type(entry.message) == 'table'
+              and entry.message.message_id == ARGV[1] then
+             if found or raw ~= ARGV[2] then return false end
+             found = true
+           end
+         end
+         if not found then return false end
+         if not redis.acl_check_cmd('LREM', KEYS[1], '1', ARGV[2])
+            or not redis.acl_check_cmd('XADD', KEYS[2], 'MAXLEN', '~', ARGV[4], '*', 'data', ARGV[3]) then
+           return redis.error_reply('NOPERM manual DLQ transfer denied')
+         end
+         local id = redis.call('XADD', KEYS[2], 'MAXLEN', '~', ARGV[4], '*', 'data', ARGV[3])
+         redis.call('LREM', KEYS[1], 1, ARGV[2])
+         return id`,
+        { keys: [DLQ_KEY, STREAM_KEY], arguments: [messageId, original, data, String(STREAM_MAXLEN)] }
+      );
+      if (typeof id !== 'string') return null;
+      logger.info('DLQ message retried', { originalMessageId: messageId, newMessageId: retry.message_id });
+      return id;
+    } catch (error) {
+      if (!(error instanceof ErrorReply)) {
+        // On an ambiguous transport failure the unique retry UUID and exact
+        // payload prove success. Never resend if the proof is unavailable.
+        const recent = await redis.xRevRange(STREAM_KEY, '+', '-', { COUNT: 100 }).catch(() => []);
+        const match = recent.find(row => row.message.data === data);
+        if (match) return match.id;
+      }
+      logger.warn('Manual DLQ transfer could not be confirmed');
+      return null;
+    }
   }
 
   onMessage(type: string, handler: MessageHandler): void {
@@ -708,13 +761,46 @@ export class MessageQueue {
     return parsed as MessageEnvelope;
   }
 
-  private async nextRetryCount(streamId: string, spent?: number): Promise<number | 'completed'> {
+  // Delivery and failure are different events. XREADGROUP reserves an entire
+  // batch before any handler runs. Only a handler that actually failed may
+  // consume its reservation, and only while the stream ID still belongs to it.
+  private async recordFailure(streamId: string, expected: number): Promise<void> {
     const redis = await this.getRedis();
     const key = this.retryKey(streamId);
-    // Hold the same attempt across a lost EVAL reply. Only a real handler
-    // failure consumes it. Both keys expire together, even for old counters
-    // which have only part of their original lifetime left.
-    // Redis does not roll back INCR if EXPIRE is forbidden later in Lua.
+    const recorded = await redis.eval(
+      `local pending = redis.call('XPENDING', KEYS[3], ARGV[2], ARGV[4], ARGV[4], 1)
+       if #pending ~= 1 or pending[1][1] ~= ARGV[4] or pending[1][2] ~= ARGV[3] then return 0 end
+       local current = redis.call('GET', KEYS[1]) or '0'
+       local held = redis.call('GET', KEYS[2])
+       if current ~= ARGV[1] or (held and held ~= current and held ~= 'spent') then return 0 end
+       if held == 'spent' then return 1 end
+       local expiry = redis.call('PEXPIRETIME', KEYS[1])
+       if expiry > 0 then
+         redis.call('SET', KEYS[2], 'spent', 'PXAT', tostring(expiry))
+       else
+         redis.call('SET', KEYS[2], 'spent', 'EX', ARGV[5])
+       end
+       return 1`,
+      {
+        keys: [key, key + ':reserved', STREAM_KEY],
+        arguments: [String(expected), CONSUMER_GROUP, CONSUMER_NAME, streamId, String(RETRY_STATE_TTL_SECONDS)],
+      },
+    );
+    if (recorded === 0) {
+      logger.warn('Delivery ownership or reservation changed before failure recording', { streamId });
+      return;
+    }
+    if (recorded !== 1) throw new Error('Unconfirmed business failure');
+  }
+
+  private async nextRetryCount(streamId: string, spent?: number): Promise<
+    { failures: number; delivery: number } | 'completed'
+  > {
+    const redis = await this.getRedis();
+    const key = this.retryKey(streamId);
+    // A lost reply may leave either the spent marker or the next reservation.
+    // Advance only a confirmed failure, once. No record means unknown delivery,
+    // never an implicit failed attempt. Old counters keep their display ordinal.
     const result = await redis.eval(
       `local current = redis.call('GET', KEYS[1])
        local held = redis.call('GET', KEYS[2])
@@ -722,6 +808,10 @@ export class MessageQueue {
        if (current and not string.match(current, '^[1-9]%d*$'))
          or (held and held ~= 'spent' and held ~= current) then
          return redis.error_reply('Invalid retry counter state')
+       end
+       local pending = redis.call('XPENDING', KEYS[3], ARGV[3], ARGV[5], ARGV[5], 1)
+       if #pending ~= 1 or pending[1][1] ~= ARGV[5] or pending[1][2] ~= ARGV[4] then
+         return redis.error_reply('Delivery no longer owned by this consumer')
        end
        local expiry = redis.call('PEXPIRETIME', KEYS[1])
        local mode = expiry > 0 and 'PXAT' or 'EX'
@@ -732,22 +822,36 @@ export class MessageQueue {
          or not redis.acl_check_cmd('SET', KEYS[2], '1', mode, deadline) then
          return redis.error_reply('NOPERM retry counter update denied')
        end
-       -- A failed SET may leave the old reservation in place. Advance it
-       -- only if its exact count matches the locally witnessed failure.
-       if held and held ~= 'spent' and held ~= ARGV[2] then return tonumber(held) end
+       if current and expiry == -1 then
+         if held and not redis.acl_check_cmd('EXPIRE', KEYS[2], ARGV[1], 'NX') then
+           return redis.error_reply('NOPERM reservation expiry denied')
+         end
+         redis.call('EXPIRE', KEYS[1], ARGV[1], 'NX')
+         if held then redis.call('EXPIRE', KEYS[2], ARGV[1], 'NX') end
+       end
+       if held ~= 'spent' and (current or '0') ~= ARGV[2] then
+         if not current then return 'unspent' end
+         if not held then return 'legacy:' .. current end
+         return tonumber(current)
+       end
        local count = redis.call('INCR', KEYS[1])
        redis.call('EXPIRE', KEYS[1], ARGV[1], 'NX')
        redis.call('SET', KEYS[2], tostring(count), mode, deadline)
        return count`,
-      { keys: [key, key + ':reserved'], arguments: [String(RETRY_STATE_TTL_SECONDS), String(spent ?? '')] },
+      {
+        keys: [key, key + ':reserved', STREAM_KEY],
+        arguments: [String(RETRY_STATE_TTL_SECONDS), String(spent ?? ''), CONSUMER_GROUP, CONSUMER_NAME, streamId],
+      },
     );
-    // The Lua script returns the integer from INCR. Coercion could turn a
-    // missing or malformed reply into an attempt number or a DLQ decision.
     if (result === 'completed') return result;
-    if (typeof result !== 'number' || !Number.isSafeInteger(result) || result < 1) {
+    // Never coerce an invalid zero reply or arbitrary string into permission to deliver.
+    if (result === 'unspent') return { failures: 0, delivery: 1 };
+    const legacy = typeof result === 'string' && /^legacy:[1-9]\d*$/.test(result);
+    const count = legacy ? Number(result.slice(7)) : result;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) {
       throw new Error('Invalid delivery counter reply');
     }
-    return result;
+    return { failures: count, delivery: legacy ? count + 1 : count };
   }
 
   private async handleStreamMessage(
@@ -782,17 +886,17 @@ export class MessageQueue {
     // A deferred envelope may already carry failures from an earlier stream ID.
     // Keep the handler's historical delivery number separate from that budget.
     let failures = envelope.retry_count ?? 0;
-    let reservation: number | undefined;
+    let reservation = 0;
     if (reclaimed && handlers.length > 0) {
       try {
         const persistentCount = await this.nextRetryCount(streamId, recovery?.spent);
         this.redisFailures.delete('counter');
-        if (recovery?.spent) this.redisFailures.delete('spent');
+        if (recovery?.spent !== undefined) this.redisFailures.delete('spent');
         if (persistentCount === 'completed') return this.finishSuccessfulDelivery(streamId, true);
-        reservation = persistentCount;
+        reservation = persistentCount.failures;
         if (recovery) delete recovery.spent;
-        failures += persistentCount - (recovery?.firstDeferred ? 1 : 0);
-        envelope.retry_count = Math.max((envelope.retry_count ?? 0) + 1, persistentCount);
+        failures += reservation;
+        envelope.retry_count = Math.max((envelope.retry_count ?? 0) + 1, persistentCount.delivery);
       } catch (error) {
         this.redisFailure('counter');
         // A valid delivery stays in the pending list until its retry budget
@@ -816,7 +920,7 @@ export class MessageQueue {
     // There is now exactly one decision point: a message that has already
     // exhausted its retries is dead-lettered immediately (without running the
     // handlers again); every other failure leaves the message pending for the
-    // reclaim path, which is what raises retry_count.
+    // reclaim path, which reads the recorded failure before retrying.
     const retriesExhausted = failures >= MAX_RETRY_COUNT;
 
     logger.debug('Stream message received', {
@@ -845,6 +949,12 @@ export class MessageQueue {
       try {
         await handler(envelope);
       } catch (error) {
+        if ((error as { code?: string } | null)?.code === 'PUBLISHER_RECONCILIATION_REQUIRED') {
+          // The ordinary publisher's persistent guard must settle first. Do
+          // not ACK, defer, or count an unknown transaction as a rejection.
+          logger.error('Pending transaction requires reconciliation', { streamId, messageId: envelope.message_id });
+          return;
+        }
         // [Audit 2026-12-07 #12 P1] A contract frequency-limit rejection
         // (UpdateTooFrequent) is a scheduling problem, not a failure: the
         // message is parked until the interval expires instead of being
@@ -873,10 +983,8 @@ export class MessageQueue {
     }
 
     if (deferredError) {
-      // If the first transfer fails, the first reclaim replaces a scheduling
-      // decision, not a failed business attempt. Only carry actual failures.
-      if (!reclaimed) this.remember(streamId, { firstDeferred: true });
-      else envelope.retry_count = failures;
+      // Restore the verified business budget before moving to a new stream ID.
+      if (reclaimed) envelope.retry_count = failures;
       try {
         await this.deferDelivery(streamId, envelope, deferredError.retryAfterMs);
         this.redisFailures.delete('defer');
@@ -896,21 +1004,13 @@ export class MessageQueue {
     if (allSucceeded) {
       await this.finishSuccessfulDelivery(streamId, false);
     } else {
-      if (reservation !== undefined) {
-        try {
-          const redis = await this.getRedis();
-          // An ACL may allow counting but forbid cleanup. Mark an actual
-          // failed attempt spent without deleting or extending either key.
-          const spent = await redis.set(this.retryKey(streamId) + ':reserved', 'spent', {
-            XX: true, KEEPTTL: true,
-          });
-          if (spent !== 'OK') throw new Error('Missing retry reservation');
-          this.redisFailures.delete('spent');
-        } catch {
-          this.redisFailure('spent');
-          this.remember(streamId, { ...recovery, spent: reservation });
-          logger.error('Failed to confirm consumed retry; verify pending delivery', { streamId });
-        }
+      try {
+        await this.recordFailure(streamId, reservation);
+        this.redisFailures.delete('spent');
+      } catch {
+        this.redisFailure('spent');
+        this.remember(streamId, { ...recovery, spent: reservation });
+        logger.error('Failed to confirm consumed retry; verify pending delivery', { streamId });
       }
       // The message stays pending: the reclaim path retries it and raises
       // retry_count. Once the limit is reached, the single DLQ decision

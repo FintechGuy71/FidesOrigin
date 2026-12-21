@@ -155,6 +155,8 @@ export interface TxResult {
   status: 'success' | 'failed' | 'pending' | 'skipped';
   /** A lost Redis reply does not prove that the message was rejected. */
   queueOutcome?: 'refused' | 'unknown';
+  /** Original queue message or ordinary publisher task to reconcile before retrying. */
+  messageId?: string;
   gasUsed?: bigint;
   blockNumber?: number;
   error?: string;
