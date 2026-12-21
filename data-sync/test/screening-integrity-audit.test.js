@@ -73,7 +73,7 @@ function projection(overrides = {}) {
       { id: 7, name: 'sanctioned_list', weight: 1, impact: 100, scoped: true },
       { id: 8, name: 'scam_list', weight: 1, impact: 75 },
       { id: 42, name: 'reported_address', weight: 1, impact: 75 },
-      { id: 43, name: 'large_amount_transfer', weight: 1, impact: 30 },
+      { id: 43, name: 'large_amount_transfer', weight: 1, impact: 30, transfer_min: 30 },
       { id: 44, name: 'new_address', weight: 0.8, impact: 20 },
     ],
     member_score_mismatches: 0,
@@ -864,14 +864,14 @@ test('review candidates count towards the public totals and require explicit rev
   await assert.rejects(auditReview({}, { opensanctions_members: 143 }), { code: 'review_source_count' });
 });
 
-function checkReviewPair(decisionFor, extraRules = []) {
+function checkReviewPair(decisionFor, extraRules = [], rules = projection().scoring_rules) {
   const candidate = '0x' + 'd'.repeat(40);
   const active = release({ review_count: 1, opensanctions_count: 145 });
   return run({
     release: active,
     projection: projection({
       review_candidates: 1, review_samples: [probe(candidate, { candidate: true, historical: false })],
-      scoring_rules: [...projection().scoring_rules, ...extraRules],
+      scoring_rules: [...rules, ...extraRules],
     }),
     request: async url => {
       const target = new URL(url);
@@ -906,6 +906,18 @@ test('both routes must agree on the review decision and factors for each candida
   await compare(capped, { ...capped, ids: [44, 43], changes: {
     decision_id: '06723317-2174-494e-8930-0ae134d31149', read_at: '2026-12-19T09:59:59.800Z',
   }, factors: [capped.factors[1], { ...transfer, description: 'localized' }] });
+});
+
+test('matching public transfer scores must reach the minimum for the configured threshold in wei', async () => {
+  const evaluate = (score, minimum) => checkReviewPair(() => ({
+    score, level: 'LOW', ids: [43], factors: [{ name: 'large_amount_transfer', weight: 0.15, score }],
+  }), [], projection().scoring_rules.map(rule =>
+    rule.id === 43 ? { ...rule, weight: 0.15, transfer_min: minimum } : rule));
+  await assert.rejects(evaluate(1, 4.5), { code: 'public_sample_factors' });
+  await assert.rejects(evaluate(4.5, null), { code: 'public_sample_factors' });
+  await evaluate(4.5, 4.5);
+  await evaluate(3, 3);
+  await assert.rejects(evaluate(2.99, 3), { code: 'public_sample_factors' });
 });
 
 test('dynamic rule bounds apply to review candidates and mixed archive hits without banning extensions', async () => {

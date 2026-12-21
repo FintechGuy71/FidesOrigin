@@ -190,6 +190,62 @@ test('the PostgreSQL audit checks each published member separately from review c
       await db.query('UPDATE risk_rules SET is_active = false WHERE id = 43');
       await assert.rejects(check(30, 'LOW', [transfer]), { code: 'active_scam_sniffer_row' });
     });
+    await scenario('a live score uses the engine accumulation order before decimal storage, including small positive hits', async () => {
+      const account = '0x' + 'd'.repeat(40);
+      await db.query('UPDATE daily_sync_releases SET manifest = $1', [{ ...manifest, risk_only: [account] }]);
+      await db.query("INSERT INTO risk_rules VALUES (43, 'large_amount_transfer', 0.15, 30, '{}', true), " +
+        "(45, 'high_frequency_transactions', 0.2, 40, '{}', true)");
+      const factors = [
+        { name: 'high_frequency_transactions', weight: 0.2, score: 243 / 240 * 40 * 0.2 },
+        { name: 'large_amount_transfer', weight: 0.15, score: 109 / 100 * 30 * 0.15 },
+      ];
+      const total = factors.reduce((sum, item) => sum + item.score, 0);
+      assert.equal(String(total), '13.004999999999999');
+      await db.query('INSERT INTO address_risks (address, chain, risk_score, risk_level, tags, risk_factors) ' +
+        'VALUES ($1, $2, $3, $4, $5, $6)', [account, 'sepolia', String(total), 'LOW',
+        JSON.stringify(['SCAM_SNIFFER', 'scam']), JSON.stringify(factors)]);
+      assert.equal((await auditProjection()).active_scam_sniffer_rows, 0);
+      await db.query('UPDATE address_risks SET risk_score = 13.01 WHERE address = $1', [account]);
+      await assert.rejects(auditProjection(), { code: 'active_scam_sniffer_row' });
+    });
+    await scenario('positive transfer evidence can round to stored zero without becoming a clean historical sample', async () => {
+      const account = '0x' + 'd'.repeat(40);
+      await db.query('UPDATE daily_sync_releases SET manifest = $1', [{ ...manifest, risk_only: [account] }]);
+      await db.query("INSERT INTO risk_rules VALUES (43, 'large_amount_transfer', 0.01, 0.01, '{}', true)");
+      const factors = [{ name: 'large_amount_transfer', weight: 0.01, score: 0.0001 }];
+      await db.query('INSERT INTO address_risks (address, chain, risk_score, risk_level, tags, risk_factors) ' +
+        'VALUES ($1, $2, $3, $4, $5, $6)', [account, 'sepolia', '0.0001', 'LOW',
+        JSON.stringify(['SCAM_SNIFFER', 'scam']), JSON.stringify(factors)]);
+      const result = await auditProjection();
+      assert.equal(result.active_scam_sniffer_rows, 0);
+      assert.equal(result.historical_projection_rows, 0);
+      await db.query('UPDATE address_risks SET risk_level = $1 WHERE address = $2', ['UNKNOWN', account]);
+      await assert.rejects(auditProjection(), { code: 'active_scam_sniffer_row' });
+    });
+    await scenario('transfer floors use the executable threshold truncated to whole wei', async () => {
+      const account = '0x' + 'd'.repeat(40);
+      await db.query('UPDATE daily_sync_releases SET manifest = $1', [{ ...manifest, risk_only: [account] }]);
+      await db.query("INSERT INTO risk_rules VALUES (43, 'large_amount_transfer', 0.15, 30, '{}', true)");
+      await db.query("INSERT INTO address_risks (address, chain, risk_score, risk_level, tags) VALUES ($1, 'sepolia', 0, 'UNKNOWN', $2)",
+        [account, JSON.stringify(['SCAM_SNIFFER', 'scam'])]);
+      const evaluate = async (condition, score) => {
+        await db.query('UPDATE risk_rules SET condition = $1 WHERE id = 43', [condition]);
+        const factors = [{ name: 'large_amount_transfer', weight: 0.15, score }];
+        await db.query('UPDATE address_risks SET risk_score = $1, risk_level = $2, risk_factors = $3 WHERE address = $4',
+          [score, 'LOW', JSON.stringify(factors), account]);
+        await auditProjection();
+        const { rows } = await db.query(PROJECTION_SQL);
+        return rows[0].scoring_rules.find(rule => rule.id === 43).transfer_min;
+      };
+      assert.equal(await evaluate({}, 4.5), 4.5);
+      assert.equal(await evaluate({ threshold_eth: 100 }, 4.5), 4.5);
+      await assert.rejects(evaluate({}, 1), { code: 'active_scam_sniffer_row' });
+      assert.equal(await evaluate({ threshold_eth: 1.5e-18 }, 3), 3);
+      await assert.rejects(evaluate({ threshold_eth: 1.5e-18 }, 2.99), { code: 'active_scam_sniffer_row' });
+      for (const threshold_eth of [null, 0, -1, 'invalid', '100', 1e-19, 1e19]) {
+        await assert.rejects(evaluate({ threshold_eth }, 4.5), { code: 'active_scam_sniffer_row' });
+      }
+    });
     await scenario('review addresses must be unique, canonical, nonzero and disjoint from members', async () => {
       for (const review of [[candidate, candidate], [member], ['not-an-address'], ['0x' + '0'.repeat(40)]]) {
         await db.query('UPDATE daily_sync_releases SET manifest = $1', [{ ...manifest, review_candidates: review }]);

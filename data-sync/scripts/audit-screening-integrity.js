@@ -189,12 +189,27 @@ const PROJECTION_SQL = `
     ) AS evidence
     FROM sample_keys sample CROSS JOIN active
     CROSS JOIN LATERAL (SELECT active.manifest->'members'->sample.address AS member) m
+  ), rule_inputs AS (
+    SELECT id, name, risk_weight, risk_score_impact, condition,
+      CASE WHEN name = 'large_amount_transfer' THEN
+        CASE WHEN condition::jsonb = '{}'::jsonb THEN 100e18
+          WHEN jsonb_typeof(condition::jsonb->'threshold_eth') = 'number'
+            AND condition::jsonb = jsonb_build_object('threshold_eth', condition::jsonb->'threshold_eth')
+          THEN (condition::jsonb->>'threshold_eth')::numeric * 1e18 END
+      END AS threshold_wei
+    FROM risk_rules WHERE is_active IS TRUE
+  ), active_rules AS (
+    -- The engine truncates the query threshold to whole wei, then scores
+    -- against the original threshold. Match the policy's 1e-18 .. 1e18 ETH.
+    SELECT rule_inputs.*, CASE WHEN threshold_wei BETWEEN 1 AND 1e36 THEN
+      risk_score_impact * trunc(threshold_wei) / threshold_wei * risk_weight
+    END AS transfer_min FROM rule_inputs
   ), audited AS (
     -- A normal risk query replaces scores and factors, preserving old tags.
     -- A live row must explain its entire score without the historical import.
     SELECT p.*, CASE WHEN p.chain = 'sepolia' AND p.marked AND NOT p.protected
       AND p.tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb THEN
-      (p.record_scope = 'live' AND p.risk_score > 0 AND (
+      (p.record_scope = 'live' AND p.risk_score >= 0 AND (
         SELECT count(*) BETWEEN 1 AND 3 AND count(*) = count(DISTINCT item->>'name')
           AND bool_and((
             rule.name IN ('new_address','large_amount_transfer','high_frequency_transactions')
@@ -204,13 +219,18 @@ const PROJECTION_SQL = `
             AND points > 0 AND points <= 100 * rule.risk_weight + 1e-12
             AND CASE WHEN rule.name = 'new_address'
               THEN points <= rule.risk_score_impact * rule.risk_weight + 1e-12
+              WHEN rule.name = 'large_amount_transfer' THEN points + 1e-12 >= rule.transfer_min
               ELSE points + 1e-12 >= rule.risk_score_impact * rule.risk_weight END
           ) IS TRUE)
-          AND round(least(100, sum(points)), 2) = p.risk_score
-          AND p.risk_level::text = CASE WHEN sum(points) >= 95 THEN 'CRITICAL'
-            WHEN sum(points) >= 80 THEN 'HIGH' WHEN sum(points) >= 50 THEN 'MEDIUM' ELSE 'LOW' END
-        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.factors) = 'array' THEN p.factors END) AS f(item)
-        LEFT JOIN risk_rules rule ON rule.is_active IS TRUE AND rule.name = item->>'name'
+          -- The engine adds floats in factor order and stores the decimal
+          -- string of the capped total. A positive hit can round to 0.00.
+          AND round(least(100::float8, sum(points::float8 ORDER BY ord))::text::numeric, 2) = p.risk_score
+          AND p.risk_level::text = CASE WHEN sum(points::float8 ORDER BY ord) >= 95 THEN 'CRITICAL'
+            WHEN sum(points::float8 ORDER BY ord) >= 80 THEN 'HIGH'
+            WHEN sum(points::float8 ORDER BY ord) >= 50 THEN 'MEDIUM' ELSE 'LOW' END
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.factors) = 'array' THEN p.factors END)
+          WITH ORDINALITY AS f(item, ord)
+        LEFT JOIN active_rules rule ON rule.name = item->>'name'
         CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(item->'score') = 'number'
           THEN (item->>'score')::numeric END AS points) value
       )) IS NOT TRUE ELSE false END AS unexplained_marker
@@ -247,11 +267,11 @@ const PROJECTION_SQL = `
       AS review_samples,
     (SELECT jsonb_agg(evidence ORDER BY position) FROM samples WHERE NOT selected) AS archive_samples,
     (SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name, 'weight', risk_weight,
-        'impact', risk_score_impact, 'min_reports', CASE WHEN name = 'reported_address'
+        'impact', risk_score_impact, 'transfer_min', transfer_min, 'min_reports', CASE WHEN name = 'reported_address'
           THEN COALESCE(condition::jsonb->'min_reports', '1'::jsonb) END,
         'scoped', name = 'sanctioned_list' AND
           condition::jsonb = '{"source":"OFAC SDN"}'::jsonb))
-      FROM risk_rules WHERE is_active IS TRUE) AS scoring_rules,
+      FROM active_rules) AS scoring_rules,
     (SELECT count(*) FROM member_projection WHERE copies > 0 AND wrong_score) AS member_score_mismatches
   FROM audited
 `;
@@ -617,6 +637,10 @@ function validateFactors(sample, probe, rules) {
       const base = rule.impact * rule.weight;
       if (rule.name === 'new_address') check(factor.score <= base, 'public_sample_factors');
       if (rule.name === 'high_frequency_transactions') check(factor.score >= base, 'public_sample_factors');
+      if (rule.name === 'large_amount_transfer') {
+        check(Number.isFinite(rule.transfer_min) && rule.transfer_min > 0 &&
+          factor.score + 1e-12 >= rule.transfer_min, 'public_sample_factors');
+      }
     }
   }
   const score = sample.risk_score;
