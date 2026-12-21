@@ -15,14 +15,17 @@ const hash = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(valu
 const validId = value => Number.isSafeInteger(value) && value > 0;
 const closing = phases.both;
 
-function boundary(trigger, event, now) {
+function boundary(trigger, event, now, createdAt) {
   if (trigger === 'repository_dispatch') {
     const first = event.action === 'screening-watch';
     dispatchSlot(event, first ? 'screening-watch' : 'screening-window-close', first ? slots[1] : closing, now);
     return first ? 'first' : 'both';
   }
   const slot = [slots[1], closing].find(s => s.cron === event.schedule);
-  assert.ok(trigger === 'schedule' && slot && now >= Date.parse(dateAt(now) + 'T' + slot.start + ':00Z'));
+  // A native event carries the cron but no date. Even a late diagnostic
+  // must have been created within this UTC day, at or after its own slot.
+  assert.ok(trigger === 'schedule' && slot && Number.isFinite(createdAt) && createdAt <= now &&
+    createdAt >= Date.parse(dateAt(now) + 'T' + slot.start + ':00Z'));
   return slot === closing ? 'both' : 'first';
 }
 
@@ -166,7 +169,7 @@ function rolling(through, records) {
   const map = new Map();
   for (const r of records) {
     assert.ok(r.schema === 'acceptance-day.v1' && dayAt(r.day,0) === r.day && !map.has(r.day) && r.day <= through &&
-      ['accepted','review','observing'].includes(r.state));
+      ['accepted','review','observing','pending'].includes(r.state));
     map.set(r.day, r);
   }
   const days = [];

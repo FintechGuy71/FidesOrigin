@@ -15,7 +15,10 @@ Cloudflare Worker `fidesorigin-daily-wake` 按 UTC 定时向 `FintechGuy71/Fides
 
 所有窗口均含起点、不含终点。Worker 先核对 `scheduledTime` 的原始 UTC 日期、时分和当前时间。
 同一分钟内的秒和毫秒会向下归零，例如 `07:18:57.123Z` 记为 `07:18:00.000Z`。
+控制器的有限数值时间戳按毫秒精度解析。同一分钟内若本地时钟落后最多一秒，最多等待一次再检查。仍早于计划时刻时拒绝发送。
 迟到不会改变所属时段或延长截止时间。未来、跨日、错时段和过期事件都会被拒绝。
+
+保持原有观测设置。核对定时调用状态、子请求数量和 GitHub 运行回执。若当时没有保留异常明细，不能只凭平台计数推断失败原因。令牌在内存中只去掉两端的 HTTP 空白，任何内部空白和控制字符都会阻断请求，已保存的绑定不变。
 
 日更载荷的 `cron` 保留 GitHub 对应的名义计划，`scheduled_at` 则保留 Worker 实际的计划分钟。
 例如 07:18 的事件如下。
@@ -46,8 +49,10 @@ GitHub 原生计划允许同日迟到。[数据库认领](../../data-sync/script
 每天最多一次实发。认领失败、结算不明或已认领后失败时，按[日更处置手册](../../docs/DAILY_FRESHNESS.md)
 核对原始记录，禁止重新签名。
 
-GitHub 返回 HTTP 204 只确认接收事件。核实自然触发时，要对照 Cloudflare 定时调用记录、
-Worker 的发送日志、GitHub 运行号和 `daily-wake.json` 中的 `source`、`scheduled_at`、`created_at`。
+当前兼容日期固定为 2025-01-01。[Cloudflare 的重定向兼容说明](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#reject-redirects-in-fetch)指出，该日期默认不支持 `redirect: 'error'`。所有触发共用的发送函数使用 `manual`，拒绝所有 3xx，不跟随跳转，不重复派发。
+
+GitHub 返回 HTTP 204 只确认接收事件。核实自然触发时，逐一比对 Cloudflare 定时调用记录、GitHub 运行号和
+`daily-wake.json` 中的 `source`、`scheduled_at`、`created_at`。如有发送日志，一并核对。
 外部 `source` 由调用者填写，持有派发权限的其他客户端同样可以填写该值。单看载荷、工作流成功状态或
 人工演练都无法证明 Cloudflare 自然触发或当天完成发布。
 

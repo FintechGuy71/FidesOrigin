@@ -337,8 +337,8 @@ test('the deadline gate validates the original event and never accepts a replay,
   assert.equal(boundary('repository_dispatch', event, at), 'first');
   assert.throws(() => boundary('repository_dispatch', event, now));
   assert.throws(() => boundary('repository_dispatch', { ...event, action: 'daily-wake' }, at));
-  assert.equal(boundary('schedule', { schedule: '17 9 * * *' }, now), 'both');
-  assert.throws(() => boundary('schedule', { schedule: '17 9 * * *' }, at));
+  assert.equal(boundary('schedule', { schedule: '17 9 * * *' }, now, now), 'both');
+  assert.throws(() => boundary('schedule', { schedule: '17 9 * * *' }, at, at));
   for (const patch of [{ head_branch: 'pr' }, { repository: { full_name: 'fake/repo' } },
     { event: 'workflow_dispatch' }, { run_attempt: 2 }, { head_sha: '' }, { path: 'other' }]) {
     assert.throws(() => trustedRun({ ...run, ...patch }, 'daily-sanctions-sync'));
@@ -349,6 +349,41 @@ test('the deadline gate validates the original event and never accepts a replay,
   assert.match(yaml, /retention-days: 35/);
   assert.match(yaml, /if: always\(\)/);
   for (const line of yaml.match(/uses: .*/g)) assert.match(line, /@[a-f0-9]{40}(?:\s|$)/);
+});
+
+test('a late native deadline can diagnose its creation day but cannot seal a different UTC day', () => {
+  const late = Date.parse(day + 'T23:59:59Z');
+  for (const [schedule, scope] of [['47 8 * * *', 'first'], ['17 9 * * *', 'both']]) {
+    assert.equal(boundary('schedule', { schedule }, late, now), scope);
+    assert.throws(() => boundary('schedule', { schedule }, next, late));
+    assert.throws(() => boundary('schedule', { schedule }, next + 86400000, late));
+    assert.throws(() => boundary('schedule', { schedule }, now, Date.parse(day + 'T07:59:59Z')));
+    assert.throws(() => boundary('schedule', { schedule }, now, now + 1));
+    assert.throws(() => boundary('schedule', { schedule }, now));
+  }
+});
+
+test('the native deadline uses the creation time of its own authenticated first attempt', async () => {
+  const { reader } = require('./collect-acceptance.cjs');
+  const context = { runId: '41', sha: run.head_sha };
+  const event = { schedule: '17 9 * * *' };
+  const original = { ...run, path: '.github/workflows/screening-acceptance.yml', event: 'schedule',
+    created_at: day + 'T09:17:04Z', updated_at: day + 'T09:17:31Z', status: 'in_progress',
+    conclusion: null, display_title: 'Screening deadline 17 9 * * *' };
+  let response = original;
+  const client = reader('unit-test', async url => {
+    assert.match(url, /\/actions\/runs\/41\?exclude_pull_requests=true$/);
+    return Response.json(response);
+  });
+  const check = () => client.deadline('schedule', event, context, now);
+  assert.equal(await check(), 'both');
+  for (const change of [
+    { id: 42 }, { event: 'repository_dispatch' }, { run_attempt: 2 }, { head_sha: 'c'.repeat(40) },
+    { display_title: 'Screening deadline 47 8 * * *' }, { created_at: '2026-12-20T23:59:59Z' },
+  ]) {
+    response = { ...original, ...change };
+    await assert.rejects(check());
+  }
 });
 
 test('the collector trusts only its own main runs, checks inventory completeness and never forwards auth to storage', async () => {
@@ -483,12 +518,49 @@ test('the live close reconciles an earlier independent receipt before reporting 
   assert.equal(full.days.length, 30);
   assert.equal(full.passed, true);
   assert.deepEqual(full.days.at(-1).receipts.map(r => r.runId), [129, 201]);
+  // Both original jobs can be taking inventory at the same time. Each must
+  // be able to finish without waiting for or certifying the other.
+  const other = { ...gates.at(-1), event: 'schedule' };
+  gates.push({ ...other, id: latest.runId, event: 'repository_dispatch', status: 'in_progress', conclusion: null });
+  gates[29] = { ...other, status: 'in_progress', conclusion: null };
+  for (const runId of [129, 201]) {
+    const simultaneous = rolling('2027-01-19', await history(client, '2027-01-20', { ...latest, runId }));
+    assert.equal(simultaneous.passed, false);
+    assert.equal(simultaneous.days.at(-1).state, 'pending');
+    assert.deepEqual(simultaneous.days.at(-1).receipts.map(r => r.runId), [129, 201]);
+    assert.equal(simultaneous.days.at(-1).receipts.find(r => r.runId !== runId).status, 'pending');
+  }
+  gates.pop();
+  gates[29] = other;
+  assert.equal((await close()).passed, true);
+  // A known second close is never equivalent to an absent scheduler. Losing
+  // its first attempt or artifact must not erase a possible conflict.
+  archive.delete(129);
+  for (const patch of [{}, { run_attempt: 2, conclusion: 'unverified' }, { conclusion: 'cancelled' }]) {
+    gates[29] = { ...other, ...patch };
+    const missing = await close();
+    assert.equal(missing.passed, false);
+    assert.equal(missing.days.at(-1).state, 'review');
+    assert.deepEqual(missing.days.at(-1).issues, ['unverified-close']);
+    assert.deepEqual(missing.days.at(-1).receipts[0], { runId: 129, digest: null, status: 'unverified' });
+  }
+  archive.set(129, latest.closed);
+  gates[29] = other;
+  assert.equal((await close()).passed, true);
   const original = archive.get(100);
   archive.delete(100);
   const gap = await close();
   assert.equal(gap.days[0].state, 'unobserved');
   assert.equal(gap.passed, false);
   archive.set(100, original);
+  gates.push({ ...gates[0], id: 199, event: 'schedule' });
+  const missingBackup = await close();
+  assert.equal(missingBackup.passed, false);
+  assert.equal(missingBackup.days[0].state, 'review');
+  assert.deepEqual(missingBackup.days[0].issues, ['unverified-close']);
+  assert.equal(missingBackup.days.at(-1).state, 'accepted');
+  archive.set(199, original);
+  assert.equal((await close()).passed, true);
   archive.set(129, buildDay({ ...latest.closed, audits: [] }, Date.parse('2027-01-20')));
   const conflict = await close();
   assert.equal(conflict.passed, false);
