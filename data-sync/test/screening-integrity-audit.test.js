@@ -285,18 +285,31 @@ test('missing evidence, archive substitutions and fabricated zeroes cannot pass 
   assert.equal((await run({ release: release({ pending_count: '0' }) })).totals.risk_addresses_total, 144);
 });
 
-test('additive stats fields must agree in complete groups with the same release', async () => {
-  const split = { official_list_addresses: 129, review_required_addresses: 15 };
-  const identity = { root: ROOT, data_version: release().version, block_number: release().block_number };
-  assert.equal((await run({ stats: {
-    default: stats(), [PUBLIC_STATS_URLS[1]]: stats({ ...identity, ...split }),
-  } })).public.routes, 2);
+test('each public route must independently return both the full release identity and the counts', async () => {
+  const identity = ['data_version', 'block_number', 'root'];
+  const split = ['official_list_addresses', 'review_required_addresses'];
+  const all = [...identity, ...split];
+  for (const missing of [identity, split, all, ...all.map(key => [key])]) {
+    const omitted = stats();
+    for (const key of missing) delete omitted[key];
+    const code = missing.some(key => identity.includes(key)) ? 'public_release_mismatch' : 'public_split_mismatch';
+    for (const routes of [[0], [1], [0, 1]]) {
+      const rows = { default: stats() };
+      for (const index of routes) rows[PUBLIC_STATS_URLS[index]] = omitted;
+      await assert.rejects(run({ stats: rows }), { code },
+        'missing ' + missing.join(', ') + ' on routes ' + routes.join(', '));
+    }
+  }
+});
+
+test('published identity and both counts must match the active release', async () => {
+  assert.equal((await run()).public.routes, 2);
   for (const overrides of [
-    { root: ROOT }, { ...identity, data_version: 'c'.repeat(64) }, { ...identity, root: BLOCK_HASH },
-    { ...identity, block_number: null }, { ...identity, block_number: String(identity.block_number) },
+    { data_version: 'c'.repeat(64) }, { root: BLOCK_HASH },
+    { block_number: null }, { block_number: String(release().block_number) },
   ]) await assert.rejects(run({ stats: { default: stats(overrides) } }), { code: 'public_release_mismatch' });
   for (const overrides of [
-    { official_list_addresses: 129 }, { official_list_addresses: 130, review_required_addresses: 14 },
+    { official_list_addresses: 130, review_required_addresses: 14 },
     { official_list_addresses: 129, review_required_addresses: null },
   ]) await assert.rejects(run({ stats: { default: stats(overrides) } }), { code: 'public_split_mismatch' });
 });
