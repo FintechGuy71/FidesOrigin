@@ -171,7 +171,27 @@ async function openVerification(browser, name, locale, viewport, expected, image
   const expectedCount = (await readTotal()).toLocaleString('en-US');
   const counter = page.locator('.verification-panels .fio-num').first();
   assert.equal((await counter.textContent())?.trim(), expectedCount, `${name} has an incorrect sourced count`);
-  const { archive } = result.metrics[page.url()].evidence;
+  const { evidence: observed } = result.metrics[page.url()];
+  const { archive } = observed;
+  if (observed.official_list_addresses !== undefined) {
+    const values = await page.locator('[data-review-counts] dd').allTextContents();
+    assert.deepEqual(values, [observed.official_list_addresses, observed.review_required_addresses]
+      .map(n => n.toLocaleString('en-US')), 'Official and review counts differ from the release');
+  }
+  if (observed.data_version) {
+    assert.equal(await page.locator('[data-release-version]').textContent(), observed.data_version);
+    assert.equal(await page.locator('[data-release-root]').textContent(), observed.root);
+    const download = page.locator('[data-release-download]');
+    assert.equal(await download.getAttribute('download'), `fidesorigin-sepolia-${observed.block_number}.json`);
+    const summary = JSON.parse(decodeURIComponent((await download.getAttribute('href')).split(',')[1]));
+    for (const key of ['data_version', 'block_number', 'root', 'methodology', 'evidence_at', 'expires_at']) {
+      assert.equal(summary[key], observed[key], `Downloaded summary differs for ${key}`);
+    }
+  }
+  for (const file of ['intelligence', 'feed']) {
+    const link = page.locator(`a[href="/studio/${file}-snapshot.json"]`);
+    assert.match(await link.textContent(), /\d{4}-\d{2}-\d{2} UTC/, 'Undated historical snapshot');
+  }
   const archiveCount = await page.locator('[data-archive-count]').textContent();
   assert.equal(archiveCount?.trim(), archive.address_count.toLocaleString('en-US'), 'Archive count differs');
   assert.equal(await page.locator('[data-archive-updated] time').getAttribute('datetime'), archive.updated_at);

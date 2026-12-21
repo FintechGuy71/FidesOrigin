@@ -4,6 +4,51 @@ import stats from '../test/visual/public-stats.json';
 import { parsePublicStats, formatMetrics, parseMetricsSnapshot } from './public-metrics.mjs';
 
 describe('public risk intelligence counts', () => {
+  it('keeps review counts and the exact release together through the browser cache', () => {
+    const release = {
+      official_list_addresses: 129,
+      review_required_addresses: 15,
+      data_version: audit.sync.version,
+      root: '0x' + audit.sync.sanctions_merkle_root_hex,
+      block_number: audit.sync.block_number,
+    };
+    const metrics = formatMetrics({ ...stats, ...release }, 147);
+    expect(metrics).toMatchObject({
+      officialListAddresses: '129',
+      reviewRequiredAddresses: '15',
+      release: {
+        version: release.data_version,
+        root: release.root,
+        blockNumber: release.block_number,
+      },
+    });
+    expect(parseMetricsSnapshot(JSON.parse(JSON.stringify(metrics)))).toEqual(metrics);
+    expect(() => parseMetricsSnapshot({ ...metrics, officialListAddresses: '144' })).toThrow();
+    expect(() => parseMetricsSnapshot({ ...metrics, release: { root: release.root } })).toThrow();
+    for (const invalid of [
+      { official_list_addresses: 144 },
+      { review_required_addresses: null },
+      { official_list_addresses: -1, review_required_addresses: 145 },
+      { root: '0x' + '0'.repeat(64) },
+      { data_version: null },
+      { block_number: 0 },
+      { block_number: '1' },
+      { data_version: 'unknown' },
+    ]) {
+      expect(() => parsePublicStats({ ...stats, ...release, ...invalid })).toThrow();
+    }
+  });
+
+  it('does not fabricate review counts or a release hash for a legacy response', () => {
+    expect(formatMetrics(stats, 147)).toMatchObject({
+      officialListAddresses: null,
+      reviewRequiredAddresses: null,
+      release: null,
+    });
+    expect(() => parsePublicStats({ ...stats, official_list_addresses: 129 })).toThrow();
+    expect(() => parsePublicStats({ ...stats, block_number: 123 })).toThrow();
+  });
+
   it('reconciles the published audit, dated release and per-source evidence', () => {
     const counts = parsePublicStats({
       ...audit,
@@ -17,7 +62,9 @@ describe('public risk intelligence counts', () => {
     expect(audit.sync.review_required).toBeLessThanOrEqual(counts.sanctions_addresses);
     for (const [key, source] of Object.entries(audit.sync.source_evidence)) {
       expect(source.count).toBe(
-        key === 'scam_sniffer' ? counts.archive.address_count : counts.sources[key as keyof typeof counts.sources]
+        key === 'scam_sniffer'
+          ? counts.archive.address_count
+          : counts.sources[key as keyof typeof counts.sources]
       );
       expect(source.membership_sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(Date.parse(source.observed_at)).toBeLessThanOrEqual(
@@ -76,8 +123,10 @@ describe('public risk intelligence counts', () => {
       expiresAt: stats.expires_at,
       generatedAt: stats.generated_at,
     });
-    expect(formatMetrics({ ...stats, archive: { ...stats.archive, checked_at: null } }, 0)
-      .archive.checkedAt).toBeNull();
+    expect(
+      formatMetrics({ ...stats, archive: { ...stats.archive, checked_at: null } }, 0).archive
+        .checkedAt
+    ).toBeNull();
   });
 
   it('normalizes an offset timestamp before the website labels it UTC', () => {
@@ -100,7 +149,11 @@ describe('public risk intelligence counts', () => {
     { evidence_at: undefined },
     { expires_at: stats.evidence_at },
     { generated_at: stats.archive.updated_at },
-    { risk_addresses_total: 2674, phishing_addresses: 2530, sources: { ...stats.sources, scam_sniffer: 2530 } },
+    {
+      risk_addresses_total: 2674,
+      phishing_addresses: 2530,
+      sources: { ...stats.sources, scam_sniffer: 2530 },
+    },
     { generated_at: undefined },
     { generated_at: '2026-02-31T00:00:00Z' },
     { generated_at: '2026-12-16' },
@@ -124,7 +177,9 @@ describe('public risk intelligence counts', () => {
     expect(parseMetricsSnapshot(snapshot)).toEqual(snapshot);
     expect(() => parseMetricsSnapshot({ ...snapshot, methodology: 'sepolia-tagged-v1' })).toThrow();
     expect(() => parseMetricsSnapshot({ ...snapshot, archive: undefined })).toThrow();
-    expect(() => parseMetricsSnapshot({ ...snapshot, archive: { ...snapshot.archive, addressCount: '2.530' } })).toThrow();
+    expect(() =>
+      parseMetricsSnapshot({ ...snapshot, archive: { ...snapshot.archive, addressCount: '2.530' } })
+    ).toThrow();
     expect(() => parseMetricsSnapshot({ ...snapshot, riskAddresses: '5,364' })).toThrow();
     expect(() => parseMetricsSnapshot({ ...snapshot, methodology: undefined })).toThrow();
     expect(() => parseMetricsSnapshot({ ...snapshot, onchainProfiles: '147.5' })).toThrow();

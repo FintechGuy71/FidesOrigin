@@ -164,6 +164,27 @@ test('a lookup hitting the full deadline leaves no verdict and permits another q
   await held.abort().catch(() => {});
 });
 
+test('an address record conflict requires review and never falls back to an index', async ({
+  page,
+}) => {
+  await page.route('**/v1/public/risk-check*', (route) =>
+    route.fulfill({ status: 409, json: { code: 'CONFLICT' } })
+  );
+  let lookups = 0;
+  await page.route('https://api.studio.thegraph.com/**', (route) => {
+    if (route.request().postData()?.includes(address)) lookups++;
+    return route.fulfill({ json: { data: { protocolStats: null, riskProfile: null } } });
+  });
+  const path = '/cn/address-check';
+  await page.goto(path);
+  const { input, submit, result } = checker(page, path);
+  await input.fill(address);
+  await submit.click();
+  await expect(result).toContainText('记录存在冲突');
+  await expect(result.locator('.risk-safe')).toHaveCount(0);
+  expect(lookups).toBe(0);
+});
+
 test('an unverified LOW index result after API failure never becomes a pass', async ({ page }) => {
   await page.route('**/v1/public/risk-check*', (r) => r.fulfill({ status: 503, json: {} }));
   await page.route('https://api.studio.thegraph.com/**', (r) =>

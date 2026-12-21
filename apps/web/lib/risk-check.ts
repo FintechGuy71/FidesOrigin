@@ -87,6 +87,9 @@ export function isScreeningAddress(value: string) {
   return /^0x[0-9a-fA-F]{40}$/.test(value.trim());
 }
 
+/** An index fallback cannot resolve conflicting records or a change of policy. */
+export class ScreeningConflict extends Error {}
+
 /** A valid UNKNOWN result is distinct from an unavailable or malformed response. */
 export async function fetchPublicRisk(
   address: string,
@@ -105,6 +108,7 @@ export async function fetchPublicRisk(
       cache: 'no-store',
       signal,
     });
+    if (response.status === 409) throw new ScreeningConflict();
     if (!response.ok) return null;
     const data = await response.json();
     const level = data?.risk_level?.toUpperCase();
@@ -167,7 +171,8 @@ export async function fetchPublicRisk(
           : undefined,
       last_updated_at: typeof data.last_updated_at === 'string' ? data.last_updated_at : null,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof ScreeningConflict) throw error;
     return null;
   }
 }

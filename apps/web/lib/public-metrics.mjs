@@ -45,6 +45,19 @@ export function parsePublicStats(data) {
   const uksl = count(data.sources?.uksl);
   const opensanctions = count(data.sources?.opensanctions);
   const scam = count(data.sources?.scam_sniffer);
+  // During a rolling deploy an older gateway can omit each whole group.
+  // Never derive a review split from overlapping provider totals.
+  const split = data.official_list_addresses !== undefined || data.review_required_addresses !== undefined;
+  const published = data.data_version !== undefined || data.block_number !== undefined || data.root !== undefined;
+  if (split && (count(data.official_list_addresses) + count(data.review_required_addresses) !== total
+      || data.official_list_addresses > ofac + uksl)) {
+    throw new Error('Invalid review breakdown');
+  }
+  if (published && (typeof data.data_version !== 'string' ||
+      !/^(?!0{64}$)[a-f0-9]{64}$/.test(data.data_version) || count(data.block_number) === 0 ||
+      typeof data.root !== 'string' || !/^0x(?!0{64}$)[a-f0-9]{64}$/i.test(data.root))) {
+    throw new Error('Invalid release metadata');
+  }
   // v2 discloses the frozen address list separately, never as a live feed.
   if (high > total || overlap !== 0 || phishing !== 0 || scam !== 0 || total !== sanctions
       || Math.max(ofac, uksl, opensanctions) > sanctions || sanctions > ofac + uksl + opensanctions) {
@@ -53,6 +66,13 @@ export function parsePublicStats(data) {
   return {
     methodology: METHODOLOGY,
     risk_addresses_total: total,
+    ...(split ? {
+      official_list_addresses: data.official_list_addresses,
+      review_required_addresses: data.review_required_addresses,
+    } : {}),
+    ...(published ? {
+      data_version: data.data_version, block_number: data.block_number, root: data.root,
+    } : {}),
     risk_addresses_high: high,
     sanctions_addresses: sanctions,
     phishing_addresses: phishing,
@@ -81,6 +101,11 @@ export function formatMetrics(data, profiles) {
   return {
     methodology: stats.methodology,
     riskAddresses: fmt(stats.risk_addresses_total),
+    officialListAddresses: stats.official_list_addresses === undefined ? null : fmt(stats.official_list_addresses),
+    reviewRequiredAddresses: stats.review_required_addresses === undefined ? null : fmt(stats.review_required_addresses),
+    release: stats.data_version === undefined ? null : {
+      version: stats.data_version, blockNumber: stats.block_number, root: stats.root,
+    },
     highRiskAddresses: fmt(stats.risk_addresses_high),
     sanctionsAddresses: fmt(stats.sanctions_addresses),
     phishingAddresses: fmt(stats.phishing_addresses),
@@ -120,6 +145,15 @@ export function parseMetricsSnapshot(value) {
   return formatMetrics({
     methodology: value.methodology,
     risk_addresses_total: readCount(value.riskAddresses),
+    ...(value.officialListAddresses == null && value.reviewRequiredAddresses == null ? {} : {
+      official_list_addresses: readCount(value.officialListAddresses),
+      review_required_addresses: readCount(value.reviewRequiredAddresses),
+    }),
+    ...(value.release == null ? {} : {
+      data_version: value.release.version ?? null,
+      root: value.release.root ?? null,
+      block_number: value.release.blockNumber ?? null,
+    }),
     risk_addresses_high: readCount(value.highRiskAddresses),
     sanctions_addresses: readCount(value.sanctionsAddresses),
     phishing_addresses: readCount(value.phishingAddresses),
@@ -149,6 +183,9 @@ export function parseMetricsSnapshot(value) {
 export const unavailableMetrics = {
   methodology: METHODOLOGY,
   riskAddresses: '—',
+  officialListAddresses: null,
+  reviewRequiredAddresses: null,
+  release: null,
   highRiskAddresses: '—',
   sanctionsAddresses: '—',
   phishingAddresses: '—',

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Locale } from '@/i18n/locales';
 import {
+  ScreeningConflict,
   fetchPublicRisk,
   isScreeningAddress,
   SCREENING_TIMEOUT_MS,
@@ -11,7 +12,7 @@ import {
 import { useScreeningExpiry } from './useScreeningExpiry';
 
 type Query =
-  | { kind: 'idle' | 'invalid' | 'error' | 'timeout' | 'expired' }
+  | { kind: 'idle' | 'invalid' | 'error' | 'timeout' | 'expired' | 'ambiguous' }
   | { kind: 'checking'; delayed: boolean }
   | { kind: 'done'; lookupId: symbol; result: PublicRisk; unconfirmed: boolean };
 
@@ -63,8 +64,10 @@ export function useScreeningQuery(lang: Locale, fallback?: Fallback) {
       // A cancelled request can settle after the next lookup has already completed.
       if (signal.aborted) return;
       setState(result ? { kind: 'done', lookupId, result, unconfirmed: !api } : { kind: 'error' });
-    } catch {
-      if (!signal.aborted) setState({ kind: 'error' });
+    } catch (error) {
+      if (!signal.aborted) {
+        setState({ kind: error instanceof ScreeningConflict ? 'ambiguous' : 'error' });
+      }
     } finally {
       signal.removeEventListener('abort', release);
       release();
@@ -75,7 +78,7 @@ export function useScreeningQuery(lang: Locale, fallback?: Fallback) {
   const notice =
     query.kind === 'checking' && query.delayed
       ? ('delayed' as const)
-      : query.kind === 'expired' || query.kind === 'timeout'
+      : query.kind === 'expired' || query.kind === 'timeout' || query.kind === 'ambiguous'
         ? query.kind
         : null;
   return { query, submit, reset, notice, pending: query.kind === 'checking' };

@@ -321,8 +321,8 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
             </button>
           </div>
 
-          {query.kind !== 'idle' && !result && (
-            <div className="ac-result show" role="status">
+          {query.kind !== 'idle' && (
+            <div className="ac-result show" role="status" aria-live="polite">
               {notice && <ScreeningNotice lang={lang} status={notice} onCancel={reset} />}
               {loading && !notice && dict.checking}
               {query.kind === 'invalid' && dict.invalidAddress}
@@ -331,45 +331,45 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
                   {dict.unavailable} · {dict.backendUnavailable}
                 </>
               )}
-            </div>
-          )}
-          {result && (
-            <div className="ac-result show" role="status" aria-live="polite">
-              <div style={{ textAlign: 'center', marginBottom: '20px' }}>
-                <div className={`risk-badge ${result.badgeClass}`}>
-                  {result.badgeIcon && <BadgeIcon kind={result.badgeIcon} />}
-                  {result.badgeText}
-                </div>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.addressLabel}</span>
-                <span className="detail-value">{result.address}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.scoreLabel}</span>
-                <span className="detail-value">{result.score}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.tierLabel}</span>
-                <span className="detail-value">{result.tier}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.sourceLabel}</span>
-                <span className="detail-value">{result.source}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.tagsLabel}</span>
-                <span className="detail-value">{result.tags}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.factorsLabel}</span>
-                <span className="detail-value">{result.factors}</span>
-              </div>
-              <ScreeningEvidence
-                lang={lang}
-                screening={result.screening}
-                unconfirmed={result.unconfirmed}
-              />
+              {result && (
+                <>
+                  <div style={{ textAlign: 'center', marginBottom: '20px' }}>
+                    <div className={`risk-badge ${result.badgeClass}`}>
+                      {result.badgeIcon && <BadgeIcon kind={result.badgeIcon} />}
+                      {result.badgeText}
+                    </div>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.addressLabel}</span>
+                    <span className="detail-value">{result.address}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.scoreLabel}</span>
+                    <span className="detail-value">{result.score}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.tierLabel}</span>
+                    <span className="detail-value">{result.tier}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.sourceLabel}</span>
+                    <span className="detail-value">{result.source}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.tagsLabel}</span>
+                    <span className="detail-value">{result.tags}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.factorsLabel}</span>
+                    <span className="detail-value">{result.factors}</span>
+                  </div>
+                  <ScreeningEvidence
+                    lang={lang}
+                    screening={result.screening}
+                    unconfirmed={result.unconfirmed}
+                  />
+                </>
+              )}
             </div>
           )}
 

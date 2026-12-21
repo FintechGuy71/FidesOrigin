@@ -32,7 +32,22 @@ for (const prefix of ['', '/cn', '/tw', '/jp']) {
     const response = JSON.parse(examples[1]);
     expect(request.addresses).toHaveLength(response.summary.total);
     expect(response.results).toHaveLength(response.summary.total);
-    expect(response.results[0]).toMatchObject({ known_address: false, risk_level: 'UNKNOWN' });
+    expect(response.results[0]).toMatchObject({
+      known_address: false,
+      risk_level: 'UNKNOWN',
+      evaluation_status: 'completed',
+      record_scope: 'live',
+    });
+    expect(await batch.innerText()).toMatch(/invalid[\s\S]*unavailable/);
+    expect(await docs.innerText()).toContain('NOT_STORED');
+    const stats = docs.locator('.docs-endpoint').filter({ hasText: '/public/stats' });
+    const sample = JSON.parse((await stats.locator('pre').allTextContents())[0]);
+    expect(sample.official_list_addresses + sample.review_required_addresses).toBe(
+      sample.risk_addresses_total
+    );
+    expect(sample.data_version).toMatch(/^[a-f0-9]{64}$/);
+    expect(sample.block_number).toBeGreaterThan(0);
+    expect(sample.root).toMatch(/^0x[a-f0-9]{64}$/);
 
     await page.goto(`${prefix}/docs/sdk`);
     const code = await docs.locator('pre').allTextContents();

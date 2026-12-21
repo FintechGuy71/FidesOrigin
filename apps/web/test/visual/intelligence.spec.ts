@@ -1,6 +1,16 @@
 import { siteMetrics } from '../../i18n/metrics.generated';
 import { expect, test } from '@playwright/test';
 import publicStats from './stats-sample';
+import digest from '../../public/studio/intelligence-snapshot.json';
+import feeds from '../../public/studio/feed-snapshot.json';
+
+const release = {
+  official_list_addresses: 129,
+  review_required_addresses: 15,
+  data_version: 'e'.repeat(64),
+  block_number: 12374710,
+  root: '0x' + '2'.repeat(64),
+};
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/v1/public/onchain-profiles*', (route) =>
@@ -16,6 +26,7 @@ for (const locale of ['', '/cn', '/tw', '/jp']) {
       route.fulfill({
         json: {
           ...publicStats,
+          ...release,
           sources: { ...publicStats.sources, uksl: 5 },
         },
       })
@@ -26,21 +37,55 @@ for (const locale of ['', '/cn', '/tw', '/jp']) {
     const sources = page.locator('#intelligence-method');
     await sources.locator('summary').click();
     await expect(sources.locator('[data-release-counts] dd')).toHaveText([
-      '127', '5', '144', '144',
+      '127',
+      '5',
+      '144',
+      '144',
     ]);
     await expect(sources.locator('[data-archive-count]')).toHaveText('2,530');
     await expect(sources.locator('[data-archive-updated] time')).toHaveAttribute(
-      'datetime', publicStats.archive.updated_at
+      'datetime',
+      publicStats.archive.updated_at
     );
     await expect(sources.locator('[data-archive-checked] time')).toHaveAttribute(
-      'datetime', publicStats.archive.checked_at
+      'datetime',
+      publicStats.archive.checked_at
     );
     await expect(sources.locator('a[href$="/blacklist/address.json"]')).toBeVisible();
     await expect(sources.locator('a[href*="scam-database#"]')).toBeVisible();
     await expect(sources.locator('[data-release-expiry] time')).toHaveAttribute(
-      'datetime', publicStats.expires_at
+      'datetime',
+      publicStats.expires_at
     );
-    await expect(sources.locator('a[href="/studio/intelligence-snapshot.json"]')).toBeVisible();
+    await expect(sources.locator('[data-review-counts] dd')).toHaveText(['129', '15']);
+    await expect(sources.locator('[data-release-version]')).toHaveText(release.data_version);
+    await expect(sources.locator('[data-release-root]')).toHaveText(release.root);
+    const file = sources.locator('[data-release-download]');
+    await expect(file).toHaveAttribute('download', 'fidesorigin-sepolia-12374710.json');
+    const href = await file.getAttribute('href');
+    expect(JSON.parse(decodeURIComponent(href!.split(',')[1]))).toMatchObject({
+      data_version: release.data_version,
+      root: release.root,
+      block_number: release.block_number,
+      evidence_at: publicStats.evidence_at,
+      expires_at: publicStats.expires_at,
+    });
+    await expect(
+      sources.locator('a[href="https://sepolia.etherscan.io/block/12374710"]')
+    ).toBeVisible();
+    const historical = sources.locator('a[href="/studio/intelligence-snapshot.json"]');
+    await expect(historical).toContainText(digest.evidence_at.slice(0, 10));
+    await expect(historical).toContainText(digest.sync.version.slice(0, 12));
+    await expect(historical).toContainText(String(digest.sync.block_number));
+    await expect(sources.locator('a[href="/studio/feed-snapshot.json"]')).toContainText(
+      feeds.observedAt.slice(0, 10)
+    );
+    await expect(sources.locator('a[href="/studio/feed-snapshot.json"]')).toContainText(
+      feeds.sanctions.root.slice(0, 14)
+    );
+    await expect(sources.locator('a[href$="/api/v1/public/stats"]')).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 720 });
+    expect(await sources.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
     await expect(sources.locator('code')).toHaveText('sepolia-attributed-v2');
     await expect(page.locator('body')).not.toContainText('5,364');
   });
@@ -95,9 +140,41 @@ test('the source link opens the explanation and rechecks an older session observ
   expect(calls).toBe(1);
   await expect(page.locator('[data-risk-total]')).toHaveText('144');
   await expect(page.locator('#intelligence-method dd').last()).toBeVisible();
+  await expect(page.locator('[data-release-version], [data-review-counts]')).toHaveCount(0);
 });
 
-test('an old release remains expired even when its API response was just generated', async ({ page }) => {
+test('restoring a frozen verification tab immediately invalidates the old release', async ({
+  page,
+}) => {
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.route('**/api/v1/public/stats*', (route) =>
+    route.fulfill({
+      json: {
+        ...publicStats,
+        ...release,
+        generated_at: new Date(now).toISOString(),
+        evidence_at: new Date(now - 60_000).toISOString(),
+        expires_at: new Date(now + 60_000).toISOString(),
+      },
+    })
+  );
+  await page.goto('/verification#intelligence-method');
+  const summary = page.locator('[data-metrics-status="live"]');
+  await expect(summary).toHaveAttribute('data-release-status', 'current');
+  await page.clock.setSystemTime(now + 120_000);
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+  );
+  await expect(summary).toHaveAttribute('data-release-status', 'expired');
+  await page.clock.setSystemTime(now);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(summary).toHaveAttribute('data-release-status', 'expired');
+});
+
+test('an old release remains expired even when its API response was just generated', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date('2030-01-01T00:00:00Z'));
   await page.route('**/api/v1/public/stats*', (route) =>
     route.fulfill({ json: { ...publicStats, generated_at: '2030-01-01T00:00:00Z' } })

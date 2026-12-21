@@ -9,6 +9,8 @@ const copy = {
     valid: 'Current',
     stale: 'Expired',
     expired: 'Evidence expired. Screen the address again.',
+    ambiguous:
+      'The records or release changed during this check. Try again. If the conflict persists, request a manual review.',
     delayed: 'Still checking. This may take up to a minute.',
     cancel: 'Cancel',
     timeout: 'The check timed out. No result was verified. Please try again.',
@@ -40,6 +42,7 @@ const copy = {
     valid: '有效',
     stale: '已过期',
     expired: '证据已过期，请重新查询。',
+    ambiguous: '核验记录存在冲突或版本已变更，请重新查询。如仍有冲突，需人工复核。',
     delayed: '仍在核验中，可能需要一分钟。',
     cancel: '取消查询',
     timeout: '查询超时，尚未完成核验，请重试。',
@@ -69,6 +72,7 @@ const copy = {
     valid: '有效',
     stale: '已過期',
     expired: '證據已過期，請重新查詢。',
+    ambiguous: '查核紀錄有衝突或版本已變更，請重新查詢。如仍有衝突，須由人工查核。',
     delayed: '仍在核驗中，可能需要一分鐘。',
     cancel: '取消查詢',
     timeout: '查詢逾時，尚未完成核驗，請重試。',
@@ -98,6 +102,8 @@ const copy = {
     valid: '有効',
     stale: '期限切れ',
     expired: '確認結果の有効期限が切れました。もう一度照会してください。',
+    ambiguous:
+      '記録の不一致または審査中の更新を検出しました。再照会しても解消しない場合は担当者に確認してください。',
     delayed: '確認を続けています。最大で1分ほどかかる場合があります。',
     cancel: '照会を中止',
     timeout: '時間内に確認できませんでした。もう一度照会してください。',
@@ -131,7 +137,7 @@ export function ScreeningNotice({
   onCancel,
 }: {
   lang: Locale;
-  status: 'expired' | 'delayed' | 'timeout';
+  status: 'expired' | 'delayed' | 'timeout' | 'ambiguous';
   onCancel: () => void;
 }) {
   return (

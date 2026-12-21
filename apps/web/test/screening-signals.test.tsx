@@ -79,9 +79,12 @@ describe.each([
         reason_codes: ['scam_sniffer_historical'],
       },
     };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
-      Response.json(url.includes('risk-check') ? response : { data: { protocolStats: null } })
-    ));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(url.includes('risk-check') ? response : { data: { protocolStats: null } })
+      )
+    );
     const home = render(<HeroScreen lang={lang} d={dict.home.hero.screen} />, {
       container: document.createElement('div'),
     });
@@ -98,14 +101,19 @@ describe.each([
       tw: 'Scam Sniffer 歷史紀錄',
       jp: 'Scam Sniffer の過去の記録',
     }[lang];
-    for (const result of [home.getByRole('status'), checker.container.querySelector('.ac-result')]) {
+    for (const result of [
+      home.getByRole('status'),
+      checker.container.querySelector('.ac-result'),
+    ]) {
       await waitFor(() => expect(result?.textContent).toContain('UNKNOWN'));
       expect(result?.textContent).toContain(note);
       expect(result?.textContent).toContain(
         { en: 'Review required', cn: '需要复核', tw: '需要複核', jp: '要確認' }[lang]
       );
       expect(result?.textContent).not.toContain(dict.addressCheck.notInDatabase);
-      expect(result?.textContent).not.toMatch(/SCAM_SNIFFER|No match|未命中|一致なし|\bscam\b(?! Sniffer)/);
+      expect(result?.textContent).not.toMatch(
+        /SCAM_SNIFFER|No match|未命中|一致なし|\bscam\b(?! Sniffer)/
+      );
     }
   });
 
@@ -302,11 +310,13 @@ describe.each([
     expect(status.textContent).toContain(registry);
     expect(status.textContent).toContain(database);
     fireEvent.click(view.getByRole('tab', { name: dict.tabRisk }));
-    expect(status.textContent).toContain(registry);
-    expect(status.textContent).toContain(database);
-    expect(status.textContent).toContain('operator note');
-    expect(status.textContent).toContain(historical);
-    expect(status.textContent).not.toContain('OFAC SDN');
+    const details = view.getByRole('status');
+    expect(view.getByRole('tabpanel').contains(details)).toBe(true);
+    expect(details.textContent).toContain(registry);
+    expect(details.textContent).toContain(database);
+    expect(details.textContent).toContain('operator note');
+    expect(details.textContent).toContain(historical);
+    expect(details.textContent).not.toContain('OFAC SDN');
   });
 
   it.each([true, false])('keeps signals distinct from a list match (compact=%s)', (compact) => {
