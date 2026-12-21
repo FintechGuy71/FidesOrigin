@@ -9,6 +9,15 @@ const { digest } = require('../src/dailyRelease');
 const member = '0x' + '1'.repeat(40);
 const risky = '0x' + '2'.repeat(40);
 const stamp = seconds => new Date(Date.now() + seconds * 1000).toISOString();
+const readOnlyHeaders = { 'X-FidesOrigin-Read-Only': 'true', 'Cache-Control': 'no-store' };
+
+function assertObservation({ pathname, searchParams }, options) {
+  assert.ok(pathname.endsWith('/public/risk-observation'));
+  assert.deepEqual(searchParams.getAll('read_only'), ['true']);
+  assert.equal(searchParams.has('force_refresh'), false);
+  assert.equal(searchParams.get('operation'), 'screen');
+  assert.equal(options.redirect, 'error');
+}
 function context({ expired = false, unhealthy = false, promoted = false, pending = false } = {}) {
   const detail = { score: 100, sources: ['ofac', 'hmt'], review: false };
   const manifest = {
@@ -16,7 +25,8 @@ function context({ expired = false, unhealthy = false, promoted = false, pending
     members: { [member]: detail, ...(promoted ? { [SCAM]: detail } : {}) },
     risk_only: [risky], community: { healthy: !unhealthy, scope: 'historical_only', observed_at: stamp(-3700),
       archive: { address_count: 1, sha256: '4'.repeat(64), updated_at: '2024-02-28T16:32:49Z' } }, complete: true,
-    sources: { ofac: {}, hmt: {}, openSanctions: {} }, review_candidates: [], pending_removals: [],
+    sources: { ofac: { count: promoted ? 2 : 1 }, hmt: { count: promoted ? 2 : 1 }, openSanctions: { count: 0 } },
+    review_candidates: [], pending_removals: [],
     evidence_at: stamp(-3600), expires_at: stamp(expired ? -5 : 3600),
   };
   return {
@@ -28,22 +38,27 @@ function context({ expired = false, unhealthy = false, promoted = false, pending
 
 function responses(t, ctx, mutate = () => {}) {
   const seen = new Set();
-  t.mock.method(global, 'fetch', async url => {
+  t.mock.method(global, 'fetch', async (url, options) => {
     const { pathname, searchParams } = new URL(url);
     if (pathname.endsWith('/stats')) {
       const m = ctx.release.manifest;
       const total = Object.keys(m.members).length + m.review_candidates.length;
       return Response.json({
         methodology: 'sepolia-attributed-v2', generated_at: stamp(-10), risk_addresses_total: total,
+        data_version: ctx.release.version, block_number: ctx.snapshot.block_number, root: m.root,
+        official_list_addresses: Object.keys(m.members).length, review_required_addresses: m.review_candidates.length,
         sanctions_addresses: total, risk_addresses_high: Object.values(m.members).filter(r => r.score >= 80).length,
-        phishing_addresses: 0, overlap_addresses: 0, sources: { scam_sniffer: 0 },
+        phishing_addresses: 0, overlap_addresses: 0, sources: {
+          ofac: m.sources.ofac.count, uksl: m.sources.hmt.count,
+          opensanctions: m.sources.openSanctions.count, scam_sniffer: 0,
+        },
         evidence_at: m.evidence_at, expires_at: m.expires_at,
         archive: { source: 'scam_sniffer', status: 'historical', ...m.community.archive,
           checked_at: m.community.healthy ? m.community.observed_at : null },
         ...ctx.stats,
       });
     }
-    assert.equal(searchParams.get('operation'), 'screen');
+    assertObservation({ pathname, searchParams }, options);
     assert.equal(searchParams.get('chainId'), '11155111');
     const address = searchParams.get('address');
     seen.add(address);
@@ -72,7 +87,7 @@ function responses(t, ctx, mutate = () => {}) {
     } };
     mutate(result);
     if (result.screening && !result.screening.decision_digest) result.screening.decision_digest = digest(result.screening);
-    return Response.json(result);
+    return Response.json(result, { headers: ctx.observationHeaders ?? readOnlyHeaders });
   });
   return seen;
 }
@@ -123,6 +138,39 @@ test('valid-looking old scores and a recomputed digest cannot hide a different v
   }
 });
 
+test('daily probes fail closed when the server cannot confirm a non-persisting response', async t => {
+  const ctx = {};
+  const seen = responses(t, ctx);
+  for (ctx.observationHeaders of [{}, { ...readOnlyHeaders, 'X-FidesOrigin-Read-Only': 'false' },
+    { ...readOnlyHeaders, 'Cache-Control': 'public, max-age=60' }]) {
+    await assert.rejects(checkPublic(ctx), /read-only/i);
+  }
+  assert.deepEqual([...seen], [ZERO]);
+  assert.equal(global.fetch.mock.callCount(), 3);
+});
+
+test('post-publication stats cannot be accepted from another release or with a misleading split', async t => {
+  const ctx = context();
+  responses(t, ctx);
+  for (ctx.stats of [{ data_version: '9'.repeat(64) }, { block_number: 5679 }, { root: '0x' + 'b'.repeat(64) },
+    { official_list_addresses: 0, review_required_addresses: 1 }, { review_required_addresses: null },
+    { data_version: undefined }, { official_list_addresses: undefined }, { block_number: undefined }]) {
+    assert.equal((await checkPublic(ctx)).pass, false, JSON.stringify(ctx.stats));
+  }
+});
+
+test('daily verification requires each attributed source, even with identical union counts', async t => {
+  const ctx = context();
+  responses(t, ctx);
+  const sources = { ofac: 1, uksl: 1, opensanctions: 0, scam_sniffer: 0 };
+  for (const source of ['ofac', 'uksl', 'opensanctions']) {
+    for (const value of [undefined, null, 2, String(sources[source])]) {
+      ctx.stats = { sources: { ...sources, [source]: value } };
+      assert.equal((await checkPublic(ctx)).pass, false, source + ' ' + value);
+    }
+  }
+});
+
 test('post-publication stats cannot mix archive membership into the current total', async t => {
   const ctx = context();
   responses(t, ctx);
@@ -130,6 +178,22 @@ test('post-publication stats cannot mix archive membership into the current tota
     { archive: { status: 'live' } }, { sources: { scam_sniffer: 1 } }]) {
     assert.equal((await checkPublic(ctx)).pass, false);
   }
+});
+
+test('daily totals count an existing reviewed member and a new candidate separately from official hits', async t => {
+  const ctx = context();
+  const { manifest } = ctx.release;
+  manifest.members['0x' + '3'.repeat(40)] = { score: 90, sources: ['openSanctions'], review: true };
+  manifest.members['0x' + '4'.repeat(40)] = { score: 90, sources: ['hmt'], review: true };
+  manifest.review_candidates.push('0x' + '5'.repeat(40));
+  manifest.sources.hmt.count = 2;
+  manifest.sources.openSanctions.count = 2;
+  ctx.release.version = digest(manifest);
+  ctx.stats = { official_list_addresses: 1, review_required_addresses: 3 };
+  responses(t, ctx);
+  assert.equal((await checkPublic(ctx)).pass, true);
+  ctx.stats = { official_list_addresses: 2, review_required_addresses: 2 };
+  assert.equal((await checkPublic(ctx)).pass, false);
 });
 
 test('bootstrap preflight checks the scoped protocol without assuming a list or historical score', async t => {
@@ -161,6 +225,7 @@ function registrySignal(row, score = 100) {
 test('a confirmed UK-only hit remains blocked by the registry without claiming the OFAC rule', async t => {
   const ctx = context();
   ctx.release.manifest.members[member] = { score: 70, sources: ['hmt'], review: false };
+  ctx.release.manifest.sources.ofac.count = 0;
   ctx.release.version = digest(ctx.release.manifest);
   let score = 70;
   responses(t, ctx, row => {
@@ -337,13 +402,14 @@ test('community degradation requires an explicit reason and cannot authorize a c
 
 test('a legacy local diagnostic cannot serve as publication proof in Actions', async t => {
   t.mock.property(process, 'env', { GITHUB_ACTIONS: 'true' });
-  t.mock.method(global, 'fetch', async url => {
+  t.mock.method(global, 'fetch', async (url, options) => {
     const { pathname, searchParams } = new URL(url);
     if (pathname.endsWith('/stats')) return Response.json({ risk_addresses_total: 139, risk_addresses_high: 139 });
+    assertObservation({ pathname, searchParams }, options);
     const address = searchParams.get('address');
     return Response.json({ risk_score: address === SANCTIONED ? 100 : 0,
       screening: { community_scope: 'historical_only', community_listed: address === SCAM, action: 'review',
-        reason_codes: ['scam_sniffer_historical'] } });
+        reason_codes: ['scam_sniffer_historical'] } }, { headers: readOnlyHeaders });
   });
   const opts = { legacyLocal: true, chain: async () => ({ pass: true }) };
   assert.equal((await verifyDailyRuntime({ dryRun: false }, opts)).pass, false);
