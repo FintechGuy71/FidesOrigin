@@ -8,7 +8,7 @@ const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { matchesScope } = require('../../apps/api/lib/decision');
 const { readPair, readOnly } = require('../src/sepoliaRead');
-const { UNMATCHED_COUNT_SQL } = require('../src/riskVisibility');
+const { UNMATCHED_COUNT_SQL, VISIBILITY_CTE } = require('../src/riskVisibility');
 
 const METHODOLOGY = 'sepolia-attributed-v2';
 const MERKLE = '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B';
@@ -123,42 +123,17 @@ const RELEASE_SQL = `
 
 const PROJECTION_SQL = `
   -- name: database-projection
-  WITH active AS (
-    SELECT manifest FROM daily_sync_releases
-    WHERE chain = 'sepolia' AND status = 'active'
-  ), rows AS (
-    SELECT
-      risk_score,
-      COALESCE(report_count, 0) AS report_count,
-      COALESCE(NULLIF(tags::jsonb, 'null'::jsonb), '[]'::jsonb) AS tags,
-      COALESCE(NULLIF(risk_factors::jsonb, 'null'::jsonb), '[]'::jsonb) AS factors
-    FROM address_risks
-    WHERE chain = 'sepolia'
-  ), classified AS (
-    SELECT
-      risk_score,
-      (tags ? 'SCAM_SNIFFER' OR tags ? 'SCAM_SNIFFER_STATIC') AS archived,
-      (tags - 'SCAM_SNIFFER' - 'SCAM_SNIFFER_STATIC' - 'scam') AS live_tags,
-      (
-        risk_score = 75 AND report_count = 0 AND
-        (tags ? 'SCAM_SNIFFER' OR tags ? 'SCAM_SNIFFER_STATIC') AND
-        tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb AND
-        (factors = '[]'::jsonb OR (
-          jsonb_typeof(factors) = 'array' AND jsonb_array_length(factors) = 1 AND
-          factors->0->>'name' = 'scam_list'
-        ))
-      ) AS archive_only
-    FROM rows
-  )
+  ${VISIBILITY_CTE}
   SELECT
-    (SELECT count(*) FROM classified
-      WHERE archived AND jsonb_array_length(live_tags) = 0 AND NOT archive_only)
-      AS active_scam_sniffer_rows,
-    (SELECT count(*) FROM classified
-      WHERE archived AND risk_score = 75 AND jsonb_array_length(live_tags) = 0 AND NOT archive_only)
-      AS legacy_75_exposed_rows,
-    (SELECT count(*) FROM classified WHERE archived AND risk_score = 75 AND archive_only)
-      AS legacy_75_archived_rows,
+    count(*) FILTER (WHERE record_scope = 'live') AS live_projection_rows,
+    count(*) FILTER (WHERE record_scope = 'historical_only') AS historical_projection_rows,
+    count(*) FILTER (WHERE pending_unmatched AND record_scope IS NOT NULL) AS exposed_unmatched_rows,
+    count(*) FILTER (WHERE chain = 'sepolia' AND marked AND archive_fields AND NOT protected
+      AND record_scope IS NOT NULL AND projected_score > 0) AS active_scam_sniffer_rows,
+    count(*) FILTER (WHERE chain = 'sepolia' AND archive_fields AND risk_score = 75
+      AND record_scope IS NOT NULL AND projected_score <> 0) AS legacy_75_exposed_rows,
+    count(*) FILTER (WHERE chain = 'sepolia' AND archive_fields AND risk_score = 75
+      AND record_scope IS NOT NULL AND projected_score = 0) AS legacy_75_archived_rows,
     (SELECT CASE WHEN count(*) = count(DISTINCT lower(risk.address)) THEN count(*) END FROM address_risks risk
       CROSS JOIN active
       CROSS JOIN LATERAL jsonb_object_keys(active.manifest->'members') AS member(address)
@@ -173,6 +148,7 @@ const PROJECTION_SQL = `
       WHERE risk.chain = 'sepolia' AND lower(risk.address) = member.key
         AND risk.risk_score IS DISTINCT FROM (member.value->>'score')::numeric)
       AS member_score_mismatches
+  FROM projected
 `;
 
 class AuditError extends Error {
@@ -257,6 +233,7 @@ function normalizeRelease(row) {
 
 function normalizeProjection(row) {
   return Object.fromEntries([
+    'live_projection_rows', 'historical_projection_rows', 'exposed_unmatched_rows',
     'active_scam_sniffer_rows', 'legacy_75_exposed_rows', 'legacy_75_archived_rows',
     'member_rows', 'review_rows', 'member_score_mismatches',
   ].map(key => [key, integer(row[key])]));
@@ -307,6 +284,7 @@ function validateRelease(release, now) {
 }
 
 function validateProjection(release, projection) {
+  check(projection.exposed_unmatched_rows === 0, 'exposed_unmatched_row');
   check(projection.active_scam_sniffer_rows === 0, 'active_scam_sniffer_row');
   check(projection.legacy_75_exposed_rows === 0, 'legacy_75_exposed_row');
   check(projection.member_rows === release.member_count, 'member_projection_count');

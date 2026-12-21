@@ -45,6 +45,7 @@ function release(overrides = {}) {
 function projection(overrides = {}) {
   return {
     active_scam_sniffer_rows: 0,
+    live_projection_rows: 144, historical_projection_rows: ARCHIVE_COUNT, exposed_unmatched_rows: 0,
     legacy_75_exposed_rows: 0,
     legacy_75_archived_rows: ARCHIVE_COUNT,
     member_rows: 144,
@@ -215,6 +216,8 @@ test('active Scam Sniffer evidence and exposed legacy scores fail', async () => 
     { code: 'active_scam_sniffer_row' });
   await assert.rejects(run({ projection: projection({ legacy_75_exposed_rows: 1 }) }),
     { code: 'legacy_75_exposed_row' });
+  await assert.rejects(run({ projection: projection({ exposed_unmatched_rows: 1 }) }),
+    { code: 'exposed_unmatched_row' });
 });
 
 test('pre-cutover rows remain visible in the audit but new unsubstantiated rows fail', async () => {

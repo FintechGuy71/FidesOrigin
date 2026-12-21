@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { digest } = require('../src/dailyRelease');
-const { UNMATCHED_COUNT_SQL } = require('../src/riskVisibility');
+const { UNMATCHED_COUNT_SQL, VISIBILITY_CTE } = require('../src/riskVisibility');
 const visibility = require('../test/fixtures/risk-visibility.json');
 const {
   RELEASE_SQL, PROJECTION_SQL, normalizeProjection, normalizeRelease, validateProjection,
@@ -103,6 +103,13 @@ async function checkManifest(client) {
   const withIndependentCandidate = await projection();
   validateProjection(active, withIndependentCandidate);
   assert.equal(withIndependentCandidate.review_rows, 1);
+  await client.query('SAVEPOINT unexpected_marker');
+  await insert(address(25), 60);
+  await client.query(`UPDATE address_risks SET tags = '["SCAM_SNIFFER","scam"]',
+    risk_level = 'MEDIUM', status = 'CONFIRMED' WHERE address = $1`, [address(25)]);
+  const unexpected = await projection();
+  assert.throws(() => validateProjection(active, unexpected), { code: 'active_scam_sniffer_row' });
+  await client.query('ROLLBACK TO SAVEPOINT unexpected_marker');
   // A case variant must not compensate for a missing formal member.
   await client.query("UPDATE address_risks SET address = $1, risk_score = 100 WHERE address = $2",
     [address(10).toUpperCase(), address(11)]);
@@ -117,7 +124,7 @@ async function checkVisibility(client) {
     const { chain = 'sepolia', score = 0, level = 'UNKNOWN', status = 'PENDING', membership } = row;
     const has = kind => membership === kind ? [key] : [];
     const manifest = {
-      members: membership === 'member' ? { [key]: {} } : {},
+      members: membership === 'member' ? { [key]: { score } } : {},
       review_candidates: has('review'), pending_removals: has('pending'),
       risk_only: has('archive'), community: { excluded: has('excluded') },
     };
@@ -135,6 +142,21 @@ async function checkVisibility(client) {
     const read = async () => (await client.query(UNMATCHED_COUNT_SQL)).rows[0];
     const result = await read();
     assert.equal(result.unmatched_rows, Number(row.expected.unmatched), row.id);
+    const projection = normalizeProjection((await client.query(PROJECTION_SQL)).rows[0]);
+    validateProjection({
+      member_count: Number(chain === 'sepolia' && membership === 'member'),
+      review_count: Number(membership === 'review'),
+    }, projection);
+    assert.equal(projection.live_projection_rows, Number(row.expected.scope === 'live'), row.id);
+    assert.equal(projection.historical_projection_rows, Number(row.expected.scope === 'historical_only'), row.id);
+    assert.equal(projection.exposed_unmatched_rows, 0, row.id);
+    const visible = (await client.query(
+      VISIBILITY_CTE + ' SELECT record_scope, projected_score::float AS score FROM projected'
+    )).rows[0];
+    assert.equal(visible.record_scope, row.expected.scope, row.id);
+    if (visible.record_scope) assert.equal(visible.score, row.expected.score ?? score, row.id);
+    const importedScore = score === 75 && row.expected.score === 0;
+    assert.equal(projection.legacy_75_archived_rows, Number(importedScore && chain === 'sepolia'), row.id);
     const legacy = row.expected.unmatched && chain === 'ethereum' && level === 'LOW';
     assert.equal(result.legacy_unmatched_rows, Number(legacy), row.id);
     assert.equal(result.unexpected_unmatched_rows, Number(row.expected.unmatched && !legacy), row.id);
