@@ -21,7 +21,18 @@ const nextConfig = {
     // Only CI can temporarily override via NEXT_TS_IGNORE_BUILD_ERRORS env var
     ignoreBuildErrors: process.env.NEXT_TS_IGNORE_BUILD_ERRORS === 'true',
   },
-  webpack: (config) => {
+  webpack: (config, { isServer, webpack }) => {
+    // The HTML and its initial metrics are one observation. Only the server
+    // reads the generated file. Keeping it out of client chunks prevents
+    // timestamp-only builds from retiring a shared script during navigation.
+    if (!isServer) {
+      config.plugins.push(
+        new webpack.NormalModuleReplacementPlugin(
+          /(?:^|\/)metrics\.generated$/,
+          path.resolve(__dirname, 'i18n/metrics.browser.ts')
+        )
+      );
+    }
     config.resolve.alias = {
       ...config.resolve.alias,
       '@': path.resolve(__dirname, './'),
@@ -31,6 +42,6 @@ const nextConfig = {
   /* [AUDIT FIX R2-028] 移除 env.NEXT_PUBLIC_APP_VERSION：
      全站零消费（grep 实测 0 处），且回退值 '0.1.1' 与 package.json 版本不符，
      是「看似有用、实则空头支票」的死配置。版本号如需暴露应直接读 package.json。 */
-}
+};
 
-module.exports = nextConfig
+module.exports = nextConfig;

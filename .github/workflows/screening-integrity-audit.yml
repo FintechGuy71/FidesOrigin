@@ -1,8 +1,8 @@
 name: Screening integrity audit
 
 # Aggregate-only production proof. It reads the active release, public
-# statistics and the Sepolia Merkle root. It has no write, signing or
-# artifact path and never emits addresses or database credentials.
+# statistics and the Sepolia Merkle root. Only the scheduled audit saves
+# a minimal release receipt. No addresses, credentials or raw database rows.
 on:
   push:
     branches:
@@ -35,12 +35,15 @@ jobs:
             /.github/workflows/screening-integrity-audit.yml
             /apps/api/lib/decision.js
             /apps/api/lib/record-scope.js
+            /scripts/screening-observations.cjs
+            /scripts/verify-screening-release.cjs
             /data-sync/package-lock.json
             /data-sync/package.json
             /data-sync/scripts/audit-screening-integrity.js
             /data-sync/src/riskVisibility.js
             /data-sync/src/dailyRelease.js
             /data-sync/src/sepoliaRead.js
+            /data-sync/src/services/evidenceJson.js
             /data-sync/test/screening-integrity-audit.test.js
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
         with:
@@ -57,3 +60,11 @@ jobs:
         env:
           BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
         run: node scripts/audit-screening-integrity.js
+      - name: Preserve the scheduled release receipt
+        if: success() && github.event_name == 'schedule' && github.run_attempt == '1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 [pin]
+        with:
+          name: screening-integrity-${{ github.run_id }}-1
+          path: data-sync/screening-integrity.json
+          retention-days: 35
+          if-no-files-found: error

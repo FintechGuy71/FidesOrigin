@@ -1,4 +1,6 @@
 import { siteMetrics } from '../../i18n/metrics.generated';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import publicStats from './stats-sample';
 import digest from '../../public/studio/intelligence-snapshot.json';
@@ -18,6 +20,28 @@ test.beforeEach(async ({ page }) => {
       json: { onchain_profiles_total: 147 },
     })
   );
+});
+
+test('published metrics travel with the page and never invalidate shared scripts', async ({
+  page,
+}) => {
+  await page.route('**/api/v1/public/stats*', (route) => route.abort());
+  await page.goto('/cn/verification');
+  const meta = page.locator('head meta[name="fidesorigin-snapshot"]');
+  await expect(meta).toHaveCount(1);
+  expect(JSON.parse((await meta.getAttribute('content'))!)).toEqual(siteMetrics);
+  await expect(page.locator('[data-metrics-status="cached"]')).toBeVisible();
+  const directory = join(process.cwd(), 'out', '_next', 'static', 'chunks');
+  const scripts = readdirSync(directory, { recursive: true, encoding: 'utf8' }).filter((name) =>
+    name.endsWith('.js')
+  );
+  expect(scripts.length).toBeGreaterThan(0);
+  if (siteMetrics.generatedAt) {
+    const embedded = scripts.filter((name) =>
+      readFileSync(join(directory, name), 'utf8').includes(siteMetrics.generatedAt)
+    );
+    expect(embedded).toEqual([]);
+  }
 });
 
 for (const locale of ['', '/cn', '/tw', '/jp']) {
