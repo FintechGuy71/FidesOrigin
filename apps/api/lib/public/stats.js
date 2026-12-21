@@ -62,7 +62,29 @@ function publicStatistics(data) {
       || counts.risk_addresses_high > counts.risk_addresses_total) {
     throw new Error('Inconsistent statistics counts');
   }
-  return { methodology: data.methodology, ...counts, sources, archive, evidence_at, expires_at, generated_at };
+  // During a rolling deployment, older v2 producers omit each extension
+  // entirely. Never reconstruct the breakdown by adding overlapping sources.
+  const result = { methodology: data.methodology, ...counts, sources, archive, evidence_at, expires_at, generated_at };
+  const { official_list_addresses: official, review_required_addresses: review } = data;
+  if (official !== undefined || review !== undefined) {
+    if (!Number.isSafeInteger(official) || official < 0 || official > ofac + uksl
+        || !Number.isSafeInteger(review) || review < 0
+        || official + review !== counts.risk_addresses_total) {
+      throw new Error('Inconsistent statistics attribution');
+    }
+    result.official_list_addresses = official;
+    result.review_required_addresses = review;
+  }
+  const { data_version, block_number, root } = data;
+  if (data_version !== undefined || block_number !== undefined || root !== undefined) {
+    if (typeof data_version !== 'string' || !/^[a-f0-9]{64}$/.test(data_version) || /^0+$/.test(data_version)
+        || !Number.isSafeInteger(block_number) || block_number <= 0
+        || typeof root !== 'string' || !/^0x[a-fA-F0-9]{64}$/.test(root) || /^0x0+$/.test(root)) {
+      throw new Error('Invalid statistics release identity');
+    }
+    Object.assign(result, { data_version, block_number, root });
+  }
+  return result;
 }
 
 const readStats = aggregateCache(async () => {

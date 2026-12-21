@@ -1,10 +1,6 @@
 """
 FidesOrigin 业务仪表盘 Controller
-聚合真实业务统计数据（地址风险 / 风险事件 / 交易），供后台 Dashboard 展示
-
-[Dashboard Fix] 此前后台"数据不可用"：/api/v1/monitor/stats 只返回 WebSocket
-连接统计。本控制器基于数据库真实表（address_risks / risk_events / transactions）
-做 COUNT/聚合，绝不返回硬编码假数据；无法从现有表计算的指标如实返回 null。
+汇总已验证筛查清单、风险事件和监控交易。没有可靠分母的指标返回 null。
 """
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -13,10 +9,13 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import Select, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.controllers.public import SCREENING_METHODOLOGY, screening_snapshot
 from app.core.di import get_db
+from app.core.exceptions import ServiceUnavailableException
 from app.core.logging import get_logger
 from app.core.security import get_current_admin_user
-from app.models import AddressRisk, RiskEvent, RiskLevel, Transaction
+from app.models import RiskEvent, RiskLevel, Transaction
+from app.services.daily_evidence import DailyEvidence
 
 if TYPE_CHECKING:
     from app.services.cache_service import CacheService
@@ -24,8 +23,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/dashboard", tags=["dashboard"])
 
-# 高风险等级（AddressRisk.risk_level 为 String 列，存储 HIGH/CRITICAL 等值）
-_HIGH_RISK_LEVELS = ("HIGH", "CRITICAL")
 # RiskEvent.severity 为 PG ENUM（risk_level），过滤时使用枚举成员
 _HIGH_RISK_SEVERITIES = (RiskLevel.HIGH, RiskLevel.CRITICAL)
 
@@ -41,11 +38,10 @@ async def _count(db: AsyncSession, stmt: Select[tuple[int]]) -> int:
     return int(result.scalar() or 0)
 
 
-# [AUDIT FIX 2026-12-09 P1] 本端点一次请求发 7 条 COUNT（其中 address_risks 与
-#   transactions 各一条无 WHERE 全表扫），且无缓存。索引已在 models.py + 迁移 007
-#   补齐，但索引不能消除全表 COUNT 的成本。加 30 秒 TTL 缓存。
+# Only the five operational counts are cached. A release can change or
+# expire during this TTL, and a v1 payload contained unscoped address counts.
 _SUMMARY_CACHE_TTL_SECONDS = 30
-_SUMMARY_CACHE_KEY = "fidesorigin:dashboard:summary:v1"
+_SUMMARY_CACHE_KEY = "fidesorigin:dashboard:operations:v2"
 
 
 def _get_cache() -> "CacheService | None":
@@ -61,7 +57,7 @@ def _get_cache() -> "CacheService | None":
     "/summary",
     response_model=None,
     summary="仪表盘汇总统计",
-    description="返回真实业务统计：今日拦截、风险地址、合规通过率、监控交易数",
+    description="今日高危事件、当前筛查清单与监控交易数。未记录合规决策时通过率为空。",
     responses={
         200: {"description": "成功"},
         401: {"description": "未认证"},
@@ -76,23 +72,67 @@ async def get_dashboard_summary(
 
     数据来源（全部为现有真实表）：
     - today_blocked: risk_events 表，今日新增的高危（HIGH/CRITICAL）风险事件数
-    - risk_addresses: address_risks 表，当前 HIGH/CRITICAL 风险地址总数
-    - compliance_rate: address_risks 表，非高危地址占比（= (总数 - 高危数) / 总数），
-      无地址数据时返回 null（无法计算，如实表达）
+    - risk_addresses: 与官网同一经验证的 Sepolia 发布清单，过期或未核验时为空
+    - compliance_rate: 当前仅存储风险和交易状态，缺少真实合规决策分母，返回 null
     - monitored_transactions: transactions 表，已入库监控交易总数
     change：与前一自然日对应增量的差值；risk_addresses/compliance_rate 为存量指标，
       无法从现有表回溯历史快照，change 返回 null。
     """
+    operations = await _operational_metrics(db, datetime.now(UTC))
+    return {
+        **operations,
+        "risk_addresses": await _screening_metric(db),
+        "compliance_rate": _metric(None),
+    }
+
+
+async def _screening_metric(db: AsyncSession) -> dict[str, Any]:
+    missing = {
+        **_metric(None),
+        "methodology": SCREENING_METHODOLOGY,
+        "data_version": None,
+        "block_number": None,
+        "root": None,
+        "evidence_at": None,
+        "expires_at": None,
+        "release_status": "unverified",
+    }
+    daily = await DailyEvidence.load(db, "sepolia")
+    if not daily.manifest or daily.base.quality != "valid":
+        return missing
+    try:
+        snapshot = screening_snapshot(daily)
+    except ServiceUnavailableException:
+        return missing
+    now = datetime.now(UTC)
+    if daily.manifest.evidence_at > now:
+        return missing
+    expired = now >= daily.manifest.expires_at
+    return {
+        **_metric(None if expired else snapshot["risk_addresses_total"]),
+        "methodology": snapshot["methodology"],
+        "data_version": snapshot["data_version"],
+        "block_number": snapshot["block_number"],
+        "root": snapshot["root"],
+        "evidence_at": snapshot["evidence_at"],
+        "expires_at": snapshot["expires_at"],
+        "release_status": "expired" if expired else "current",
+    }
+
+
+async def _operational_metrics(db: AsyncSession, now: datetime) -> dict[str, object]:
     cache = _get_cache()
+    key = f"{_SUMMARY_CACHE_KEY}:{now.date()}"
     if cache is not None:
         try:
-            cached = await cache.get_json(_SUMMARY_CACHE_KEY)
-            if isinstance(cached, dict) and "today_blocked" in cached:
+            cached = await cache.get_json(key)
+            if isinstance(cached, dict) and set(cached) == {
+                "today_blocked", "monitored_transactions", "generated_at",
+            }:
                 return cached
         except Exception as e:  # 缓存读失败不应让端点 500
             logger.warning("dashboard_summary_cache_read_failed", error=str(e))
 
-    now = datetime.now(UTC)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday_start = today_start - timedelta(days=1)
 
@@ -107,19 +147,6 @@ async def get_dashboard_summary(
         RiskEvent.severity.in_(_HIGH_RISK_SEVERITIES),
     ))
 
-    # ---- 风险地址总数：当前 HIGH/CRITICAL 地址（address_risks）----
-    risk_addresses = await _count(db, select(func.count(AddressRisk.id)).where(
-        AddressRisk.risk_level.in_(_HIGH_RISK_LEVELS),
-    ))
-
-    # ---- 合规通过率：非高危地址占比（address_risks），无数据时为 null ----
-    total_addresses = await _count(db, select(func.count(AddressRisk.id)))
-    compliance_rate: float | None = None
-    if total_addresses > 0:
-        compliance_rate = round(
-            (total_addresses - risk_addresses) / total_addresses * 100, 2
-        )
-
     # ---- 监控交易数：transactions 总数 + 今日/昨日增量 ----
     monitored_total = await _count(db, select(func.count(Transaction.id)))
     tx_today = await _count(db, select(func.count(Transaction.id)).where(
@@ -132,14 +159,12 @@ async def get_dashboard_summary(
 
     payload: dict[str, object] = {
         "today_blocked": _metric(blocked_today, change=blocked_today - blocked_yesterday),
-        "risk_addresses": _metric(risk_addresses, change=None),
-        "compliance_rate": _metric(compliance_rate, change=None),
         "monitored_transactions": _metric(monitored_total, change=tx_today - tx_yesterday),
         "generated_at": now.isoformat(),
     }
     if cache is not None:
         try:
-            await cache.set_json(_SUMMARY_CACHE_KEY, payload, expire=_SUMMARY_CACHE_TTL_SECONDS)
+            await cache.set_json(key, payload, expire=_SUMMARY_CACHE_TTL_SECONDS)
         except Exception as e:  # 缓存写失败不应让端点 500
             logger.warning("dashboard_summary_cache_write_failed", error=str(e))
     return payload

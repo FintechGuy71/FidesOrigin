@@ -41,14 +41,15 @@ async def _count(db: AsyncSession, stmt: Select[tuple[int]]) -> int:
 # Read the same version-checked membership as screening, never the projection
 # of old risk scores, query caches or user reports. Expired evidence keeps its
 # own timestamp so an outage cannot turn a past release into a new one.
-_METHODOLOGY = "sepolia-attributed-v2"
+SCREENING_METHODOLOGY = "sepolia-attributed-v2"
 _STATS_CACHE_TTL_SECONDS = 30
-_STATS_CACHE_KEY = f"fidesorigin:public:stats:{_METHODOLOGY}"
+_STATS_CACHE_KEY = f"fidesorigin:public:stats:{SCREENING_METHODOLOGY}:attribution"
 _SOURCE_KEYS = ("ofac", "uksl", "opensanctions", "scam_sniffer")
 _COUNT_KEYS = (
     "risk_addresses_total", "risk_addresses_high", "sanctions_addresses",
     "phishing_addresses", "overlap_addresses", "monitored_transactions", "blocked_today",
 )
+_BREAKDOWN_KEYS = ("official_list_addresses", "review_required_addresses")
 # The original release predates archive metadata. Identify it by the complete
 # address digest, never by its cardinality or by the date of the HTTP request.
 _LEGACY_FILE = "f98357d00bce95aaedcd0585449571b868da8775b5af36bca3284464265d5226"
@@ -77,9 +78,13 @@ def _archive(daily: DailyEvidence) -> dict[str, Any]:
     }
 
 
-def _snapshot(daily: DailyEvidence) -> dict[str, Any]:
+def screening_snapshot(daily: DailyEvidence) -> dict[str, Any]:
+    """Aggregate one validated release for both public and administrator metrics."""
     m = daily.manifest
-    if not m or not all(s.healthy for s in m.sources.values()):
+    block = daily.base.block_number
+    if not m or type(block) is not int or not 0 < block < 2**53 or not all(
+        s.healthy for s in m.sources.values()
+    ):
         raise ServiceUnavailableException("No verified screening snapshot")
     try:
         archive = _archive(daily)
@@ -87,9 +92,20 @@ def _snapshot(daily: DailyEvidence) -> dict[str, Any]:
         raise ServiceUnavailableException("Invalid archive evidence") from exc
     # validate_scope has verified the disjoint sets and each source's digest.
     total = len(m.members) + len(m.review_candidates)
+    # Mirror DailyEvidence.for_address. Even an official source cannot override
+    # a review flag. Newly discovered candidates are outside m.members.
+    official = sum(
+        not member.review and not {"ofac", "hmt"}.isdisjoint(member.sources)
+        for member in m.members.values()
+    )
     return {
-        "methodology": _METHODOLOGY, "risk_addresses_total": total,
+        "methodology": SCREENING_METHODOLOGY, "risk_addresses_total": total,
+        "data_version": daily.base.data_version, "block_number": block,
+        "root": m.root,
         "risk_addresses_high": sum(member.score >= 80 for member in m.members.values()),
+        "official_list_addresses": official,
+        "review_required_addresses": total - official,
+        # Legacy clients use this field for the whole screening union.
         "sanctions_addresses": total, "phishing_addresses": 0, "overlap_addresses": 0,
         "sources": {
             "ofac": m.sources["ofac"].count, "uksl": m.sources["hmt"].count,
@@ -111,8 +127,18 @@ def _instant(value: object) -> datetime:
 def _valid_snapshot(data: dict[str, Any]) -> bool:
     """Never forward arbitrary cache data through the anonymous endpoint."""
     if set(data) != {
-        *_COUNT_KEYS, "sources", "methodology", "generated_at", "archive", "evidence_at", "expires_at"
-    } or data["methodology"] != _METHODOLOGY:
+        *_COUNT_KEYS, *_BREAKDOWN_KEYS, "sources", "methodology", "generated_at", "archive",
+        "evidence_at", "expires_at", "data_version", "block_number", "root",
+    } or data["methodology"] != SCREENING_METHODOLOGY:
+        return False
+    version, block, root = data["data_version"], data["block_number"], data["root"]
+    if (
+        not isinstance(version, str) or not re.fullmatch("[0-9a-f]{64}", version)
+        or version == "0" * 64
+        or type(block) is not int or not 0 < block < 2**53
+        or not isinstance(root, str) or not re.fullmatch("0x[0-9a-fA-F]{64}", root)
+        or root == "0x" + "0" * 64
+    ):
         return False
     sources, archive = data["sources"], data["archive"]
     if not isinstance(sources, dict) or set(sources) != set(_SOURCE_KEYS):
@@ -138,13 +164,15 @@ def _valid_snapshot(data: dict[str, Any]) -> bool:
             return False
     except (ValueError, OverflowError):
         return False
-    values = [data[k] for k in _COUNT_KEYS] + list(sources.values()) + [archive["address_count"]]
+    values = [data[k] for k in (*_COUNT_KEYS, *_BREAKDOWN_KEYS)] + list(sources.values()) + [archive["address_count"]]
     if any(type(n) is not int or n < 0 for n in values):
         return False
     total, high, sanctions, phishing, overlap = values[:5]
     feeds = [sources[k] for k in _SOURCE_KEYS[:3]]
     return bool(
         high <= total == sanctions and max(feeds) <= sanctions <= sum(feeds)
+        and data["official_list_addresses"] + data["review_required_addresses"] == total
+        and data["official_list_addresses"] <= sources["ofac"] + sources["uksl"]
         and phishing == sources["scam_sniffer"] == overlap == 0 and archive["address_count"] > 0
     )
 
@@ -170,7 +198,7 @@ async def get_public_stats(
 ) -> dict[str, Any]:
     """The previous gateway can still consume its compact field set during rollout."""
     data = await _release_stats(db)
-    if methodology == _METHODOLOGY:
+    if methodology == SCREENING_METHODOLOGY:
         return data
     return {
         "methodology": "sepolia-tagged-v1",
@@ -188,17 +216,23 @@ async def _release_stats(db: AsyncSession) -> dict[str, Any]:
     - monitored_transactions: transactions 表总数
     - blocked_today: risk_events 表今日 HIGH/CRITICAL 事件数
     """
+    # A 30-second cache can span activation, withdrawal or UTC midnight.
+    # Revalidate the active release before reusing the operational counts.
+    counts = screening_snapshot(await DailyEvidence.load(db, "sepolia"))
+    now = datetime.now(UTC)
     cache = _get_cache()
     if cache is not None:
         try:
             cached = await cache.get_json(_STATS_CACHE_KEY)
-            if isinstance(cached, dict) and _valid_snapshot(cached):
+            if (
+                isinstance(cached, dict) and _valid_snapshot(cached)
+                and all(cached[key] == value for key, value in counts.items())
+                and _instant(cached["generated_at"]).astimezone(UTC).date() == now.date()
+            ):
                 return cached
         except Exception as e:  # 缓存读失败不应让统计端点 500
             logger.warning("public_stats_cache_read_failed", error=str(e))
 
-    counts = _snapshot(await DailyEvidence.load(db, "sepolia"))
-    now = datetime.now(UTC)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     monitored_total = await _count(db, select(func.count(Transaction.id)))
     blocked_today = await _count(
