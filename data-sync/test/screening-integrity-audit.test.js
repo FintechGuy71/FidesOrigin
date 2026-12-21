@@ -125,7 +125,7 @@ function client(releaseRow = release(), projectionRow = projection(), unmatchedR
 }
 
 function readOnlyResponse(body) {
-  return Response.json(body, { headers: { 'X-FidesOrigin-Read-Only': 'true' } });
+  return Response.json(body, { headers: { 'X-FidesOrigin-Read-Only': 'true', 'Cache-Control': 'no-store' } });
 }
 
 function request(rows) {
@@ -574,6 +574,47 @@ test('both routes must request read-only screening and confirm the server honore
   }
 });
 
+test('observations use at most two concurrent addresses with both routes per address', async () => {
+  const active = new Set();
+  const seen = new Set();
+  let peak = 0;
+  let addresses = 0;
+  const result = await run({ request: async url => {
+    const target = new URL(url);
+    const address = target.searchParams.get('address');
+    if (!address) return Response.json(stats());
+    active.add(url);
+    seen.add(url);
+    peak = Math.max(peak, active.size);
+    addresses = Math.max(addresses, new Set([...active].map(item => new URL(item).searchParams.get('address'))).size);
+    await new Promise(resolve => setImmediate(resolve));
+    active.delete(url);
+    return readOnlyResponse(archiveSample({}, address));
+  } });
+  assert.equal(peak, 4);
+  assert.equal(addresses, 2);
+  assert.equal(seen.size, 6);
+  assert.equal(result.public.archive_samples, 6);
+});
+
+test('each successful observation needs a standalone no-store directive', async () => {
+  const read = cacheControl => run({ request: async url => {
+    const target = new URL(url);
+    const address = target.searchParams.get('address');
+    if (!address) return Response.json(stats());
+    const reply = readOnlyResponse(archiveSample({}, address));
+    if (target.host === 'fidesorigin.com') {
+      if (cacheControl === null) reply.headers.delete('Cache-Control');
+      else reply.headers.set('Cache-Control', cacheControl);
+    }
+    return reply;
+  } });
+  await read('private, NO-STORE, max-age=0');
+  for (const value of [null, 'no-cache', 'x-no-store', 'no-store=1', 'no-store-later', 'private="x, no-store, y"']) {
+    await assert.rejects(read(value), { code: 'public_observation_cacheable' });
+  }
+});
+
 test('missing observation routes fail without falling back to a legacy lookup', async () => {
   const paths = [];
   await assert.rejects(run({ request: async url => {
@@ -582,7 +623,7 @@ test('missing observation routes fail without falling back to a legacy lookup', 
     paths.push(target.pathname);
     return new Response(null, { status: 404 });
   } }), { code: 'public_archive_unavailable' });
-  assert.equal(paths.length, 6);
+  assert.equal(paths.length, 4); // stop before the next batch
   assert.ok(paths.every(path => path.endsWith('/public/risk-observation')));
 });
 
@@ -898,12 +939,16 @@ test('rolling deployments are retried only while the additive scope is absent', 
 
 test('rate limits and transient gateway failures are retried without hiding bad data', async () => {
   let calls = 0;
+  const attempted = new Set();
   const result = await run({
     request: async url => {
       const target = new URL(url);
       if (!target.pathname.endsWith('/public/risk-observation')) return Response.json(stats());
       calls += 1;
-      if (calls <= 6) return new Response(null, { status: calls % 2 === 0 ? 429 : 503 });
+      if (!attempted.has(url)) {
+        attempted.add(url);
+        return new Response(null, { status: calls % 2 === 0 ? 429 : 503 });
+      }
       return readOnlyResponse(archiveSample({}, target.searchParams.get('address')));
     },
   });

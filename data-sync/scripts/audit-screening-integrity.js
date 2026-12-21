@@ -673,6 +673,10 @@ async function readPublicSample(url, probe, request, release, rules, {
     }
     check(response.status === 200, 'public_archive_unavailable');
     check(response.headers?.get('X-FidesOrigin-Read-Only') === 'true', 'public_read_only_unconfirmed');
+    // Quoted directive arguments may contain commas and are not directives.
+    const cache = (response.headers.get('Cache-Control') ?? '').replace(/"(?:[^"\\]|\\.)*(?:"|\\?$)/g, '""');
+    check(cache.split(',').some(value => value.trim().toLowerCase() === 'no-store'),
+      'public_observation_cacheable');
     sample = await response.json();
     // The audit workflow starts on the merge commit while backend and gateway
     // deployments can still be rolling. Wait only for the additive field or a
@@ -842,7 +846,13 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
     check(pair[0].zero === pair[1].zero, 'public_archive_scope');
     return pair;
   };
-  const pairs = await Promise.all(probes.filter(probe => !probe.spare).map(inspect));
+  // Both routes can share one backend. Leave headroom under its five-read
+  // registry limit so a sixth read never queues behind a slow first batch.
+  const required = probes.filter(probe => !probe.spare);
+  const pairs = [];
+  for (let i = 0; i < required.length; i += 2) {
+    pairs.push(...await Promise.all(required.slice(i, i + 2).map(inspect)));
+  }
   let controls = pairs.filter(pair => pair[0].zero).length;
   for (const spare of probes.filter(probe => probe.spare)) {
     if (controls >= 3) break;

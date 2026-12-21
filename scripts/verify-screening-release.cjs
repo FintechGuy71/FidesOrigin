@@ -47,6 +47,9 @@ async function verify(request = fetch) {
       assert.equal(response.status, 200,
         response.status === 429 ? 'Public screening gateway rate limited this probe' : 'Screening unavailable');
       assert.ok(response.headers.get('X-FidesOrigin-Read-Only') === 'true', 'Read-only screening unconfirmed');
+      // Commas inside quoted directive values do not separate directives.
+      const cacheControl = (response.headers.get('Cache-Control') || '').replace(/"(?:[^"\\]|\\.)*(?:"|\\?$)/g, '""');
+      assert.ok(/(?:^|,)[ \t]*no-store[ \t]*(?:,|$)/i.test(cacheControl), 'Read-only screening requires no-store');
       const body = await response.json();
       const s = body.screening;
       const fields = operation === 'transfer' ? { operation, asset: 'native' } : { operation };

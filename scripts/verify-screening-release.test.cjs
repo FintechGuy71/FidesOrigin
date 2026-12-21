@@ -48,7 +48,7 @@ function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, auth
     return Response.json({
       address: s.address, chain: s.chain, risk_score: tampered ? 1 : Number(s.risk_score),
       screening: legacy ? undefined : { ...s, decision_digest },
-    }, { headers: { 'X-FidesOrigin-Read-Only': 'true' } });
+    }, { headers: { 'X-FidesOrigin-Read-Only': 'true', 'Cache-Control': 'no-store' } });
   };
 }
 
@@ -105,6 +105,37 @@ test('read-only deployment probes require a single server confirmation on each s
       assert.equal(positive, badIndex);
     }
   }
+});
+
+test('each successful read-only query requires an explicit no-store directive', async () => {
+  for (const badIndex of [1, 2, 3, 4]) {
+    for (const value of [null, 'no-cache', 'no-store=false', 'no-store-extra', 'x-no-store',
+      'private="foo, no-store, bar"', 'public, "no-store"']) {
+      const request = mock();
+      let positive = 0;
+      await assert.rejects(verify(async raw => {
+        const response = await request(raw);
+        if (new URL(raw).searchParams.has('address') && response.ok && ++positive === badIndex) {
+          if (value === null) response.headers.delete('Cache-Control');
+          else response.headers.set('Cache-Control', value);
+        }
+        return response;
+      }), /no-store/i);
+      assert.equal(positive, badIndex);
+    }
+  }
+});
+
+test('no-store may be combined with other directives and is unnecessary for missing context', async () => {
+  const request = mock();
+  const report = await verify(async raw => {
+    const response = await request(raw);
+    if (new URL(raw).searchParams.has('address') && response.ok)
+      response.headers.set('Cache-Control', 'private="foo, bar", No-StOrE , max-age=0');
+    else assert.equal(response.headers.get('Cache-Control'), null);
+    return response;
+  });
+  assert.equal(report.observations.length, 4);
 });
 
 test('read-only deployment probes require the specific missing-asset rejection on both gateways', async () => {
