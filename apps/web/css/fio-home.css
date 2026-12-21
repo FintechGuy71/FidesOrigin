@@ -35,8 +35,11 @@
   .origin-field { container: origin / inline-size; }
   .origin-field, .origin-stage { position: relative; }
   .origin-static, .origin-field-canvas { display: block; width: 100%; height: auto; aspect-ratio: 14/11; }
-  .origin-field-canvas { mask-image: linear-gradient(black 89%, transparent); }
-  .origin-field-canvas[data-fallback] { background: url("/studio/engine.avif") center/contain no-repeat; }
+  .origin-field-canvas, .origin-film { mask-image: linear-gradient(black 89%, transparent); }
+  .origin-film { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; }
+  .origin-stage[data-moving] .origin-film { opacity: 1; }
+  .origin-stage[data-moving] .origin-field-canvas { opacity: 0; }
+  .origin-field-canvas[data-fallback] { background: url("/studio/engine-840.jpg") center/contain no-repeat; }
   .origin-annotation {
     z-index: var(--z-decor);
     position: absolute;
