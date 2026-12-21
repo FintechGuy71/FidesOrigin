@@ -35,7 +35,13 @@ const VISIBILITY_CTE = `
     SELECT *,
       (tags @> '["SCAM_SNIFFER"]'::jsonb OR tags @> '["SCAM_SNIFFER_STATIC"]'::jsonb) AS marked,
       (risk_score = 0 AND first_seen_at IS NULL AND upper(risk_level) IN ('LOW', 'UNKNOWN')
-        AND upper(status) IN ('PENDING', 'CONFIRMED') AND tags = '[]'::jsonb AND factors = '[]'::jsonb
+        AND upper(status) IN ('PENDING', 'CONFIRMED') AND tags = '[]'::jsonb
+        -- Zeroed list removals can retain obsolete factors. Preserve any
+        -- independent signal and keep this distinct from a PENDING miss.
+        AND (factors = '[]'::jsonb OR (upper(status) = 'CONFIRMED' AND NOT in_archive
+          AND jsonb_path_query_array(factors,
+            '$[*] ? (@.type() == "object" && @.name.type() == "string" && (@.name == "sanctioned_list" || @.name == "scam_list"))'
+          ) = factors))
       ) IS TRUE AS empty
     FROM normalized
   ), classified AS (
