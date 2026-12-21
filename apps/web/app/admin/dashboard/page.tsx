@@ -5,6 +5,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 import LiveTransactionStream, { Transaction } from '@/components/LiveTransactionStream';
 import { authedFetch } from '@/lib/authed-fetch';
+import { useScreeningExpiry } from '@/lib/useScreeningExpiry';
 
 import { RiskBadge, RiskScore } from '@fidesorigin/ui';
 
@@ -65,25 +66,30 @@ interface DashboardStats {
    * 不得静默回退到硬编码样本（见文件内 [M-15 FIX] 的同款约束）。
    */
   riskTrend?: { time: string; score: number }[];
-  todayBlocked: number;
-  todayBlockedChange: number;
-  riskAddresses: number;
-  riskAddressesChange: number;
-  complianceRate: number;
-  complianceRateChange: number;
-  monitoredTransactions: number;
-  monitoredTransactionsChange: number;
+  todayBlocked: number | null;
+  todayBlockedChange: number | null;
+  riskAddresses: ReleaseMetric | null;
+  monitoredTransactions: number | null;
+  monitoredTransactionsChange: number | null;
 }
 
 // 风险事件类型
-const eventRiskLabels = { critical: '极高', high: '高', medium: '中', low: '低', unknown: '未知' } as const;
+const eventRiskLabels = {
+  critical: '极高',
+  high: '高',
+  medium: '中',
+  low: '低',
+  unknown: '未知',
+} as const;
 type EventRisk = keyof typeof eventRiskLabels;
 
 function eventRisk(value: unknown): EventRisk {
   const input = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return (Object.keys(eventRiskLabels) as EventRisk[]).find(
-    level => input === level || input === eventRiskLabels[level],
-  ) ?? 'unknown';
+  return (
+    (Object.keys(eventRiskLabels) as EventRisk[]).find(
+      (level) => input === level || input === eventRiskLabels[level]
+    ) ?? 'unknown'
+  );
 }
 
 interface RiskEvent {
@@ -93,7 +99,7 @@ interface RiskEvent {
   amount: string;
   risk: EventRisk;
   time: string;
-  status: '已拦截' | '审核中' | '已标记' | '误报';
+  status: '已拦截' | '已确认' | '审核中' | '已标记' | '误报';
   timestamp?: number;
 }
 
@@ -206,31 +212,61 @@ function useDashboardWebSocket(
    的 _metric()），原适配层按扁平数字读取 → 统计卡显示 "[object Object]"。
    现同时兼容嵌套 {value,change} 与扁平字段两种形态。 */
 interface BackendMetric {
-  value?: number;
+  value?: number | null;
   change?: number | null;
+}
+interface ReleaseMetric extends BackendMetric {
+  methodology?: string;
+  data_version?: string | null;
+  release_status?: 'current' | 'expired' | 'unverified';
+  evidence_at?: string | null;
+  expires_at?: string | null;
 }
 interface BackendStats {
   today_blocked?: number | BackendMetric;
   today_blocked_change?: number;
-  risk_addresses?: number | BackendMetric;
-  risk_addresses_change?: number;
-  compliance_rate?: number | BackendMetric;
-  compliance_rate_change?: number;
+  risk_addresses?: number | ReleaseMetric;
   monitored_transactions?: number | BackendMetric;
   monitored_transactions_change?: number;
   risk_trend?: { time: string; score: number }[];
   riskTrend?: { time: string; score: number }[];
 }
 
-function metricValue(m: number | BackendMetric | undefined, flat?: number): number {
-  if (typeof m === 'number') return m;
-  if (m && typeof m.value === 'number') return m.value;
-  return flat ?? 0;
+function metricValue(m: number | BackendMetric | undefined): number | null {
+  const value = typeof m === 'number' ? m : m?.value;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-function metricChange(m: number | BackendMetric | undefined, flat?: number): number {
-  if (m && typeof m === 'object' && typeof m.change === 'number') return m.change;
-  return flat ?? 0;
+function metricChange(m: number | BackendMetric | undefined, flat?: number): number | null {
+  const change = m && typeof m === 'object' ? m.change : flat;
+  return typeof change === 'number' && Number.isSafeInteger(change) ? change : null;
+}
+
+function screeningCount(metric: ReleaseMetric | null | undefined, expired: boolean) {
+  if (!metric || metric.methodology !== 'sepolia-attributed-v2') return '暂无数据';
+  if (metric.release_status === 'expired') return '证据已过期';
+  const start = Date.parse(metric.evidence_at ?? '');
+  const end = Date.parse(metric.expires_at ?? '');
+  const count = metricValue(metric);
+  if (
+    metric.release_status !== 'current' ||
+    count === null ||
+    !(start <= Date.now() && end > start && end - start <= 26 * 3_600_000)
+  )
+    return '暂无数据';
+  return expired ? '证据已过期' : count.toLocaleString('zh-CN');
+}
+
+function screeningNote(metric: ReleaseMetric | null | undefined): string {
+  const version = metric?.data_version;
+  if (
+    metric?.methodology === 'sepolia-attributed-v2' &&
+    typeof version === 'string' &&
+    /^[0-9a-f]{64}$/.test(version)
+  ) {
+    return `Sepolia · 去重 · 版本 ${version.slice(0, 8)}`;
+  }
+  return 'Sepolia · 按地址去重';
 }
 
 // snake_case → camelCase 适配层
@@ -243,10 +279,7 @@ function adaptStats(raw: BackendStats): DashboardStats {
         : []) as DashboardStats['riskTrend'],
     todayBlocked: metricValue(raw.today_blocked),
     todayBlockedChange: metricChange(raw.today_blocked, raw.today_blocked_change),
-    riskAddresses: metricValue(raw.risk_addresses),
-    riskAddressesChange: metricChange(raw.risk_addresses, raw.risk_addresses_change),
-    complianceRate: metricValue(raw.compliance_rate),
-    complianceRateChange: metricChange(raw.compliance_rate, raw.compliance_rate_change),
+    riskAddresses: typeof raw.risk_addresses === 'object' ? raw.risk_addresses : null,
     monitoredTransactions: metricValue(raw.monitored_transactions),
     monitoredTransactionsChange: metricChange(
       raw.monitored_transactions,
@@ -264,7 +297,7 @@ function adaptStats(raw: BackendStats): DashboardStats {
 function adaptEvent(raw: Record<string, unknown>): RiskEvent {
   const statusMap: Record<string, RiskEvent['status']> = {
     BLOCKED: '已拦截',
-    CONFIRMED: '已拦截',
+    CONFIRMED: '已确认',
     PENDING: '审核中',
     UNDER_REVIEW: '审核中',
     REVIEWING: '审核中',
@@ -273,6 +306,7 @@ function adaptEvent(raw: Record<string, unknown>): RiskEvent {
   };
   const statusZhMap: Record<string, RiskEvent['status']> = {
     已拦截: '已拦截',
+    已确认: '已确认',
     审核中: '审核中',
     已标记: '已标记',
     误报: '误报',
@@ -427,7 +461,8 @@ function LiveIndicator({
 }
 
 // 格式化数字
-function formatNumber(num: number): string {
+function formatNumber(num: number | null): string {
+  if (num === null) return '暂无数据';
   if (num >= FORMATTING.million) {
     return (num / FORMATTING.million).toFixed(1) + 'M';
   }
@@ -453,6 +488,7 @@ function formatTimeAgo(timestamp: number): string {
 export default function DashboardPage() {
   // [M-15 FIX] stats 允许为 null：无数据时渲染显式占位而非虚构数字
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const expired = useScreeningExpiry(stats?.riskAddresses);
   const [events, setEvents] = useState<RiskEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [dataUnavailable, setDataUnavailable] = useState(false);
@@ -527,11 +563,13 @@ export default function DashboardPage() {
           setEvents(data.events);
           setDataUnavailable(data.stats === null);
         } else {
+          setStats(null);
           setDataUnavailable(true);
         }
       } catch (error) {
         if (active) {
           console.error('加载数据失败:', error);
+          setStats(null);
           setDataUnavailable(true);
         }
       } finally {
@@ -576,17 +614,13 @@ export default function DashboardPage() {
     authed === true
   );
 
-  /* [AUDIT FIX R2-057] 变化率此前恒以 `+` 前缀拼接：后端下发 -5 时显示 "+-5%"；
-     且 changeType 按卡片写死，不随数值符号变化——下降的拦截量也显示绿色。
-     改为按符号生成前缀，changeType 由数值方向决定。
-     ⚠ 「风险地址」语义相反：风险地址**减少**是好事（绿），增加是坏事（红），
-        因此该卡的 changeType 取反。 */
-  const changeText = (v: number) => `${v >= 0 ? '+' : ''}${v}%`;
+  // The API sends differences in event/transaction counts, not percentages.
+  const changeText = (v: number | null) => (v === null ? '' : `${v >= 0 ? '+' : ''}${v}`);
 
   // 统计数据卡片（[M-15 FIX] 无数据时显示占位符而非虚构数字）
   const statCards = [
     {
-      title: '今日拦截',
+      title: '今日高危事件',
       value: stats ? formatNumber(stats.todayBlocked) : '—',
       change: stats ? changeText(stats.todayBlockedChange) : '',
       changeType:
@@ -594,20 +628,17 @@ export default function DashboardPage() {
       icon: ShieldIcon,
     },
     {
-      title: '风险地址',
-      value: stats ? formatNumber(stats.riskAddresses) : '—',
-      change: stats ? changeText(stats.riskAddressesChange) : '',
-      // 风险地址增加 = 负面（红），减少 = 正面（绿）——与其它卡方向相反
-      changeType:
-        (stats?.riskAddressesChange ?? 0) >= 0 ? ('negative' as const) : ('positive' as const),
+      title: '筛查名单地址',
+      value: stats ? screeningCount(stats.riskAddresses, expired) : '—',
+      note: screeningNote(stats?.riskAddresses),
       icon: AlertIcon,
     },
     {
       title: '合规通过率',
-      value: stats ? `${stats.complianceRate}%` : '—',
-      change: stats ? changeText(stats.complianceRateChange) : '',
-      changeType:
-        (stats?.complianceRateChange ?? 0) >= 0 ? ('positive' as const) : ('negative' as const),
+      // Older servers return the percentage of address rows without a high
+      // score. No server version records the denominator of transaction decisions.
+      value: stats ? '暂无数据' : '—',
+      note: '缺少可核验的交易决策样本',
       icon: CheckIcon,
     },
     {
@@ -711,10 +742,16 @@ export default function DashboardPage() {
         role="main"
         className="admin-shell admin-login flex min-h-screen items-center justify-center bg-[var(--fio-ink)] px-4"
       >
-        <form onSubmit={tryLogin} className="admin-login-card" aria-label="管理员登录 / Administrator sign-in">
+        <form
+          onSubmit={tryLogin}
+          className="admin-login-card"
+          aria-label="管理员登录 / Administrator sign-in"
+        >
           <p className="admin-login-kicker">FIDESORIGIN / OPERATIONS</p>
           <h1>管理员登录 · Administrator sign-in</h1>
-          <p className="admin-login-lead">使用管理员账号登录以继续。 · Sign in with an administrator account to continue.</p>
+          <p className="admin-login-lead">
+            使用管理员账号登录以继续。 · Sign in with an administrator account to continue.
+          </p>
           <label htmlFor="admin-username">用户名 · Username</label>
           <input
             id="admin-username"
@@ -806,6 +843,9 @@ export default function DashboardPage() {
                     >
                       {card.change} 较昨日
                     </p>
+                  )}
+                  {card.note && (
+                    <p className="mt-1 text-sm text-[var(--fio-text-2)]">{card.note}</p>
                   )}
                 </div>
                 <div className="bg-[var(--fio-surface-2)]/50 rounded-[var(--radius-md)] p-3 text-[var(--fio-text-2)]">
@@ -1047,9 +1087,15 @@ export default function DashboardPage() {
         </div>
 
         <nav aria-label="运营工具" className="flex flex-wrap gap-6 text-sm text-white">
-          <Link className="py-3 underline" href="/cn/address-check">地址查询</Link>
-          <Link className="py-3 underline" href="/cn/verification">验证中心</Link>
-          <a className="py-3 underline" href="/admin/" target="_blank" rel="noopener noreferrer">合约管理控制台</a>
+          <Link className="py-3 underline" href="/cn/address-check">
+            地址查询
+          </Link>
+          <Link className="py-3 underline" href="/cn/verification">
+            验证中心
+          </Link>
+          <a className="py-3 underline" href="/admin/" target="_blank" rel="noopener noreferrer">
+            合约管理控制台
+          </a>
         </nav>
       </div>
 
