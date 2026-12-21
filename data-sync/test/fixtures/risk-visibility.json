@@ -23,5 +23,10 @@
   {"id":"factor","factors":[{"name":"reported_address","weight":0.25,"score":0}],"expected":{"scope":"live","unmatched":false}},
   {"id":"tag","tags":["fraud"],"expected":{"scope":"live","unmatched":false}},
   {"id":"archived-other-chain","chain":"ethereum","membership":"archive","expected":{"scope":null,"unmatched":true}},
-  {"id":"member-other-chain","chain":"ethereum","membership":"member","expected":{"scope":null,"unmatched":true}}
+  {"id":"member-other-chain","chain":"ethereum","membership":"member","expected":{"scope":null,"unmatched":true}},
+  {"id":"retired-confirmed-low","chain":"ethereum","level":"LOW","status":"CONFIRMED","expected":{"scope":null,"unmatched":false}},
+  {"id":"retired-confirmed-unknown","status":"CONFIRMED","expected":{"scope":null,"unmatched":false}},
+  {"id":"archive-first-seen","membership":"archive","first_seen":true,"expected":{"scope":"historical_only","unmatched":false}},
+  {"id":"null-level","level":null,"expected":{"scope":null,"unmatched":false}},
+  {"id":"null-status","status":null,"expected":{"scope":null,"unmatched":false}}
 ]
