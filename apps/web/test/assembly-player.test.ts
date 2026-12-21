@@ -55,6 +55,43 @@ describe('assembly playback recovery', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('keeps native playback while frames advance even at HAVE_CURRENT_DATA', async () => {
+    const fetch = vi.fn(
+      async () => new Response('movie', { headers: { 'content-type': 'video/mp4' } })
+    );
+    vi.stubGlobal('fetch', fetch);
+    const { film, player } = stalledFilm();
+    for (let tick = 1; tick <= 3; tick++) {
+      film.currentTime = 0.31 + tick * 0.5;
+      await vi.advanceTimersByTimeAsync(750);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(750);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(film.currentTime).toBeCloseTo(1.81);
+    player.dispose();
+  });
+
+  it('restores pause on real progress when WebKit resumes without a playing event', () => {
+    const { film, player, show } = stalledFilm();
+    player.toggle();
+    expect(show).toHaveBeenLastCalledWith('paused');
+    player.toggle();
+    film.dispatchEvent(new Event('waiting'));
+    film.dispatchEvent(new Event('timeupdate'));
+    expect(show).toHaveBeenLastCalledWith('loading');
+    film.currentTime = 0.56;
+    film.dispatchEvent(new Event('timeupdate'));
+    expect(show).toHaveBeenLastCalledWith('playing');
+    player.toggle();
+    expect(show).toHaveBeenLastCalledWith('paused');
+    film.currentTime = 0.9;
+    film.dispatchEvent(new Event('timeupdate'));
+    expect(show).toHaveBeenLastCalledWith('paused');
+    player.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('rechecks buffer progress after waiting without needing another canplay event', async () => {
     const fetch = vi.fn(
       async () => new Response('movie', { headers: { 'content-type': 'video/mp4' } })
@@ -101,6 +138,16 @@ describe('assembly playback recovery', () => {
     const { player, play, show, revoke } = stalledFilm();
     await vi.advanceTimersByTimeAsync(65000);
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/\/studio\/mechanism\.mp4$/),
+      expect.anything()
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/\/studio\/mechanism\.webm$/),
+      expect.anything()
+    );
     expect(play).toHaveBeenCalledTimes(4);
     expect(revoke).toHaveBeenCalledTimes(2);
     expect(show).toHaveBeenLastCalledWith('error');

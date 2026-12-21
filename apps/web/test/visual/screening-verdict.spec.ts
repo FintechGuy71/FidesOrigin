@@ -1,6 +1,14 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 
 const address = '0x0000000000000000000000000000000000000001';
+
+async function submitDemo(panel: Locator) {
+  const action = panel.getByRole('button');
+  await expect(action).toBeEnabled();
+  await expect(action).toBeInViewport({ ratio: 1 });
+  // Do not start smooth scrolling between pointer down and pointer up in WebKit.
+  await action.click({ scroll: 'none' });
+}
 
 test('a successful unknown lookup stays unrated across the checker and both demo tabs', async ({
   page,
@@ -30,7 +38,7 @@ test('a successful unknown lookup stays unrated across the checker and both demo
   await page.goto('/demo');
   const panel = page.getByRole('tabpanel');
   await panel.getByRole('textbox').fill(address);
-  await panel.getByRole('button').click();
+  await submitDemo(panel);
   await expect(panel.getByRole('status')).toContainText('UNKNOWN');
   await page.getByRole('tab', { name: 'Risk Score' }).click();
   await expect(panel.getByRole('textbox')).toHaveValue(address);
@@ -41,8 +49,10 @@ test('a successful unknown lookup stays unrated across the checker and both demo
 test('medium risk stays medium and non-sanctions factors keep their own label', async ({
   page,
 }) => {
-  await page.route('**/v1/public/risk-check*', (route) =>
-    route.fulfill({
+  let lookups = 0;
+  await page.route('**/v1/public/risk-check*', (route) => {
+    lookups++;
+    return route.fulfill({
       json: {
         risk_level: 'MEDIUM',
         risk_score: 70,
@@ -50,17 +60,19 @@ test('medium risk stays medium and non-sanctions factors keep their own label', 
         tags: [],
         risk_factors: [{ name: 'scam_list', description: 'Phishing intelligence match' }],
       },
-    })
-  );
+    });
+  });
   await page.goto('/demo');
   const panel = page.getByRole('tabpanel');
-  await panel.getByRole('button').click();
+  await submitDemo(panel);
+  await expect.poll(() => lookups).toBe(1);
   await expect(panel.getByRole('status')).toContainText('MEDIUM');
   await page.getByRole('tab', { name: 'Risk Score' }).click();
   await expect(panel.getByRole('status')).toContainText(
     'Risk factors: Phishing intelligence match'
   );
   await expect(panel.getByRole('status')).not.toContainText(/Sanctions|BLOCKED|COMPLIANT/);
+  expect(lookups).toBe(1);
 });
 
 for (const chainId of ['0x1', '0x2105']) {
@@ -135,9 +147,11 @@ test('wallet buttons wait for their handler on a slow connection', async ({ page
 });
 
 test('a legacy low result without evidence cannot display a green badge', async ({ page }) => {
-  await page.route('**/v1/public/risk-check*', route => route.fulfill({
-    json: { address, chain: 'sepolia', risk_score: 1, risk_level: 'LOW', known_address: true },
-  }));
+  await page.route('**/v1/public/risk-check*', (route) =>
+    route.fulfill({
+      json: { address, chain: 'sepolia', risk_score: 1, risk_level: 'LOW', known_address: true },
+    })
+  );
   await page.goto('/address-check');
   await page.locator('.ac-search input').fill(address);
   await page.locator('.ac-search button').click();

@@ -168,7 +168,7 @@ test('art precision: reduced motion keeps an interactive, static poster until re
   page.on('request', (request) => {
     if (/mechanism\.(webm|mp4)/.test(request.url())) {
       video.push(request.url());
-      if (request.resourceType() === 'fetch') recoveries.push(request.url());
+      if (request.resourceType() === 'fetch') recoveries.push(new URL(request.url()).pathname);
     }
   });
   await page.goto('/', { waitUntil: 'networkidle' });
@@ -224,6 +224,8 @@ test('art precision: reduced motion keeps an interactive, static poster until re
   expect(await frame()).toBe(still);
   await resume.click();
   await expect(pause).toBeVisible();
+  await expect(film).toHaveCSS('opacity', '1');
+  await expect(canvas).toHaveCSS('opacity', '0');
   await expect
     .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
     .toBeGreaterThan(at);
@@ -242,5 +244,9 @@ test('art precision: reduced motion keeps an interactive, static poster until re
     .toBeGreaterThan(0.2);
   const again = await frame();
   await expect.poll(frame).not.toBe(again);
-  expect(recoveries.length).toBeLessThanOrEqual(1);
+  // A failed decoder can move from MP4 to WebM. No format may be recovered
+  // twice, including after pause, resume and replay.
+  const mp4 = '/studio/mechanism.mp4';
+  const webm = '/studio/mechanism.webm';
+  expect([[], [mp4], [webm], [mp4, webm]]).toContainEqual(recoveries);
 });

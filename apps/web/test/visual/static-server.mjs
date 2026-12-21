@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import { join, extname, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import screeningTotals from "./protocol-stats.json" with { type: "json" };
+import deployment from "../../vercel.json" with { type: "json" };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "../..", "out");
@@ -117,6 +118,11 @@ createServer(async (req, res) => {
     const data = await readFile(file);
     const extension = extname(file);
     const headers = { "content-type": MIME[extension] || "application/octet-stream" };
+    if (extension === ".zip") {
+      const rule = deployment.headers.find(entry => entry.source === pathname);
+      const disposition = rule?.headers.find(h => h.key.toLowerCase() === "content-disposition");
+      headers["content-disposition"] = disposition?.value ?? `inline; filename="${pathname.split("/").pop()}"`;
+    }
     const compressible = [".html", ".css", ".js", ".svg", ".json", ".xml", ".txt"].includes(extension);
     const gzip = process.env.VISUAL_AUDIT_MODE === "true" && compressible && String(req.headers["accept-encoding"] || "").includes("gzip");
     if (gzip) {
