@@ -49,6 +49,8 @@ GitHub 原生计划允许同日迟到。[数据库认领](../../data-sync/script
 每天最多一次实发。认领失败、结算不明或已认领后失败时，按[日更处置手册](../../docs/DAILY_FRESHNESS.md)
 核对原始记录，禁止重新签名。
 
+当前兼容日期固定为 2025-01-01。[Cloudflare 的重定向兼容说明](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#reject-redirects-in-fetch)指出，该日期默认不支持 `redirect: 'error'`。所有触发共用的发送函数使用 `manual`，拒绝所有 3xx，不跟随跳转，不重复派发。
+
 GitHub 返回 HTTP 204 只确认接收事件。核实自然触发时，逐一比对 Cloudflare 定时调用记录、GitHub 运行号和
 `daily-wake.json` 中的 `source`、`scheduled_at`、`created_at`。如有发送日志，一并核对。
 外部 `source` 由调用者填写，持有派发权限的其他客户端同样可以填写该值。单看载荷、工作流成功状态或

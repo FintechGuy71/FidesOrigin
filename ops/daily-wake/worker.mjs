@@ -83,7 +83,9 @@ async function send(env, event_type, client_payload) {
   try {
     response = await fetch('https://api.github.com/repos/' + REPOSITORY + '/dispatches', {
       method: 'POST',
-      redirect: 'error',
+      // This compatibility date rejects redirect: 'error' before any I/O.
+      // Never forward the bearer header. Only GitHub's original 204 succeeds.
+      redirect: 'manual',
       headers: {
         authorization: 'Bearer ' + token,
         accept: 'application/vnd.github+json',

@@ -97,7 +97,7 @@ test('each scheduled trigger sends only its approved nominal wake', async (t) =>
     const request = requests.at(-1);
     assert.equal(request.url, `https://api.github.com/repos/${repository}/dispatches`);
     assert.equal(request.init.method, 'POST');
-    assert.equal(request.init.redirect, 'error');
+    assert.equal(request.init.redirect, 'manual');
     assert.equal(request.init.headers.authorization, 'Bearer test-token');
     assert.deepEqual(JSON.parse(request.init.body), {
       event_type: 'daily-wake',
@@ -315,4 +315,36 @@ test('the request header trims only surrounding HTTP whitespace and never logs c
   }
   assert.equal(send.mock.callCount(), 1);
   assert.equal(logger.mock.callCount(), 1);
+});
+
+test('every scheduled event is accepted by the pinned Workers runtime without following 3xx responses', async t => {
+  const config = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.equal(config.compatibility_date, '2025-01-01');
+  let now, status;
+  t.mock.method(Date, 'now', () => now);
+  const log = t.mock.method(console, 'log', () => {});
+  const attempts = [];
+  const transport = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    // The original runtime rejects redirect:error before sending a request.
+    if (init.redirect !== 'manual') throw new TypeError('invalid redirect mode');
+    attempts.push(url);
+    return new Response(null, { status,
+      headers: status === 204 ? {} : { location: 'https://example.invalid/not-github' } });
+  });
+  for (const [cron, time] of [
+    [WORKER_TRIGGER, '08:18'], ['53 7 * * *', '07:53'],
+    ['47 8 * * *', '08:47'], ['17 9 * * *', '09:17'],
+  ]) {
+    now = Date.parse('2026-12-21T' + time + ':55Z');
+    const event = { cron, scheduledTime: now };
+    status = 204;
+    await worker.scheduled(event, env);
+    for (status of [301, 302, 303, 307, 308]) {
+      await assert.rejects(worker.scheduled(event, env), /github returned HTTP 3/);
+    }
+  }
+  assert.equal(log.mock.callCount(), 4);
+  assert.equal(transport.mock.callCount(), 24);
+  assert.equal(attempts.length, 24);
+  assert.ok(attempts.every(url => url === 'https://api.github.com/repos/' + repository + '/dispatches'));
 });
