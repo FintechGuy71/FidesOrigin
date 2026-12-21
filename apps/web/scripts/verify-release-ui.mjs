@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EVIDENCE_VERSION, RELEASE_EVIDENCE_URL, RELEASE_URL } from '../lib/verification-release.mjs';
-import { checkEvidenceLinks, verifyEvidenceArchive } from './verify-evidence.mjs';
+import {
+  EVIDENCE_VERSION, PUBLIC_EVIDENCE_FILENAME, PUBLIC_EVIDENCE_PATH,
+  PUBLIC_EVIDENCE_SHA256, RELEASE_EVIDENCE_URL, RELEASE_URL,
+} from '../lib/verification-release.mjs';
+import { checkEvidenceLinks, verifyEvidenceArchive, verifyPublicEvidence } from './verify-evidence.mjs';
 import { readRiskCount } from './wait-production.mjs';
 import { parsePublicStats } from '../lib/public-metrics.mjs';
 import { observeReleaseRisk } from './observe-release-risk.mjs';
@@ -89,7 +92,7 @@ async function screenshot(page, filename, fullPage = false) {
   }
   const target = path.join(evidence, filename);
   await page.screenshot({ path: target, type: 'jpeg', quality: 85, fullPage });
-  result.screenshots.push(target);
+  result.screenshots.push(filename);
 }
 
 // Compare each page to its own response, including method, source arithmetic and time.
@@ -209,6 +212,10 @@ async function openVerification(browser, name, locale, viewport, expected, image
   assert.equal(await download.count(), 1, `${name} missing evidence download`);
   assert.equal(await notes.count(), 1, `${name} missing matching release notes`);
   checkEvidenceLinks(await download.getAttribute('href'), await notes.getAttribute('href'));
+  const siteCopy = page.locator(`a[href="${PUBLIC_EVIDENCE_PATH}"]`);
+  assert.equal(await siteCopy.count(), 1, `${name} missing website copy`);
+  assert.equal(await siteCopy.getAttribute('download'), PUBLIC_EVIDENCE_FILENAME);
+  assert.equal((await page.locator('[data-public-evidence-hash]').textContent())?.trim(), PUBLIC_EVIDENCE_SHA256);
   assert.ok(await page.getByText(EVIDENCE_VERSION, { exact: false }).first().isVisible(), `${name} missing archive version`);
   const dimensions = await assertNoOverflow(page, name);
   const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
@@ -349,6 +356,7 @@ try {
   await openContact(browser);
   await verifyProductionContent(browser);
   if (new URL(base).hostname === 'fidesorigin.com') {
+    result.checks.publicEvidenceArchive = await verifyPublicEvidence();
     result.checks.evidenceArchive = await verifyEvidenceArchive();
   }
 

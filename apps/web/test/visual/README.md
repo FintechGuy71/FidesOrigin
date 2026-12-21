@@ -10,6 +10,18 @@ npx playwright test --config playwright.cross-browser.config.ts --grep-invert "v
 
 测试自动启动 `test/visual/static-server.mjs`，托管最新 `out/`。默认配置使用 Chromium；跨浏览器配置使用 Firefox 与 WebKit，不共用截图基线。
 
+## 图片与播放兼容性
+
+`studio-compat.spec.ts` 验证浏览器无法选用 AVIF 且禁用脚本时的首屏海报和功能插图，并逐个解码 JPEG。`art-precision.spec.ts` 检查播放、暂停、继续和重播时的可见画面。全站验证脚本会在截图后解码页面上的 3D 图片。
+
+更新 `public/studio` 的 AVIF 后，从 `apps/web` 运行 `node scripts/prepare-studio-jpegs.mjs`，将对应 JPEG 一并提交。脚本仅转码现有的 3D 渲染，保留原有尺寸，首屏后备图使用 840 像素版本。构建后运行 `node scripts/perf-budget.mjs`，按最大的首屏候选图复核预算。
+
+## 发布证据包
+
+`public-evidence.spec.ts` 会在阻断 GitHub 的条件下，从四种语言的核验页实际下载官网脱敏版。生产验收还会独立检查 GitHub 原包。两份文件各自的摘要和链接见 [verification-release.mjs](../../lib/verification-release.mjs)。当前筛查发布摘要另行核验。
+
+在 `apps/web` 运行 `python scripts/prepare-public-evidence.py --check` 核对清单、每份文件的摘要和截图路径。传入已审核的原包路径替代 `--check` 可离线复建。更新归档版本时，先复核可公开的内容、截图和文件名，再更新路径与校验值。保留原始发布记录。`python _crosscheck.py` 会检查实际导出的 ZIP。
+
 ## 基线更新（重要）
 
 截图基线按操作系统分别保存为 `*-win32.png` 与 `*-linux.png`，不可互相复用。有意的视觉变更后，分别在实际 Windows 和 Linux 环境更新：

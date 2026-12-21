@@ -51,6 +51,7 @@
   .fio-plate, .segment-emblem, .studio-image { width: 100%; background: var(--studio); }
   .fio-plate { container-type: inline-size; }
   .studio-frame { position: relative; overflow: hidden; }
+  .studio-picture { display: block; width: 100%; min-width: 0; }
   .studio-image { display: block; height: auto; aspect-ratio: 4/3; object-fit: contain; }
   .blog-card > svg { width: 1.4rem; height: 1.4rem; }
   .studio-key {
@@ -201,7 +202,7 @@
     @supports (animation-timeline: view()) {
       /* Keep captions and source links at full contrast throughout the reveal. */
       .capability-visual { --studio-start-opacity: 1; }
-      .capability-visual, .segment-emblem, .workflow-ledger > .studio-image {
+      .capability-visual, .segment-emblem, .workflow-ledger > .studio-picture {
         animation: fio-studio-reveal linear both;
         animation-timeline: view();
         animation-range: entry 0% entry 50%;

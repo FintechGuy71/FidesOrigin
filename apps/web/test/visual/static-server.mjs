@@ -25,6 +25,7 @@ const MIME = {
   ".webm": "video/webm",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
+  ".zip": "application/zip",
   ".json": "application/json",
   ".xml": "application/xml",
   ".txt": "text/plain",

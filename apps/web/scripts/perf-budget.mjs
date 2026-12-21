@@ -34,9 +34,14 @@ const html = htmlBuf.toString("utf8");
 const refs = new Set();
 for (const m of html.matchAll(/(?:src|href)="(\/?_next\/[^"]+|\/brand\/[^"]+|\/favicon[^"]*)"/g)) refs.add(m[1]);
 for (const m of html.matchAll(/<link[^>]+as="image"[^>]+href="([^"]+)"/g)) refs.add(m[1]);
-if (html.includes("/studio/engine.avif")) refs.add("/studio/engine.avif");
+// A native picture selects a single candidate. Charge the largest option.
+const posters = ["/studio/engine.avif", "/studio/engine-840.avif", "/studio/engine-840.jpg"];
+for (const poster of posters) {
+  if (!html.includes(poster)) throw new Error("Missing first-frame alternative: " + poster);
+  refs.add(poster);
+}
 
-let cssSize = 0, jsSize = 0, imgSize = 0, fontSize = 0;
+let cssSize = 0, jsSize = 0, imgSize = 0, fontSize = 0, posterSize = 0;
 const missing = [];
 for (const ref of refs) {
   // HTML 中的动态路由 chunk 会 URL 编码方括号，磁盘文件名则是字面量。
@@ -47,6 +52,7 @@ for (const ref of refs) {
   if (ref.endsWith(".css")) cssSize += size;
   else if (ref.endsWith(".js")) jsSize += size;
   else if (/\.(?:woff2?|ttf|otf)$/.test(ref)) fontSize += size;
+  else if (posters.includes(ref)) posterSize = Math.max(posterSize, size);
   else imgSize += size;
 }
 
@@ -54,7 +60,7 @@ const rows = [
   ["HTML", htmlSize, BUDGETS.html],
   ["CSS (all)", cssSize, BUDGETS.css],
   ["JS (first load)", jsSize, BUDGETS.js],
-  ["Images (above fold)", imgSize, BUDGETS.imageAboveFold],
+  ["Images (above fold)", imgSize + posterSize, BUDGETS.imageAboveFold],
   ["Fonts", fontSize, BUDGETS.fonts],
 ];
 

@@ -1,0 +1,110 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assemblyPlayer } from '@/lib/assembly-player';
+
+function stalledFilm(end = () => 5) {
+  vi.useFakeTimers();
+  const film = document.createElement('video');
+  const play = vi.fn(async () => {});
+  Object.defineProperties(film, {
+    paused: { value: false },
+    readyState: { value: 2 },
+    duration: { value: 5 },
+    buffered: { value: { length: 1, end } },
+    canPlayType: { value: () => 'probably' },
+    load: { value: vi.fn() },
+    play: { value: play },
+    pause: { value: vi.fn() },
+  });
+  const revoke = vi.fn();
+  const create = vi.fn(() => 'blob:test-clip');
+  vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: revoke });
+  const show = vi.fn();
+  const player = assemblyPlayer(film, show);
+  player.toggle();
+  film.currentTime = 0.31;
+  film.dispatchEvent(new Event('playing'));
+  film.dispatchEvent(new Event('waiting'));
+  return { film, player, play, show, revoke, create };
+}
+
+describe('assembly playback recovery', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('recovers from a buffered stall at the same position and releases the clip on disposal', async () => {
+    const fetch = vi.fn(
+      async () => new Response('movie', { headers: { 'content-type': 'video/mp4' } })
+    );
+    vi.stubGlobal('fetch', fetch);
+    const { film, player, play, create, revoke } = stalledFilm();
+    expect(fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/\/studio\/mechanism\.mp4$/),
+      expect.objectContaining({ mode: 'same-origin', redirect: 'error' })
+    );
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(film.src).toBe('blob:test-clip');
+    expect(film.currentTime).toBeCloseTo(0.31);
+    player.dispose();
+    expect(revoke).toHaveBeenCalledWith('blob:test-clip');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('rechecks buffer progress after waiting without needing another canplay event', async () => {
+    const fetch = vi.fn(
+      async () => new Response('movie', { headers: { 'content-type': 'video/mp4' } })
+    );
+    vi.stubGlobal('fetch', fetch);
+    let end = 0.31;
+    const { film, player } = stalledFilm(() => end);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(fetch).not.toHaveBeenCalled();
+    end = 5;
+    film.dispatchEvent(new Event('progress'));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(film.src).toBe('blob:test-clip');
+    player.dispose();
+  });
+
+  it('aborts pending recovery and ignores a late body after the user cancels', async () => {
+    let finish!: (response: Response) => void;
+    const request = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetch = vi.fn((_url: string, _options: RequestInit) => request);
+    vi.stubGlobal('fetch', fetch);
+    const { film, player, play, show, create } = stalledFilm();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    player.pause();
+    expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+    finish(new Response('movie', { headers: { 'content-type': 'video/mp4' } }));
+    film.dispatchEvent(new Event('error'));
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(show).toHaveBeenLastCalledWith('idle');
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+    player.dispose();
+  });
+
+  it('never loops between formats if every decoder stalls', async () => {
+    const fetch = vi.fn(
+      async () => new Response('movie', { headers: { 'content-type': 'video/mp4' } })
+    );
+    vi.stubGlobal('fetch', fetch);
+    const { player, play, show, revoke } = stalledFilm();
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(play).toHaveBeenCalledTimes(4);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect(show).toHaveBeenLastCalledWith('error');
+    expect(vi.getTimerCount()).toBe(0);
+    player.dispose();
+  });
+});

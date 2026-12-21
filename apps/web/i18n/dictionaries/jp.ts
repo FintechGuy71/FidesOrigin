@@ -339,13 +339,15 @@ const jp: Dict = {
     complianceEngineRole: 'コンプライアンス統制 · EIP-2535 Diamond',
     network: 'Sepolia · チェーン ID 11155111',
     openExplorer: 'Etherscan で表示',
-    evidenceTitle: '再確認可能なリリース証拠',
+    evidenceTitle: 'リリース検証資料',
     evidenceBody:
-      '{version} の検証資料には、リリース時のテスト結果、デプロイの確認結果、ブラウザのスクリーンショット、ファイル一覧が含まれます。',
+      '{date} に保存した {version} のテスト結果、デプロイの検証記録、画面キャプチャ、ファイル一覧です。',
     downloadEvidence: '検証証拠をダウンロード',
-    releaseNotes: 'リリースノートを読む',
+    githubEvidence: 'GitHub の原本',
+    releaseNotes: 'リリースノートと原本のチェックサム',
     evidenceNote:
-      'リリースノートにバンドルの SHA-256 を掲載しているため、ダウンロードを独立して検証できます。',
+      'サイト配布版では、画面キャプチャのファイル名とテスト結果を残し、端末内のフォルダー名を削除しています。',
+    publicChecksum: 'サイト配布版',
   },
   notFound: {
     title: 'ページが見つかりません',

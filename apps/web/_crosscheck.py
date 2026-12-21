@@ -5,6 +5,7 @@
 的验证脚本相互独立（不同实现、不同检查角度），发现差异即说明报告有误。
 """
 import io, os, re, glob, sys
+import subprocess
 
 OUT = "out"
 results = []
@@ -245,6 +246,14 @@ home_missing = [h for h in ("index.html", "cn.html", "tw.html", "jp.html")
                 if not os.path.exists(os.path.join(OUT, h))]
 check("四个语言首页均导出（index/cn/tw/jp）", not home_missing,
       "缺失: %s" % home_missing if home_missing else "共 %d 页" % len(real))
+
+# ═══ 21. 实际导出的官网证据包须与审核过的文件清单一致 ═══
+evidence = subprocess.run(
+    [sys.executable, "scripts/prepare-public-evidence.py", "--check",
+     os.path.join(OUT, "evidence", "v3.3.5", "fidesorigin-evidence-public.zip")],
+    capture_output=True, text=True,
+)
+check("官网证据包清单、文件校验值和截图路径脱敏", evidence.returncode == 0, evidence.stderr)
 
 # ═══ 汇总 ═══
 print("=" * 72)

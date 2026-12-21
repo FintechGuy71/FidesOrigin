@@ -159,7 +159,32 @@ try {
         }
         const screenshotPath = path.join(evidence, `${name}.jpg`);
         await page.screenshot({ path: screenshotPath, type: "jpeg", quality: 65, fullPage });
-        check.screenshot = screenshotPath;
+        check.screenshot = path.basename(screenshotPath);
+        // A 200 response does not imply a usable image. Check deferred renders
+        // after taking the screenshot so initial-viewport loading stays realistic.
+        check.artwork = await page.locator("img.origin-static, img.studio-image").evaluateAll(images =>
+          Promise.all(images.map(async image => {
+            image.loading = "eager";
+            let timer;
+            try {
+              await Promise.race([
+                image.decode(),
+                new Promise((_, reject) => { timer = setTimeout(reject, 20_000); }),
+              ]);
+              if (image.complete && image.naturalWidth && image.naturalHeight) {
+                return { path: new URL(image.currentSrc).pathname, decoded: true };
+              }
+            } catch {
+              // Attribute errors to the selected picture candidate.
+            } finally {
+              clearTimeout(timer);
+            }
+            return { path: new URL(image.currentSrc || image.src).pathname, decoded: false };
+          }))
+        );
+        for (const item of check.artwork) {
+          if (!item.decoded) errors.push(`Cannot decode artwork: ${item.path}`);
+        }
       } catch (error) {
         errors.push(`exception: ${error.message}`);
       }

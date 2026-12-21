@@ -335,12 +335,13 @@ const tw: Dict = {
     complianceEngineRole: '合規編排 · EIP-2535 Diamond',
     network: 'Sepolia · 鏈 ID 11155111',
     openExplorer: '在 Etherscan 查看',
-    evidenceTitle: '可複核的發布證據',
-    evidenceBody:
-      '下載 {version} 版本的驗證證據包，查看該版本的測試結果、部署驗證、瀏覽器截圖與檔案清單。',
+    evidenceTitle: '版本驗收檔案',
+    evidenceBody: '{version} 封存於 {date}，包含當時的測試結果、部署驗證、截圖和檔案清單。',
     downloadEvidence: '下載驗證證據包',
-    releaseNotes: '閱讀發布說明',
-    evidenceNote: '發布說明提供證據包 SHA-256，便於獨立校驗下載文件。',
+    githubEvidence: 'GitHub 原始檔',
+    releaseNotes: '原始檔說明與校驗值',
+    evidenceNote: '官網版移除了測試裝置的本機目錄，保留截圖檔名和測試結果。',
+    publicChecksum: '官網版',
   },
   notFound: {
     title: '頁面未找到',
