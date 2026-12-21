@@ -201,6 +201,24 @@ async function finish(db, env, success) {
   });
 }
 
+async function reserveWithReceipt(db, env, prior, write = appendFileSync) {
+  // Only a confirmed COMMIT can reach the reporting code. A lost database
+  // reply must remain unresolved, with no attempt to change or replay it.
+  const r = await admission(db, env, prior);
+  try {
+    write(env.GITHUB_OUTPUT, 'admitted=' + r.admitted + '\n');
+    const message = !r.admitted ? 'Already published. No signer requested.' :
+      'Scheduled UTC day ' + r.day + ', admission lag ' + r.lagSeconds + ' seconds.';
+    if (r.admitted && r.lagSeconds >= 1800) console.log('::warning::' + message);
+    write(env.GITHUB_STEP_SUMMARY, '## Daily admission\n\n' + message + '\n');
+  } catch (error) {
+    // A failed claim step cannot pass the receipt gate or reach the normal
+    // finish step. Close only this run's acknowledged, unsigned reservation.
+    if (r.admitted) await finish(db, env, false);
+    throw error;
+  }
+}
+
 async function main(command, env) {
   context(env);
   if (command === 'inspect') {
@@ -209,12 +227,7 @@ async function main(command, env) {
     appendFileSync(env.GITHUB_OUTPUT, 'found=' + Boolean(prior) + '\n' + receipt);
   } else if (command === 'reserve') {
     const prior = verifiedPreparation(env);
-    const r = await withBackend(db => admission(db, env, prior));
-    appendFileSync(env.GITHUB_OUTPUT, 'admitted=' + r.admitted + '\n');
-    const message = !r.admitted ? 'Already published. No signer requested.' :
-      'Scheduled UTC day ' + r.day + ', admission lag ' + r.lagSeconds + ' seconds.';
-    if (r.admitted && r.lagSeconds >= 1800) console.log('::warning::' + message);
-    appendFileSync(env.GITHUB_STEP_SUMMARY, '## Daily admission\n\n' + message + '\n');
+    await withBackend(db => reserveWithReceipt(db, env, prior));
   } else if (command === 'finish') {
     const status = await withBackend(db => finish(db, env, env.PUBLICATION_VERIFIED === 'true'));
     appendFileSync(env.GITHUB_STEP_SUMMARY, '\nAttempt outcome ' + status + '.\n');
@@ -235,4 +248,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { admission, finish, inspectPublication, verifiedPreparation, slot, verifyContext };
+module.exports = { admission, finish, inspectPublication, reserveWithReceipt, verifiedPreparation, slot, verifyContext };

@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { digest } = require('../src/dailyRelease');
-const { admission, finish, slot, inspectPublication, verifiedPreparation } = require('../scripts/daily-attempt');
+const { admission, finish, slot, inspectPublication, reserveWithReceipt, verifiedPreparation } = require('../scripts/daily-attempt');
 
 const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
 const repo = 'FintechGuy71/FidesOrigin';
@@ -128,6 +128,76 @@ const published = {
   PRECHECK: 'success', FOUND: 'true', PRIOR_RUN_ID: prior.runId, PRIOR_VERSION: prior.version,
   REDIS: 'skipped', REDIS_CONTAINER: '', REDIS_PORT: '',
 };
+
+test('a confirmed reservation that cannot report its result is closed as failed before signing', async () => {
+  for (const file of ['output', 'summary']) {
+    const { client, operations } = db();
+    const query = client.query;
+    const update = [];
+    client.query = (sql, args) => {
+      if (sql.trimStart().startsWith('UPDATE')) update.push(args);
+      return query(sql, args);
+    };
+    const inputs = { ...env, GITHUB_OUTPUT: 'output', GITHUB_STEP_SUMMARY: 'summary' };
+    const writes = [];
+    await assert.rejects(reserveWithReceipt(client, inputs, verifiedPreparation(fresh), (target, value) => {
+      assert.equal(operations.at(-1), 'COMMIT');
+      if (target === file) throw Error('receipt I/O');
+      writes.push(value);
+    }), /receipt I\/O/);
+    assert.deepEqual(writes, file === 'summary' ? ['admitted=true\n'] : []);
+    assert.deepEqual(update, [['sepolia', env.GITHUB_RUN_ID, 'failed', null]]);
+    assert.deepEqual(operations.filter(k => ['LOCK','INSERT','UPDATE','COMMIT'].includes(k)),
+      ['LOCK','INSERT','COMMIT','LOCK','UPDATE','COMMIT']);
+  }
+});
+
+test('an uncertain commit or duplicate never authorizes a failure update', async () => {
+  const lost = db();
+  const query = lost.client.query;
+  lost.client.query = async (sql, args) => {
+    const result = await query(sql, args);
+    if (sql === 'COMMIT') throw Error('acknowledgment lost');
+    return result;
+  };
+  await assert.rejects(reserveWithReceipt(lost.client, env, null, () => assert.fail('uncertain output')),
+    /acknowledgment lost/);
+  assert.ok(!lost.operations.includes('UPDATE'));
+  for (const input of [fresh, published]) {
+    const seen = db({ duplicate: 'published' });
+    await assert.rejects(reserveWithReceipt(seen.client, env, verifiedPreparation(input),
+      () => { throw Error('receipt I/O'); }), /receipt I\/O/);
+    assert.ok(!seen.operations.includes('UPDATE'));
+  }
+});
+
+test('a failed close after a lost receipt cannot retry admission or claim success', async () => {
+  const { client, operations } = db({ changed: 0 });
+  await assert.rejects(reserveWithReceipt(client, env, null, () => { throw Error('receipt I/O'); }),
+    /Ambiguous daily attempt/);
+  assert.equal(operations.at(-1), 'ROLLBACK');
+  assert.equal(operations.filter(k => k === 'INSERT').length, 1);
+  assert.equal(operations.filter(k => k === 'UPDATE').length, 1);
+});
+
+test('a lost failure-commit response does not repeat the update or the receipt write', async () => {
+  const { client, operations } = db();
+  const query = client.query;
+  let commits = 0;
+  let writes = 0;
+  client.query = async (sql, args) => {
+    const result = await query(sql, args);
+    if (sql === 'COMMIT' && ++commits === 2) throw Error('closure acknowledgment lost');
+    return result;
+  };
+  await assert.rejects(reserveWithReceipt(client, env, null, () => {
+    writes++;
+    throw Error('receipt I/O');
+  }), /closure acknowledgment lost/);
+  assert.equal(writes, 1);
+  assert.equal(commits, 2);
+  assert.deepEqual(operations.filter(k => ['INSERT','UPDATE'].includes(k)), ['INSERT','UPDATE']);
+});
 
 test('the preliminary read cannot reserve a day or mistake a partial receipt for a publication', async () => {
   for (const state of [undefined, 'failed', 'started', 'published']) {
