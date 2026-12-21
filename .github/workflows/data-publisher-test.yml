@@ -44,6 +44,9 @@ jobs:
         node-version: ['20', '22']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 [pin]
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7 [pin]
@@ -71,3 +74,45 @@ jobs:
       - name: Run tests
         working-directory: data-publisher
         run: npm test
+
+      - name: Verify standalone publisher image
+        if: matrix.node-version == '22'
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep unrelated PRs cheap. The checkout includes the merge's first parent.
+          if git rev-parse --verify HEAD^ >/dev/null 2>&1 &&
+             git diff --quiet HEAD^ HEAD -- data-publisher .github/workflows/data-publisher-test.yml; then
+            exit 0
+          fi
+          cd data-publisher
+          base=$(sed -n 's/^ARG BASE_IMAGE=//p' Dockerfile)
+          [[ "$base" =~ ^node:22-alpine@sha256:[a-f0-9]{64}$ ]]
+          mirror="public.ecr.aws/docker/library/$base"
+          if docker pull "$mirror"; then base="$mirror"; fi
+          docker build --build-arg BASE_IMAGE="$base" --tag publisher:probe .
+          registry=0x953f985f38f94d6159c0600d1f15D543895cE896
+          id=$(docker run --rm --detach --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /app/logs:rw,mode=0700,uid=1001,gid=1001 \
+            -e MONITOR_HOST=0.0.0.0 -e MONITOR_PORT=9090 -e CHAIN_ID=11155111 -e RPC_URL=http://127.0.0.1:1 \
+            -e PUBLISHER_FATF_ONLY=true -e FATF_READ_ONLY=true -e DRY_RUN=true -e FATF_DRY_RUN=true \
+            -e FATF_ENABLED=true -e FATF_USE_FALLBACK=false -e FATF_GAS_LIMIT=1000000 \
+            -e MAX_FEE_PER_GAS=0.1 -e MAX_PRIORITY_FEE_PER_GAS=0.01 \
+            -e RISK_REGISTRY_ADDRESS="$registry" -e FATF_RISK_REGISTRY_ADDRESS="$registry" publisher:probe)
+          trap 'docker stop --time 10 "$id" >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..40}; do
+            state=$(docker inspect --format '{{.State.Health.Status}}' "$id")
+            if [[ "$state" == healthy ]]; then
+              docker exec "$id" node -e '
+                fetch("http://127.0.0.1:9090/health").then(r => r.json()).then(r => {
+                  if (r.status !== "healthy" || r.mode !== "fatf-only" || r.dryRun !== true || r.readOnly !== true) process.exit(1);
+                });'
+              docker exec "$id" wget --quiet --tries=1 --spider http://127.0.0.1:9090/ready
+              echo "Image health and keyless readiness verified in network isolation."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::The standalone Docker health check never reported healthy"
+          exit 1
