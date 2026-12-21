@@ -27,6 +27,11 @@ function redisFake() {
     async eval(_script, { keys, arguments: args }) {
       this.calls.push(['eval', keys[0]]);
       if (keys[1] === 'fides:mq:dlq') {
+        if (keys[2] && this.denyRead) throw new ErrorReply('NOPERM GET');
+        if (this.retryCounts.get(keys[2]) === 'completed') {
+          this.calls.push(['xAck', keys[0], args[0], args[2]]);
+          return 'completed';
+        }
         this.calls.push(['lPush', keys[1], args[3]], ['lTrim', keys[1], 0, 999]);
         this.calls.push(['xAck', keys[0], args[0], args[2]]);
         return 1;
@@ -341,6 +346,45 @@ describe('message queue reliability contract', () => {
     }
   );
 
+  it.each(['normal', 'GET denied', 'reply lost'])(
+    'only confirms an already completed delivery after a handlerless takeover (%s)', async mode => {
+      const original = new MessageQueue();
+      const next = new MessageQueue();
+      const redis = redisFake();
+      const handler = jest.fn();
+      const id = '11-8';
+      const marker = original.retryKey(id) + ':reserved';
+      const fields = { data: JSON.stringify({ type: 'risk_update', payload: {}, message_id: 'done' }) };
+      original.redis = next.redis = redis;
+      original.onMessage('risk_update', handler);
+      redis.xAck = jest.fn().mockRejectedValue(new ErrorReply('NOPERM XACK'));
+      const execute = redis.eval.bind(redis);
+      redis.eval = jest.fn(execute).mockImplementationOnce(async (_, { keys }) => {
+        redis.retryCounts.set(keys[1], 'completed');
+        return 0;
+      });
+      await original.handleStreamMessage(id, fields);
+      expect(redis.retryCounts.get(marker)).toBe('completed');
+      if (mode === 'GET denied') {
+        redis.denyRead = true;
+        await next.handleStreamMessage(id, fields, true);
+        expect(redis.calls.filter(([name]) => name !== 'eval')).toEqual([]);
+        expect(redis.retryCounts.get(marker)).toBe('completed');
+        redis.denyRead = false;
+      }
+      if (mode === 'reply lost') {
+        redis.eval.mockImplementationOnce(async (...args) => {
+          await execute(...args);
+          throw Error('ACK succeeded but reply lost');
+        }).mockResolvedValueOnce('completed');
+      }
+      await next.handleStreamMessage(id, fields, true);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(redis.calls.filter(([name]) => name !== 'eval').map(([name]) => name)).toEqual(['xAck', 'del']);
+      expect(redis.retryCounts.size).toBe(0);
+    }
+  );
+
   it.each(['unhandled', 'exhausted'])('moves %s messages to DLQ only while owned', async kind => {
     const queue = new MessageQueue();
     const redis = redisFake();
@@ -359,7 +403,7 @@ describe('message queue reliability contract', () => {
     expect(handler).not.toHaveBeenCalled();
     expect(redis.eval).toHaveBeenCalledTimes(2);
     const [transfer, params] = redis.eval.mock.calls[0];
-    expect(params.keys).toEqual(['fides:stream:risk_updates', 'fides:mq:dlq']);
+    expect(params.keys).toEqual(['fides:stream:risk_updates', 'fides:mq:dlq', queue.retryKey(streamId) + ':reserved']);
     expect(params.arguments).toEqual([
       'fides:cg:publisher', expect.stringMatching(/^consumer-/), streamId, expect.any(String),
     ]);
@@ -371,6 +415,7 @@ describe('message queue reliability contract', () => {
     expect(checks).toContain("redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[3], ARGV[3], 1)");
     expect(checks).toContain('pending[1][1] ~= ARGV[3]');
     expect(checks).toContain('pending[1][2] ~= ARGV[2]');
+    expect(checks).toContain("redis.call('GET', KEYS[3])");
     for (const cmd of ['LPUSH', 'LTRIM', 'XACK']) expect(checks).toContain(`redis.acl_check_cmd('${cmd}'`);
     expect(writes).toMatch(/redis\.call\('LTRIM'[\s\S]+redis\.call\('XACK'/);
     expect(redis.calls.map(([name]) => name)).toEqual(['del']);
@@ -414,6 +459,7 @@ describe('message queue reliability contract', () => {
       const [read, params] = redis.eval.mock.calls[1];
       expect(params).toEqual(redis.eval.mock.calls[0][1]);
       expect(read).toContain("redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[3], ARGV[3], 1)");
+      expect(read).toContain("redis.call('GET', KEYS[3])");
       expect(read).toContain("redis.call('LPOS', KEYS[2], ARGV[4]");
       expect(read).not.toMatch(/LPUSH|LTRIM|XACK|DEL/i);
       expect(redis.calls.map(([name]) => name)).toEqual(confirmed ? ['del'] : []);

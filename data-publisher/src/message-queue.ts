@@ -469,7 +469,7 @@ export class MessageQueue {
   private async deadLetterDelivery(streamId: string, message: MessageEnvelope, reason: string): Promise<void> {
     const redis = await this.getRedis();
     const delivery = {
-      keys: [STREAM_KEY, DLQ_KEY],
+      keys: [STREAM_KEY, DLQ_KEY, this.retryKey(streamId) + ':reserved'],
       arguments: [CONSUMER_GROUP, CONSUMER_NAME, streamId, JSON.stringify(this.dlqEntry(message, reason))],
     };
     let moved: unknown;
@@ -480,10 +480,17 @@ export class MessageQueue {
          if #pending ~= 1 or pending[1][1] ~= ARGV[3] or pending[1][2] ~= ARGV[2] then
            return 0
          end
-         if not redis.acl_check_cmd
-           or not redis.acl_check_cmd('LPUSH', KEYS[2], ARGV[4])
-           or not redis.acl_check_cmd('LTRIM', KEYS[2], '0', '999')
-           or not redis.acl_check_cmd('XACK', KEYS[1], ARGV[1], ARGV[3]) then
+         if not redis.acl_check_cmd or not redis.acl_check_cmd('XACK', KEYS[1], ARGV[1], ARGV[3]) then
+           return redis.error_reply('NOPERM acknowledgement denied')
+         end
+         -- A handlerless consumer skips retry counting, so check the prior
+         -- owner's completion marker here before touching the dead-letter list.
+         if redis.call('GET', KEYS[3]) == 'completed' then
+           if redis.call('XACK', KEYS[1], ARGV[1], ARGV[3]) == 1 then return 'completed' end
+           return 0
+         end
+         if not redis.acl_check_cmd('LPUSH', KEYS[2], ARGV[4])
+           or not redis.acl_check_cmd('LTRIM', KEYS[2], '0', '999') then
            return redis.error_reply('NOPERM dead-letter transfer denied')
          end
          redis.call('LPUSH', KEYS[2], ARGV[4])
@@ -498,18 +505,25 @@ export class MessageQueue {
       logger.warn('Dead-letter delivery no longer owned by this consumer', { streamId });
       return;
     }
-    if (moved !== 1) {
+    if (moved !== 1 && moved !== 'completed') {
       // A lost reply may follow a successful transfer. Never replay the write.
-      const confirmed = await redis.eval(
+      moved = await redis.eval(
         `local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[3], ARGV[3], 1)
+         if #pending ~= 0 then return 0 end
+         if redis.call('GET', KEYS[3]) == 'completed' then return 'completed' end
          local position = redis.call('LPOS', KEYS[2], ARGV[4], 'MAXLEN', 1000)
-         if #pending == 0 and type(position) == 'number' then return 1 end
+         if type(position) == 'number' then return 1 end
          return 0`,
         delivery
       );
-      if (confirmed !== 1) throw new Error('Dead-letter delivery requires reconciliation');
+      if (moved !== 1 && moved !== 'completed') throw new Error('Dead-letter delivery requires reconciliation');
     }
     await this.clearRetryMetadata(redis, streamId);
+    if (moved === 'completed') {
+      this.redisFailures.delete('ack');
+      logger.info('Previously completed delivery acknowledged', { streamId });
+      return;
+    }
     logger.warn('Pending delivery transferred to DLQ', { streamId, reason });
   }
 
