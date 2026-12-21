@@ -5,8 +5,8 @@ const assert = require('node:assert/strict');
 const { matchesScope } = require('../apps/api/lib/decision');
 
 const routes = [
-  'https://fidesorigin.com/api/v1/public/risk-check',
-  'https://api.fidesorigin.com/v1/public/risk-check',
+  'https://fidesorigin.com/api/v1/public/risk-observation',
+  'https://api.fidesorigin.com/v1/public/risk-observation',
 ];
 const address = '0x101ce0cedd142f199c9ef61739ae59b6611a0fc0';
 
@@ -24,8 +24,15 @@ async function verify(request = fetch) {
     assert.equal((await response.json()).status, status, 'Backend not ready');
   }
   for (const base of routes) {
-    const params = new URLSearchParams({ address, chainId: '11155111', operation: 'transfer' });
-    const missing = await get(base + '?' + params);
+    // Older deployments can ignore query parameters on a normal lookup.
+    // The dedicated endpoint must exist at both layers before any probe succeeds.
+    const params = new URLSearchParams({ address, chainId: '11155111', operation: 'transfer', read_only: 'true' });
+    const observe = async () => {
+      const response = await get(base + '?' + params);
+      assert.ok(response.status !== 404, 'Read-only observation endpoint unavailable');
+      return response;
+    };
+    const missing = await observe();
     // A rate-limited probe is a failed probe. Name that cause instead of
     // reporting a gateway defect that was never observed.
     assert.ok(missing.status === 400 && (await missing.json()).code === 'MISSING_CONTEXT',
@@ -36,9 +43,13 @@ async function verify(request = fetch) {
       params.set('operation', operation);
       if (operation === 'transfer') params.set('asset', 'native');
       else params.delete('asset');
-      const response = await get(base + '?' + params);
+      const response = await observe();
       assert.equal(response.status, 200,
         response.status === 429 ? 'Public screening gateway rate limited this probe' : 'Screening unavailable');
+      assert.ok(response.headers.get('X-FidesOrigin-Read-Only') === 'true', 'Read-only screening unconfirmed');
+      // Commas inside quoted directive values do not separate directives.
+      const cacheControl = (response.headers.get('Cache-Control') || '').replace(/"(?:[^"\\]|\\.)*(?:"|\\?$)/g, '""');
+      assert.ok(/(?:^|,)[ \t]*no-store[ \t]*(?:,|$)/i.test(cacheControl), 'Read-only screening requires no-store');
       const body = await response.json();
       const s = body.screening;
       const fields = operation === 'transfer' ? { operation, asset: 'native' } : { operation };

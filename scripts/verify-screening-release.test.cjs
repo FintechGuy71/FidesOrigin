@@ -48,9 +48,109 @@ function mock({ mixedClock, legacy, stale, tampered, noVersion, mismatched, auth
     return Response.json({
       address: s.address, chain: s.chain, risk_score: tampered ? 1 : Number(s.risk_score),
       screening: legacy ? undefined : { ...s, decision_digest },
-    });
+    }, { headers: { 'X-FidesOrigin-Read-Only': 'true', 'Cache-Control': 'no-store' } });
   };
 }
+
+test('read-only deployment probes cover the missing asset, transfer and screen on each observation route', async () => {
+  const request = mock();
+  const calls = [];
+  await verify(async (raw, options) => {
+    const url = new URL(raw);
+    const q = url.searchParams;
+    if (q.has('address')) {
+      assert.equal(options.redirect, 'error');
+      assert.deepEqual(q.getAll('chainId'), ['11155111']);
+      assert.deepEqual(q.getAll('read_only'), ['true']);
+      calls.push([url.origin + url.pathname, q.get('operation'), q.get('asset')]);
+    }
+    return request(raw);
+  });
+  assert.deepEqual(calls, [
+    'https://fidesorigin.com/api/v1/public/risk-observation',
+    'https://api.fidesorigin.com/v1/public/risk-observation',
+  ].flatMap(path => [[path, 'transfer', null], [path, 'transfer', 'native'], [path, 'screen', null]]));
+});
+
+test('read-only deployment probes never fall back after a missing gateway or backend route', async () => {
+  for (const missing of [1, 2, 3, 4, 5, 6]) {
+    const request = mock();
+    const paths = [];
+    await assert.rejects(verify(async raw => {
+      const url = new URL(raw);
+      if (url.searchParams.has('address')) {
+        paths.push(url.pathname);
+        if (paths.length === missing) return new Response(null, { status: 404 });
+      }
+      return request(raw);
+    }), /observation endpoint unavailable/i);
+    assert.equal(paths.length, missing);
+    assert.ok(paths.every(path => path.endsWith('/public/risk-observation')));
+  }
+});
+
+test('read-only deployment probes require a single server confirmation on each successful response', async () => {
+  for (const badIndex of [1, 2, 3, 4]) {
+    for (const value of [null, 'false', 'true, true', 'true, false']) {
+      const request = mock();
+      let positive = 0;
+      await assert.rejects(verify(async raw => {
+        const response = await request(raw);
+        if (new URL(raw).searchParams.has('address') && response.ok && ++positive === badIndex) {
+          if (value === null) response.headers.delete('X-FidesOrigin-Read-Only');
+          else response.headers.set('X-FidesOrigin-Read-Only', value);
+        }
+        return response;
+      }), /read-only.*unconfirmed/i);
+      assert.equal(positive, badIndex);
+    }
+  }
+});
+
+test('each successful read-only query requires an explicit no-store directive', async () => {
+  for (const badIndex of [1, 2, 3, 4]) {
+    for (const value of [null, 'no-cache', 'no-store=false', 'no-store-extra', 'x-no-store',
+      'private="foo, no-store, bar"', 'public, "no-store"']) {
+      const request = mock();
+      let positive = 0;
+      await assert.rejects(verify(async raw => {
+        const response = await request(raw);
+        if (new URL(raw).searchParams.has('address') && response.ok && ++positive === badIndex) {
+          if (value === null) response.headers.delete('Cache-Control');
+          else response.headers.set('Cache-Control', value);
+        }
+        return response;
+      }), /no-store/i);
+      assert.equal(positive, badIndex);
+    }
+  }
+});
+
+test('no-store may be combined with other directives and is unnecessary for missing context', async () => {
+  const request = mock();
+  const report = await verify(async raw => {
+    const response = await request(raw);
+    if (new URL(raw).searchParams.has('address') && response.ok)
+      response.headers.set('Cache-Control', 'private="foo, bar", No-StOrE , max-age=0');
+    else assert.equal(response.headers.get('Cache-Control'), null);
+    return response;
+  });
+  assert.equal(report.observations.length, 4);
+});
+
+test('read-only deployment probes require the specific missing-asset rejection on both gateways', async () => {
+  for (const host of ['fidesorigin.com', 'api.fidesorigin.com']) {
+    for (const [status, code] of [[200, 'MISSING_CONTEXT'], [400, 'INVALID_QUERY'], [422, 'MISSING_CONTEXT']]) {
+      const request = mock();
+      await assert.rejects(verify(async raw => {
+        const url = new URL(raw);
+        if (url.host === host && url.searchParams.get('operation') === 'transfer' &&
+            !url.searchParams.has('asset')) return Response.json({ code }, { status });
+        return request(raw);
+      }), /unscoped transfer screening/);
+    }
+  }
+});
 
 test('code deployment and usable release are reported separately', async () => {
   const observed = await verify(mock());
