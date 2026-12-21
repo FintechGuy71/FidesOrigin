@@ -166,6 +166,88 @@ test('daily proof covers admission, terminal steps, natural source, public ident
   assert.throws(() => dailyEvidence(run, wake, release, { ...sync, dryRun: true }));
 });
 
+test('a live precheck only skips Redis for a verified previous publication and a successful duplicate claim', () => {
+  const prior = { runId: '40', version: release.version };
+  const skipped = { ...wake, precheck: 'success', redis: 'skipped', prior, admitted: false, tests: 'skipped',
+    preflight: 'skipped', sync: 'skipped', finality: 'skipped', activate: 'skipped', finish: 'skipped' };
+  const duplicate = dailyEvidence(run, skipped);
+  assert.equal(duplicate.status, 'duplicate');
+  assert.deepEqual(duplicate.prior, prior);
+  for (const key of ['precheck','redis','prior']) {
+    const incomplete = { ...skipped };
+    delete incomplete[key];
+    assert.throws(() => dailyEvidence(run, incomplete));
+  }
+  for (const patch of [{ redis: 'success' }, { redis: 'failure' }, { precheck: 'skipped' }, { precheck: 'failure' },
+    { prior: null }, { claim: 'skipped' }, { claim: 'failure' }, { admitted: null }, { sync: 'success' }]) {
+    assert.throws(() => dailyEvidence(run, { ...skipped, ...patch }));
+  }
+  for (const invalid of [false, '40', {}, { runId: '40' }, { ...prior, version: 'B'.repeat(64) },
+    { ...prior, version: 'a'.repeat(63) }, { ...prior, extra: 'unverified' },
+    ...[40, '0', '040', '-1', '4e1', '41', '9007199254740992'].map(runId => ({ ...prior, runId }))]) {
+    assert.throws(() => dailyEvidence(run, { ...skipped, prior: invalid }));
+  }
+  assert.throws(() => dailyEvidence(run, { ...wake, precheck: 'success', redis: 'skipped', prior }, release, sync));
+  assert.throws(() => dailyEvidence(run, skipped, release, sync));
+});
+
+test('a clear precheck still requires Redis and can lose the claim race without changing old records', () => {
+  const clear = { precheck: 'success', redis: 'success', prior: null };
+  const race = { ...wake, admitted: false, tests: 'skipped', preflight: 'skipped', sync: 'skipped',
+    finality: 'skipped', activate: 'skipped', finish: 'skipped' };
+  assert.deepEqual(dailyEvidence(run, { ...wake, ...clear }, release, sync), dailyEvidence(run, wake, release, sync));
+  assert.deepEqual(dailyEvidence(run, { ...race, ...clear }), dailyEvidence(run, race));
+  for (const patch of [{ redis: 'failure' }, { redis: 'skipped' }, { precheck: 'skipped' }, { prior: undefined }]) {
+    assert.throws(() => dailyEvidence(run, { ...wake, ...clear, ...patch }, release, sync));
+    assert.throws(() => dailyEvidence(run, { ...race, ...clear, ...patch }));
+  }
+});
+
+test('a failed Redis setup before claim stays unknown and blocks a healthy day with either receipt format', async () => {
+  const { collectDay } = require('./collect-acceptance.cjs');
+  const backup = { ...run, id: 45, conclusion: 'failure', created_at: day + 'T08:18:01Z', updated_at: day + 'T08:18:58Z' };
+  const failed = { ...wake, run_id: '45', created_at: backup.created_at, cron: '17 8 * * *',
+    scheduled_at: day + 'T08:18:00.000Z', claim: 'skipped', admitted: null, tests: 'skipped', preflight: 'skipped',
+    sync: 'skipped', finality: 'skipped', activate: 'skipped', finish: 'skipped' };
+  for (const record of [failed, { ...failed, precheck: 'success', redis: 'failure', prior: null }]) {
+    const files = { 'daily-wake.json': wake, 'daily-publication.json': release, 'sync-41.json': sync };
+    const client = {
+      runs: async name => name === 'daily-sanctions-sync' ? [run, backup] : [],
+      artifact: async r => ({ digest: 'sha256:' + '1'.repeat(64),
+        data: key => r.id === run.id ? files[key] : key === 'daily-wake.json' ? record : undefined }),
+    };
+    const { attempts } = await collectDay(client, day, next);
+    assert.equal(attempts[0].status, 'activated');
+    assert.deepEqual(attempts[1], { runId: 45, status: 'unknown' });
+    const closed = buildDay({ ...fixture(), attempts }, next);
+    assert.deepEqual(closed.issues, ['daily-attempt']);
+    assert.equal(closed.state, 'review');
+  }
+});
+
+test('a Redis-free duplicate must point to the unique natural activation of the same UTC day', () => {
+  const backup = { ...run, id: 45, created_at: day + 'T08:18:01Z', updated_at: day + 'T08:18:58Z' };
+  const prior = { runId: '41', version: release.version };
+  const skipped = { ...wake, run_id: '45', created_at: backup.created_at, cron: '17 8 * * *',
+    scheduled_at: day + 'T08:18:00.000Z', precheck: 'success', redis: 'skipped', prior, admitted: false,
+    tests: 'skipped', preflight: 'skipped', sync: 'skipped', finality: 'skipped', activate: 'skipped', finish: 'skipped' };
+  const duplicate = dailyEvidence(backup, skipped);
+  const input = fixture();
+  input.attempts.push(duplicate);
+  const closed = buildDay(input, next);
+  assert.equal(closed.state, 'accepted');
+  assert.deepEqual(buildDay(JSON.parse(JSON.stringify(closed)), next), closed);
+  for (const patch of [{ prior: { ...prior, runId: '40' } }, { prior: { ...prior, version: 'f'.repeat(64) } },
+    { prior: { ...prior, runId: '45' } }, { prior: null }, { createdAt: '2026-12-20T08:18:01Z' }]) {
+    const changed = { ...input, attempts: [input.attempts[0], { ...duplicate, ...patch }] };
+    assert.deepEqual(buildDay(changed, next).issues, ['daily-attempt']);
+  }
+  input.attempts[0].createdAt = '2026-12-20T07:18:58Z';
+  assert.deepEqual(buildDay(input, next).issues, ['daily-attempt']);
+  input.attempts[0] = { ...fixture().attempts[0], runId: '41' };
+  assert.deepEqual(buildDay(input, next).issues, ['daily-attempt']);
+});
+
 test('an authenticated manual rehearsal needs the dry-run report and never supplies a natural activation', async () => {
   const { daily } = require('./collect-acceptance.cjs');
   const manual = { ...run, id: 46, run_number: 8 };
@@ -183,6 +265,12 @@ test('an authenticated manual rehearsal needs the dry-run report and never suppl
   const row = await daily(client, manual);
   assert.equal(row.status, 'rehearsal');
   assert.equal(row.source, 'manual');
+  const rehearsal = { ...evidence, precheck: 'skipped', redis: 'success', prior: null };
+  assert.deepEqual(dailyEvidence(manual, rehearsal, undefined, report), dailyEvidence(manual, evidence, undefined, report));
+  for (const patch of [{ precheck: 'success' }, { redis: 'skipped' }, { prior: undefined },
+    { prior: { runId: '41', version: release.version } }]) {
+    assert.throws(() => dailyEvidence(manual, { ...rehearsal, ...patch }, undefined, report));
+  }
   const input = fixture();
   input.attempts.push(row);
   assert.equal(buildDay(input, next).state, 'accepted');

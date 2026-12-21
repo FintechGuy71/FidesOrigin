@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { digest } = require('../src/dailyRelease');
-const { admission, finish, slot } = require('../scripts/daily-attempt');
+const { admission, finish, slot, inspectPublication, verifiedPreparation } = require('../scripts/daily-attempt');
 
 const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
 const repo = 'FintechGuy71/FidesOrigin';
@@ -109,6 +109,7 @@ function db({ at = clock, duplicate, active, changed = 1, prior = false, writabl
     if (sql.includes('FROM daily_sync_attempts')) {
       assert.ok(sql.includes('JOIN daily_sync_outbox'));
       if (args[3] === env.GITHUB_RUN_ID) return { rows: active ? [active] : [] };
+      assert.equal(args[3], null, 'a started run is never a published receipt');
       const manifest = { chain: 'sepolia', run_id: '12345', commit: 'b'.repeat(40) };
       return { rows: duplicate === 'published'
         ? [{ run_id: manifest.run_id, manifest, version: digest(manifest) }] : [] };
@@ -117,6 +118,133 @@ function db({ at = clock, duplicate, active, changed = 1, prior = false, writabl
   } };
   return { client, operations };
 }
+
+const prior = { runId: '12345', version: digest({ chain: 'sepolia', run_id: '12345', commit: 'b'.repeat(40) }) };
+const fresh = {
+  PRECHECK: 'success', FOUND: 'false', PRIOR_RUN_ID: '', PRIOR_VERSION: '',
+  REDIS: 'success', REDIS_CONTAINER: 'a'.repeat(64), REDIS_PORT: '32768',
+};
+const published = {
+  PRECHECK: 'success', FOUND: 'true', PRIOR_RUN_ID: prior.runId, PRIOR_VERSION: prior.version,
+  REDIS: 'skipped', REDIS_CONTAINER: '', REDIS_PORT: '',
+};
+
+test('the preliminary read cannot reserve a day or mistake a partial receipt for a publication', async () => {
+  for (const state of [undefined, 'failed', 'started', 'published']) {
+    const { client, operations } = db({ duplicate: state });
+    const query = client.query;
+    const statements = [];
+    client.query = (sql, args) => { statements.push(sql); return query(sql, args); };
+    assert.deepEqual(await inspectPublication(client, env), state === 'published' ? prior : null);
+    assert.ok(statements.includes('SET TRANSACTION READ ONLY'));
+    assert.ok(!operations.some(k => ['INSERT', 'LOCK', 'UPDATE'].includes(k)));
+    assert.equal(operations.at(-1), 'COMMIT');
+  }
+  await assert.rejects(inspectPublication(db().client, manual), /Unexpected daily run/);
+  await assert.rejects(inspectPublication(db({ at: '2026-12-17T08:18:00Z' }).client, worker), /external wake/);
+  await assert.rejects(inspectPublication(db({ at: '2026-12-18T00:00:00Z' }).client, env), /creation date/);
+  await assert.rejects(inspectPublication(db({ duplicate: 'published' }).client, { ...env, GITHUB_RUN_ID: prior.runId }));
+});
+
+test('only a matching locked reread can acknowledge a skip without a prepared Redis instance', async () => {
+  const seen = db({ duplicate: 'published' });
+  const check = await inspectPublication(seen.client, env);
+  assert.equal((await admission(seen.client, env, check)).admitted, false);
+  assert.ok(seen.operations.includes('LOCK') && !seen.operations.includes('INSERT'));
+  for (const state of [undefined, 'started', 'failed', 'published']) {
+    const sample = db({ duplicate: state });
+    const proof = state === 'published' ? { ...prior, version: 'f'.repeat(64) } : prior;
+    await assert.rejects(admission(sample.client, env, proof));
+    assert.ok(!sample.operations.includes('INSERT'));
+    assert.equal(sample.operations.at(-1), 'ROLLBACK');
+  }
+  const changedId = db({ duplicate: 'published' });
+  await assert.rejects(admission(changedId.client, env, { ...prior, runId: '321' }));
+  const stale = db({ duplicate: 'published', at: '2026-12-17T08:18:00Z' });
+  await assert.rejects(admission(stale.client, worker, prior), /external wake/);
+  assert.ok(!stale.operations.includes('INSERT'));
+  const nowPublished = db({ duplicate: 'published' });
+  assert.equal((await admission(nowPublished.client, env, verifiedPreparation(fresh))).admitted, false);
+});
+
+test('a prior receipt can only suppress a claim, never supply missing Redis credentials', () => {
+  assert.equal(verifiedPreparation(fresh), null);
+  assert.deepEqual(verifiedPreparation(published), prior);
+  for (const input of [fresh, published]) {
+    for (const change of [{ PRECHECK: 'failure' }, { PRECHECK: 'skipped' }, { FOUND: '' }, { REDIS: 'failure' },
+      { PRIOR_RUN_ID: '1\nfound=true' }, { PRIOR_VERSION: 'broken' }, { REDIS_CONTAINER: '--all' },
+      { REDIS_PORT: '6379/1' }, { REDIS_PORT: '0' }, { REDIS_PORT: '65536' }]) {
+      assert.throws(() => verifiedPreparation({ ...input, ...change }));
+    }
+  }
+  for (const key of ['REDIS_PORT', 'REDIS_CONTAINER']) assert.throws(() => verifiedPreparation({ ...fresh, [key]: '' }));
+  for (const key of ['PRIOR_VERSION', 'PRIOR_RUN_ID']) assert.throws(() => verifiedPreparation({ ...published, [key]: '' }));
+  assert.throws(() => verifiedPreparation({ ...fresh, REDIS: 'skipped' }));
+  assert.throws(() => verifiedPreparation({ ...published, REDIS: 'success' }));
+  assert.throws(() => verifiedPreparation({ ...published, PRIOR_RUN_ID: '9007199254740992' }));
+});
+
+test('both jobs consume the validated local endpoint and only live admission can omit it', () => {
+  const weekly = readFileSync(require.resolve('../../.github/workflows/weekly-fatf.yml'), 'utf8');
+  for (const yaml of [workflow, weekly]) {
+    assert.match(yaml, /REDIS_URL: redis:\/\/127\.0\.0\.1:\$\{\{ steps\.redis\.outputs\.port \}\}/);
+    assert.doesNotMatch(yaml, /redis:\/\/127\.0\.0\.1:6379/);
+    assert.match(yaml, /REDIS_CONTAINER: \$\{\{ steps\.redis\.outputs\.container \}\}/);
+    assert.match(yaml, /REDIS_PORT: \$\{\{ steps\.redis\.outputs\.port \}\}/);
+    assert.match(yaml, /CHAIN_WRITE_REDIS_REQUIRED: .*vars\.CHAIN_WRITE_REDIS_REQUIRED/);
+  }
+  assert.match(weekly, /redis-runner\.cjs start[\s\S]*REDIS_PORT >= 1024 && REDIS_PORT <= 65535[\s\S]*weekly-publish\.js/);
+  const steps = workflow.split(/^      - name: /m);
+  const claim = steps.find(s => s.startsWith('Reserve one daily attempt'));
+  const log = steps.find(s => s.startsWith('Record wake evidence'));
+  for (const step of [claim, log]) {
+    assert.match(step, /PRECHECK: \$\{\{ steps\.published\.outcome \}\}/);
+    assert.match(step, /PRIOR_RUN_ID: \$\{\{ steps\.published\.outputs\.run_id \}\}/);
+    assert.match(step, /PRIOR_VERSION: \$\{\{ steps\.published\.outputs\.version \}\}/);
+    assert.match(step, /REDIS: \$\{\{ steps\.redis\.outcome \}\}/);
+  }
+  assert.match(claim, /FOUND: \$\{\{ steps\.published\.outputs\.found \}\}/);
+  assert.doesNotMatch(log, /REDIS_PORT|REDIS_CONTAINER/);
+});
+
+test('only exact admission and Redis results pass the live guard before any signing step', () => {
+  const steps = workflow.split(/^      - name: /m);
+  const check = steps.find(s => s.startsWith('Verify the admission result'));
+  const pos = name => steps.findIndex(s => s.startsWith(name));
+  assert.ok(check && pos('Reserve one daily attempt') < steps.indexOf(check));
+  assert.ok(steps.indexOf(check) < pos('Restore/Save data-sync cache'));
+  assert.match(check, /if: steps\.gate\.outputs\.live == 'true'/);
+  assert.doesNotMatch(check, /secrets\.|PRIVATE_KEY|BACKEND_DATABASE_URL/);
+  const code = check.match(/node <<'NODE'\r?\n([\s\S]+?)\r?\n +NODE/)[1];
+  for (const [admitted, found, redis, expected] of [
+    ['true', 'false', 'success', 0], ['false', 'false', 'success', 0], ['false', 'true', 'skipped', 0],
+    ['TrUe', 'false', 'success', 1], ['False', 'true', 'skipped', 1], ['', 'false', 'success', 1],
+    ['true', 'true', 'skipped', 1], ['true', 'false', 'failure', 1], ['true', '', 'success', 1],
+  ]) {
+    const p = require('node:child_process').spawnSync(process.execPath, ['-e', code], {
+      env: { ADMITTED: admitted, FOUND: found, REDIS: redis }, encoding: 'utf8',
+    });
+    assert.equal(p.status, expected);
+  }
+  for (const name of ['Verify Sepolia finality', 'Record daily attempt outcome']) {
+    assert.ok(steps[pos(name)].includes("steps.receipt.outcome == 'success'"));
+  }
+});
+
+test('a lost claim output preserves a null receipt and makes the workflow fail visibly', () => {
+  const command = workflow.match(/node <<'NODE' > data-sync\/logs\/daily-wake.json\r?\n([\s\S]+?)\r?\n +NODE/)[1];
+  for (const [claim, admitted, code] of [
+    ['success', 'true', 0], ['success', 'false', 0], ['success', '', 1], ['success', 'TRUE', 1],
+    ['skipped', '', 0], ['failure', '', 0],
+  ]) {
+    const p = require('node:child_process').spawnSync(process.execPath, ['-e', command], {
+      env: { CLAIM: claim, ADMITTED: admitted }, encoding: 'utf8',
+    });
+    assert.equal(p.status, code);
+    const expected = { true: true, false: false }[admitted] ?? null;
+    assert.equal(JSON.parse(p.stdout).admitted, expected);
+  }
+});
 
 test('the Worker wake expires at the database clock even when the run was created on time', async () => {
   const last = db({ at: '2026-12-17T08:17:59.999Z' });
@@ -217,6 +345,14 @@ test('the admission and close steps cannot access the signing key, previews bypa
   const steps = workflow.split(/^      - name: /m);
   const find = name => steps.find(s => s.startsWith(name));
   const claim = find('Reserve one daily attempt');
+  const inspect = find('Check for a completed daily publication');
+  const redis = find('Prepare the isolated Redis lock service');
+  assert.ok(inspect && steps.indexOf(inspect) < steps.indexOf(redis) && steps.indexOf(redis) < steps.indexOf(claim));
+  assert.match(inspect, /if: steps\.gate\.outputs\.live == 'true'\s*$/m);
+  assert.match(inspect, /node scripts\/daily-attempt\.js inspect/);
+  assert.doesNotMatch(inspect, /PRIVATE_KEY|SIGNER|CHAIN_WRITE|SEPOLIA_RPC/);
+  assert.match(redis, /if: steps\.published\.outputs\.found != 'true'\s*$/m);
+  assert.doesNotMatch(redis, /BACKEND_DATABASE_URL|secrets\./);
   const close = find('Record daily attempt outcome');
   const run = find('Run daily sync');
   assert.ok(claim && close && steps.indexOf(claim) < steps.indexOf(run) && steps.indexOf(run) < steps.indexOf(close));
@@ -227,7 +363,7 @@ test('the admission and close steps cannot access the signing key, previews bypa
     'SCHEDULED_AT: ${{ steps.clock.outputs.scheduled_at }}',
   ]) {
     const names = steps.filter(step => step.includes(binding)).map(step => step.split(/\r?\n/, 1)[0]);
-    assert.deepEqual(names, ['Reserve one daily attempt', 'Record wake evidence']);
+    assert.deepEqual(names, ['Check for a completed daily publication', 'Reserve one daily attempt', 'Record wake evidence']);
   }
   assert.doesNotMatch(workflow, /MANUAL_LIVE|dry_run\s*==\s*'false'/);
   assert.match(run, /if:.*steps\.claim\.outputs\.admitted == 'true'.*steps\.gate\.outputs\.live != 'true'/);
