@@ -76,9 +76,15 @@ for (const scenario of ['newer', 'unchanged', 'draft', 'during-check', 'recent',
       await expect.poll(() => failures).toBeGreaterThan(0);
       if (scenario === 'newer') {
         await expect.poll(() => navigations).toBe(2);
-        await expect
-          .poll(() => page.evaluate(() => !!sessionStorage.getItem('fo:asset-reload')))
-          .toBe(true);
+        // The route handler sees the request before the second document commits.
+        // Wait for its revision before reading storage in the new execution context.
+        await expect(page.locator('meta[name="fidesorigin-revision"]')).toHaveAttribute(
+          'content',
+          current
+        );
+        expect(
+          await page.evaluate(() => Number(sessionStorage.getItem('fo:asset-reload')))
+        ).toBeGreaterThan(0);
       }
       if (scenario === 'unchanged' || scenario === 'during-check')
         await expect.poll(() => checks).toBe(1);

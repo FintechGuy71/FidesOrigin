@@ -94,7 +94,10 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
     const deadline = performance.now() + 30000;
     const check = () => {
       if (!active || film.ended || recovery) return;
-      if (film.currentTime > time + 0.02 && film.readyState >= 3) return watch();
+      // WebKit can report only the current frame while playback is advancing.
+      // Future decoded frames are not required to prove forward progress.
+      if (film.currentTime > time + 0.02 && film.readyState >= film.HAVE_CURRENT_DATA)
+        return watch();
       // The last bytes can arrive without a second canplaythrough event.
       const ranges = film.buffered;
       const end = ranges.length && ranges.end(ranges.length - 1);
