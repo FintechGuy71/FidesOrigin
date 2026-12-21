@@ -142,12 +142,18 @@ test('valid-looking old scores and a recomputed digest cannot hide a different v
 test('daily probes fail closed when the server cannot confirm a non-persisting response', async t => {
   const ctx = {};
   const seen = responses(t, ctx);
-  for (ctx.observationHeaders of [{}, { ...readOnlyHeaders, 'X-FidesOrigin-Read-Only': 'false' },
-    { ...readOnlyHeaders, 'Cache-Control': 'public, max-age=60' }]) {
+  const rejected = [{}, { ...readOnlyHeaders, 'X-FidesOrigin-Read-Only': 'false' },
+    ...['public, max-age=60', 'private="x,no-store,y", max-age=60',
+      'private="x,\\"a,no-store,y"', 'private="x,no-store,', 'no-store=1']
+      .map(value => ({ ...readOnlyHeaders, 'Cache-Control': value }))];
+  for (ctx.observationHeaders of rejected) {
     await assert.rejects(checkPublic(ctx), /read-only/i);
   }
   assert.deepEqual([...seen], [ZERO]);
-  assert.equal(global.fetch.mock.callCount(), 3);
+  assert.equal(global.fetch.mock.callCount(), rejected.length);
+  Object.assign(ctx, context());
+  ctx.observationHeaders = { ...readOnlyHeaders, 'Cache-Control': 'private="x,y", NO-STORE, max-age=0' };
+  assert.equal((await checkPublic(ctx)).pass, true);
 });
 
 test('post-publication probes bound the simultaneous load on the conflict store', async t => {

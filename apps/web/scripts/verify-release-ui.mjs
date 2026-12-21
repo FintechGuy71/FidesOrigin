@@ -10,7 +10,7 @@ import {
 import { checkEvidenceLinks, verifyEvidenceArchive, verifyPublicEvidence } from './verify-evidence.mjs';
 import { readRiskCount } from './wait-production.mjs';
 import { parsePublicStats } from '../lib/public-metrics.mjs';
-import decision from '../../api/lib/decision.js';
+import { observeReleaseRisk } from './observe-release-risk.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:7100';
@@ -38,17 +38,19 @@ const CONTRACTS = Object.fromEntries(
 );
 
 async function observe(page, name) {
+  const live = name === 'live-query';
   // Core production checks must not emit analytics or depend on a third-party telemetry network.
   await page.route('https://plausible.io/api/event', route => route.fulfill({ status: 202, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'ok' }));
   page.on('console', message => {
-    if (message.type() === 'error') result.consoleErrors.push({ page: name, text: message.text() });
+    if (message.type() === 'error') result.consoleErrors.push({ page: name, text: live ? 'Screening console error' : message.text() });
   });
-  page.on('pageerror', error => result.pageErrors.push({ page: name, error: error.message }));
+  page.on('pageerror', error => result.pageErrors.push({ page: name, error: live ? 'Screening page error' : error.message }));
   page.on('response', response => {
-    if (response.status() >= 400) result.httpErrors.push({ page: name, url: response.url(), status: response.status() });
+    if (response.status() >= 400) result.httpErrors.push({ page: name, url: live ? '/verification' : response.url(), status: response.status() });
   });
   page.on('requestfailed', request => {
-    result.requestFailures.push({ page: name, url: request.url(), error: request.failure()?.errorText });
+    result.requestFailures.push(live ? { page: name, error: 'Screening request failed' } :
+      { page: name, url: request.url(), error: request.failure()?.errorText });
   });
 }
 
@@ -271,24 +273,17 @@ async function verifyProductionContent(browser) {
 }
 
 async function verifyLiveQuery(browser) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
   const page = await context.newPage();
   await observe(page, 'live-query');
   await page.goto(`${base}/verification`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await readMetrics(page);
   const input = page.locator('input[placeholder*="0x"]').first();
   const reference = '0x101ce0cedd142f199c9ef61739ae59b6611a0fc0';
-  await input.fill(reference);
-  const responsePromise = page.waitForResponse(response => response.url().includes('/api/v1/public/risk-check'), { timeout: 60000 });
-  await page.getByRole('button', { name: 'Screen', exact: true }).click();
-  const response = await responsePromise;
-  assert.strictEqual(response.status(), 200);
-  const payload = await response.json();
-  // The reference address can move between lists or be removed. Check the
-  // current, versioned result and its rendering instead of a historical score.
-  assert.ok(payload.screening && decision.matchesScope(payload, reference, {
-    chain: 'sepolia', fields: { operation: 'screen' },
-  }), 'The live page did not receive a scoped decision');
+  const payload = await observeReleaseRisk(page, base, reference, async () => {
+    await input.fill(reference);
+    await page.getByRole('button', { name: 'Screen', exact: true }).click();
+  });
   const s = payload.screening;
   if (s.community_listed === true || s.reason_codes.includes('scam_sniffer_historical')) {
     assert.equal(s.community_scope, 'historical_only', 'Incorrect community scope');
@@ -298,7 +293,7 @@ async function verifyLiveQuery(browser) {
   }
   await page.getByText(`${payload.risk_score}/100`, { exact: false }).waitFor({ state: 'visible' });
   await screenshot(page, 'live-query.jpg');
-  result.checks.liveQuery = { page: '/verification', http: response.status(), riskScore: payload.risk_score, action: payload.screening.action, quality: payload.screening.quality };
+  result.checks.liveQuery = { page: '/verification', http: 200, readOnly: true, riskScore: payload.risk_score, action: payload.screening.action, quality: payload.screening.quality };
   await context.close();
 }
 
@@ -366,7 +361,10 @@ try {
   }
 
   assert.ok(liveMetricsSeen, 'No page obtained live metrics; contact write was not attempted');
-  if (process.env.UI_TEST_LIVE_QUERY === 'true') await verifyLiveQuery(browser);
+  if (process.env.UI_TEST_LIVE_QUERY === 'true') {
+    try { await verifyLiveQuery(browser); }
+    catch { throw new Error('Read-only UI observation or rendering failed'); }
+  }
   if (process.env.UI_TEST_CONTACT === 'true') await verifyContact(browser);
 } catch (error) {
   result.failure = { message: error.message, stack: error.stack };
