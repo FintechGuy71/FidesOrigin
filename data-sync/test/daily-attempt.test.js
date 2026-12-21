@@ -18,6 +18,11 @@ const clock = '2026-12-17T14:22:23Z';
 env.CREATED_AT = '2026-12-17T07:17:00Z';
 const scheduled = { ...env };
 const manual = { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch', DAILY_CRON: '', MANUAL_LIVE: 'true' };
+const worker = {
+  ...env, GITHUB_EVENT_NAME: 'repository_dispatch', DAILY_WAKE_ACTION: 'daily-wake',
+  WAKE_SOURCE: 'cloudflare-worker', SCHEDULED_AT: '2026-12-17T07:18:00.000Z',
+  CREATED_AT: '2026-12-17T07:18:58Z',
+};
 
 test('late schedule reports lag against 07:17 UTC, never borrows the next day', () => {
   assert.deepEqual(slot(scheduled, clock), { day: '2026-12-17', lagSeconds: 25523 });
@@ -113,6 +118,51 @@ function db({ at = clock, duplicate, active, changed = 1, prior = false, writabl
   return { client, operations };
 }
 
+test('the Worker wake expires at the database clock even when the run was created on time', async () => {
+  const last = db({ at: '2026-12-17T08:17:59.999Z' });
+  assert.equal((await admission(last.client, worker)).admitted, true);
+  for (const at of ['2026-12-17T08:18:00Z', '2026-12-17T08:18:01Z']) {
+    const expired = db({ at });
+    await assert.rejects(admission(expired.client, worker), /external wake/i);
+    assert.ok(!expired.operations.includes('INSERT'));
+    assert.equal(expired.operations.at(-1), 'ROLLBACK');
+  }
+});
+
+test('external admission binds the original UTC minute and creation time to the approved source', async () => {
+  for (const change of [
+    { WAKE_SOURCE: undefined }, { WAKE_SOURCE: 'github-schedule' }, { WAKE_SOURCE: 'manual' },
+    { SCHEDULED_AT: undefined }, { SCHEDULED_AT: '2026-12-17T07:17:00.000Z' },
+    { SCHEDULED_AT: '2026-12-17T07:18:01.000Z' }, { SCHEDULED_AT: '2026-12-17T08:18:00.000Z' },
+    { SCHEDULED_AT: '2026-12-18T07:18:00.000Z' }, { CREATED_AT: '2026-12-17T07:17:59Z' },
+  ]) {
+    const invalid = db({ at: '2026-12-17T07:20:00Z' });
+    await assert.rejects(admission(invalid.client, { ...worker, ...change }), /external wake/i);
+    assert.ok(!invalid.operations.includes('INSERT'));
+  }
+});
+
+test('a manual live dispatch expires an hour after its nominal minute without the Worker offset', async () => {
+  const live = { ...worker, WAKE_SOURCE: 'manual', SCHEDULED_AT: '2026-12-17T07:17:00.000Z' };
+  const last = db({ at: '2026-12-17T08:16:59.999Z' });
+  assert.equal((await admission(last.client, live)).admitted, true);
+  const expired = db({ at: '2026-12-17T08:17:00Z' });
+  await assert.rejects(admission(expired.client, live), /external wake/i);
+  assert.ok(!expired.operations.includes('INSERT'));
+});
+
+test('later Worker slots can claim at their own start and finish after the admission window', async () => {
+  const wake = {
+    ...worker, DAILY_CRON: '17 14 * * *', SCHEDULED_AT: '2026-12-17T14:18:00.000Z',
+    CREATED_AT: '2026-12-17T14:18:00Z',
+  };
+  assert.equal((await admission(db({ at: wake.CREATED_AT }).client, wake)).admitted, true);
+  const manifest = { run_id: wake.GITHUB_RUN_ID, commit: wake.GITHUB_SHA, chain: 'sepolia' };
+  const active = { manifest, version: digest(manifest) };
+  const close = db({ at: '2026-12-17T15:19:00Z', active });
+  assert.equal(await finish(close.client, wake, true), 'published');
+});
+
 test('one claimant, no silent retry after a failed, incomplete or unrecognized publication', async () => {
   const a = db();
   assert.equal((await admission(a.client, env)).admitted, true);
@@ -172,6 +222,13 @@ test('the admission and close steps cannot access the signing key, previews bypa
   assert.ok(claim && close && steps.indexOf(claim) < steps.indexOf(run) && steps.indexOf(run) < steps.indexOf(close));
   for (const s of [claim, close]) assert.doesNotMatch(s, /PRIVATE_KEY|SIGNER|CHAIN_WRITE|SEPOLIA_RPC/);
   assert.match(claim, /if: steps\.gate\.outputs\.live == 'true'\s*$/m);
+  for (const binding of [
+    'WAKE_SOURCE: ${{ steps.clock.outputs.source }}',
+    'SCHEDULED_AT: ${{ steps.clock.outputs.scheduled_at }}',
+  ]) {
+    const names = steps.filter(step => step.includes(binding)).map(step => step.split(/\r?\n/, 1)[0]);
+    assert.deepEqual(names, ['Reserve one daily attempt', 'Record wake evidence']);
+  }
   assert.doesNotMatch(workflow, /MANUAL_LIVE|dry_run\s*==\s*'false'/);
   assert.match(run, /if:.*steps\.claim\.outputs\.admitted == 'true'.*steps\.gate\.outputs\.live != 'true'/);
   assert.match(close, /always\(\).*steps\.claim\.outputs\.admitted == 'true'/);
