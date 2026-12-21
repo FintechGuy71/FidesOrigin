@@ -13,7 +13,7 @@ import { useScreeningExpiry } from './useScreeningExpiry';
 type Query =
   | { kind: 'idle' | 'invalid' | 'error' | 'timeout' | 'expired' }
   | { kind: 'checking'; delayed: boolean }
-  | { kind: 'done'; result: PublicRisk; unconfirmed: boolean };
+  | { kind: 'done'; lookupId: symbol; result: PublicRisk; unconfirmed: boolean };
 
 type Fallback = (address: string, signal: AbortSignal) => Promise<PublicRisk | null>;
 
@@ -21,7 +21,8 @@ type Fallback = (address: string, signal: AbortSignal) => Promise<PublicRisk | n
 export function useScreeningQuery(lang: Locale, fallback?: Fallback) {
   const [state, setState] = useState<Query>({ kind: 'idle' });
   const active = useRef<AbortController | null>(null);
-  const expired = useScreeningExpiry(state.kind === 'done' ? state.result.screening : undefined);
+  const accepted = state.kind === 'done' ? state : undefined;
+  const expired = useScreeningExpiry(accepted?.result.screening, accepted?.lookupId);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -39,6 +40,7 @@ export function useScreeningQuery(lang: Locale, fallback?: Fallback) {
     }
 
     const controller = new AbortController();
+    const lookupId = Symbol();
     const { signal } = controller;
     active.current = controller;
     setState({ kind: 'checking', delayed: false });
@@ -60,7 +62,7 @@ export function useScreeningQuery(lang: Locale, fallback?: Fallback) {
       const result = api ?? (await fallback?.(address, signal));
       // A cancelled request can settle after the next lookup has already completed.
       if (signal.aborted) return;
-      setState(result ? { kind: 'done', result, unconfirmed: !api } : { kind: 'error' });
+      setState(result ? { kind: 'done', lookupId, result, unconfirmed: !api } : { kind: 'error' });
     } catch {
       if (!signal.aborted) setState({ kind: 'error' });
     } finally {

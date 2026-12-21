@@ -9,15 +9,17 @@ type TimedEvidence = {
 };
 
 /** A result that has expired must stay expired, even if the device clock moves back. */
-export function useScreeningExpiry(screening?: TimedEvidence | null) {
-  // Store only the deadline. An old address must not be retained after a new lookup.
-  const [expired, setExpired] = useState<number>();
+export function useScreeningExpiry(screening?: TimedEvidence | null, lookupId?: symbol) {
   const expiresAt = screening?.expires_at ?? screening?.expiresAt;
   const deadline = expiresAt == null ? null : Date.parse(expiresAt);
+  // Summaries expire per release. Separate address lookups can share a release
+  // deadline, so remember a lookup token without retaining the address.
+  const identity = lookupId ?? deadline;
+  const [expired, setExpired] = useState<typeof identity>();
 
   // Capture the monotonic budget before the verdict becomes visible.
   useLayoutEffect(() => {
-    if (deadline === null || !Number.isFinite(deadline) || deadline === expired) return;
+    if (deadline === null || !Number.isFinite(deadline) || identity === expired) return;
     // A clock correction cannot extend the lifetime accepted at receipt.
     const elapsedDeadline = performance.now() + (deadline - Date.now());
     let timer: ReturnType<typeof setTimeout>;
@@ -25,7 +27,7 @@ export function useScreeningExpiry(screening?: TimedEvidence | null) {
       clearTimeout(timer);
       const remaining = Math.min(deadline - Date.now(), elapsedDeadline - performance.now());
       if (!(remaining > 0)) {
-        setExpired(deadline);
+        setExpired(identity);
         return;
       }
       // Reconcile wall-clock changes while the page is open as well as on resume.
@@ -41,10 +43,10 @@ export function useScreeningExpiry(screening?: TimedEvidence | null) {
       window.removeEventListener('pageshow', check);
       window.removeEventListener('focus', check);
     };
-  }, [deadline, expired]);
+  }, [deadline, expired, identity]);
 
   return (
     screening?.quality === 'stale' ||
-    (deadline !== null && (deadline === expired || !(deadline > Date.now())))
+    (deadline !== null && (identity === expired || !(deadline > Date.now())))
   );
 }

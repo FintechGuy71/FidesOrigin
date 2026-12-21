@@ -203,7 +203,13 @@ for (const [prefix, message] of [
     }) => {
       const start = Date.now();
       await page.clock.setFixedTime(new Date(start));
-      await page.route('**/v1/public/risk-check*', (r) => r.fulfill({ json: confirmedLow(r) }));
+      // A single release has one deadline, even across distinct addresses and lookups.
+      const releaseExpiry = new Date(start + 600_000).toISOString();
+      await page.route('**/v1/public/risk-check*', (r) => {
+        const reply = confirmedLow(r);
+        reply.screening.expires_at = releaseExpiry;
+        return r.fulfill({ json: reply });
+      });
       const { input, submit, result } = checker(page, route);
       await page.goto(route);
       await input.fill(address);
@@ -220,10 +226,14 @@ for (const [prefix, message] of [
       await expect(result).not.toHaveClass(/\bsafe\b/);
       await expect(result.locator('.risk-safe')).toHaveCount(0);
       await page.clock.setFixedTime(new Date(start));
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       if (route.endsWith('/demo')) await page.getByRole('tab').nth(1).click();
       await expect(result).toContainText(message);
+      const nextAddress = screen === '/address-check' ? '0x' + '2'.repeat(40) : address;
+      if (nextAddress !== address) await input.fill(nextAddress);
       await submit.click();
       await expect(result).toContainText('LOW');
+      if (nextAddress !== address) await expect(result).toContainText(nextAddress);
     });
   }
 }
