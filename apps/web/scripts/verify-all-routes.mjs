@@ -159,7 +159,7 @@ try {
         }
         const screenshotPath = path.join(evidence, `${name}.jpg`);
         await page.screenshot({ path: screenshotPath, type: "jpeg", quality: 65, fullPage });
-        check.screenshot = screenshotPath;
+        check.screenshot = path.basename(screenshotPath);
       } catch (error) {
         errors.push(`exception: ${error.message}`);
       }

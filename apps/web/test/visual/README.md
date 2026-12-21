@@ -10,6 +10,12 @@ npx playwright test --config playwright.cross-browser.config.ts --grep-invert "v
 
 测试自动启动 `test/visual/static-server.mjs`，托管最新 `out/`。默认配置使用 Chromium；跨浏览器配置使用 Firefox 与 WebKit，不共用截图基线。
 
+## 发布证据包
+
+`public-evidence.spec.ts` 会在阻断 GitHub 的条件下，从四种语言的核验页实际下载官网脱敏版。生产验收还会独立检查 GitHub 原包。两份文件各自的摘要和链接见 [verification-release.mjs](../../lib/verification-release.mjs)。当前筛查发布摘要另行核验。
+
+在 `apps/web` 运行 `python scripts/prepare-public-evidence.py --check` 核对清单、每份文件的摘要和截图路径。传入已审核的原包路径替代 `--check` 可离线复建。更新归档版本时，先复核可公开的内容、截图和文件名，再更新路径与校验值。保留原始发布记录。`python _crosscheck.py` 会检查实际导出的 ZIP。
+
 ## 基线更新（重要）
 
 截图基线按操作系统分别保存为 `*-win32.png` 与 `*-linux.png`，不可互相复用。有意的视觉变更后，分别在实际 Windows 和 Linux 环境更新：

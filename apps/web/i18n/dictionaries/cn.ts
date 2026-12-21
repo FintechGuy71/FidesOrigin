@@ -333,12 +333,13 @@ const cn: Dict = {
     complianceEngineRole: '合规编排 · EIP-2535 Diamond',
     network: 'Sepolia · 链 ID 11155111',
     openExplorer: '在 Etherscan 查看',
-    evidenceTitle: '可复核的发布证据',
-    evidenceBody:
-      '下载 {version} 版本的验证证据包，查看该版本的测试结果、部署核验、浏览器截图和文件清单。',
+    evidenceTitle: '版本验收档案',
+    evidenceBody: '{version} 归档于 {date}，包含当时的测试结果、部署核验、截图和文件清单。',
     downloadEvidence: '下载验证证据包',
-    releaseNotes: '阅读发布说明',
-    evidenceNote: '发布说明提供证据包 SHA-256，便于独立校验下载文件。',
+    githubEvidence: 'GitHub 原包',
+    releaseNotes: '原包说明与校验值',
+    evidenceNote: '官网版移除了测试设备的本机目录，保留截图文件名和测试结果。',
+    publicChecksum: '官网版',
   },
   notFound: {
     title: '页面未找到',

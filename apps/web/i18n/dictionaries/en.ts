@@ -341,13 +341,15 @@ const en = {
     complianceEngineRole: 'Compliance orchestration · EIP-2535 Diamond',
     network: 'Sepolia · Chain ID 11155111',
     openExplorer: 'View on Etherscan',
-    evidenceTitle: 'Release evidence, reproducible',
+    evidenceTitle: 'Release archive',
     evidenceBody:
-      'The {version} archive contains test results, deployment checks, browser screenshots, and a file manifest from that release.',
+      'The {version} archive from {date} includes test results, deployment checks, screenshots and a file manifest.',
     downloadEvidence: 'Download evidence bundle',
-    releaseNotes: 'Read release notes',
+    githubEvidence: 'Original on GitHub',
+    releaseNotes: 'Release notes and original checksum',
     evidenceNote:
-      "The release notes publish the bundle's SHA-256 so you can verify the download independently.",
+      'The website copy removes local folder paths and keeps screenshot filenames and test results.',
+    publicChecksum: 'Website copy',
   },
   notFound: {
     title: 'Page not found',

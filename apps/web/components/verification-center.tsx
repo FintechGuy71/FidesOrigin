@@ -7,6 +7,12 @@ import HeroScreen from '@/components/HeroScreen';
 import type { Dict } from '@/i18n/dictionaries/en';
 import type { Locale } from '@/i18n/locales';
 import {
+  EVIDENCE_DATE,
+  PUBLIC_EVIDENCE_FILENAME,
+  PUBLIC_EVIDENCE_PATH,
+  PUBLIC_EVIDENCE_SHA256,
+} from '@/lib/verification-release.mjs';
+import {
   COMPLIANCE_ENGINE_ADDRESS,
   MERKLE_RISK_REGISTRY_ADDRESS,
   POLICY_ENGINE_ADDRESS,
@@ -394,36 +400,53 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
           >
             <h2 className="h2">{d.evidenceTitle}</h2>
             <p className="lead mx-auto mt-5 max-w-2xl">
-              {d.evidenceBody.replace('{version}', EVIDENCE_VERSION)}
+              {d.evidenceBody
+                .replace('{version}', EVIDENCE_VERSION)
+                .replace('{date}', EVIDENCE_DATE)}
             </p>
-            <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+            <div className="mt-8 flex flex-col flex-wrap justify-center gap-3 sm:flex-row">
               <a
-                href={RELEASE_EVIDENCE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={PUBLIC_EVIDENCE_PATH}
+                download={PUBLIC_EVIDENCE_FILENAME}
+                aria-describedby="public-evidence-note"
                 className="btn btn-primary"
                 style={{ justifyContent: 'center' }}
               >
                 {d.downloadEvidence}
-                <ExternalIcon />
+                <span aria-hidden="true">↓</span>
               </a>
               <a
-                href={RELEASE_URL}
+                href={RELEASE_EVIDENCE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-secondary"
                 style={{ justifyContent: 'center' }}
               >
-                {d.releaseNotes}
+                {d.githubEvidence}
                 <ExternalIcon />
               </a>
             </div>
             <p
+              id="public-evidence-note"
               className="mx-auto mt-6 max-w-2xl text-sm leading-relaxed"
               style={{ color: 'var(--text-muted)' }}
             >
-              {d.evidenceNote}
+              {d.evidenceNote}{' '}
+              <a
+                href={RELEASE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4"
+              >
+                {d.releaseNotes}
+              </a>
             </p>
+            <div className="mt-4 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <span>{d.publicChecksum} · SHA-256</span>
+              <code className="mt-1 block select-all break-all" data-public-evidence-hash="">
+                {PUBLIC_EVIDENCE_SHA256}
+              </code>
+            </div>
           </div>
         </div>
       </section>
