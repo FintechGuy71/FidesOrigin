@@ -43,6 +43,13 @@ function requireSuccess(run, workflow) {
   assert.ok(run.status === 'completed' && run.conclusion === 'success');
 }
 
+function validPrior(prior, runId) {
+  return prior !== null && typeof prior === 'object' && !Array.isArray(prior) &&
+    Object.keys(prior).length === 2 && typeof prior.runId === 'string' &&
+    /^[1-9]\d*$/.test(prior.runId) && validId(Number(prior.runId)) &&
+    prior.runId !== String(runId) && hex(prior.version);
+}
+
 function dailyEvidence(run, wake, release, sync) {
   requireSuccess(run, 'daily-sanctions-sync');
   const day = run.created_at.slice(0,10);
@@ -59,6 +66,16 @@ function dailyEvidence(run, wake, release, sync) {
     wake.gate === 'success' && wake.clock === 'success' && wake.wake === true &&
     wake.created_at === run.created_at && typeof wake.rehearsal === 'boolean');
   const row = { runId: run.id, source: wake.source, scheduledAt: scheduled, createdAt: run.created_at };
+  // Older wake receipts predate all three fields. A partial receipt cannot
+  // prove that the Redis preparation was unnecessary.
+  if (['precheck','redis','prior'].some(key => Object.hasOwn(wake, key))) {
+    assert.equal(wake.precheck, wake.rehearsal ? 'skipped' : 'success');
+    if (wake.prior === null) assert.equal(wake.redis, 'success');
+    else {
+      assert.ok(validPrior(wake.prior, run.id) && wake.redis === 'skipped' && wake.admitted === false);
+      row.prior = wake.prior;
+    }
+  }
   if (wake.rehearsal) {
     assert.ok(manual && wake.admitted === null && sync?.dryRun === true && release === undefined &&
       ['context','tests','sync'].every(k => wake[k] === 'success') &&
@@ -140,8 +157,16 @@ function buildDay({ day, probe, attempts, audits, weeks, deadlines = [] }, now) 
   const pending = a => !closed && a.status === 'in-progress';
   const activated = attempts.filter(a => a.status === 'activated');
   const primary = activated[0];
+  const sameDayRun = a => {
+    const elapsed = Date.parse(a.createdAt) - Date.parse(day);
+    return validId(a.runId) && elapsed >= 0 && elapsed < dayMs;
+  };
+  const matchesPrior = a => !Object.hasOwn(a, 'prior') ||
+    (a.status === 'duplicate' && validPrior(a.prior, a.runId) && sameDayRun(a) && sameDayRun(primary) &&
+      a.prior.runId === String(primary.runId) && a.prior.version === primary.version);
   if (new Set(attempts.map(a => a.runId)).size !== attempts.length || activated.length !== 1 ||
       !['cloudflare-worker','github-schedule'].includes(primary?.source) ||
+      !attempts.every(matchesPrior) ||
       attempts.some(a => !pending(a) && !['activated', 'duplicate', 'rehearsal'].includes(a.status))) issues.push('daily-attempt');
   if (!probe.complete || probe.needsReview || probe.slots.length !== 2 || !hex(primary?.releaseFingerprint) ||
       probe.slots.some(s => s.releaseFingerprint !== primary?.releaseFingerprint ||

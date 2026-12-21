@@ -89,23 +89,63 @@ async function solePublication(db, day, runId = null) {
   return rows.length === 1 && verifiedRelease(rows[0], runId ?? rows[0].run_id) ? rows[0] : null;
 }
 
-async function admission(db, env) {
+// Inspection is a hint only. Re-evaluate the slot and the receipt under
+// the publication lock before acknowledging a duplicate or reserving a day.
+async function wakeTime(db, env) {
+  const { rows: [{ stamp }] } = await db.query('SELECT clock_timestamp() AS stamp');
+  const timing = slot(env, stamp);
+  const midnight = timing.day + 'T00:00:00Z';
+  if (env.GITHUB_EVENT_NAME === 'repository_dispatch') {
+    const offset = env.WAKE_SOURCE === 'cloudflare-worker' ? 1 : 0;
+    const start = Date.parse(midnight) + (wakeMinutes.get(env.DAILY_CRON) + offset) * 60000;
+    if (!['cloudflare-worker', 'manual'].includes(env.WAKE_SOURCE) ||
+        env.SCHEDULED_AT !== new Date(start).toISOString() || Date.parse(env.CREATED_AT) < start ||
+        stamp.getTime() >= start + externalWindowMs) {
+      throw Error('Invalid or expired external wake');
+    }
+  }
+  return { timing, midnight, stamp };
+}
+
+function priorReceipt(runId, version) {
+  if (typeof runId !== 'string' || !/^[1-9]\d*$/.test(runId) || !Number.isSafeInteger(Number(runId)) ||
+      typeof version !== 'string' || !/^[0-9a-f]{64}$/.test(version)) throw Error('Invalid prior receipt');
+  return { runId, version };
+}
+
+async function inspectPublication(db, env) {
+  context(env);
+  return transaction(db, null, async () => {
+    await db.query('SET TRANSACTION READ ONLY');
+    await db.query("SET LOCAL statement_timeout = '10s'");
+    const { timing } = await wakeTime(db, env);
+    const release = await solePublication(db, timing.day);
+    if (!release) return null;
+    if (release.run_id === env.GITHUB_RUN_ID) throw Error('Current attempt cannot confirm itself');
+    return priorReceipt(release.run_id, release.version);
+  });
+}
+
+// Without a new lock service this run is restricted to verifying the
+// previously completed publication. Missing step outputs never grant a claim.
+function verifiedPreparation(env) {
+  if (env.PRECHECK !== 'success') throw Error('Missing publication check');
+  if (env.FOUND === 'true' && env.REDIS === 'skipped' &&
+      env.REDIS_CONTAINER === '' && env.REDIS_PORT === '') {
+    return priorReceipt(env.PRIOR_RUN_ID, env.PRIOR_VERSION);
+  }
+  if (env.FOUND === 'false' && env.PRIOR_RUN_ID === '' && env.PRIOR_VERSION === '' &&
+      env.REDIS === 'success' && /^[a-f0-9]{64}$/.test(env.REDIS_CONTAINER) &&
+      /^[1-9]\d{3,4}$/.test(env.REDIS_PORT) && Number(env.REDIS_PORT) >= 1024 && Number(env.REDIS_PORT) <= 65535) {
+    return null;
+  }
+  throw Error('Unverified daily preparation');
+}
+
+async function admission(db, env, prior = null) {
   context(env);
   return transaction(db, chain, async () => {
-    const { rows: [row] } = await db.query('SELECT clock_timestamp() AS stamp');
-    const timing = slot(env, row.stamp);
-    const midnight = timing.day + 'T00:00:00Z';
-    // Redis setup and the transaction lock can outlast a validated wake.
-    // Recheck at reservation only. A valid claim may finish after the hour.
-    if (env.GITHUB_EVENT_NAME === 'repository_dispatch') {
-      const offset = env.WAKE_SOURCE === 'cloudflare-worker' ? 1 : 0;
-      const start = Date.parse(midnight) + (wakeMinutes.get(env.DAILY_CRON) + offset) * 60000;
-      if (!['cloudflare-worker', 'manual'].includes(env.WAKE_SOURCE) ||
-          env.SCHEDULED_AT !== new Date(start).toISOString() || Date.parse(env.CREATED_AT) < start ||
-          row.stamp.getTime() >= start + externalWindowMs) {
-        throw Error('Invalid or expired external wake');
-      }
-    }
+    const { timing, midnight, stamp } = await wakeTime(db, env);
     const { rows: [access] } = await db.query(`
       SELECT has_table_privilege('daily_sync_attempts', 'SELECT')
         AND has_table_privilege('daily_sync_attempts', 'INSERT')
@@ -113,18 +153,26 @@ async function admission(db, env) {
         AND has_table_privilege('daily_sync_outbox', 'SELECT')
         AND has_table_privilege('daily_sync_releases', 'SELECT') AS writable`);
     if (access?.writable !== true) throw Error('Missing closure privileges');
+    if (prior !== null) {
+      const release = await solePublication(db, timing.day);
+      if (!release || release.run_id === env.GITHUB_RUN_ID ||
+          release.run_id !== prior.runId || release.version !== prior.version) {
+        throw Error('Prior publication changed. Reconcile without replay.');
+      }
+      return { ...timing, admitted: false };
+    }
     // A former manual attempt had a NULL schedule_day. Older publishers
     // could also prepare or activate a release without any attempt row.
     // Both count from UTC midnight, even before the first scheduled wake.
     // Reserve enough time to close before UTC midnight. A previously
     // published wake can still be verified and skipped after the cutoff.
     const cutoff = Date.parse(midnight) + (24 * 60 - 86) * 60000;
-    const tooLate = row.stamp.getTime() >= cutoff;
+    const tooLate = stamp.getTime() >= cutoff;
     const { rowCount } = tooLate ? { rowCount: 0 } : await db.query(`
       INSERT INTO daily_sync_attempts (chain, run_id, schedule_day, status, started_at)
       SELECT $1::varchar(50), $4::text, $2::date, 'started', $5::timestamptz
       WHERE NOT EXISTS (${dayAttempts}) AND NOT EXISTS (${dayReleases})
-      ON CONFLICT DO NOTHING`, [chain, timing.day, midnight, env.GITHUB_RUN_ID, row.stamp]);
+      ON CONFLICT DO NOTHING`, [chain, timing.day, midnight, env.GITHUB_RUN_ID, stamp]);
     if (rowCount === 1) return { ...timing, admitted: true };
     if (rowCount === 0 && await solePublication(db, timing.day)) return { ...timing, admitted: false };
     if (tooLate) throw Error('Insufficient time before UTC midnight. Do not replay.');
@@ -155,8 +203,13 @@ async function finish(db, env, success) {
 
 async function main(command, env) {
   context(env);
-  if (command === 'reserve') {
-    const r = await withBackend(db => admission(db, env));
+  if (command === 'inspect') {
+    const prior = await withBackend(db => inspectPublication(db, env));
+    const receipt = prior ? 'run_id=' + prior.runId + '\nversion=' + prior.version + '\n' : '';
+    appendFileSync(env.GITHUB_OUTPUT, 'found=' + Boolean(prior) + '\n' + receipt);
+  } else if (command === 'reserve') {
+    const prior = verifiedPreparation(env);
+    const r = await withBackend(db => admission(db, env, prior));
     appendFileSync(env.GITHUB_OUTPUT, 'admitted=' + r.admitted + '\n');
     const message = !r.admitted ? 'Already published. No signer requested.' :
       'Scheduled UTC day ' + r.day + ', admission lag ' + r.lagSeconds + ' seconds.';
@@ -182,4 +235,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { admission, finish, slot, verifyContext };
+module.exports = { admission, finish, inspectPublication, verifiedPreparation, slot, verifyContext };

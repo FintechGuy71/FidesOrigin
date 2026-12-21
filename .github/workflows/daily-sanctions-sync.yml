@@ -84,7 +84,7 @@ jobs:
       # The dispatch type is read from the event, never from the payload.
       DAILY_WAKE_ACTION: ${{ github.event.action }}
     # 认领及记录 3 分钟、预检 3 分钟、同步 27 分钟、终局 30 分钟、发布 8 分钟，另留 15 分钟用于准备、测试和上传。
-    # Redis 原本包含在启动预算中。改为显式步骤后，拉取和健康检查合计最多占其中 4 分钟。
+    # 15 分钟准备预算内，先用最多 1 分钟只读核对，必要时为 Redis 预留 4 分钟。
     timeout-minutes: 86
     steps:
       # 判定触发来源与模式。外部唤醒与定时唤醒走同一条发布链路：
@@ -219,9 +219,23 @@ jobs:
           CREATED_AT: ${{ steps.clock.outputs.created }}
         run: node scripts/daily-attempt.js verify-context
 
+      # Only a completed, verified publication may bypass the job-local lock.
+      - name: Check for a completed daily publication
+        id: published
+        if: steps.gate.outputs.live == 'true'
+        timeout-minutes: 1
+        working-directory: data-sync
+        env:
+          CREATED_AT: ${{ steps.clock.outputs.created }}
+          WAKE_SOURCE: ${{ steps.clock.outputs.source }}
+          SCHEDULED_AT: ${{ steps.clock.outputs.scheduled_at }}
+          BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
+        run: node scripts/daily-attempt.js inspect
+
       # Pull and health-check only before admission. Never replace a live lock.
       - name: Prepare the isolated Redis lock service
         id: redis
+        if: steps.published.outputs.found != 'true'
         timeout-minutes: 4
         run: node scripts/redis-runner.cjs start
 
@@ -231,11 +245,38 @@ jobs:
         timeout-minutes: 1
         working-directory: data-sync
         env:
+          PRECHECK: ${{ steps.published.outcome }}
+          FOUND: ${{ steps.published.outputs.found }}
+          PRIOR_RUN_ID: ${{ steps.published.outputs.run_id }}
+          PRIOR_VERSION: ${{ steps.published.outputs.version }}
+          REDIS: ${{ steps.redis.outcome }}
+          REDIS_CONTAINER: ${{ steps.redis.outputs.container }}
+          REDIS_PORT: ${{ steps.redis.outputs.port }}
           CREATED_AT: ${{ steps.clock.outputs.created }}
           WAKE_SOURCE: ${{ steps.clock.outputs.source }}
           SCHEDULED_AT: ${{ steps.clock.outputs.scheduled_at }}
           BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
         run: node scripts/daily-attempt.js reserve
+
+      # Expressions compare strings case-insensitively. Fail before granting
+      # the signer any access if a step output is missing or malformed.
+      - name: Verify the admission result
+        id: receipt
+        if: steps.gate.outputs.live == 'true'
+        env:
+          ADMITTED: ${{ steps.claim.outputs.admitted }}
+          FOUND: ${{ steps.published.outputs.found }}
+          REDIS: ${{ steps.redis.outcome }}
+        run: |
+          node <<'NODE'
+          const { ADMITTED, FOUND, REDIS } = process.env;
+          const prepared = FOUND === 'false' && REDIS === 'success';
+          const verifiedSkip = FOUND === 'true' && REDIS === 'skipped' && ADMITTED === 'false';
+          if (!verifiedSkip && !(prepared && ['true', 'false'].includes(ADMITTED))) {
+            console.error('::error::Unverified admission result. Do not replay.');
+            process.exitCode = 1;
+          }
+          NODE
 
       # [FIX] 持久化 data-sync/cache —— 此前该目录被 .gitignore 排除，CI 每次全新
       # checkout 都是空目录，导致三个机制在生产实际失效：
@@ -314,7 +355,7 @@ jobs:
           ALLOW_LOCAL_SIGNER: ${{ steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true' }}
           SYNC_PRIVATE_KEY: ${{ steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true' && secrets.DEPLOYER_PRIVATE_KEY || '' }}
           # 本地 Redis 仅作单写入者的兜底。演练不注入跨平台锁的凭据。
-          REDIS_URL: redis://127.0.0.1:6379
+          REDIS_URL: redis://127.0.0.1:${{ steps.redis.outputs.port }}
           CHAIN_WRITE_REDIS_URL: ${{ steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true' && secrets.CHAIN_WRITE_REDIS_URL || '' }}
           CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
           RISK_REGISTRY_ADDRESS: '0x953f985f38f94d6159c0600d1f15D543895cE896'
@@ -333,7 +374,7 @@ jobs:
         id: finality
         if: >-
           ${{ !cancelled() && steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true' &&
-          steps.daily.outcome != 'skipped' }}
+          steps.receipt.outcome == 'success' && steps.daily.outcome != 'skipped' }}
         timeout-minutes: 30
         working-directory: data-sync
         env:
@@ -360,7 +401,7 @@ jobs:
 
       - name: Record daily attempt outcome
         id: finish
-        if: always() && steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true'
+        if: always() && steps.gate.outputs.live == 'true' && steps.claim.outputs.admitted == 'true' && steps.receipt.outcome == 'success'
         timeout-minutes: 2
         working-directory: data-sync
         env:
@@ -376,6 +417,10 @@ jobs:
           WAKE_SOURCE: ${{ steps.clock.outputs.source }}
           SCHEDULED_AT: ${{ steps.clock.outputs.scheduled_at }}
           CLOCK: ${{ steps.clock.outcome }}
+          PRECHECK: ${{ steps.published.outcome }}
+          PRIOR_RUN_ID: ${{ steps.published.outputs.run_id }}
+          PRIOR_VERSION: ${{ steps.published.outputs.version }}
+          REDIS: ${{ steps.redis.outcome }}
           CLAIM: ${{ steps.claim.outcome }}
           ADMITTED: ${{ steps.claim.outputs.admitted }}
           TESTS: ${{ steps.tests.outcome }}
@@ -401,10 +446,16 @@ jobs:
             gate: e.GATE, wake: e.WAKE === 'true' ? true : e.WAKE === 'false' ? false : null,
             rehearsal: e.REHEARSAL === 'true' ? true : e.REHEARSAL === 'false' ? false : null,
             context: e.CONTEXT, clock: e.CLOCK, claim: e.CLAIM,
+            precheck: e.PRECHECK, redis: e.REDIS,
+            prior: e.PRIOR_RUN_ID || e.PRIOR_VERSION ? { runId: e.PRIOR_RUN_ID, version: e.PRIOR_VERSION } : null,
             admitted: e.ADMITTED === 'true' ? true : e.ADMITTED === 'false' ? false : null,
             tests: e.TESTS, preflight: e.PREFLIGHT, sync: e.SYNC,
             finality: e.FINALITY, activate: e.ACTIVATE, finish: e.FINISH
           }));
+          if (e.CLAIM === 'success' && !['true', 'false'].includes(e.ADMITTED)) {
+            console.error('::error::Missing admission result. Verify the original attempt. Do not replay.');
+            process.exitCode = 1;
+          }
           NODE
 
       - name: Upload sync logs

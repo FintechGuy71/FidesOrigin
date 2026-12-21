@@ -68,6 +68,13 @@ jobs:
         id: redis
         timeout-minutes: 4
         run: node scripts/redis-runner.cjs start
+      - name: Require the verified loopback port before weekly preparation
+        env:
+          REDIS_PORT: ${{ steps.redis.outputs.port }}
+          REDIS_CONTAINER: ${{ steps.redis.outputs.container }}
+        run: |
+          [[ "$REDIS_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$REDIS_PORT" =~ ^[1-9][0-9]{3,4}$ ]] && (( REDIS_PORT >= 1024 && REDIS_PORT <= 65535 ))
 
       - name: Test the collector and batch constraints
         run: |
@@ -171,7 +178,7 @@ jobs:
           WEEKLY_CRON: ${{ github.event.schedule }}
           WEEKLY_CHECKPOINT_HASH: ${{ steps.continuity.outputs.checkpoint }}
           WEEKLY_PERMIT_HASH: ${{ steps.approve.outputs.commitment }}
-          REDIS_URL: redis://127.0.0.1:6379
+          REDIS_URL: redis://127.0.0.1:${{ steps.redis.outputs.port }}
           CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
           CHAIN_WRITE_REDIS_URL: ${{ secrets.CHAIN_WRITE_REDIS_URL }}
           SEPOLIA_SIGNER: ${{ secrets.DEPLOYER_PRIVATE_KEY }}

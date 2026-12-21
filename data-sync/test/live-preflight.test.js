@@ -128,12 +128,14 @@ test('a manual preview uses a public endpoint and receives no shared Redis or RP
 test('the live job reserves 15 minutes for setup, tests and archive upload', () => {
   const job = Number(workflow.match(/^    timeout-minutes: (\d+)/m)[1]);
   const steps = [...workflow.matchAll(/^        timeout-minutes: (\d+)/gm)].map(match => Number(match[1]));
-  const [redisSetup, ...publication] = steps;
-  assert.match(workflow, /id: redis\s+timeout-minutes: 4\s+run: node scripts\/redis-runner.cjs start/);
+  const [priorCheck, redisSetup, ...publication] = steps;
+  assert.match(workflow, /id: published\s+if: steps\.gate\.outputs\.live == 'true'\s+timeout-minutes: 1/);
+  assert.match(workflow, /id: redis\s+if: steps\.published\.outputs\.found != 'true'\s+timeout-minutes: 4\s+run: node scripts\/redis-runner.cjs start/);
+  assert.equal(priorCheck, 1);
   assert.equal(redisSetup, 4);
   assert.deepEqual(publication, [1, 3, 27, 30, 8, 2]);
   assert.equal(job - publication.reduce((sum, limit) => sum + limit, 0), 15);
-  assert.ok(job - steps.reduce((sum, limit) => sum + limit, 0) >= 11);
+  assert.ok(job - steps.reduce((sum, limit) => sum + limit, 0) >= 10);
 });
 
 test('an empty database error or a missing write receipt cannot pass a live job', async t => {
@@ -226,7 +228,7 @@ test('daily workflow archives a status record even when the schedule is skipped 
   assert.ok(finish && evidence && steps.indexOf(finish) < steps.indexOf(evidence) &&
     steps.indexOf(evidence) < steps.indexOf(upload));
   assert.match(finish, /id: finish/);
-  assert.match(finish, /^        if: always\(\) && steps\.gate\.outputs\.live == 'true' && steps\.claim\.outputs\.admitted == 'true'$/m);
+  assert.match(finish, /^        if: always\(\) && steps\.gate\.outputs\.live == 'true' && steps\.claim\.outputs\.admitted == 'true' && steps\.receipt\.outcome == 'success'$/m);
   assert.match(evidence, /^        if: always\(\) && \(steps\.gate\.outputs\.wake == 'true' \|\| steps\.gate\.outcome == 'failure'\)$/m);
   assert.doesNotMatch(evidence, /secrets\.|github\.token|PRIVATE_KEY|DATABASE_URL|toJSON\(/i);
   for (const id of ['clock', 'claim', 'daily', 'finality', 'activate', 'finish']) {
