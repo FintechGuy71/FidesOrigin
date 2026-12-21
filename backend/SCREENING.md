@@ -14,10 +14,19 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 
 - `GET /api/v1/address/{address}/risk?chain=sepolia&operation=screen`。旧请求省略链时沿用 ethereum。
 - `POST /api/v1/address/batch-check` 的请求体使用 `addresses`、`chainId`、`operation`、`asset`。旧请求省略链时沿用 11155111。每批最多 100 项，同一批共用链、资产、用途和快照。默认后端预算 8 秒。超时项保留输入顺序和从 0 开始的 `index`，其 `error_code` 为 `timeout`。
+- 批量结果逐项检查 `evaluation_status`。完成评估为 `completed`，仍需核对证据质量和时效。地址无效时返回 `invalid` 和 `error_code=invalid_address`。超时和评估失败时返回 `unavailable`，对应 `timeout` 或 `evaluation_failed`。这三种错误的 `record_scope` 均为 `unavailable`，即使兼容评分字段为 0 也不能作为未命中或放行依据。
 - 使用 `operation=transfer` 时，必须同时显式提供链和 `asset`。资产可为合约地址或 `native`。该用途只返回 `block` 或 `review`。
 - `list_status` 为 `match`、`no_match` 或 `unknown`。检查 `quality`、`degraded`、`sources`、`covered_sources`、`evidence_at`、`expires_at`、`registry_read_at`、`block_hash`、`policy_version` 和 `data_version`。版本限于所述快照，不证明其后发生的变化。即使 `action=allow` 也只代表本次只读筛查通过，`transaction_authorized` 永远为 false。
-- 没有任何当前或历史证据、且数据库中不存在既有记录的个人查询只返回 `status=NOT_STORED` 的临时结果，不写入 `address_risks`，因此不会进入搜索、仪表盘或公开总数。已有记录仍会被更新，以便已核实的撤回清除旧证据。
+- 单查没有可展示的记录时返回 `status=NOT_STORED`。完成筛查且未命中可以返回 `record_scope=live`。查询本身不建立空白风险记录，也不刷新遗留空行的时间。已核实的撤回仍可清除失效分数和因子。
 - `screening.v1` 的 `decision_digest` 是移除该字段后，保留 null、递归按键排序、无多余空格、UTF-8 JSON 的 SHA-256 小写十六进制。摘要可用于复算和核对内容，不证明签发人身份。复核需要保留原始响应、规则定义和日更版本。
+
+### 登录后检索已存记录
+
+后端 `GET /api/v1/address/search` 需要认证，默认 `record_scope=live`。单独查询历史档案请传 `record_scope=historical_only`。这两个范围分别计数、筛选和分页。搜索按链和地址区分记录，同一地址的两条链记录不能相互提供证据。搜索总数不能代替某个版本的去重名单数。
+
+旧的零分 `LOW` 或 `UNKNOWN` 空行没有独立依据时不返回。当前名单、待复核和待移除条目按 Sepolia 版本核对。仅来自停更档案的记录，包括已清零的旧行和旧导入器写入的 75 分，统一展示为 `historical_only`、0 分和 `UNKNOWN`。同链举报或风险事件、早期未标链的风险事件可以保留记录，但不能恢复旧导入分数。独立风险标签和因子仍按各自证据处理。交易关联和 WebSocket 初始快照也遵循这一规则。
+
+检索展示已存记录，单查和批量请求则按本次 `screening` 判断结果来源。保留一条有举报的记录不代表举报已经核实，也不会把一次只命中历史档案的筛查升级为实时风险。
 
 ### 历史区块的成员复查
 
@@ -57,38 +66,38 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 
 判断时同时检查最近应完成的自然任务与按 `started_at` 排序的最新尝试。两者可以是不同的运行。下表假设其他证据、版本和策略均有效。
 
-| 检查时刻或状态 | 对新增签发的影响 |
-| --- | --- |
-| 初次建表后只有手动发布成功 | 拒发。缺少应完成的自然任务，返回 `daily_release_overdue` |
-| 当日 07:17 UTC 之前 | 必须已有前一 UTC 日的成功自然任务。若存在此前版本留下的更新手工任务，其状态也必须为 `published`，版本和运行号须对应当前活动清单 |
-| 到达当日 07:17 UTC 的瞬间 | 切换到当日自然任务。同日 08:17 至 14:17 UTC 的补充唤醒不会推迟这一时点。手工入口只预演，旧清单仍有余量也须等当日自然任务成功 |
-| 当日自然任务失败，随后手动发布成功 | 仍拒发。手动发布无法代替当日的成功自然记录 |
-| 当日自然任务已成功，随后手动发布成功 | 可以继续核对最新手动版。之后若又有尝试开始或失败，立即停止新增签发 |
+| 检查时刻或状态                       | 对新增签发的影响                                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| 初次建表后只有手动发布成功           | 拒发。缺少应完成的自然任务，返回 `daily_release_overdue`                                                                        |
+| 当日 07:17 UTC 之前                  | 必须已有前一 UTC 日的成功自然任务。若存在此前版本留下的更新手工任务，其状态也必须为 `published`，版本和运行号须对应当前活动清单 |
+| 到达当日 07:17 UTC 的瞬间            | 切换到当日自然任务。同日 08:17 至 14:17 UTC 的补充唤醒不会推迟这一时点。手工入口只预演，旧清单仍有余量也须等当日自然任务成功    |
+| 当日自然任务失败，随后手动发布成功   | 仍拒发。手动发布无法代替当日的成功自然记录                                                                                      |
+| 当日自然任务已成功，随后手动发布成功 | 可以继续核对最新手动版。之后若又有尝试开始或失败，立即停止新增签发                                                              |
 
 ### 回执字段
 
 两类正常回执都返回 `Cache-Control: no-store`。检查通过时为 HTTP 200 和 `status=current`，证据或请求条件不满足时为 HTTP 503 和 `status=stop`。即使数据源完整，策略或请求时限也可能使结果为 `stop`。下列字段在两种回执中都存在，无法确认的版本、链上承诺、尝试和证据时间可为 null。
 
-| 字段 | 核对方法 |
-| --- | --- |
-| `schema_version`、`chain`、`status` | GET 使用 `evidence-health.v1`，POST 使用 `issuance-check.v1`，当前只支持 `sepolia` |
-| `checked_at`、`next_sync_at` | 服务端完成数据库核对时的 UTC 时间及其之后第一次 07:17 UTC |
-| `evidence_at`、`expires_at` | 当前清单的证据时间及到期时间，须满足 `evidence_at ≤ checked_at < expires_at` |
-| `data_version`、`policy_version`、`root`、`block_hash` | 分别核对清单版本、策略版本、名单树根和活动区块哈希。签发方应从可信的原始决策固定这四个值 |
-| `attempt_id`、`attempt_status`、`attempt_finished_at` | 最近尝试的运行号摘要、状态和完成时间。只有 `published` 才满足条件，`started`、`failed` 或缺失都应停止 |
-| `source_complete`、`reason_codes` | 同时要求布尔值 true 和空数组。不能用单个来源的 `recorded` 推断整体通过 |
-| `transaction_authorized`、`receipt_digest` | 前者恒为 false，后者用于复算回执内容，不证明签发人身份 |
+| 字段                                                   | 核对方法                                                                                              |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `schema_version`、`chain`、`status`                    | GET 使用 `evidence-health.v1`，POST 使用 `issuance-check.v1`，当前只支持 `sepolia`                    |
+| `checked_at`、`next_sync_at`                           | 服务端完成数据库核对时的 UTC 时间及其之后第一次 07:17 UTC                                             |
+| `evidence_at`、`expires_at`                            | 当前清单的证据时间及到期时间，须满足 `evidence_at ≤ checked_at < expires_at`                          |
+| `data_version`、`policy_version`、`root`、`block_hash` | 分别核对清单版本、策略版本、名单树根和活动区块哈希。签发方应从可信的原始决策固定这四个值              |
+| `attempt_id`、`attempt_status`、`attempt_finished_at`  | 最近尝试的运行号摘要、状态和完成时间。只有 `published` 才满足条件，`started`、`failed` 或缺失都应停止 |
+| `source_complete`、`reason_codes`                      | 同时要求布尔值 true 和空数组。不能用单个来源的 `recorded` 推断整体通过                                |
+| `transaction_authorized`、`receipt_digest`             | 前者恒为 false，后者用于复算回执内容，不证明签发人身份                                                |
 
 ### 观察日更
 
 用 `GET /api/v1/monitor/evidence-health?chain=sepolia` 检查最近一次**持久化**的采集、发布和策略证据。`attempt_id` 为运行号原始 UTF-8 字节的 SHA-256，供对账使用。运行号本身不随响应返回。GET 回执在公共字段外增加以下四项，共 22 个字段。
 
-| 观测字段 | 含义 |
-| --- | --- |
-| `evidence_age_seconds` | 检查时间减清单证据时间，无法核实时为 null |
-| `publication_delay_seconds` | 同版激活时间减证据时间，无法核实时为 null |
-| `source_status` | 历史地址档案通过完整性核验时标为 `historical_only`。其余记录可用时分列 `ofac`、`hmt`、`openSanctions` 和 `community`，无法核对清单时可为空对象 |
-| `alert_level` | 可用时为 `normal`，距数据到期或下次自然任务不足或等于 1 小时时为 `warning`，未通过检查时为 `critical` |
+| 观测字段                    | 含义                                                                                                                                           |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `evidence_age_seconds`      | 检查时间减清单证据时间，无法核实时为 null                                                                                                      |
+| `publication_delay_seconds` | 同版激活时间减证据时间，无法核实时为 null                                                                                                      |
+| `source_status`             | 历史地址档案通过完整性核验时标为 `historical_only`。其余记录可用时分列 `ofac`、`hmt`、`openSanctions` 和 `community`，无法核对清单时可为空对象 |
+| `alert_level`               | 可用时为 `normal`，距数据到期或下次自然任务不足或等于 1 小时时为 `warning`，未通过检查时为 `critical`                                          |
 
 检查按请求运行。告警或临期时写入 `daily_evidence_alert`，只含级别和固定原因码。值班系统需另行轮询和配置通知。应将超时、非成功响应、没有数据或连续收不到检查结果视为不可用。该接口不会主动联系来源网站或重新执行链上查询。
 

@@ -41,10 +41,10 @@ def _make_rule(name: str, impact: float) -> RiskRule:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("extra", "reports", "expected"),
-    [([], 0, 0), (["fraud"], 0, 75), ([], 2, 75)],
+    [([], 0, 0), (["fraud"], 0, 75), ([], 2, 0)],
 )
 async def test_related_address_hides_only_legacy_archive_scores(
-    monkeypatch: pytest.MonkeyPatch, extra: list[str], reports: int, expected: int
+    db_session: AsyncSession, extra: list[str], reports: int, expected: int
 ) -> None:
     from app.controllers import transactions
 
@@ -61,15 +61,14 @@ async def test_related_address_hides_only_legacy_archive_scores(
         report_count=reports,
         risk_factors=[{"name": "scam_list", "weight": 1, "score": 75}],
     )
-    container = MagicMock()
-    container.get_address_repository.return_value.get_by_address = AsyncMock(return_value=row)
-    monkeypatch.setattr(transactions, "get_container", lambda: container)
+    db_session.add(row)
+    await db_session.commit()
     engine = AsyncMock()
     engine.analyze_transaction.return_value = {
         "indicators": [{"type": "high_risk_sender", "address": address}],
     }
     result = await transactions.get_transaction_risk(
-        "0x" + "24" * 32, "ethereum", MagicMock(), engine, "test"
+        "0x" + "24" * 32, "ethereum", db_session, engine, "test"
     )
     profile = result.related_addresses[0]
     assert profile.record_scope == ("historical_only" if not extra and not reports else "live")

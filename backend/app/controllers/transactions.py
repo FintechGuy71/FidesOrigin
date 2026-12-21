@@ -17,7 +17,7 @@ from app.schemas import (
     TransactionResponse,
     TransactionRiskResponse,
 )
-from app.services.risk_engine_service import RiskEngineService, RiskListStrategy
+from app.services.risk_engine_service import RiskEngineService
 from app.validators import validate_address, validate_chain, validate_tx_hash
 
 logger = get_logger(__name__)
@@ -65,9 +65,9 @@ async def get_transaction_risk(
             addr = indicator.get("address")
             if addr:
                 addr_repo = get_container().get_address_repository(db)
-                addr_risk = await addr_repo.get_by_address(addr, chain)
+                addr_risk = await addr_repo.get_visible_by_address(addr, chain)
                 if addr_risk:
-                    related_addresses.append(RiskListStrategy.visible_record(addr_risk))
+                    related_addresses.append(addr_risk)
 
     # 生成分析摘要
     indicators = analysis.get("indicators", [])

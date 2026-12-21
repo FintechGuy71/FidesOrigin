@@ -16,11 +16,11 @@ from app.core.exceptions import ConflictException, RiskCalculationException, Val
 from app.core.logging import get_logger
 from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
 from app.policy import executable_condition
-from app.repositories.address_repository import ARCHIVE_SOURCES, AddressRepository
+from app.repositories.address_projection import ARCHIVE_SOURCES
+from app.repositories.address_repository import AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.schemas import (
-    AddressRiskResponse,
     BatchRiskCheckResultItem,
     RiskFactor,
     ScreeningDecision,
@@ -201,37 +201,6 @@ class RiskListStrategy(RiskRuleStrategy):
             or score > 0
         )
         return "historical_only" if historical and not live else "live"
-
-    @staticmethod
-    def visible_tags(tags: list[str] | None) -> list[str]:
-        if not tags or not any(source in tags for source in ARCHIVE_SOURCES):
-            return tags or []
-        return [tag for tag in tags if tag not in ARCHIVE_SOURCES and tag != "scam"]
-
-    @classmethod
-    def archive_only(cls, row: AddressRisk) -> bool:
-        """Recognize only the uncorroborated score written by the former importer."""
-        tags = getattr(row, "tags", None)
-        if not tags or cls.visible_tags(tags) or row.risk_score != 75 or row.report_count:
-            return False
-        factors = row.risk_factors
-        return factors is None or factors == [] or (
-            isinstance(factors, list) and len(factors) == 1
-            and isinstance(factors[0], dict) and factors[0].get("name") == "scam_list"
-        )
-
-    @classmethod
-    def visible_record(cls, row: AddressRisk) -> AddressRiskResponse:
-        archived = cls.archive_only(row)
-        return AddressRiskResponse.model_validate({
-            **vars(row),
-            "record_scope": "historical_only" if archived else "live",
-            "tags": cls.visible_tags(row.tags),
-            "risk_score": 0 if archived else row.risk_score,
-            "risk_level": RiskLevel.UNKNOWN.value if archived else row.risk_level,
-            "risk_factors": [] if archived else row.risk_factors or [],
-            "report_count": row.report_count or 0,
-        })
 
     @staticmethod
     async def signals(address: str, chain: str, db: AsyncSession) -> tuple[bool, bool]:
@@ -576,7 +545,8 @@ class RiskEngineService:
         read_only: bool = False,
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
         independent = False
-        if any(rule.name == "scam_list" for rule in policy.rules):
+        # Historical provenance remains available even when the scoring rule is disabled.
+        if evidence.community_listed is None or any(rule.name == "scam_list" for rule in policy.rules):
             historical, independent = await RiskListStrategy.signals(address, chain, self.db)
             # A verified withdrawal overrides any leftover tag. Without a
             # verified list, preserve only a historical review warning.
@@ -690,7 +660,14 @@ class RiskEngineService:
                 )
             results.append(BatchRiskCheckResultItem(
                 index=index, error_code=error, address=account, chain=chain,
-                record_scope=RiskListStrategy.decision_scope(decision, score, factors),
+                evaluation_status=(
+                    "completed" if error is None else
+                    "invalid" if error == "invalid_address" else "unavailable"
+                ),
+                record_scope=(
+                    RiskListStrategy.decision_scope(decision, score, factors)
+                    if error is None else "unavailable"
+                ),
                 risk_score=score, risk_level=level.value, risk_factors=[f.model_dump() for f in factors],
                 known_address=decision.known_address,
                 timestamp=decision.read_at.isoformat(), screening=decision,
@@ -802,7 +779,12 @@ class RiskEngineService:
             # dashboards or public totals. Existing records are still updated
             # so a verified withdrawal can clear stale evidence.
             existing = await self.address_repo.get_by_address(address, chain)
-            if risk_factors or existing is not None:
+            # Reading an unscored legacy row must not rewrite its level or
+            # timestamp. Withdrawals with stale points or factors still clear.
+            stale_score = existing is not None and (
+                existing.risk_score not in (None, 0) or bool(existing.risk_factors)
+            )
+            if risk_factors or stale_score:
                 # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
                 # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
                 # 对应记录），反而让后续请求 404。现在先落库，成功后才写缓存。

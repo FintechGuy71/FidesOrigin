@@ -628,12 +628,36 @@ async def test_batch_keeps_completed_rows_and_indexes_past_a_stalled_dependency(
     assert [item["index"] for item in rows] == [0, 1, 2, 3]
     assert [item["screening"]["action"] for item in rows] == ["block", "review", "review", "block"]
     assert rows[1]["risk_level"] == "UNKNOWN" and rows[1]["error_code"] == "timeout"
+    assert rows[1]["record_scope"] == rows[1]["evaluation_status"] == "unavailable"
     assert "timeout" in rows[1]["screening"]["reason_codes"]
     assert all(row["screening"]["asset"] == ASSET for row in rows)
     assert all(row["screening"]["transaction_authorized"] is False for row in rows)
     assert rows[0]["screening"]["decision_id"] != rows[3]["screening"]["decision_id"]
     assert response.json()["summary"]["unknownRisk"] == 2
     assert len(rpc["blocks"]) == 3
+
+
+async def test_batch_distinguishes_invalid_input_from_fresh_miss_and_archive(
+    client: httpx.AsyncClient, db_session: AsyncSession, rpc: dict[str, Any]
+) -> None:
+    await activate(db_session, manifest())
+    response = await client.post(
+        "/api/v1/address/batch-check",
+        json={"addresses": ["invalid", MISS, COMMUNITY], "chainId": 11155111},
+    )
+    assert response.status_code == 200, response.text
+    invalid, miss, archived = response.json()["results"]
+    assert invalid["error_code"] == "invalid_address"
+    assert invalid["record_scope"] == "unavailable"
+    assert invalid["evaluation_status"] == "invalid"
+    assert invalid["risk_level"] == "UNKNOWN" and not invalid["known_address"]
+    assert invalid["screening"]["action"] == "review"
+    assert not invalid["screening"]["transaction_authorized"]
+    assert miss["record_scope"] == "live"
+    assert miss["screening"]["list_status"] == "no_match"
+    assert archived["record_scope"] == "historical_only"
+    assert miss["evaluation_status"] == archived["evaluation_status"] == "completed"
+    assert len(rpc["blocks"]) == 2
 
 
 async def test_versioned_risk_only_entry_and_uncovered_age_cannot_be_cleared(
@@ -691,7 +715,7 @@ async def test_search_uses_the_visible_score_for_page_counts_and_ordering(
     await db_session.commit()
     for params, target, expected in [
         ("min_score=70", MISS, 75),
-        ("risk_level=UNKNOWN&max_score=0", COMMUNITY, 0),
+        ("record_scope=historical_only&risk_level=UNKNOWN&max_score=0", COMMUNITY, 0),
     ]:
         response = await client.get(f"/api/v1/address/search?page_size=1&{params}")
         assert response.status_code == 200, response.text
@@ -892,6 +916,7 @@ async def test_release_switch_during_rpc_cannot_overwrite_the_new_projection(
         assert response.status_code == 200, response.text
         failed = response.json()["results"][0]
         assert failed["error_code"] == "evaluation_failed"
+        assert failed["record_scope"] == failed["evaluation_status"] == "unavailable"
         assert "release_changed" in failed["screening"]["reason_codes"]
         assert failed["screening"]["list_status"] == "unknown"
         assert failed["screening"]["action"] == "review"
