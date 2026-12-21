@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
-  EVIDENCE_SHA256, EVIDENCE_VERSION, PUBLIC_EVIDENCE_BYTES, PUBLIC_EVIDENCE_PATH,
+  EVIDENCE_SHA256, EVIDENCE_VERSION, PUBLIC_EVIDENCE_BYTES, PUBLIC_EVIDENCE_FILENAME, PUBLIC_EVIDENCE_PATH,
   PUBLIC_EVIDENCE_SHA256, RELEASE_EVIDENCE_URL, RELEASE_URL,
 } from '../lib/verification-release.mjs';
 
@@ -38,6 +38,39 @@ export async function verifyPublicEvidence(request = fetch) {
   const url = new URL(PUBLIC_EVIDENCE_PATH, 'https://fidesorigin.com');
   const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
   assert.equal(response.redirected, false, 'Public archive redirected');
+  const result = await verifyPublicBytes(response);
+  assert.equal(response.headers.get('content-disposition'),
+    `attachment; filename="${PUBLIC_EVIDENCE_FILENAME}"`, 'Unexpected evidence Content-Disposition');
+  return { ...result, filename: PUBLIC_EVIDENCE_FILENAME };
+}
+
+export async function verifyBrowserEvidence(download, base, timeoutMs = 30000) {
+  // A CDN filename can override the link's download attribute.
+  assert.equal(download.url(), new URL(PUBLIC_EVIDENCE_PATH, base).href, 'Unexpected browser download URL');
+  const filename = download.suggestedFilename();
+  assert.equal(filename, PUBLIC_EVIDENCE_FILENAME, 'Incorrect saved evidence filename');
+  // The download event fires before the body is complete. Bound the stream wait too.
+  const read = async () => {
+    const stream = await download.createReadStream();
+    assert.ok(stream, 'Browser could not read the downloaded ZIP');
+    return verifyPublicBytes(new Response(stream));
+  };
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('Evidence download timed out'));
+      void download.cancel().catch(() => {});
+    }, timeoutMs);
+  });
+  try {
+    const result = await Promise.race([read(), deadline]);
+    return { ...result, filename };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifyPublicBytes(response) {
   const result = await verifyBytes(response, PUBLIC_EVIDENCE_SHA256);
   assert.equal(result.bytes, PUBLIC_EVIDENCE_BYTES, 'Unexpected public archive size');
   return result;

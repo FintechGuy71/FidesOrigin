@@ -7,7 +7,7 @@ import {
   EVIDENCE_VERSION, PUBLIC_EVIDENCE_FILENAME, PUBLIC_EVIDENCE_PATH,
   PUBLIC_EVIDENCE_SHA256, RELEASE_EVIDENCE_URL, RELEASE_URL,
 } from '../lib/verification-release.mjs';
-import { checkEvidenceLinks, verifyEvidenceArchive, verifyPublicEvidence } from './verify-evidence.mjs';
+import { checkEvidenceLinks, verifyBrowserEvidence, verifyEvidenceArchive, verifyPublicEvidence } from './verify-evidence.mjs';
 import { readRiskCount } from './wait-production.mjs';
 import { parsePublicStats } from '../lib/public-metrics.mjs';
 import { observeReleaseRisk } from './observe-release-risk.mjs';
@@ -221,7 +221,12 @@ async function openVerification(browser, name, locale, viewport, expected, image
   const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
   assert.ok(canonical?.endsWith(locale), `${name} has incorrect canonical ${canonical}`);
   await screenshot(page, image, name === 'verification-en');
-  result.checks[name] = { visibleText: expected, metrics: result.metrics[page.url()], currentContracts: 4, canonical, dimensions };
+  const [file] = await Promise.all([
+    page.waitForEvent('download', { timeout: 30000 }),
+    siteCopy.click({ timeout: 30000 }),
+  ]);
+  const publicDownload = await verifyBrowserEvidence(file, base);
+  result.checks[name] = { visibleText: expected, metrics: result.metrics[page.url()], currentContracts: 4, canonical, dimensions, publicDownload };
   await context.close();
 }
 
