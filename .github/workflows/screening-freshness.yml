@@ -1,9 +1,11 @@
 name: Public screening freshness
 
-# CI runs the offline tests on PRs. Only the daily schedule probes public HTTP.
+# CI runs the offline tests on PRs. Independent watch events and native schedules probe public HTTP.
 # UTC 07:53 follows the 30-minute grace period. UTC 08:47 leaves 30 minutes
 # before yesterday's on-time 26-hour snapshot would expire.
 on:
+  repository_dispatch:
+    types: [screening-watch]
   schedule:
     - cron: '53 7 * * *'
     - cron: '47 8 * * *'
@@ -12,13 +14,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: public-screening-freshness
+  group: public-screening-freshness-${{ github.event_name }}-${{ github.event.schedule || github.event.client_payload.cron }}
   cancel-in-progress: false
 
 jobs:
   observe:
     if: >-
-      github.event_name == 'schedule' && github.repository == 'FintechGuy71/FidesOrigin' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'repository_dispatch' && github.event.action == 'screening-watch')) &&
+      github.repository == 'FintechGuy71/FidesOrigin' &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     # Eight 65-second deadlines, a separate archive check and setup.
@@ -41,7 +45,7 @@ jobs:
           package-manager-cache: false
       - name: Check the public release on both routes
         env:
-          SCREENING_CRON: ${{ github.event.schedule }}
+          SCREENING_CRON: ${{ github.event.schedule || github.event.client_payload.cron }}
         run: node scripts/screening-observations.cjs --watch screening-observation.json
       - name: Compare the complete public archive with the production release
         if: ${{ !cancelled() }}

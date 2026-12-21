@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/weekly-fatf.yml'
+      - 'scripts/redis-runner.cjs'
       - 'data-publisher/src/**'
       - 'data-publisher/package*.json'
       - 'data-publisher/scripts/weekly-input.ts'
@@ -23,6 +24,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/weekly-fatf.yml'
+      - 'scripts/redis-runner.cjs'
       - 'data-publisher/src/**'
       - 'data-publisher/package*.json'
       - 'data-sync/package*.json'
@@ -51,17 +53,8 @@ jobs:
   preview:
     if: github.repository == 'FintechGuy71/FidesOrigin'
     runs-on: ubuntu-latest
-    timeout-minutes: 70
-    services:
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 3s
-          --health-retries 5
+    # 75 minutes for the bounded steps plus 15 for setup, tests and archiving.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -70,6 +63,12 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      # Pull and health-check only before admission. Never replace a live lock.
+      - name: Prepare the isolated Redis lock service
+        id: redis
+        timeout-minutes: 4
+        run: node scripts/redis-runner.cjs start
+
       - name: Test the collector and batch constraints
         run: |
           cd data-publisher
@@ -103,7 +102,7 @@ jobs:
         with:
           name: weekly-preview-${{ github.run_number }}
           path: data-sync/logs/weekly-preview.json
-          retention-days: 30
+          retention-days: 35
           if-no-files-found: error
       - name: Check previous scheduled attempts for unresolved submissions
         id: history
@@ -221,3 +220,8 @@ jobs:
           path: data-sync/logs/weekly-checkpoint.json
           retention-days: 90
           if-no-files-found: error
+      - name: Stop the isolated Redis lock service
+        if: always() && steps.redis.outputs.container != ''
+        env:
+          REDIS_RUNNER_ID: ${{ steps.redis.outputs.container }}
+        run: node scripts/redis-runner.cjs stop
