@@ -169,6 +169,9 @@ export class JobScheduler {
   private async runSyncJob(type: 'full' | 'incremental', origin: 'scheduled' | 'direct'): Promise<SyncJob> {
     const jobId = type;
     const release = await this.localMutex.acquire();
+    // This gauge describes the current sync round, not the Redis backlog.
+    // Reset after taking the local mutex, even if the cluster lock then fails.
+    this.setPendingUpdates(0);
     const uniqueJobId = `${type}-${Date.now()}`;
     // [M-7 Fix] 限制单个错误消息长度，防止内存无限增长
     const MAX_ERROR_LENGTH = 500;
@@ -230,6 +233,7 @@ export class JobScheduler {
 
     logger.info(`Starting ${type} sync job`, { jobId, instanceId: config.cluster.instanceId });
 
+    let outstanding = 0;
     try {
       // Step 1: Collect data
       logger.info('Step 1: Collecting data from sources...');
@@ -324,6 +328,10 @@ export class JobScheduler {
 
       // Dry-run placeholders are successful simulations, never on-chain updates.
       const actual = results.filter(r => !r.hash.startsWith('dryrun-') || r.status !== 'success');
+      outstanding = actual.filter(r =>
+        r.status === 'pending' || (r.status === 'skipped' &&
+          ['deferred', 'skipped-lock-failed', 'skipped-backend-writing'].includes(r.hash))
+      ).length;
       job.addressesUpdated = actual.filter(r => r.status === 'success').length;
       const failures = results.filter(r => r.status === 'failed');
 
@@ -356,6 +364,7 @@ export class JobScheduler {
         error: (error as Error).stack,
       });
     } finally {
+      this.setPendingUpdates(outstanding);
       try {
         // 先释放集群锁，再唤醒本地等待者，避免下一个任务被误判为冲突。
         await this.releaseLock(type);

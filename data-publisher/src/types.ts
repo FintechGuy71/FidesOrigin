@@ -3,6 +3,10 @@ export interface RiskProfile {
   riskScore: number;      // 0-100
   tier: RiskTier;
   tags: string[];
+  /** The delta read authorized only missing tags, not a score or tier change. */
+  tagsOnly?: true;
+  /** Snapshot hint for enqueue validation only. A write always re-reads under the lock. */
+  projectedTagCount?: number;
   isSanctioned: boolean;
   source: string;
   confidence: number;     // 0-1
@@ -28,6 +32,7 @@ export interface RiskProfilePatch {
   riskScore: number;
   tier: RiskTier;
   tags?: string[];
+  tagsOnly?: true;
   isSanctioned?: boolean;
   source: string;
   confidence: number;
@@ -36,6 +41,15 @@ export interface RiskProfilePatch {
 
 /** Profile shape accepted by the on-chain write path. */
 export type PublishableProfile = RiskProfile | RiskProfilePatch;
+
+/** A delta read must include the full tag list. The public mapping omits it. */
+export interface ChainSnapshot {
+  score: number;
+  tier: number;
+  sanctioned: boolean;
+  timestamp: number;
+  tagsBytes32: string[];
+}
 
 export enum RiskTier {
   UNKNOWN = 0,
@@ -139,6 +153,8 @@ export interface RawRiskData {
 export interface TxResult {
   hash: string;
   status: 'success' | 'failed' | 'pending' | 'skipped';
+  /** A lost Redis reply does not prove that the message was rejected. */
+  queueOutcome?: 'refused' | 'unknown';
   gasUsed?: bigint;
   blockNumber?: number;
   error?: string;
