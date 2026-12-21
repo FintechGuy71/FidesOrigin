@@ -6,10 +6,11 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from sqlalchemy import update
 
 from app.controllers import public
-from app.models import AddressRisk
-from tests.test_versioned_screening import COMMUNITY, activate, manifest
+from app.models import AddressRisk, DailySyncRelease
+from tests.test_versioned_screening import COMMUNITY, HIT, REVIEW, activate, checksum, manifest
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -26,6 +27,35 @@ def archived_release(*, healthy: bool = False) -> dict[str, Any]:
         },
     )
     return data
+
+
+async def test_official_and_review_counts_follow_one_release(
+    client: AsyncClient, db_session: AsyncSession,
+) -> None:
+    release = archived_release(healthy=True)
+    members = release["members"]
+    aggregator = "0x" + "10" * 20
+    flagged = "0x" + "20" * 20
+    members[HIT]["sources"].append("openSanctions")
+    members[aggregator] = {**members[HIT], "sources": ["openSanctions"]}
+    members[flagged] = {**members[HIT], "sources": ["ofac"], "review": True}
+    release["sources"]["ofac"].update(count=2, digest=checksum(sorted([HIT, flagged])))
+    release["sources"]["openSanctions"].update(
+        count=3, digest=checksum(sorted([HIT, aggregator, REVIEW])),
+    )
+    await activate(db_session, release)
+
+    response = await client.get("/api/v1/public/stats?methodology=sepolia-attributed-v2")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["risk_addresses_total"] == data["sanctions_addresses"] == 4
+    assert data["official_list_addresses"] == 1
+    # Aggregator only, explicitly flagged member and not-yet-scored candidate.
+    assert data["review_required_addresses"] == 3
+    assert data["risk_addresses_high"] == 3
+    legacy = (await client.get("/api/v1/public/stats")).json()
+    assert legacy["risk_addresses_total"] == 4
+    assert "official_list_addresses" not in legacy
 
 
 @pytest.mark.noauth
@@ -98,11 +128,16 @@ async def test_only_supported_sources_are_counted_once(
         "updated_at": "2024-02-28T16:32:49Z", "checked_at": data_set["community"]["observed_at"],
         "sha256": sha256(COMMUNITY.encode()).hexdigest(),
     }
-    assert "0x" not in response.text
+    assert data["data_version"] == checksum(data_set)
+    assert data["block_number"] == 188
+    assert data["root"] == data_set["root"]
+    for address in (HIT, REVIEW, COMMUNITY, "0x" + "aa" * 20):
+        assert address not in response.text
     legacy = (await client.get("/api/v1/public/stats")).json()
     assert legacy["methodology"] == "sepolia-tagged-v1"
     assert legacy["risk_addresses_total"] == 2 and legacy["phishing_addresses"] == 0
     assert "archive" not in legacy
+    assert "root" not in legacy and "data_version" not in legacy and "block_number" not in legacy
 
 
 async def test_do_not_forward_unexpected_cache_fields(
@@ -131,3 +166,17 @@ async def test_do_not_forward_unexpected_cache_fields(
     assert (await client.get(url)).json()["archive"] == first["archive"]
     cache.value["sources"] = {**first["sources"], "private": True}
     assert (await client.get(url)).json()["sources"] == first["sources"]
+    for field, invalid in (
+        ("official_list_addresses", 2),
+        ("review_required_addresses", None),
+        ("root", "0x" + "00" * 32),
+        ("data_version", "f" * 64),
+        ("data_version", "bad version"),
+        ("block_number", 0),
+    ):
+        cache.value[field] = invalid
+        assert (await client.get(url)).json()[field] == first[field]
+    # A still-warm response cannot stand in for a withdrawn release.
+    await db_session.execute(update(DailySyncRelease).values(status="superseded"))
+    await db_session.commit()
+    assert (await client.get(url)).status_code == 503

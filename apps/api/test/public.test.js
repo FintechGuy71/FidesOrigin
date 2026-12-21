@@ -69,6 +69,46 @@ test('public statistics keep historical addresses separate and preserve expired 
   assert.equal(fetchMock.mock.calls[0].arguments[0], 'https://backend.example.com/api/v1/public/stats?methodology=sepolia-attributed-v2');
 });
 
+test('statistics relay a consistent official/review partition and proof of the same release', async t => {
+  const file = require.resolve('../lib/public/stats');
+  delete require.cache[file];
+  const stats = require(file);
+  const current = {
+    ...statsExample, official_list_addresses: 3, review_required_addresses: 1,
+    data_version: 'ab'.repeat(32), block_number: 188, root: '0x' + '39'.repeat(32),
+  };
+  const req = request('GET');
+  req.socket.remoteAddress = '192.0.2.13';
+  let payload;
+  t.mock.method(global, 'fetch', async () => Response.json(payload));
+  for (const changes of [
+    { review_required_addresses: undefined },
+    { official_list_addresses: null },
+    { review_required_addresses: 0 },
+    { official_list_addresses: 2.5, review_required_addresses: 1.5 },
+    { official_list_addresses: 5, review_required_addresses: -1 },
+    { sources: { ...statsExample.sources, ofac: 1, uksl: 1 } },
+    { data_version: undefined },
+    { block_number: null },
+    { block_number: '188' },
+    { block_number: 0 },
+    { root: '0x' + '0'.repeat(64) },
+    { data_version: 'private' },
+    { data_version: '0'.repeat(64) },
+  ]) {
+    payload = { ...current, ...changes };
+    const rejected = response();
+    await stats(req, rejected);
+    assert.equal(rejected.statusCode, 502);
+    assert.equal(rejected.headers['cache-control'], 'no-store');
+  }
+  payload = { ...current, private: 'not public' };
+  const res = response();
+  await stats(req, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, current);
+});
+
 test('the gateway rejects stale statistics contracts and archive rows presented as active', async t => {
   const file = require.resolve('../lib/public/stats');
   delete require.cache[file];

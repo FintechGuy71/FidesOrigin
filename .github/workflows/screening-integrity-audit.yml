@@ -33,10 +33,12 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/screening-integrity-audit.yml
+            /apps/api/lib/decision.js
+            /apps/api/lib/record-scope.js
             /data-sync/package-lock.json
             /data-sync/package.json
             /data-sync/scripts/audit-screening-integrity.js
-            /data-sync/scripts/remove-unmatched-risk-rows.js
+            /data-sync/src/riskVisibility.js
             /data-sync/src/dailyRelease.js
             /data-sync/src/sepoliaRead.js
             /data-sync/test/screening-integrity-audit.test.js

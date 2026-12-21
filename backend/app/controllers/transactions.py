@@ -17,7 +17,7 @@ from app.schemas import (
     TransactionResponse,
     TransactionRiskResponse,
 )
-from app.services.risk_engine_service import RiskEngineService, RiskListStrategy
+from app.services.risk_engine_service import RiskEngineService
 from app.validators import validate_address, validate_chain, validate_tx_hash
 
 logger = get_logger(__name__)
@@ -35,6 +35,7 @@ router = APIRouter(prefix="/api/v1/transaction", tags=["交易监控"])
         400: {"model": ErrorResponse, "description": "交易哈希格式错误"},
         401: {"model": ErrorResponse, "description": "未授权"},
         404: {"model": ErrorResponse, "description": "交易未找到"},
+        409: {"model": ErrorResponse, "description": "关联地址记录或筛查版本冲突"},
         429: {"model": ErrorResponse, "description": "请求过于频繁"},
         500: {"model": ErrorResponse, "description": "服务器内部错误"},
     }
@@ -65,9 +66,9 @@ async def get_transaction_risk(
             addr = indicator.get("address")
             if addr:
                 addr_repo = get_container().get_address_repository(db)
-                addr_risk = await addr_repo.get_by_address(addr, chain)
+                addr_risk = await addr_repo.get_visible_by_address(addr, chain)
                 if addr_risk:
-                    related_addresses.append(RiskListStrategy.visible_record(addr_risk))
+                    related_addresses.append(addr_risk)
 
     # 生成分析摘要
     indicators = analysis.get("indicators", [])

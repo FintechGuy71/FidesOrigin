@@ -6,9 +6,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import and_, case, cast, func, or_, select, update
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select, true, update
+from sqlalchemy.exc import IntegrityError, MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictException, NotFoundException, ValidationException
@@ -23,10 +22,19 @@ from app.models import (
     RiskLevel,
     RiskStatus,
 )
-from app.schemas import RiskFactor
+from app.repositories.address_projection import RecordScope, present_record, project_records
+from app.schemas import AddressRiskResponse, RiskFactor
 
 logger = get_logger(__name__)
-ARCHIVE_SOURCES = ("SCAM_SNIFFER", "SCAM_SNIFFER_STATIC")
+
+
+class AddressRecordConflict(ConflictException):
+    """Two physical rows claim one address on the same chain."""
+
+    reason = "address_record_conflict"
+
+    def __init__(self) -> None:
+        super().__init__("Conflicting address records require review", {"reason": self.reason})
 
 
 def _normalize_address(address: str) -> str:
@@ -72,12 +80,15 @@ class AddressRepository:
         """根据地址获取风险记录"""
         address = _normalize_address(address)
         result = await self.db.execute(
-            select(AddressRisk).where(
-                AddressRisk.address == address,
-                AddressRisk.chain == chain
-            )
+            select(AddressRisk)
+            .where(func.lower(AddressRisk.address) == address, AddressRisk.chain == chain)
+            .limit(2)
+            .execution_options(populate_existing=True)
         )
-        return result.scalar_one_or_none()
+        try:
+            return result.scalar_one_or_none()
+        except MultipleResultsFound as exc:
+            raise AddressRecordConflict() from exc
 
     async def get_by_id(self, risk_id: UUID) -> AddressRisk | None:
         """根据 ID 获取风险记录"""
@@ -228,6 +239,30 @@ class AddressRepository:
 
     # ==================== 搜索 ====================
 
+    async def get_visible_by_address(
+        self, address: str, chain: str = "ethereum"
+    ) -> AddressRiskResponse | None:
+        """Use the same source and score projection as paged search, without hiding history."""
+        visible = await project_records(
+            self.db, address=_normalize_address(address), chain=chain
+        )
+        result = await self.db.execute(
+            select(
+                AddressRisk, visible.c.scope, visible.c.imported, visible.c.score,
+                visible.c.level, visible.c.conflict,
+            )
+            .join(visible, AddressRisk.id == visible.c.id)
+            .limit(2)
+            .execution_options(populate_existing=True)
+        )
+        rows = result.all()
+        if not rows:
+            return None
+        if len(rows) > 1 or rows[0].conflict:
+            raise AddressRecordConflict()
+        record, scope, imported, score, level, _ = rows[0]
+        return present_record(record, scope, imported, score, level)
+
     async def search(
         self,
         query: str | None = None,
@@ -235,86 +270,48 @@ class AddressRepository:
         min_score: float = 0.0,
         max_score: float = 100.0,
         page: int = 1,
-        page_size: int = 20
-    ) -> tuple[int, list[AddressRisk]]:
-        """
-        搜索地址风险记录
-
-        Returns:
-            (总数, 记录列表)
-        """
-        # Apply the same legacy projection as the response before counting,
-        # filtering and paginating. Never write the adjusted score to the row.
-        tags = cast(AddressRisk.tags, JSONB)
-        factors = cast(AddressRisk.risk_factors, JSONB)
-        archive_only = and_(
-            AddressRisk.risk_score == 75,
-            func.coalesce(AddressRisk.report_count, 0) == 0,
-            or_(*(tags.contains([source]) for source in ARCHIVE_SOURCES)),
-            tags.contained_by([*ARCHIVE_SOURCES, "scam"]),
-            or_(
-                factors.is_(None), factors == JSONB.NULL, factors == [],
-                and_(factors[0]["name"].astext == "scam_list", factors[1].is_(None)),
-            ),
+        page_size: int = 20,
+        record_scope: RecordScope = "live",
+    ) -> tuple[int, list[AddressRiskResponse]]:
+        """Count and page the same snapshot, including pages beyond the last result."""
+        visible = await project_records(self.db, prefix=query)
+        matching = select(visible).where(
+            visible.c.scope == record_scope, visible.c.score.between(min_score, max_score)
         )
-        score = case((archive_only, 0), else_=AddressRisk.risk_score)
-        unmatched = and_(
-            func.coalesce(AddressRisk.risk_score, 0) == 0,
-            func.upper(func.coalesce(AddressRisk.risk_level, "")) == "UNKNOWN",
-            func.upper(func.coalesce(AddressRisk.status, "")) == "PENDING",
-            func.coalesce(AddressRisk.report_count, 0) == 0,
-            AddressRisk.first_seen_at.is_(None),
-            or_(tags.is_(None), tags == JSONB.NULL, tags == []),
-            or_(factors.is_(None), factors == JSONB.NULL, factors == []),
-            ~select(AddressReport.id).where(
-                AddressReport.chain == AddressRisk.chain,
-                func.lower(AddressReport.address) == func.lower(AddressRisk.address),
-            ).exists(),
-            ~select(RiskEvent.id).where(
-                func.lower(RiskEvent.address) == func.lower(AddressRisk.address),
-            ).exists(),
-        )
-        base_query = select(AddressRisk).where(
-            ~unmatched,
-            score >= min_score,
-            score <= max_score,
-        )
-
-        if query:
-            # [P2-005 FIX] 前缀匹配利用索引，query 参数已做 LIKE 通配符转义
-            safe_query = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            pattern = f"{safe_query}%"
-            base_query = base_query.where(
-                AddressRisk.address.ilike(pattern, escape="\\")
-            )
-
         if risk_level:
             try:
-                level = RiskLevel(risk_level.upper())  # [AUDIT FIX 2026-09-18 R3-M2] 枚举值为大写
-                visible_level = case((archive_only, RiskLevel.UNKNOWN.value), else_=AddressRisk.risk_level)
-                base_query = base_query.where(visible_level == level.value)
+                level = RiskLevel(risk_level.upper())
             except ValueError as exc:
-                # [H-3 Fix] 无效的风险等级不再静默忽略，而是抛出验证异常
                 raise ValidationException(
                     message=f"Invalid risk_level: '{risk_level}'. "
-                            f"Allowed values: {', '.join(level.value for level in RiskLevel)}"
+                    f"Allowed values: {', '.join(level.value for level in RiskLevel)}"
                 ) from exc
-
-        # 获取总数
-        count_query = select(func.count()).select_from(base_query.subquery())
-        total_result = await self.db.execute(count_query)
-        total = total_result.scalar() or 0
-
-        # 分页
-        offset = (page - 1) * page_size
-        result = await self.db.execute(
-            base_query.order_by(score.desc(), AddressRisk.id)
-            .offset(offset)
+            matching = matching.where(visible.c.level == level.value)
+        rows = matching.cte("matching")
+        count = select(func.count().label("total")).select_from(rows).subquery()
+        window = (
+            select(rows)
+            .order_by(rows.c.score.desc(), rows.c.id)
+            .offset((page - 1) * page_size)
             .limit(page_size)
+            .subquery()
         )
-        items = result.scalars().all()
-
-        return total, list(items)
+        result = await self.db.execute(
+            select(
+                count.c.total, AddressRisk, window.c.imported, window.c.score,
+                window.c.level, window.c.conflict,
+            )
+            .select_from(
+                count.outerjoin(window, true()).outerjoin(AddressRisk, AddressRisk.id == window.c.id)
+            )
+            .order_by(window.c.score.desc(), window.c.id)
+            .execution_options(populate_existing=True)
+        )
+        page_rows = result.all()
+        return page_rows[0][0], [
+            present_record(row, record_scope, imported, score, level, conflict=conflict)
+            for _, row, imported, score, level, conflict in page_rows if row is not None
+        ]
 
     # ==================== 举报 ====================
 

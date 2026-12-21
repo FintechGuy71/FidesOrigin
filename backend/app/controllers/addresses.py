@@ -112,6 +112,7 @@ async def batch_check_addresses(
         400: {"model": ErrorResponse, "description": "地址格式错误"},
         401: {"model": ErrorResponse, "description": "未授权"},
         404: {"model": ErrorResponse, "description": "地址未找到"},
+        409: {"model": ErrorResponse, "description": "地址记录冲突，或筛查期间版本或规则发生变化"},
         429: {"model": ErrorResponse, "description": "请求过于频繁"},
         500: {"model": ErrorResponse, "description": "服务器内部错误"},
     }
@@ -146,9 +147,8 @@ async def get_address_risk(
         operation=operation, principal=_current_user,
     )
 
-    # 获取风险记录（刚创建/更新的）
     repo = get_container().get_address_repository(db)
-    address_risk = await repo.get_by_address(address, chain)
+    address_risk = await repo.get_visible_by_address(address, chain)
 
     if not address_risk:
         # An unmatched lookup is a valid screening answer, not a risk record.
@@ -182,9 +182,7 @@ async def get_address_risk(
     # 获取最近风险事件
     recent_events = await repo.get_recent_events(address, chain=chain, limit=5)
 
-    if address_risk.status is None:
-        raise RuntimeError("Stored address risk is missing its status")
-    tags = RiskListStrategy.visible_tags(address_risk.tags)
+    tags = address_risk.tags
     return AddressRiskDetailResponse(
         id=address_risk.id,
         address=address_risk.address,
@@ -342,6 +340,9 @@ async def search_addresses(
     risk_level: str | None = Query(default=None, description="风险等级过滤"),
     min_score: float = Query(default=0.0, ge=0, le=100, description="最小风险评分"),
     max_score: float = Query(default=100.0, ge=0, le=100, description="最大风险评分"),
+    record_scope: Literal["live", "historical_only"] = Query(
+        default="live", description="默认仅返回当前记录。历史档案须明确指定 historical_only。"
+    ),
     # [AUDIT FIX 2026-12-08] page 加上限：原先只有 ge=1，offset=(page-1)*page_size
     # 可任意大，单条查询即可让数据库扫描并丢弃海量行（深分页 DoS）。
     page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
@@ -363,6 +364,7 @@ async def search_addresses(
         risk_level=risk_level,
         min_score=min_score,
         max_score=max_score,
+        record_scope=record_scope,
         page=page,
         page_size=page_size
     )
@@ -374,7 +376,7 @@ async def search_addresses(
         page=page,
         page_size=page_size,
         pages=pages,
-        items=[RiskListStrategy.visible_record(item) for item in items]
+        items=items
     )
 
 
