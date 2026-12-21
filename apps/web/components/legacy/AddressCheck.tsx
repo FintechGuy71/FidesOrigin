@@ -1,14 +1,19 @@
 'use client';
 
-import { StudioImage } from "@/components/art/StudioImage";
-import { useEffect, useState, useRef } from 'react';
+import { StudioImage } from '@/components/art/StudioImage';
+import { useEffect, useState } from 'react';
 import { useHydrationReady } from '@/lib/useHydrationReady';
 import type { Dict } from '@/i18n/dictionaries/en';
 import type { Locale } from '@/i18n/locales';
-import ScreeningEvidence from '@/components/ScreeningEvidence';
-import { fetchPublicRisk, isScreeningAddress, type Screening } from '@/lib/risk-check';
+import ScreeningEvidence, { ScreeningNotice } from '@/components/ScreeningEvidence';
+import { useScreeningQuery } from '@/lib/useScreeningQuery';
+import type { PublicRisk } from '@/lib/risk-check';
 import { formatRiskTags, getRiskBadgeKind, riskFactorLabel } from '@/lib/risk-presentation';
-import { FIDES_COMPLIANCE_ADDRESS, SEPOLIA_CHAIN_ID, SUBGRAPH_URL as defaultSubgraph } from '@/lib/deployment';
+import {
+  FIDES_COMPLIANCE_ADDRESS,
+  SEPOLIA_CHAIN_ID,
+  SUBGRAPH_URL as defaultSubgraph,
+} from '@/lib/deployment';
 
 const AC_CSS = `
 .ac-hero { padding: 140px 0 60px; text-align: center; }
@@ -48,11 +53,6 @@ const AC_CSS = `
    本块经 <style precedence="legacy-page"> 注入，位置晚于全部外链 CSS，
    会静默覆盖 Tailwind 的 spin（含 transform 关键帧）。 */
 @keyframes ac-spin { to { transform: rotate(360deg); } }
-/* z-index 改用 --z-toast(300)：原裸数字 1000 高于 --z-modal(500)，
-   toast 会盖住任何模态框。基础 display:none 同样是不可达分支。 */
-.toast { position: fixed; top: 80px; left: 50%; transform: translateX(-50%); padding: 12px 20px; border-radius: var(--radius-md); font-size: 0.9rem; z-index: var(--z-toast); max-width: 90%; }
-.toast-error { background: var(--danger-dim); color: var(--danger); border: 1px solid var(--danger-dim); }
-.toast-info { background: var(--warning-dim); color: var(--warning); border: 1px solid var(--warning-dim); }
 `;
 
 const SUBGRAPH_URL =
@@ -62,27 +62,92 @@ const SUBGRAPH_URL =
 
 type D = Dict['addressCheck'];
 
-type SubgraphRiskProfile = {
-  id: string;
-  riskScore: number;
-  tier: string;
-  isSanctioned: boolean;
-  tags?: string[];
-};
+async function fetchSubgraphRisk(address: string, signal: AbortSignal): Promise<PublicRisk | null> {
+  if (!SUBGRAPH_URL || signal.aborted) return null;
+  const query = `query GetRiskProfile($id: String!) {
+    riskProfile(id: $id) { id riskScore tier isSanctioned tags }
+  }`;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, 5000);
+  try {
+    const res = await fetch(SUBGRAPH_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: { id: address } }),
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const profile = data.data?.riskProfile;
+    // GraphQL serializes BigInt as a decimal string.
+    if (
+      data.errors?.length ||
+      !profile ||
+      profile.id?.toLowerCase() !== address ||
+      !/^\d{1,3}$/.test(String(profile.riskScore)) ||
+      Number(profile.riskScore) > 100 ||
+      typeof profile.tier !== 'string' ||
+      typeof profile.isSanctioned !== 'boolean' ||
+      !Array.isArray(profile.tags) ||
+      !profile.tags.every((tag: unknown) => typeof tag === 'string')
+    )
+      return null;
+    const score = Number(profile.riskScore);
+    const tier = profile.tier.toUpperCase();
+    // Index data is unconfirmed. Preserve risk signals but never assert low risk.
+    const kind = getRiskBadgeKind(tier, score, profile.isSanctioned);
+    return {
+      address,
+      risk_score: score,
+      risk_level:
+        kind === 'high'
+          ? tier === 'CRITICAL'
+            ? 'CRITICAL'
+            : 'HIGH'
+          : kind === 'medium'
+            ? 'MEDIUM'
+            : 'UNKNOWN',
+      tags: profile.tags,
+      risk_factors: [],
+    };
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', abort);
+  }
+}
 
-type Result = {
-  badgeClass: 'risk-black' | 'risk-grey' | 'risk-safe';
-  badgeIcon: 'high' | 'medium' | 'low' | null;
-  badgeText: string;
-  address: string;
-  score: string;
-  tier: string;
-  source: string;
-  tags: string;
-  factors: string;
-  screening?: Screening;
-  unconfirmed?: boolean;
-};
+function presentRisk(data: PublicRisk, unconfirmed: boolean, dict: D, lang: Locale) {
+  const kind = getRiskBadgeKind(data.risk_level);
+  const labels = {
+    high: data.risk_level === 'CRITICAL' ? dict.criticalRisk : dict.highRisk,
+    medium: dict.mediumRisk,
+    low: dict.lowRisk,
+    unknown:
+      data.known_address === false &&
+      !data.risk_factors.length &&
+      !data.tags.length &&
+      !data.screening?.reason_codes.length &&
+      (!data.screening || data.screening.list_status === 'no_match')
+        ? dict.notInDatabase
+        : dict.unknown,
+  };
+  return {
+    badgeClass: kind === 'high' ? 'risk-black' : kind === 'low' ? 'risk-safe' : 'risk-grey',
+    badgeIcon: kind === 'unknown' ? null : kind,
+    badgeText: labels[kind],
+    address: data.address,
+    score: String(data.risk_score),
+    tier: data.risk_level,
+    screening: data.screening,
+    unconfirmed,
+    source: unconfirmed ? dict.subgraphSource : dict.backendSource,
+    tags: formatRiskTags(lang, data.tags),
+    factors: data.risk_factors.map((f) => riskFactorLabel(lang, f)).join(', ') || '—',
+  };
+}
 
 /* 风险徽章图标。原先用 ⚠️ / ⚡ / ✅ 三个 emoji 前缀，它们由平台 emoji 字体渲染，
    完全不受 color 影响——徽章的 --danger / --success 语义色因此对图标失效，且
@@ -96,7 +161,15 @@ const BADGE_ICONS = {
 
 function BadgeIcon({ kind }: { kind: 'high' | 'medium' | 'low' }) {
   return (
-    <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+    <svg
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
       <path strokeLinecap="round" strokeLinejoin="round" d={BADGE_ICONS[kind]} />
     </svg>
   );
@@ -104,7 +177,12 @@ function BadgeIcon({ kind }: { kind: 'high' | 'medium' | 'low' }) {
 
 export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) {
   const [statsPending, setStatsPending] = useState(true);
-  const [stats, setStats] = useState<{ total: string; allowed: string; black: string; grey: string }>({
+  const [stats, setStats] = useState<{
+    total: string;
+    allowed: string;
+    black: string;
+    grey: string;
+  }>({
     total: '—',
     allowed: '—',
     black: '—',
@@ -112,26 +190,18 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
   });
   const [input, setInput] = useState('');
   const ready = useHydrationReady();
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<Result | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: 'error' | 'info' } | null>(null);
-
-  /* [AUDIT FIX 2026-09-17 R1-016] toast 定时器句柄：原实现不保存句柄，
-     连续两次 toast 时第一个定时器会提前清掉第二条；卸载后仍触发 setState。 */
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const queryInFlight = useRef(false);
-
-  const showToast = (message: string, type: 'error' | 'info' = 'error') => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ message, type });
-    toastTimer.current = setTimeout(() => setToast(null), 5000);
+  const {
+    query,
+    pending: loading,
+    submit,
+    reset,
+    notice,
+  } = useScreeningQuery(lang, fetchSubgraphRisk);
+  const result =
+    query.kind === 'done' ? presentRisk(query.result, query.unconfirmed, dict, lang) : null;
+  const checkAddress = () => {
+    if (ready) void submit(input.trim().toLowerCase());
   };
-
-  useEffect(() => {
-    return () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    };
-  }, []);
 
   // Auxiliary stats are independent of the shared hydration-ready control gate.
   useEffect(() => {
@@ -163,8 +233,19 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
       if (data.data && data.data.protocolStats) {
         const s = data.data.protocolStats;
         // All four counts come from protocol checks, never from registry size.
-        const fields = [s.totalComplianceChecks, s.totalAllowed, s.totalBlocked, s.totalFlagged, s.totalHeld];
-        if (!fields.every(value => /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)))) return;
+        const fields = [
+          s.totalComplianceChecks,
+          s.totalAllowed,
+          s.totalBlocked,
+          s.totalFlagged,
+          s.totalHeld,
+        ];
+        if (
+          !fields.every(
+            (value) => /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value))
+          )
+        )
+          return;
         const [total, allowed, black, flagged, held] = fields.map(Number);
         const grey = flagged + held;
         setStats({
@@ -181,117 +262,6 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
     }
   };
 
-  const fetchSubgraphRisk = async (address: string): Promise<SubgraphRiskProfile | null> => {
-    if (!SUBGRAPH_URL) return null;
-    // [MEDIUM-4 FIX] GraphQL variables instead of string interpolation
-    const query = `query GetRiskProfile($id: String!) {
-      riskProfile(id: $id) { id riskScore tier isSanctioned tags }
-    }`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch(SUBGRAPH_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, variables: { id: address.toLowerCase() } }),
-        signal: controller.signal,
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      const profile = data.data?.riskProfile;
-      // GraphQL serializes BigInt as a decimal string.
-      if (data.errors?.length || !profile || profile.id?.toLowerCase() !== address ||
-          !/^\d{1,3}$/.test(String(profile.riskScore)) || Number(profile.riskScore) > 100 ||
-          typeof profile.tier !== 'string' || typeof profile.isSanctioned !== 'boolean' ||
-          !Array.isArray(profile.tags) || !profile.tags.every((tag: unknown) => typeof tag === 'string')) return null;
-      return { ...profile, riskScore: Number(profile.riskScore) };
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  };
-
-  const checkAddress = async () => {
-    /* [AUDIT FIX 2026-09-17 R1-017] 重入守卫：按钮有 disabled={loading}，但
-       输入框 Enter（onKeyDown）不检查 loading → 可并发发起查询，慢的旧响应
-       后到会覆盖新结果。 */
-    if (queryInFlight.current) return;
-    const value = input.trim().toLowerCase();
-
-    if (!isScreeningAddress(value)) {
-      setResult({
-        badgeClass: 'risk-grey',
-        badgeIcon: null,
-        badgeText: dict.invalidAddress,
-        address: '-',
-        score: '-',
-        tier: '-',
-        source: '-',
-        tags: '-',
-        factors: '-',
-      });
-      return;
-    }
-
-    queryInFlight.current = true;
-    setLoading(true);
-    setResult({
-      badgeClass: 'risk-grey',
-      badgeIcon: null,
-      badgeText: dict.checking,
-      address: value,
-      score: '-',
-      tier: '-',
-      source: '-',
-      tags: '-',
-      factors: '-',
-    });
-
-    try {
-      const api = await fetchPublicRisk(value, lang, 8_000);
-      const profile = api ? null : await fetchSubgraphRisk(value);
-      if (!api && !profile) {
-        showToast(dict.backendUnavailable, 'info');
-        setResult({
-          badgeClass: 'risk-grey', badgeIcon: null, badgeText: dict.unavailable,
-          address: value, score: '—', tier: '—', source: '—', tags: '—', factors: '—',
-        });
-        return;
-      }
-
-      const level = api?.risk_level ?? profile!.tier.toUpperCase();
-      const score = api?.risk_score ?? profile!.riskScore;
-      // An index result alone cannot establish freshness or a current list decision.
-      const badge = getRiskBadgeKind(level, profile?.riskScore, profile?.isSanctioned);
-      const kind = profile && badge === 'low' ? 'unknown' : badge;
-      const labels = {
-        high: level === 'CRITICAL' ? dict.criticalRisk : dict.highRisk,
-        medium: dict.mediumRisk,
-        low: dict.lowRisk,
-        unknown: api?.known_address === false && !api.risk_factors.length && !api.tags.length &&
-          !api.screening?.reason_codes.length && (!api.screening || api.screening.list_status === 'no_match')
-          ? dict.notInDatabase : dict.unknown,
-      };
-      setResult({
-        badgeClass: kind === 'high' ? 'risk-black' : kind === 'low' ? 'risk-safe' : 'risk-grey',
-        badgeIcon: kind === 'unknown' ? null : kind,
-        badgeText: labels[kind],
-        address: value,
-        score: String(score),
-        tier: profile && kind === 'unknown' ? 'UNKNOWN' : level,
-        screening: api?.screening,
-        unconfirmed: Boolean(profile),
-        source: api ? dict.backendSource : dict.subgraphSource,
-        tags: formatRiskTags(lang, api?.tags ?? profile?.tags ?? []),
-        factors: api?.risk_factors.map(f => riskFactorLabel(lang, f)).join(', ') || '—',
-      });
-    } finally {
-      queryInFlight.current = false;
-      setLoading(false);
-    }
-  };
-
   return (
     <>
       <style
@@ -300,12 +270,18 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
       />
       <section className="ac-hero fio-page-hero">
         <div className="container">
-          <div className="page-study"><StudioImage subject="check" compact priority /></div>
+          <div className="page-study">
+            <StudioImage subject="check" compact priority />
+          </div>
           <p className="micro">{dict.micro}</p>
           {/* 强调词取 title 的结尾一段，与 RWA / Smart Wallet 等页「领域 + 能力」的
               重音规则一致。用后缀定位而不是另设 titleMain：拉丁语种需要在强调词
               前保留一个空格、CJK 不需要，而手写的尾随空格太容易在编辑中丢失。 */}
-          <h1 className="display">{dict.title.slice(0, dict.title.length - dict.titleAccent.length)}<wbr /><span>{dict.titleAccent}</span></h1>
+          <h1 className="display">
+            {dict.title.slice(0, dict.title.length - dict.titleAccent.length)}
+            <wbr />
+            <span>{dict.titleAccent}</span>
+          </h1>
           <p className="lead">{dict.lead}</p>
         </div>
       </section>
@@ -313,18 +289,15 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
       <section className="section" style={{ paddingTop: '0' }}>
         <div className="container" style={{ maxWidth: '800px' }}>
           {/* [R11-M9] 数据源背书带：工具页信任前置 */}
-          <div className="ac-sources">
-            {dict.sourcesLabel} · OFAC · UKSL · OpenSanctions
-          </div>
+          <div className="ac-sources">{dict.sourcesLabel} · OFAC · UKSL · OpenSanctions</div>
 
-          <div className="ac-search" aria-busy={!ready}>
+          <div className="ac-search" aria-busy={!ready || loading}>
             <input
               type="text"
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);
-                setResult(null);
-                setToast(null);
+                reset();
               }}
               readOnly={loading}
               onKeyDown={(e) => {
@@ -348,39 +321,55 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
             </button>
           </div>
 
-          {result && (
+          {query.kind !== 'idle' && (
             <div className="ac-result show" role="status" aria-live="polite">
-              <div style={{ textAlign: 'center', marginBottom: '20px' }}>
-                <div className={`risk-badge ${result.badgeClass}`}>
-                  {result.badgeIcon && <BadgeIcon kind={result.badgeIcon} />}
-                  {result.badgeText}
-                </div>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.addressLabel}</span>
-                <span className="detail-value">{result.address}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.scoreLabel}</span>
-                <span className="detail-value">{result.score}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.tierLabel}</span>
-                <span className="detail-value">{result.tier}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.sourceLabel}</span>
-                <span className="detail-value">{result.source}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.tagsLabel}</span>
-                <span className="detail-value">{result.tags}</span>
-              </div>
-              <div className="detail-row">
-                <span className="detail-label">{dict.factorsLabel}</span>
-                <span className="detail-value">{result.factors}</span>
-              </div>
-              <ScreeningEvidence lang={lang} screening={result.screening} unconfirmed={result.unconfirmed} />
+              {notice && <ScreeningNotice lang={lang} status={notice} onCancel={reset} />}
+              {loading && !notice && dict.checking}
+              {query.kind === 'invalid' && dict.invalidAddress}
+              {query.kind === 'error' && (
+                <>
+                  {dict.unavailable} · {dict.backendUnavailable}
+                </>
+              )}
+              {result && (
+                <>
+                  <div style={{ textAlign: 'center', marginBottom: '20px' }}>
+                    <div className={`risk-badge ${result.badgeClass}`}>
+                      {result.badgeIcon && <BadgeIcon kind={result.badgeIcon} />}
+                      {result.badgeText}
+                    </div>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.addressLabel}</span>
+                    <span className="detail-value">{result.address}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.scoreLabel}</span>
+                    <span className="detail-value">{result.score}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.tierLabel}</span>
+                    <span className="detail-value">{result.tier}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.sourceLabel}</span>
+                    <span className="detail-value">{result.source}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.tagsLabel}</span>
+                    <span className="detail-value">{result.tags}</span>
+                  </div>
+                  <div className="detail-row">
+                    <span className="detail-label">{dict.factorsLabel}</span>
+                    <span className="detail-value">{result.factors}</span>
+                  </div>
+                  <ScreeningEvidence
+                    lang={lang}
+                    screening={result.screening}
+                    unconfirmed={result.unconfirmed}
+                  />
+                </>
+              )}
             </div>
           )}
 
@@ -401,7 +390,11 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
               role="status"
               style={{ fontSize: '0.85rem', color: 'var(--p-on-dark)' }}
             ></p>
-            <div className="compliance-result" id="compliance-result" style={{ display: 'none', flexDirection: 'column' }}>
+            <div
+              className="compliance-result"
+              id="compliance-result"
+              style={{ display: 'none', flexDirection: 'column' }}
+            >
               <div id="compliance-status"></div>
               <div id="compliance-details" style={{ marginTop: '12px' }}></div>
             </div>
@@ -409,7 +402,13 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
 
           {/* Reserve the final count sizes even when the subgraph is unavailable. */}
           <div className="ac-summary" data-empty={stats.total === '—' ? '' : undefined}>
-            <p role="status">{statsPending ? dict.statsLoading : stats.total === '—' ? dict.statsUnavailable : dict.statsTitle}</p>
+            <p role="status">
+              {statsPending
+                ? dict.statsLoading
+                : stats.total === '—'
+                  ? dict.statsUnavailable
+                  : dict.statsTitle}
+            </p>
             <div className="ac-stats">
               <div className="ac-stat-box">
                 <div className="num">{stats.total}</div>
@@ -431,12 +430,6 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
           </div>
         </div>
       </section>
-
-      {toast && (
-        <div className={`toast toast-${toast.type} show`} role="status">
-          {toast.message}
-        </div>
-      )}
     </>
   );
 }

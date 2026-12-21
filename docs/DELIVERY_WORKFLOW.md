@@ -90,7 +90,7 @@ pnpm --filter=subgraph build
 | 边界 | 通过条件 | 异常定位 |
 |---|---|---|
 | 域名到页面 | [首页](https://fidesorigin.com/)、四语首页和验证中心可见，资源完整，www 的最终落点正确 | 对比域名与网关直连。HTTP 402 时保留平台错误码，检查团队订阅、预算与未结发票。READY 只表示构建状态 |
-| 业务统计 | [官网统计](https://fidesorigin.com/api/v1/public/stats)与[网关统计](https://fidesorigin-api.vercel.app/v1/public/stats)的总数、生成时间合理。两端同查 `onchain-profiles` | 记录首访和缓存命中耗时。跨缓存窗口先核时间，禁止把异常响应或缺字段转换成 0 |
+| 业务统计 | [官网统计](https://fidesorigin.com/api/v1/public/stats)与[网关统计](https://api.fidesorigin.com/v1/public/stats)的总数、生成时间合理。两端同查 `onchain-profiles` | 记录首访和缓存命中耗时。跨缓存窗口先核时间，禁止把异常响应或缺字段转换成 0 |
 | 后台 | [健康](https://fidesorigin-backend.onrender.com/health)为 healthy，[就绪](https://fidesorigin-backend.onrender.com/ready)为 ready，数据库样本时间与同步批次吻合 | 就绪端点实际检查 Redis。结合 Render 日志区分验证页、服务启动、网关超时与数据库故障 |
 | 页面业务 | 四语验证页链接和版本相同，证据 ZIP 可以下载且摘要匹配；公开查询返回预期结果 | 最新网站标签可能没有附件。同步修改[证据版本和摘要](../apps/web/lib/verification-release.mjs)，核对发布说明和实际下载。旧版归档仅代表对应版本 |
 

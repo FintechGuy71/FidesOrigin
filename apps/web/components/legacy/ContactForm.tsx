@@ -21,6 +21,7 @@ export type ContactFormCopy = {
   send: string;
   sending: string;
   success: string;
+  draft: string;
   receipt: string;
   invalid: string;
   rateLimit: string;
@@ -31,7 +32,7 @@ export type ContactFormCopy = {
   emailUs: string;
 };
 
-type SubmitStatus = 'idle' | 'submitting' | 'success' | 'error';
+type SubmitStatus = 'idle' | 'submitting' | 'success' | 'draft' | 'error';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '/api/v1';
 
@@ -87,8 +88,11 @@ export default function ContactForm({ copy }: { copy: ContactFormCopy }) {
       if (res.ok && payload?.success === true) {
         if (payload.receiptScope === 'stored' && typeof payload.receiptId === 'string')
           setReceipt(payload.receiptId);
-        setStatus('success');
-        form.reset();
+        // The receipt covers only the captured payload. Keep any newer draft intact.
+        const current = new FormData(form);
+        const changed = Array.from(fd).some(([name, value]) => current.get(name) !== value);
+        if (!changed) form.reset();
+        setStatus(changed ? 'draft' : 'success');
       } else if (res.status === 400 || res.status === 422) {
         setStatus('error');
         setErrorMsg(copy.invalid);
@@ -118,7 +122,7 @@ export default function ContactForm({ copy }: { copy: ContactFormCopy }) {
       aria-busy={!ready || status === 'submitting'}
       onSubmit={handleSubmit}
       onInput={() => {
-        if (status === 'success') setStatus('idle');
+        if (status === 'success' || status === 'draft') setStatus('idle');
       }}
     >
       <fieldset disabled={!ready} style={{ display: 'contents' }}>
@@ -198,17 +202,17 @@ export default function ContactForm({ copy }: { copy: ContactFormCopy }) {
         >
           {status === 'submitting' ? copy.sending : copy.send}
         </button>
-        {status === 'success' && (
+        {(status === 'success' || status === 'draft') && (
           <p
             role="status"
             style={{
               textAlign: 'center',
               marginTop: '16px',
               fontSize: '0.9rem',
-              color: 'var(--fio-success)',
+              color: status === 'draft' ? 'var(--text-secondary)' : 'var(--fio-success)',
             }}
           >
-            {copy.success}
+            {status === 'draft' ? copy.draft : copy.success}
             {receipt && (
               <span style={{ display: 'block', overflowWrap: 'anywhere' }}>
                 {copy.receipt} <bdi>{receipt}</bdi>

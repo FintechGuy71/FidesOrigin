@@ -191,6 +191,19 @@
   .intelligence-archive time { font-size: .8125rem; }
   .intelligence-archive dd { text-align: end; min-width: 10ch; }
   .intelligence-breakdown dd { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .intelligence-release, .intelligence-history { border-top: 1px solid var(--fio-border); padding-block: 1.25rem; }
+  .intelligence-breakdown > div { min-width: 0; }
+  .intelligence-release span, .intelligence-history a span:last-child {
+    display: block;
+    margin-top: .375rem;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: .8125rem;
+    overflow-wrap: anywhere;
+  }
+  .intelligence-history { margin-top: .75rem; }
+  .intelligence-history h3 { font-size: 1rem; font-weight: 600; }
+  .intelligence-history a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; width: fit-content; padding-block: .625rem; }
   @media (min-width: 55rem) { .intelligence-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .verification-panels .origin-screen {
     margin-top: 2rem;

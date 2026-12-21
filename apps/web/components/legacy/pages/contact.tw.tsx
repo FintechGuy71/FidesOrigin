@@ -22,6 +22,7 @@ const copy: ContactCopy = {
     send: '送出留言',
     sending: '傳送中…',
     success: '我們已收到你的留言。',
+    draft: '已收到先前的留言，後續修改尚未送出。',
     receipt: '收件編號',
     invalid: '請檢查填寫的內容後重新送出。',
     rateLimit: '送出次數過多，請稍後再試。',

@@ -3,6 +3,7 @@ import type { Locale } from '@/i18n/locales';
 
 export const PUBLIC_RISK_CHECK_URL =
   process.env.NEXT_PUBLIC_RISK_CHECK_URL || '/api/v1/public/risk-check';
+export const SCREENING_TIMEOUT_MS = 60_000;
 
 export type Screening = {
   chain: 'sepolia';
@@ -86,11 +87,14 @@ export function isScreeningAddress(value: string) {
   return /^0x[0-9a-fA-F]{40}$/.test(value.trim());
 }
 
+/** An index fallback cannot resolve conflicting records or a change of policy. */
+export class ScreeningConflict extends Error {}
+
 /** A valid UNKNOWN result is distinct from an unavailable or malformed response. */
 export async function fetchPublicRisk(
   address: string,
   lang: Locale,
-  timeoutMs = 60_000
+  signal = AbortSignal.timeout(SCREENING_TIMEOUT_MS)
 ): Promise<PublicRisk | null> {
   if (!isScreeningAddress(address)) return null;
   const query = new URLSearchParams({
@@ -98,13 +102,13 @@ export async function fetchPublicRisk(
     chainId: String(SEPOLIA_CHAIN_ID),
     lang,
   });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${PUBLIC_RISK_CHECK_URL}?${query}`, {
       headers: { Accept: 'application/json' },
-      signal: controller.signal,
+      cache: 'no-store',
+      signal,
     });
+    if (response.status === 409) throw new ScreeningConflict();
     if (!response.ok) return null;
     const data = await response.json();
     const level = data?.risk_level?.toUpperCase();
@@ -167,9 +171,8 @@ export async function fetchPublicRisk(
           : undefined,
       last_updated_at: typeof data.last_updated_at === 'string' ? data.last_updated_at : null,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof ScreeningConflict) throw error;
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }

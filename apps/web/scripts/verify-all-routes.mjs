@@ -37,8 +37,14 @@ const routes = htmlFiles.map(file => {
 }).sort().filter(route => !requestedRoutes.size || requestedRoutes.has(route));
 
 const dashboardStats = {
-  today_blocked: { value: 12, change: 4 }, risk_addresses: { value: 5348, change: -2 },
-  compliance_rate: { value: 98.7, change: 1.2 }, monitored_transactions: { value: 1200, change: 8 },
+  today_blocked: { value: 12, change: 4 },
+  risk_addresses: {
+    value: 144, change: null, methodology: "sepolia-attributed-v2", release_status: "current",
+    data_version: "1".repeat(64), block_number: 100, root: "0x" + "2".repeat(64),
+    evidence_at: new Date(Date.now() - 60_000).toISOString(),
+    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+  },
+  compliance_rate: { value: null, change: null }, monitored_transactions: { value: 1200, change: 8 },
   risk_trend: [{ time: "10:00", score: 18 }, { time: "11:00", score: 42 }],
 };
 

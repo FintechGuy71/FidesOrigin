@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -32,7 +32,8 @@ export default defineConfig({
       ],
     },
     include: ['**/*.{test,spec}.{ts,tsx}'],
-    exclude: ['node_modules', 'dist', '.next'],
+    // Browser specs run under Playwright with the exported site and its static server.
+    exclude: [...configDefaults.exclude, '**/.next/**', 'apps/web/test/visual/**'],
     mockReset: true,
     restoreMocks: true,
     clearMocks: true,

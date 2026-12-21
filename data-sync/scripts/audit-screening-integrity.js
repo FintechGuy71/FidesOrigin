@@ -263,6 +263,8 @@ function checkUnmatched(row) {
   check(unexpected === 0, 'unmatched_risk_rows');
   const fields = [
     'total_rows', 'case_conflict_groups', 'null_score_rows', 'null_level_rows', 'null_status_rows',
+    'live_rows', 'historical_rows', 'hidden_rows', 'live_zero_rows',
+    'live_zero_with_factors', 'live_zero_with_list_factor', 'live_zero_protected',
     'archive_rows', 'archive_first_seen_rows', 'archive_null_score_rows',
     'archive_null_level_rows', 'archive_null_status_rows',
   ];
@@ -314,6 +316,11 @@ function expectedStats(release) {
   const total = release.member_count + release.review_count;
   return {
     methodology: METHODOLOGY,
+    data_version: release.version,
+    block_number: release.block_number,
+    root: release.root,
+    official_list_addresses: release.official_count,
+    review_required_addresses: total - release.official_count,
     risk_addresses_total: total,
     risk_addresses_high: release.high_count,
     sanctions_addresses: total,
@@ -363,16 +370,13 @@ function validatePublic(stats, release, now) {
     'risk_addresses_total', 'risk_addresses_high', 'sanctions_addresses',
     'phishing_addresses', 'overlap_addresses',
   ]) check(stats[key] === expected[key], 'public_total_mismatch');
-  // During the gateway rollout each optional group may be absent as a whole.
-  // Once present, no missing keys, nulls or mixed releases are acceptable.
-  if (['data_version', 'block_number', 'root'].some(key => Object.hasOwn(stats, key))) {
-    check(stats.data_version === release.version && stats.block_number === release.block_number &&
-      stats.root === release.root, 'public_release_mismatch');
+  // A compatible client may display older statistics. Neither public route
+  // can establish a production proof without its own identity and split.
+  for (const key of ['data_version', 'block_number', 'root']) {
+    check(Object.hasOwn(stats, key) && stats[key] === expected[key], 'public_release_mismatch');
   }
-  if (['official_list_addresses', 'review_required_addresses'].some(key => Object.hasOwn(stats, key))) {
-    check(stats.official_list_addresses === release.official_count &&
-      stats.review_required_addresses === expected.risk_addresses_total - release.official_count,
-    'public_split_mismatch');
+  for (const key of ['official_list_addresses', 'review_required_addresses']) {
+    check(Object.hasOwn(stats, key) && stats[key] === expected[key], 'public_split_mismatch');
   }
   check(sameObject(stats.sources, expected.sources), 'public_source_mismatch');
   check(sameArchive(stats.archive, expected.archive), 'public_archive_mismatch');
@@ -567,8 +571,7 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
   check(PUBLIC_STATS_URLS.every(url => publicUrls.includes(url)), 'public_routes_invalid');
   const stats = await Promise.all(publicUrls.map(url => readPublic(url, request)));
   for (const row of stats) validatePublic(row, release, clock());
-  const comparable = stats.map(({ generated_at, data_version, block_number, root,
-    official_list_addresses, review_required_addresses, ...other }) => other);
+  const comparable = stats.map(({ generated_at, ...other }) => other);
   check(isDeepStrictEqual(comparable[0], comparable[1]), 'public_routes_disagree');
 
   // SQL never returns addresses. Resolve positions against the independently

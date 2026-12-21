@@ -82,6 +82,17 @@ const UNMATCHED_COUNT_SQL = `
     -- establishes evidence for the same address on a different network.
     SELECT network.chain, count(r.address) AS total_rows,
       (SELECT count(*) FROM conflicts c WHERE c.chain = network.chain) AS case_conflict_groups,
+      count(r.address) FILTER (WHERE r.record_scope = 'live') AS live_rows,
+      count(r.address) FILTER (WHERE r.record_scope = 'historical_only') AS historical_rows,
+      count(r.address) FILTER (WHERE r.record_scope IS NULL) AS hidden_rows,
+      count(r.address) FILTER (WHERE r.record_scope = 'live' AND r.projected_score = 0) AS live_zero_rows,
+      count(r.address) FILTER (WHERE r.record_scope = 'live' AND r.projected_score = 0
+        AND r.factors <> '[]'::jsonb) AS live_zero_with_factors,
+      count(r.address) FILTER (WHERE r.record_scope = 'live' AND r.projected_score = 0
+        AND (r.factors @> '[{"name":"sanctioned_list"}]'::jsonb
+          OR r.factors @> '[{"name":"scam_list"}]'::jsonb)) AS live_zero_with_list_factor,
+      count(r.address) FILTER (WHERE r.record_scope = 'live' AND r.projected_score = 0
+        AND r.protected) AS live_zero_protected,
       count(r.address) FILTER (WHERE r.risk_score IS NULL) AS null_score_rows,
       count(r.address) FILTER (WHERE r.risk_level IS NULL) AS null_level_rows,
       count(r.address) FILTER (WHERE r.status IS NULL) AS null_status_rows,
@@ -91,7 +102,7 @@ const UNMATCHED_COUNT_SQL = `
       count(a.address) FILTER (WHERE r.risk_level IS NULL) AS archive_null_level_rows,
       count(a.address) FILTER (WHERE r.status IS NULL) AS archive_null_status_rows
     FROM (VALUES ('ethereum'), ('sepolia')) AS network(chain)
-    LEFT JOIN address_risks r ON r.chain = network.chain
+    LEFT JOIN projected r ON r.chain = network.chain
     LEFT JOIN archive a ON a.address = lower(r.address)
     GROUP BY network.chain
   )
