@@ -45,11 +45,28 @@ async function sample(request) {
     const first = report.observations[0];
     const window = report.releaseReady || report.releaseExpired
       ? releaseWindow(first.evidenceMs, first.expiryMs, Date.now()) : undefined;
-    return { ...observation, protocolReady: true,
+    const releaseFingerprint = report.releaseReady ? fingerprint(first) : undefined;
+    return { ...observation, protocolReady: true, releaseFingerprint,
       releaseReady: report.releaseReady && window.state !== 'expired' && window.state !== 'unknown', readings, window };
   } catch {
     return observation;
   }
+}
+
+// Hash only the public release identity. Do not archive the probed address or decision body.
+function fingerprint({ snapshot, block, blockHash, root, evidenceMs, expiryMs }) {
+  return createHash('sha256').update(JSON.stringify([snapshot, block, blockHash, root, evidenceMs, expiryMs])).digest('hex');
+}
+
+function dispatchSlot(event, action, slot, now) {
+  const payload = event?.client_payload;
+  const day = new Date(now).toISOString().slice(0, 10);
+  assert.ok(slot && event.action === action && payload && Object.keys(payload).length === 3 &&
+    payload.source === 'cloudflare-worker' && payload.cron === slot.cron &&
+    payload.scheduled_at === day + 'T' + slot.start + ':00.000Z' &&
+    now >= Date.parse(payload.scheduled_at) && now < Date.parse(day + 'T' + slot.end + ':00Z'),
+    'Invalid or expired observation event');
+  return { source: payload.source, scheduledAt: payload.scheduled_at };
 }
 
 // A delayed first wake must never fill the second wake's slot.
@@ -57,11 +74,15 @@ async function watch(request, env = process.env) {
   if (env.GITHUB_ACTIONS !== 'true') return sample(request);
   assert.ok(env.GITHUB_REPOSITORY === repository && env.GITHUB_REF === 'refs/heads/main' &&
     env.GITHUB_WORKFLOW_REF === repository + '/' + workflow + '@refs/heads/main' &&
-    env.GITHUB_EVENT_NAME === 'schedule' && env.GITHUB_RUN_ATTEMPT === '1' &&
+    ['schedule', 'repository_dispatch'].includes(env.GITHUB_EVENT_NAME) && env.GITHUB_RUN_ATTEMPT === '1' &&
     /^[1-9]\d*$/.test(env.GITHUB_RUN_ID) && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA) &&
     slots.some(slot => slot.cron === env.SCREENING_CRON), 'Unexpected watch context');
+  const dispatch = env.GITHUB_EVENT_NAME === 'repository_dispatch'
+    ? dispatchSlot(JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')), 'screening-watch',
+      slots.find(slot => slot.cron === env.SCREENING_CRON), Date.now()) : {};
   const result = await sample(request);
   result.watch = {
+    ...dispatch,
     runId: env.GITHUB_RUN_ID, sha: env.GITHUB_SHA, cron: env.SCREENING_CRON, finishedAt: new Date().toISOString(),
   };
   return result;
@@ -161,7 +182,7 @@ function probeStatus({ protocolReady, releaseReady, window, watch, at }, mode) {
   return { exitCode: missed ? 2 : 0, warnings };
 }
 
-// Only offline readers need this parser. The watch checks out no data-sync files.
+// The offline summary and deadline workflows share a strict parser with data-sync.
 function readEvidence(file, limit = 8192) {
   const { parseEvidenceJson } = require('../data-sync/src/services/evidenceJson');
   const info = fs.lstatSync(file);
@@ -180,7 +201,7 @@ function readEvidence(file, limit = 8192) {
   } finally { fs.closeSync(fd); }
 }
 
-module.exports = { sample, watch, summarize, releaseWindow, probeStatus, slots, repository, workflow, readEvidence };
+module.exports = { dispatchSlot, fingerprint, sample, watch, summarize, releaseWindow, probeStatus, slots, repository, workflow, readEvidence };
 if (require.main === module) {
   const [mode, ...files] = process.argv.slice(2);
   if ((mode === '--capture' || mode === '--watch') && files.length === 1) {

@@ -1,20 +1,14 @@
-// Independent daily wake for the FidesOrigin sanctions sync.
-//
-// GitHub's `schedule` trigger has been observed to create runs hours after the
-// nominal minute, which puts the 26 hour daily evidence window at risk. This
-// Cloudflare Worker runs on its own cron trigger, one minute after each
-// nominal wake, and creates a `repository_dispatch` event of type `daily-wake`.
+// Independent wakes for the FidesOrigin daily sync and public screening checks.
+// A range trigger covers eight daily slots. Three separate triggers dispatch
+// the two read-only checks and their window close.
 //
 // It only creates the event. It never signs, never claims a UTC day, never
 // touches a chain and never reads a repository secret. The workflow keeps the
 // one-claim-per-UTC-day guard, the "no re-sign after a failure" rule and the
 // requirement that a run may not be created before its nominal wake minute.
 
-// The Worker fires one minute after each nominal wake so that the run it
-// creates is never earlier than the nominal minute, which the workflow
-// refuses. One range trigger covers all eight wakes and stays within the
-// Workers Free limit of five Cron Triggers per account. Keep WAKES aligned
-// with data-sync/src/dailyWakeSchedule.js.
+// Each daily trigger runs one minute after the corresponding GitHub schedule.
+// Keep WAKES aligned with data-sync/src/dailyWakeSchedule.js.
 const wakeDefinitions = Array.from({ length: 8 }, (_, index) => {
   const hour = 7 + index;
   return {
@@ -24,39 +18,68 @@ const wakeDefinitions = Array.from({ length: 8 }, (_, index) => {
 });
 
 export const WORKER_TRIGGER = '18 7-14 * * *';
+export const REPOSITORY = 'FintechGuy71/FidesOrigin';
+export const DAILY_WINDOW_MS = 60 * 60 * 1000;
 export const WAKES = new Map(wakeDefinitions.map((wake) => [wake.cron, wake.minute]));
+const screeningSlots = new Map([
+  ['53 7 * * *', { type: 'screening-watch', start: '07:53', end: '08:47' }],
+  ['47 8 * * *', { type: 'screening-watch', start: '08:47', end: '09:17' }],
+  ['17 9 * * *', { type: 'screening-window-close', start: '09:17', end: '10:17' }],
+]);
 
-function nominalCron(scheduledTime) {
+// A delayed invocation retains its scheduled instant. Never move an event
+// from a different date or a missed slot into a later observation window.
+function scheduledDispatch({ cron, scheduledTime }, now) {
+  const slot = screeningSlots.get(cron);
+  if (!slot && cron !== WORKER_TRIGGER) throw new Error('unscheduled cron');
+  if (!Number.isSafeInteger(scheduledTime)) throw new Error('unscheduled wake time');
   const at = new Date(scheduledTime);
-  let hour = at.getUTCHours();
-  // Cloudflare normally reports the nominal trigger time. If a delayed
-  // invocation instead reports its fire time, select the latest wake whose
-  // trigger minute has already passed instead of losing that hour.
-  if (Number.isFinite(at.getTime()) && at.getUTCMinutes() < 18) hour -= 1;
-  if (!Number.isFinite(at.getTime()) || hour < 7 || hour > 14) {
-    throw new Error('unscheduled wake time');
+  if (!Number.isFinite(at.getTime())) throw new Error('unscheduled wake time');
+  const stamp = at.toISOString();
+  if (slot) {
+    if (stamp.slice(11, 16) !== slot.start) throw new Error('unscheduled wake time');
+  } else {
+    cron = `17 ${at.getUTCHours()} * * *`;
+    if (!WAKES.has(cron) || at.getUTCMinutes() !== 18) throw new Error('unscheduled wake time');
   }
-  return `17 ${hour} * * *`;
+  if (!Number.isFinite(now) || scheduledTime > now ||
+      stamp.slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) {
+    throw new Error('outside the scheduled UTC window');
+  }
+  // Cloudflare can report a nonzero second. Keep that minute and its original deadline.
+  const start = at.setUTCSeconds(0, 0);
+  const deadline = slot ? Date.parse(stamp.slice(0, 11) + slot.end + ':00Z') : start + DAILY_WINDOW_MS;
+  if (now >= deadline) throw new Error('outside the scheduled UTC window');
+  const payload = { cron, scheduled_at: at.toISOString(), source: 'cloudflare-worker' };
+  if (!slot) payload.rehearsal = false;
+  return { type: slot?.type ?? 'daily-wake', payload };
 }
 
 export async function dispatch(env, cron, rehearsal) {
   if (!WAKES.has(cron)) throw new Error('unknown wake cron: ' + cron);
   if (typeof rehearsal !== 'boolean') throw new Error('rehearsal must be a boolean');
-  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(env.GITHUB_REPOSITORY || '')) {
-    throw new Error('invalid GITHUB_REPOSITORY');
-  }
-  if (typeof env.GITHUB_TOKEN !== 'string' || env.GITHUB_TOKEN.length === 0) {
-    throw new Error('missing GITHUB_TOKEN');
-  }
   const now = Date.now();
   const day = new Date(now).toISOString().slice(0, 10);
   const nominal = Date.parse(day + 'T00:00:00Z') + WAKES.get(cron) * 60000;
   if (now < nominal) throw new Error('a wake may not be created before its nominal minute');
+  if (now >= nominal + DAILY_WINDOW_MS) throw new Error('manual wake window closed. Choose the current UTC slot');
+  return send(env, 'daily-wake', {
+    cron, scheduled_at: new Date(nominal).toISOString(), source: 'manual', rehearsal,
+  });
+}
 
-  const response = await fetch(
-    'https://api.github.com/repos/' + env.GITHUB_REPOSITORY + '/dispatches',
-    {
+async function send(env, event_type, client_payload) {
+  if (env.GITHUB_REPOSITORY !== REPOSITORY) {
+    throw new Error('invalid GITHUB_REPOSITORY');
+  }
+  if (typeof env.GITHUB_TOKEN !== 'string' || !/^\S+$/.test(env.GITHUB_TOKEN)) {
+    throw new Error('missing GITHUB_TOKEN');
+  }
+  let response;
+  try {
+    response = await fetch('https://api.github.com/repos/' + REPOSITORY + '/dispatches', {
       method: 'POST',
+      redirect: 'error',
       headers: {
         authorization: 'Bearer ' + env.GITHUB_TOKEN,
         accept: 'application/vnd.github+json',
@@ -64,22 +87,21 @@ export async function dispatch(env, cron, rehearsal) {
         'x-github-api-version': '2022-11-28',
         'user-agent': 'fidesorigin-daily-wake',
       },
-      body: JSON.stringify({
-        event_type: 'daily-wake',
-        client_payload: { cron, rehearsal },
-      }),
-    }
-  );
-
+      body: JSON.stringify({ event_type, client_payload }),
+    });
+  } catch {
+    // Transport errors can include request headers. Never log them or assume delivery.
+    throw new Error('GitHub dispatch unconfirmed. Check existing runs before taking action');
+  }
+  if (response.redirected) throw new Error('unexpected GitHub redirect');
   if (response.status !== 204) throw new Error('github returned HTTP ' + response.status);
-  return { cron, rehearsal, at: new Date(now).toISOString() };
+  return { event_type, ...client_payload, at: new Date(Date.now()).toISOString() };
 }
 
 export default {
   async scheduled(event, env) {
-    if (event.cron !== WORKER_TRIGGER) throw new Error('unscheduled cron: ' + event.cron);
-    const cron = nominalCron(event.scheduledTime);
-    const result = await dispatch(env, cron, false);
-    console.log('daily-wake ' + JSON.stringify(result));
+    const { type, payload } = scheduledDispatch(event, Date.now());
+    const result = await send(env, type, payload);
+    console.log(result.event_type + ' ' + JSON.stringify(result));
   },
 };
