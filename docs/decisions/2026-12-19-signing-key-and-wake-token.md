@@ -36,8 +36,12 @@ SDK 正式发布与独立日更唤醒器上线之后，有两项风险被提出�
 ## 现有缓解
 
 - Worker 没有公网入口。workers.dev 路由已关闭，它只由 Cron Trigger 触发。
-- 令牌只保存在 Cloudflare 的加密绑定里，不在仓库中，也不在 `wrangler.jsonc` 里。
-- 唤醒只能创建 `daily-wake` 事件。它不签名、不认领 UTC 日、不写链、不读取任何仓库密钥。
+- Worker 通过 Cloudflare 的加密绑定读取令牌。仓库和 `wrangler.jsonc` 均不保存令牌值。
+  发布机的 git 和 GitHub API 也使用同一令牌。
+- Worker 按 UTC 时间派发三种事件。07:18 至 14:18 每小时派发 `daily-wake`，
+  07:53 和 08:47 各派发一次只读 `screening-watch`，09:17 派发只读
+  `screening-window-close`。Worker 不签名、不认领 UTC 日、不写链、不读取仓库密钥。
+  这些限制由代码实现。令牌本身仍具备上文所列的全部权限。
 - 日更仍然受“每个 UTC 日只认领一次”和“失败不重签”约束，这两条约束在仓库侧而不在调度侧。
 - 仓库的密钥扫描在 CI 中运行，见 `.github/workflows/secret-scan.yml`。
 
