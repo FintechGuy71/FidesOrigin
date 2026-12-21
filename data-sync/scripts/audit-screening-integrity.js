@@ -6,7 +6,7 @@
 const { Interface, toQuantity } = require('ethers');
 const { createHash } = require('node:crypto');
 const { readPair, readOnly } = require('../src/sepoliaRead');
-const { UNMATCHED_COUNT_SQL } = require('./remove-unmatched-risk-rows');
+const { UNMATCHED_COUNT_SQL } = require('../src/riskVisibility');
 
 const METHODOLOGY = 'sepolia-attributed-v2';
 const MERKLE = '0x31A034efbe22eDc1a78ceb37F52BA869D869c33B';
@@ -403,7 +403,7 @@ async function verifyChain(release, readPairOperation = readPair, read = readOnl
 async function readDatabase(client) {
   await client.connect();
   try {
-    await client.query('BEGIN READ ONLY');
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const release = await client.query(RELEASE_SQL);
     const projection = await client.query(PROJECTION_SQL);
     const unmatched = await client.query(UNMATCHED_COUNT_SQL);

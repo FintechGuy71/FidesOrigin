@@ -3,7 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
 const {
   ARCHIVE_COUNT,
   ARCHIVE_CONTENTS_URL,
@@ -17,7 +18,7 @@ const {
   expectedStats,
   normalizeRelease,
 } = require('../scripts/audit-screening-integrity');
-const { UNMATCHED_COUNT_SQL } = require('../scripts/remove-unmatched-risk-rows');
+const { UNMATCHED_COUNT_SQL } = require('../src/riskVisibility');
 
 const NOW = Date.parse('2026-12-19T10:00:00Z');
 const BLOCK_HASH = '0x' + '1'.repeat(64);
@@ -164,7 +165,8 @@ test('the audit proves database, public routes and chain state with aggregate ou
   assert.equal(result.public.routes, 2);
   assert.equal(result.public.archive_samples, 4);
   assert.deepEqual(result.chain, { readers: 2, root_matches: true });
-  assert.deepEqual(db.queries.slice(0, 3), ['CONNECT', 'BEGIN READ ONLY', RELEASE_SQL]);
+  assert.deepEqual(db.queries.slice(0, 3), ['CONNECT', 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', RELEASE_SQL]);
+  assert.ok(db.queries.every(sql => !/\b(?:DELETE|UPDATE|DROP|INSERT|TRUNCATE|COMMIT)\b/i.test(sql)));
   assert.equal(db.queries.at(-2), 'ROLLBACK');
   assert.equal(db.queries.at(-1), 'END');
   const output = JSON.stringify(result);
@@ -351,6 +353,14 @@ test('the pinned upstream archive is checked without exposing its members', asyn
   assert.match(ARCHIVE_CONTENTS_URL, /^https:\/\/api\.github\.com\/repos\/scamsniffer\//);
 });
 
+test('the one-time production deletion command and workflow are retired', () => {
+  for (const file of [
+    '../../.github/workflows/remove-unmatched-risk-rows.yml',
+    '../scripts/remove-unmatched-risk-rows.js',
+    'remove-unmatched-risk-rows.test.js',
+  ]) assert.equal(existsSync(resolve(__dirname, file)), false, file);
+});
+
 test('the workflow is read-only, aggregate-only and has no manual or artifact path', () => {
   const workflow = readFileSync(require.resolve('../../.github/workflows/screening-integrity-audit.yml'), 'utf8');
   assert.match(workflow, /^on:\s+push:\s+branches:\s+- main\s+schedule:\s+- cron: '47 7 \* \* \*'/m);
@@ -361,6 +371,6 @@ test('the workflow is read-only, aggregate-only and has no manual or artifact pa
   assert.doesNotMatch(workflow, /workflow_dispatch|upload-artifact|PRIVATE_KEY|SYNC_PRIVATE|github\.token|contents: write|actions: write/);
   assert.match(workflow, /node --test test\/screening-integrity-audit\.test\.js/);
   assert.match(workflow, /node scripts\/audit-screening-integrity\.js/);
-  assert.match(workflow, /\/data-sync\/scripts\/remove-unmatched-risk-rows\.js/);
+  assert.match(workflow, /\/data-sync\/src\/riskVisibility\.js/);
   assert.match(workflow, /\/data-sync\/src\/dailyRelease\.js/);
 });
