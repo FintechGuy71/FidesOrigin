@@ -149,7 +149,7 @@ test('an explicitly local run makes no claim about regional coverage', t => {
 test('production keeps regional evidence on failures and the offline suite runs in PR CI', () => {
   const workflows = new URL('../../../.github/workflows/', import.meta.url);
   const workflow = readFileSync(new URL('production-ui-verification.yml', workflows), 'utf8');
-  const steps = workflow.split(/^      - /m);
+  const steps = workflow.split(/^ {6}- /m);
   const health = steps.find(step => step.includes('run: node scripts/verify-production-health.mjs'));
   assert.match(health, /id: health\s+working-directory: apps\/web/);
   assert.match(health, /GLOBALPING: 'true'/);
