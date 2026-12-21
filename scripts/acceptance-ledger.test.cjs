@@ -83,10 +83,64 @@ test('deadline evidence binds original run, immutable artifact, completion, cove
   assert.deepEqual(await read(), []);
 });
 
+function auditRow(date = day) {
+  return {
+    runId: 43, status: 'success', trigger: 'schedule', attempt: 1, sha: run.head_sha,
+    createdAt: date + 'T07:47:04Z', checkedAt: date + 'T07:48:01.123Z',
+    completedAt: date + 'T07:48:03Z', digest: 'sha256:' + 'a'.repeat(64),
+    version: release.version, block: release.snapshot.block_number, releaseFingerprint: fp,
+  };
+}
+
 function fixture() {
   return { day, deadlines: deadlineReceipts(), probe: structuredClone(probe), attempts: [dailyEvidence(run, wake, release, sync)],
-    audits: [{ runId: 43, status: 'success' }], weeks: [weeklyEvidence(weekly, checkpoint, preview)] };
+    audits: [auditRow()], weeks: [weeklyEvidence(weekly, checkpoint, preview)] };
 }
+
+test('integrity requires a timely receipt for the actual publication when the UTC day closes', () => {
+  const input = fixture();
+  const decide = (audits, when = next) => buildDay({ ...input, audits }, when);
+  for (const waiting of [[], [{ status: 'in-progress', runId: 43 }]]) {
+    assert.equal(decide(waiting, now).state, 'observing');
+    assert.deepEqual(decide(waiting).issues, ['integrity']);
+  }
+  assert.equal(decide([auditRow()]).state, 'accepted');
+  const stale = { ...input.attempts[0], evidenceAt: day + 'T07:49:00.000Z' };
+  assert.deepEqual(buildDay({ ...input, attempts: [stale] }, next).issues, ['integrity']);
+  for (const row of [{ runId: 43, status: 'success' }, ...[
+    { trigger: 'push' }, { attempt: 2 }, { status: 'failure' }, { digest: null }, { sha: null },
+    { releaseFingerprint: '9'.repeat(64) }, { block: 5678 }, { version: '8'.repeat(64) },
+    { checkedAt: day + 'T07:47:03.999Z' }, { checkedAt: day + 'T07:48:04.000Z' },
+    { checkedAt: '2026-12-22T00:00:00.000Z', completedAt: '2026-12-22T00:00:01Z' },
+  ].map(patch => ({ ...auditRow(), ...patch }))]) {
+    assert.deepEqual(decide([row]).issues, ['integrity']);
+  }
+});
+
+test('the integrity collector authenticates the first scheduled run and its exact receipt', async () => {
+  const { integrity } = require('./collect-acceptance.cjs');
+  const row = auditRow();
+  const scheduled = { ...run, id: row.runId, event: 'schedule', created_at: row.createdAt, updated_at: row.completedAt,
+    path: '.github/workflows/screening-integrity-audit.yml' };
+  const doc = { schema: 'screening-integrity-receipt.v1', runId: String(row.runId), sha: row.sha,
+    version: row.version, block: row.block, checkedAt: row.checkedAt, releaseFingerprint: row.releaseFingerprint };
+  const read = (execution = scheduled, receipt = doc) => integrity({ artifact: async (r, name, files) => {
+    assert.equal(r, execution);
+    assert.equal(name, 'screening-integrity-43-1');
+    assert.deepEqual(files, ['screening-integrity.json']);
+    return { digest: row.digest, data: file => file === files[0] ? receipt : undefined };
+  } }, execution);
+  assert.deepEqual(await read(), row);
+  for (const patch of [{ run_attempt: 2 }, { event: 'push' }, { event: 'repository_dispatch' },
+    { status: 'in_progress' }, { conclusion: 'failure' }, { head_sha: '9'.repeat(40) }]) {
+    await assert.rejects(read({ ...scheduled, ...patch }));
+  }
+  for (const patch of [{ schema: 'other' }, { runId: '44' }, { sha: null }, { checkedAt: null },
+    { block: -1 }, { version: 'bad' }, { releaseFingerprint: 'bad' }]) {
+    await assert.rejects(read(scheduled, { ...doc, ...patch }));
+  }
+  await assert.rejects(read(scheduled, null));
+});
 
 test('daily proof covers admission, terminal steps, natural source, public identity and optional coverage separately', () => {
   const input = fixture();
@@ -132,7 +186,8 @@ test('an authenticated manual rehearsal needs the dry-run report and never suppl
   const input = fixture();
   input.attempts.push(row);
   assert.equal(buildDay(input, next).state, 'accepted');
-  assert.deepEqual(buildDay({ ...input, attempts: [row] }, next).issues, ['daily-attempt', 'public-observation']);
+  assert.deepEqual(buildDay({ ...input, attempts: [row] }, next).issues,
+    ['daily-attempt', 'public-observation', 'integrity']);
   for (const patch of [{ source: undefined, scheduled_at: undefined }, { admitted: undefined }, { admitted: false },
     { source: 'cloudflare-worker', scheduled_at: wake.scheduled_at }, { scheduled_at: wake.scheduled_at },
     { tests: 'skipped' }, { sync: 'skipped' }, { context: 'failure' }, { claim: 'success' },
@@ -206,6 +261,35 @@ test('only an authenticated first scheduled weekly checkpoint counts and changed
   assert.throws(() => weeklyEvidence(weekly, checkpoint, preview, final));
 });
 
+test('weekly block seconds must follow the preview and fall inside the publishing run within clock tolerance', () => {
+  const checked = Date.parse(preview.checkedAt) / 1000;
+  const ended = Date.parse(weekly.updated_at) / 1000;
+  const prove = (timestamp, job = weekly) => {
+    const data = weeklyFixture(1);
+    data.final.verified[0].timestamp = timestamp;
+    for (const reader of data.final.checks) reader.timestamps = [timestamp];
+    return weeklyEvidence(job, data.checkpoint, data.preview, data.final);
+  };
+  for (const timestamp of [1, checked - 240, ended + 241, checked * 1000]) {
+    assert.throws(() => prove(timestamp));
+  }
+  for (const timestamp of [checked - 239, checked + 12, ended + 239]) {
+    assert.equal(prove(timestamp).status, 'finalized');
+  }
+  const later = weeklyFixture(1);
+  for (const item of [later.checkpoint.verification, later.preview.verification]) {
+    item.checkedAt = '2026-12-22T00:04:00.000Z';
+    item.documents[0].date = 'Tue, 22 Dec 2026 00:03:12 GMT';
+  }
+  later.preview.checkedAt = later.preview.ofac.checkedAt = later.preview.verification.checkedAt;
+  later.preview.ofac.version = '20261222000143-dcp';
+  const blockTime = Date.parse(later.preview.checkedAt) / 1000 + 24;
+  later.final.verified[0].timestamp = blockTime;
+  for (const reader of later.final.checks) reader.timestamps = [blockTime];
+  const job = { ...weekly, created_at: day + 'T23:59:53Z', updated_at: '2026-12-22T00:57:00Z' };
+  assert.equal(weeklyEvidence(job, later.checkpoint, later.preview, later.final).week, day);
+});
+
 test('only a Monday FATF schedule from 03:17 UTC onward can cover that day, starting with the first week', () => {
   const evidence = (stamp, week = day, event = 'schedule') =>
     weeklyEvidence({ ...weekly, event, created_at: stamp, updated_at: weekly.updated_at }, { ...checkpoint, week }, preview);
@@ -218,7 +302,8 @@ test('only a Monday FATF schedule from 03:17 UTC onward can cover that day, star
   assert.throws(() => evidence('2026-12-22T00:00:00Z'));
   assert.deepEqual(buildDay({ ...fixture(), weeks: [] }, next).issues, ['weekly']);
   const tuesday = '2026-12-22';
-  const misplaced = { ...fixture(), day: tuesday, deadlines: deadlineReceipts(tuesday) };
+  const misplaced = { ...fixture(), day: tuesday, deadlines: deadlineReceipts(tuesday), audits: [auditRow(tuesday)] };
+  misplaced.attempts[0].evidenceAt = tuesday + 'T07:21:00.000Z';
   assert.deepEqual(buildDay(misplaced, next + 86400000).issues, ['weekly']);
   misplaced.weeks[0].week = tuesday;
   assert.deepEqual(buildDay(misplaced, next + 86400000).issues, ['weekly']);
@@ -366,7 +451,8 @@ test('the live close reconciles an earlier independent receipt before reporting 
     const tomorrow = dayAt(date, 1);
     const gate = { ...run, id: 100 + offset, created_at: tomorrow + 'T09:17:10Z', updated_at: tomorrow + 'T09:17:32Z',
       display_title: 'Screening deadline 17 9 * * *', path: '.github/workflows/screening-acceptance.yml' };
-    const input = { ...fixture(), day: date, deadlines: deadlineReceipts(date) };
+    const input = { ...fixture(), day: date, deadlines: deadlineReceipts(date), audits: [auditRow(date)] };
+    input.attempts[0].evidenceAt = date + 'T07:21:00.000Z';
     input.weeks = new Date(date).getUTCDay() === 1 ? [{ ...input.weeks[0], week: date }] : [];
     gates.push(gate);
     archive.set(gate.id, buildDay(input, Date.parse(gate.created_at)));

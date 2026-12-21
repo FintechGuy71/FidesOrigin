@@ -15,6 +15,7 @@ const {
   RELEASE_SQL,
   PROJECTION_SQL,
   audit,
+  integrityReceipt,
   expectedStats,
   normalizeRelease,
 } = require('../scripts/audit-screening-integrity');
@@ -863,6 +864,67 @@ test('review candidates count towards the public totals and require explicit rev
   await assert.rejects(auditReview({}, { opensanctions_members: 143 }), { code: 'review_source_count' });
 });
 
+function checkReviewPair(decisionFor, extraRules = []) {
+  const candidate = '0x' + 'd'.repeat(40);
+  const active = release({ review_count: 1, opensanctions_count: 145 });
+  return run({
+    release: active,
+    projection: projection({
+      review_candidates: 1, review_samples: [probe(candidate, { candidate: true, historical: false })],
+      scoring_rules: [...projection().scoring_rules, ...extraRules],
+    }),
+    request: async url => {
+      const target = new URL(url);
+      const address = target.searchParams.get('address');
+      if (!address) return Response.json(stats(expectedStats(normalizeRelease(active))));
+      if (address !== candidate) return readOnlyResponse(archiveSample({}, address));
+      const { factors, ids, score, level, changes } = decisionFor(target.host);
+      const high = score >= 80;
+      const sample = archiveSample({}, address, {
+        community_listed: false, known_address: false, list_status: 'unknown', action: high ? 'block' : 'review',
+        risk_score: String(score), triggered_rule_ids: ids, ...changes,
+        reason_codes: ['source_review_required', ...(high ? ['high_risk_score'] : [])],
+      });
+      return readOnlyResponse({ ...sample, known_address: false, record_scope: 'live',
+        risk_score: score, risk_level: level, risk_factors: factors });
+    },
+  });
+}
+
+test('both routes must agree on the review decision and factors for each candidate', async () => {
+  const clear = { score: 0, level: 'UNKNOWN', factors: [], ids: [] };
+  const transfer = { name: 'large_amount_transfer', weight: 1, score: 90 };
+  const high = { score: 90, level: 'HIGH', factors: [transfer], ids: [43] };
+  const compare = (api, web) => checkReviewPair(host => host === 'api.fidesorigin.com' ? api : web);
+  await assert.rejects(compare(high, clear), { code: 'public_sample_disagreement' });
+  const capped = { score: 100, level: 'CRITICAL', ids: [43, 44], factors: [
+    transfer, { name: 'new_address', weight: 0.8, score: 12 },
+  ] };
+  await assert.rejects(compare(capped, { ...capped, factors: [transfer, { ...capped.factors[1], score: 13 }] }),
+    { code: 'public_sample_disagreement' });
+  // Timestamps, decision IDs, descriptions and the order of equal evidence can differ.
+  await compare(capped, { ...capped, ids: [44, 43], changes: {
+    decision_id: '06723317-2174-494e-8930-0ae134d31149', read_at: '2026-12-19T09:59:59.800Z',
+  }, factors: [capped.factors[1], { ...transfer, description: 'localized' }] });
+});
+
+test('dynamic rule bounds apply to review candidates and mixed archive hits without banning extensions', async () => {
+  const frequency = { id: 45, name: 'high_frequency_transactions', weight: 0.75, impact: 40 };
+  const custom = { id: 46, name: 'custom_check', weight: 0.5, impact: 15 };
+  const age = projection().scoring_rules.find(rule => rule.name === 'new_address');
+  const evaluate = (rule, score) => checkReviewPair(() => ({
+    score, level: score >= 50 ? 'MEDIUM' : 'LOW', ids: [rule.id],
+    factors: [{ name: rule.name, weight: rule.weight, score }],
+  }), [frequency, custom]);
+  await assert.rejects(evaluate(age, 75), { code: 'public_sample_factors' });
+  await assert.rejects(evaluate(frequency, 25), { code: 'public_sample_factors' });
+  await assert.rejects(runScoredProbe({}, { risk_score: '75', triggered_rule_ids: [age.id] },
+    [{ name: age.name, weight: age.weight, score: 75 }], 'MEDIUM'), { code: 'public_sample_factors' });
+  await evaluate(age, 16);
+  await evaluate(frequency, 31);
+  await evaluate(custom, 7.5);
+});
+
 test('an archived candidate requires both signals and is checked once on each route', async () => {
   const candidate = EXTRA;
   const active = release({ review_count: 1, opensanctions_count: 145 });
@@ -1004,14 +1066,45 @@ test('the one-time production deletion command and workflow are retired', () => 
   ]) assert.equal(existsSync(resolve(__dirname, file)), false, file);
 });
 
-test('the workflow is read-only, aggregate-only and has no manual or artifact path', () => {
+test('only a scheduled first audit emits a minimal receipt bound to both verified chain commitments', async () => {
+  const result = await run();
+  const repo = 'FintechGuy71/FidesOrigin';
+  const env = {
+    GITHUB_EVENT_NAME: 'schedule', GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '43',
+    GITHUB_SHA: 'b'.repeat(40), GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: repo + '/.github/workflows/screening-integrity-audit.yml@refs/heads/main',
+  };
+  const source = release();
+  const fp = createHash('sha256').update(JSON.stringify([
+    source.version, source.block_number, BLOCK_HASH, ROOT,
+    Date.parse(source.evidence_at), Date.parse(source.expires_at),
+  ])).digest('hex');
+  assert.deepEqual(integrityReceipt(result, env), {
+    schema: 'screening-integrity-receipt.v1', runId: '43', sha: env.GITHUB_SHA,
+    checkedAt: new Date(NOW).toISOString(), version: source.version,
+    block: source.block_number, releaseFingerprint: fp,
+  });
+  assert.equal(integrityReceipt(result, { ...env, GITHUB_EVENT_NAME: 'push' }), null);
+  for (const patch of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_REPOSITORY: 'other/repo' },
+    { GITHUB_REF: 'refs/heads/other' }, { GITHUB_WORKFLOW_REF: 'other' },
+    { GITHUB_RUN_ID: 'bad' }, { GITHUB_SHA: 'bad' }]) {
+    assert.throws(() => integrityReceipt(result, { ...env, ...patch }));
+  }
+});
+
+test('the workflow keeps read-only permissions and uploads only the successful scheduled receipt', () => {
   const workflow = readFileSync(require.resolve('../../.github/workflows/screening-integrity-audit.yml'), 'utf8');
   assert.match(workflow, /^on:\s+push:\s+branches:\s+- main\s+schedule:\s+- cron: '47 7 \* \* \*'/m);
   assert.match(workflow, /^permissions:\s+contents: read$/m);
   assert.match(workflow, /github\.event_name == 'push'/);
   assert.match(workflow, /github\.event_name == 'schedule' && github\.run_attempt == '1'/);
   assert.match(workflow, /BACKEND_DATABASE_URL: \$\{\{ secrets\.BACKEND_DATABASE_URL \}\}/);
-  assert.doesNotMatch(workflow, /workflow_dispatch|upload-artifact|PRIVATE_KEY|SYNC_PRIVATE|github\.token|contents: write|actions: write/);
+  assert.doesNotMatch(workflow, /workflow_dispatch|PRIVATE_KEY|SYNC_PRIVATE|github\.token|contents: write|actions: write/);
+  assert.equal(workflow.match(/uses: actions\/upload-artifact@/g)?.length, 1);
+  assert.match(workflow, /if: success\(\) && github\.event_name == 'schedule' && github\.run_attempt == '1'\s+uses: actions\/upload-artifact@[a-f0-9]{40}/);
+  assert.match(workflow, /name: screening-integrity-\$\{\{ github\.run_id \}\}-1\s+path: data-sync\/screening-integrity\.json\s+retention-days: 35\s+if-no-files-found: error/);
+  assert.match(workflow, /\/scripts\/screening-observations\.cjs/);
+  assert.match(workflow, /\/scripts\/verify-screening-release\.cjs/);
   assert.match(workflow, /node --test test\/screening-integrity-audit\.test\.js/);
   assert.match(workflow, /node scripts\/audit-screening-integrity\.js/);
   assert.match(workflow, /\/data-sync\/src\/riskVisibility\.js/);

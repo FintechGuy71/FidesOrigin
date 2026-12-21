@@ -189,6 +189,32 @@ const PROJECTION_SQL = `
     ) AS evidence
     FROM sample_keys sample CROSS JOIN active
     CROSS JOIN LATERAL (SELECT active.manifest->'members'->sample.address AS member) m
+  ), audited AS (
+    -- A normal risk query replaces scores and factors, preserving old tags.
+    -- A live row must explain its entire score without the historical import.
+    SELECT p.*, CASE WHEN p.chain = 'sepolia' AND p.marked AND NOT p.protected
+      AND p.tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb THEN
+      (p.record_scope = 'live' AND p.risk_score > 0 AND (
+        SELECT count(*) BETWEEN 1 AND 3 AND count(*) = count(DISTINCT item->>'name')
+          AND bool_and((
+            rule.name IN ('new_address','large_amount_transfer','high_frequency_transactions')
+            AND rule.risk_weight > 0 AND rule.risk_weight <= 1
+            AND item->'weight' = to_jsonb(rule.risk_weight)
+            AND rule.risk_score_impact > 0 AND rule.risk_score_impact <= 100
+            AND points > 0 AND points <= 100 * rule.risk_weight + 1e-12
+            AND CASE WHEN rule.name = 'new_address'
+              THEN points <= rule.risk_score_impact * rule.risk_weight + 1e-12
+              ELSE points + 1e-12 >= rule.risk_score_impact * rule.risk_weight END
+          ) IS TRUE)
+          AND round(least(100, sum(points)), 2) = p.risk_score
+          AND p.risk_level::text = CASE WHEN sum(points) >= 95 THEN 'CRITICAL'
+            WHEN sum(points) >= 80 THEN 'HIGH' WHEN sum(points) >= 50 THEN 'MEDIUM' ELSE 'LOW' END
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.factors) = 'array' THEN p.factors END) AS f(item)
+        LEFT JOIN risk_rules rule ON rule.is_active IS TRUE AND rule.name = item->>'name'
+        CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(item->'score') = 'number'
+          THEN (item->>'score')::numeric END AS points) value
+      )) IS NOT TRUE ELSE false END AS unexplained_marker
+    FROM projected p
   )
   SELECT
     (SELECT chosen FROM controls) AS archive_sample_indices,
@@ -202,15 +228,12 @@ const PROJECTION_SQL = `
     count(*) FILTER (WHERE pending_unmatched AND record_scope IS NOT NULL) AS exposed_unmatched_rows,
     -- Only an empty, recomputed UNKNOWN is a clean zero. A NULL or malformed
     -- factor must never grant the historical exemption to a marked 75.
-    count(*) FILTER (WHERE chain = 'sepolia' AND marked AND NOT protected
-      AND tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb
-      AND risk_score IS DISTINCT FROM 75
+    count(*) FILTER (WHERE unexplained_marker AND risk_score IS DISTINCT FROM 75
       AND (risk_score = 0 AND risk_level = 'UNKNOWN' AND factors = '[]'::jsonb) IS NOT TRUE)
       AS active_scam_sniffer_rows,
     count(*) FILTER (WHERE chain = 'sepolia' AND risk_score = 75 AND (
       (archive_fields AND record_scope IS NOT NULL AND projected_score <> 0)
-      OR (marked AND NOT protected AND tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb
-        AND archive_fields IS NOT TRUE)
+      OR (unexplained_marker AND archive_fields IS NOT TRUE)
     )) AS legacy_75_exposed_rows,
     count(*) FILTER (WHERE chain = 'sepolia' AND archive_fields AND risk_score = 75
       AND record_scope IS NOT NULL AND projected_score = 0) AS legacy_75_archived_rows,
@@ -230,7 +253,7 @@ const PROJECTION_SQL = `
           condition::jsonb = '{"source":"OFAC SDN"}'::jsonb))
       FROM risk_rules WHERE is_active IS TRUE) AS scoring_rules,
     (SELECT count(*) FROM member_projection WHERE copies > 0 AND wrong_score) AS member_score_mismatches
-  FROM projected
+  FROM audited
 `;
 
 class AuditError extends Error {
@@ -588,7 +611,7 @@ function validateFactors(sample, probe, rules) {
       check(factor.score === Math.min(100, Math.min(rule.impact, 100) * rule.weight), 'public_sample_factors');
     } else if (rule.name === 'reported_address') {
       check(factor.score === reportScore, 'public_sample_factors');
-    } else if (probe.control) {
+    } else {
       check(Number.isFinite(rule.impact) && rule.impact > 0 && rule.impact <= 100, 'public_sample_factors');
       // Age decays from the weighted impact. Frequency grows from it to the cap.
       const base = rule.impact * rule.weight;
@@ -722,7 +745,14 @@ async function readPublicSample(url, probe, request, release, rules, {
     sameSet(screening.reason_codes, reasons) &&
     screening.action === (member || high ? 'block' : 'review'),
   review ? 'public_review_status' : 'public_sample_evidence');
-  return { policy: screening.policy_version, zero: false };
+  // Each route has its own read time and decision ID. Compare the public
+  // decision and the contributions before the score cap, ignoring display text.
+  const outcome = {
+    action: screening.action, list: screening.list_status, reasons: screening.reason_codes.toSorted(),
+    scope: sample.record_scope, known: sample.known_address, level: sample.risk_level, score: sample.risk_score,
+    factors: Object.fromEntries(sample.risk_factors.map(({ name, weight, score }) => [name, [weight, score]])),
+  };
+  return { policy: screening.policy_version, zero: false, outcome };
 }
 
 function fingerprintArchive(rows, sampleIndices) {
@@ -844,6 +874,7 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
       clock, attempts: publicRetryAttempts, retryDelay: publicRetryDelay,
     })));
     check(pair[0].zero === pair[1].zero, 'public_archive_scope');
+    check(isDeepStrictEqual(pair[0].outcome, pair[1].outcome), 'public_sample_disagreement');
     return pair;
   };
   // Both routes can share one backend. Leave headroom under its five-read
@@ -876,6 +907,10 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
       evidence_at: release.evidence_at,
       expires_at: release.expires_at,
       block_number: release.block_number,
+      fingerprint: require('../../scripts/screening-observations.cjs').fingerprint({
+        snapshot: release.version, block: release.block_number, blockHash: release.block_hash,
+        root: release.root, evidenceMs: Date.parse(release.evidence_at), expiryMs: Date.parse(release.expires_at),
+      }),
     },
     totals: {
       risk_addresses_total: release.member_count + release.review_count,
@@ -902,6 +937,22 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
   };
 }
 
+// Only public release identifiers leave the aggregate audit. The block hash and
+// root verified by the two chain readers are bound into the shared fingerprint.
+function integrityReceipt(result, env) {
+  if (env.GITHUB_EVENT_NAME !== 'schedule') return null;
+  const repository = 'FintechGuy71/FidesOrigin';
+  const { GITHUB_RUN_ID: runId, GITHUB_SHA: sha } = env;
+  check(env.GITHUB_REPOSITORY === repository && env.GITHUB_REF === 'refs/heads/main' &&
+    env.GITHUB_WORKFLOW_REF === repository + '/.github/workflows/screening-integrity-audit.yml@refs/heads/main' &&
+    env.GITHUB_RUN_ATTEMPT === '1' && /^[1-9]\d*$/.test(runId) && /^[a-f0-9]{40}$/.test(sha),
+    'audit_receipt_context');
+  return {
+    schema: 'screening-integrity-receipt.v1', runId, sha, checkedAt: result.checked_at,
+    version: result.release.version, block: result.release.block_number, releaseFingerprint: result.release.fingerprint,
+  };
+}
+
 function createClient(connectionString) {
   const { Client } = require('pg');
   return new Client({
@@ -921,6 +972,11 @@ async function main(env = process.env) {
   const result = await audit({ client: createClient(env.BACKEND_DATABASE_URL), publicUrls: urls });
   const output = JSON.stringify(result);
   check(!/0x[0-9a-f]{40}/i.test(output) && !output.includes(env.BACKEND_DATABASE_URL), 'sensitive_output');
+  const receipt = integrityReceipt(result, env);
+  if (receipt) {
+    require('node:fs').writeFileSync('screening-integrity.json', JSON.stringify(receipt) + '\n',
+      { flag: 'wx', mode: 0o600 });
+  }
   console.log(output);
   if (env.GITHUB_STEP_SUMMARY) {
     require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY,
@@ -948,6 +1004,7 @@ module.exports = {
   RELEASE_SQL,
   PROJECTION_SQL,
   audit,
+  integrityReceipt,
   createClient,
   expectedStats,
   fingerprintArchive,

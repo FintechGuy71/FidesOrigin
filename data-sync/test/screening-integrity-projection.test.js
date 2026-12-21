@@ -155,6 +155,41 @@ test('the PostgreSQL audit checks each published member separately from review c
         await assert.rejects(auditProjection(), { code: 'legacy_75_exposed_row' });
       }
     });
+    await scenario('an archived marker may retain a live score only when independent factors explain it', async () => {
+      const account = '0x' + 'd'.repeat(40);
+      await db.query('UPDATE daily_sync_releases SET manifest = $1', [{ ...manifest, risk_only: [account] }]);
+      await db.query(`INSERT INTO risk_rules VALUES
+        (43, 'large_amount_transfer', 1, 30, '{}', true),
+        (44, 'new_address', 0.8, 20, '{}', true),
+        (45, 'high_frequency_transactions', 0.75, 40, '{}', true)`);
+      await db.query(`INSERT INTO address_risks (address, chain, risk_score, tags)
+        VALUES ($1, 'sepolia', 75, '["SCAM_SNIFFER","scam"]')`, [account]);
+      const transfer = { name: 'large_amount_transfer', weight: 1, score: 30 };
+      const age = { name: 'new_address', weight: 0.8, score: 12.345 };
+      const frequency = { name: 'high_frequency_transactions', weight: 0.75, score: 50 };
+      async function check(score, level, factors) {
+        await db.query(`UPDATE address_risks SET risk_score = $1, risk_level = $2,
+          risk_factors = $3 WHERE address = $4`, [score, level, JSON.stringify(factors), account]);
+        return auditProjection();
+      }
+      const live = await check(30, 'LOW', [transfer]);
+      assert.equal(live.active_scam_sniffer_rows, 0);
+      assert.equal(live.historical_projection_rows, 0);
+      await check(42.35, 'LOW', [transfer, age]);
+      await check(100, 'CRITICAL', [{ ...transfer, score: 90 }, frequency]);
+      const independent = await check(75, 'MEDIUM', [{ ...transfer, score: 75 }]);
+      assert.equal(independent.legacy_75_archived_rows, 0);
+      for (const factors of [
+        [], [null], [{}], [transfer, null], [transfer, transfer], [{ ...transfer, name: 'unknown' }],
+        [{ ...transfer, score: '30' }], [{ ...transfer, weight: 0.5 }], [{ ...transfer, score: 31 }],
+        [{ ...age, score: 30 }], [{ ...frequency, score: 29 }, { ...age, score: 1 }],
+      ]) await assert.rejects(check(30, 'LOW', factors), { code: 'active_scam_sniffer_row' });
+      await assert.rejects(check(30, 'HIGH', [transfer]), { code: 'active_scam_sniffer_row' });
+      await assert.rejects(check(75, 'MEDIUM', [transfer, { name: 'scam_list', weight: 1, score: 45 }]),
+        { code: 'legacy_75_exposed_row' });
+      await db.query('UPDATE risk_rules SET is_active = false WHERE id = 43');
+      await assert.rejects(check(30, 'LOW', [transfer]), { code: 'active_scam_sniffer_row' });
+    });
     await scenario('review addresses must be unique, canonical, nonzero and disjoint from members', async () => {
       for (const review of [[candidate, candidate], [member], ['not-an-address'], ['0x' + '0'.repeat(40)]]) {
         await db.query('UPDATE daily_sync_releases SET manifest = $1', [{ ...manifest, review_candidates: review }]);
