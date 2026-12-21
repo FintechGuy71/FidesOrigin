@@ -99,6 +99,27 @@ test('mobile code copy scrolls clear of the scroll-to-top control', async ({ pag
     .toBe(code);
 });
 
+test('the language menu stays opaque throughout its opening motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/', { waitUntil: 'networkidle' });
+  // Hold the actual entrance animation so a fast frame cannot hide a contrast regression.
+  await page.addStyleTag({ content: '#lang-menu { animation-play-state: paused !important; }' });
+  await page.locator('button[aria-haspopup="menu"]').click();
+  const menu = page.locator('#lang-menu');
+  await expect(menu.locator('a.active')).toBeVisible();
+  const opacity = await menu.evaluate((element) => {
+    const animations = element.getAnimations();
+    return [0, 0.25, 0.5, 0.75, 1].map((progress) => {
+      for (const animation of animations) {
+        const duration = animation.effect?.getTiming().duration;
+        if (typeof duration === 'number') animation.currentTime = progress * duration;
+      }
+      return getComputedStyle(element).opacity;
+    });
+  });
+  expect(opacity).toEqual(['1', '1', '1', '1', '1']);
+});
+
 for (const control of ['keyboard', 'pointer'] as const) {
   test(`demo tabs with ${control} activation render both distinct API results`, async ({
     page,
@@ -124,7 +145,12 @@ for (const control of ['keyboard', 'pointer'] as const) {
       const button = page.getByRole('button', { name, exact: true });
       await expect(button).toBeEnabled();
       if (control === 'keyboard') {
-        await button.focus();
+        const selected = page.getByRole('tab', { selected: true });
+        await expect(selected).toHaveAttribute('tabindex', '0');
+        await selected.focus();
+        await page.keyboard.press('Tab');
+        await expect(page.locator('#demo-address')).toBeFocused();
+        await page.keyboard.press('Tab');
         await expect(button).toBeFocused();
         await page.keyboard.press(key);
         return;
