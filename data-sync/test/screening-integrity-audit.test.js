@@ -43,15 +43,38 @@ function release(overrides = {}) {
   };
 }
 
+function probe(address, changes = {}) {
+  return { address, member: null, historical: true, candidate: false, excluded: false,
+    scam: false, reports: 0, ...changes };
+}
+const EXTRA = '0x' + '1'.padStart(40, '0');
+
+function archiveProbes(first = {}) {
+  return [probe(EXTRA, first), probe(SAMPLES[1]), probe(SAMPLES[2])];
+}
+
 function projection(overrides = {}) {
   return {
     active_scam_sniffer_rows: 0,
     archive_sample_indices: [0, 1264, ARCHIVE_COUNT - 1],
+    archive_reserve_indices: [],
     live_projection_rows: 144, historical_projection_rows: ARCHIVE_COUNT, exposed_unmatched_rows: 0,
     legacy_75_exposed_rows: 0,
     legacy_75_archived_rows: ARCHIVE_COUNT,
     member_rows: 144,
+    opensanctions_members: 144,
+    review_candidates: 0,
     review_rows: 0,
+    review_duplicate_rows: 0,
+    review_samples: [],
+    archive_samples: SAMPLES.map(address => probe(address)),
+    scoring_rules: [
+      { id: 7, name: 'sanctioned_list', weight: 1, impact: 100, scoped: true },
+      { id: 8, name: 'scam_list', weight: 1, impact: 75 },
+      { id: 42, name: 'reported_address', weight: 1, impact: 75 },
+      { id: 43, name: 'large_amount_transfer', weight: 1, impact: 30 },
+      { id: 44, name: 'new_address', weight: 0.8, impact: 20 },
+    ],
     member_score_mismatches: 0,
     ...overrides,
   };
@@ -101,14 +124,18 @@ function client(releaseRow = release(), projectionRow = projection(), unmatchedR
   };
 }
 
+function readOnlyResponse(body) {
+  return Response.json(body, { headers: { 'X-FidesOrigin-Read-Only': 'true' } });
+}
+
 function request(rows) {
   return async url => {
     const target = new URL(url);
-    if (target.pathname.endsWith('/public/risk-check')) {
+    if (target.pathname.endsWith('/public/risk-observation')) {
       const address = target.searchParams.get('address');
       target.search = '';
       const reply = rows.risk?.[target.toString()] ?? rows.archiveSample;
-      return Response.json(typeof reply === 'function' ? reply(address) : reply ?? archiveSample({}, address));
+      return readOnlyResponse(typeof reply === 'function' ? reply(address) : reply ?? archiveSample({}, address));
     }
     return Response.json(rows[url] ?? rows.default);
   };
@@ -353,14 +380,21 @@ test('review candidates are verified in the manifest without manufacturing risk 
     official_list_addresses: 129, review_required_addresses: 16,
     sources: { ...stats().sources, opensanctions: 145 },
   }) };
+  const candidate = '0x' + 'd'.repeat(40);
+  rows.archiveSample = address => address === candidate ? archiveSample({ record_scope: 'live' }, address, {
+    community_listed: false, known_address: false, list_status: 'unknown', reason_codes: ['source_review_required'],
+  }) : archiveSample({}, address);
+  const projected = review_rows => projection({
+    review_rows, review_candidates: 1, review_samples: [probe(candidate, { candidate: true, historical: false })],
+  });
   for (const review_rows of [0, 1]) {
-    const result = await run({ release: active, projection: projection({ review_rows }), stats: rows });
+    const result = await run({ release: active, projection: projected(review_rows), stats: rows });
     assert.equal(result.database.review_rows, review_rows);
     assert.equal(result.database.review_candidates, 1);
     assert.equal(result.totals.review_required_addresses, 16);
     assert.equal(result.totals.risk_addresses_total, 145);
   }
-  await assert.rejects(run({ release: active, projection: projection({ review_rows: 2 }), stats: rows }),
+  await assert.rejects(run({ release: active, projection: projected(2), stats: rows }),
     { code: 'review_projection_count' });
   for (const [field, code] of [
     ['manifest_scope_valid', 'invalid_manifest_scope'], ['source_memberships_valid', 'source_membership_mismatch'],
@@ -435,6 +469,31 @@ test('the audit binds a recomputed decision to each requested address, operation
   } }), { code: 'public_policy_mismatch' });
 });
 
+test('only drifting operational counts from distinct instants get one fresh comparison', async () => {
+  const later = { generated_at: '2026-12-19T09:59:03Z', monitored_transactions: 1, blocked_today: 1 };
+  async function compare(first, next, error, calls) {
+    const reads = [0, 0];
+    const result = run({ request: async url => {
+      const route = PUBLIC_STATS_URLS.indexOf(url);
+      if (route === -1) return request({})(url);
+      const round = reads[route]++;
+      return Response.json(stats(route === 0 ? {} : round ? next : first));
+    } });
+    if (error) await assert.rejects(result, { code: error });
+    else assert.equal((await result).public.routes, 2);
+    assert.deepEqual(reads, [calls, calls]);
+  }
+  await compare(later, {}, null, 2);
+  await compare(later, later, 'public_routes_disagree', 2);
+  await compare(later, { root: BLOCK_HASH }, 'public_release_mismatch', 2);
+  for (const changes of [
+    { generated_at: '2026-12-19T09:59:00.000+00:00' }, { monitored_transactions: null },
+    { blocked_today: -1 }, { other: 'unexpected' },
+  ]) await compare({ ...later, ...changes }, {}, 'public_routes_disagree', 1);
+  await compare({ ...later, data_version: undefined }, {}, 'public_release_mismatch', 1);
+  await compare({ ...later, official_list_addresses: 130 }, {}, 'public_split_mismatch', 1);
+});
+
 test('only the two distinct official statistics routes can constitute a public proof', async () => {
   for (const urls of [
     [PUBLIC_STATS_URLS[0], PUBLIC_STATS_URLS[0]], [PUBLIC_STATS_URLS[1], PUBLIC_STATS_URLS[1]],
@@ -453,7 +512,7 @@ test('both routes use three distinct, eligible positions from the same verified 
   const selected = indices.map(index => all[index]);
   const seen = [];
   const result = await run({
-    projection: projection({ archive_sample_indices: indices }),
+    projection: projection({ archive_sample_indices: indices, archive_samples: selected.map(address => probe(address)) }),
     verifyArchive: async (_, positions) => {
       assert.deepEqual(positions, indices);
       const proof = fingerprintArchive([...all].reverse(), positions);
@@ -479,18 +538,348 @@ test('both routes use three distinct, eligible positions from the same verified 
   }
 });
 
+test('a missing candidate list or projection count is not a verified empty set', async () => {
+  await assert.rejects(run({ release: release({ review_count: null }) }), { code: 'invalid_aggregate' });
+  await assert.rejects(run({ projection: projection({ review_candidates: null }) }), { code: 'invalid_aggregate' });
+  await assert.rejects(run({ release: release({ version: 'invalid' }) }), { code: 'release_identity' });
+});
+
+function sampleRequest(transform) {
+  return async url => {
+    const target = new URL(url);
+    const address = target.searchParams.get('address');
+    if (!address) return Response.json(stats());
+    assert.equal(target.searchParams.get('operation'), 'screen');
+    assert.equal(target.searchParams.get('chain'), 'sepolia');
+    return readOnlyResponse(transform(address, target));
+  };
+}
+
+test('both routes must request read-only screening and confirm the server honored it', async () => {
+  assert.deepEqual(PUBLIC_RISK_URLS, [
+    'https://api.fidesorigin.com/v1/public/risk-observation',
+    'https://fidesorigin.com/api/v1/public/risk-observation',
+  ]);
+  const flags = [];
+  await run({ request: sampleRequest((address, target) => {
+    flags.push(target.searchParams.getAll('read_only'));
+    return archiveSample({}, address);
+  }) });
+  assert.deepEqual(flags, Array.from({ length: 6 }, () => ['true']));
+  for (const headers of [{}, { 'X-FidesOrigin-Read-Only': 'false' }, { 'X-FidesOrigin-Read-Only': 'true, false' }]) {
+    await assert.rejects(run({ request: async url => {
+      const address = new URL(url).searchParams.get('address');
+      return address ? Response.json(archiveSample({}, address), { headers }) : Response.json(stats());
+    } }), { code: 'public_read_only_unconfirmed' });
+  }
+});
+
+test('missing observation routes fail without falling back to a legacy lookup', async () => {
+  const paths = [];
+  await assert.rejects(run({ request: async url => {
+    const target = new URL(url);
+    if (!target.searchParams.has('address')) return Response.json(stats());
+    paths.push(target.pathname);
+    return new Response(null, { status: 404 });
+  } }), { code: 'public_archive_unavailable' });
+  assert.equal(paths.length, 6);
+  assert.ok(paths.every(path => path.endsWith('/public/risk-observation')));
+});
+
+test('an archive response must bind its decision to the requested Sepolia screening address', async () => {
+  const wrong = '0x' + '9'.repeat(40);
+  for (const changes of [
+    { address: wrong }, { chain: 'ethereum' }, { operation: 'transfer' },
+    { asset: 'native' }, { transaction_authorized: true },
+  ]) {
+    await assert.rejects(run({ request: sampleRequest(address => archiveSample({}, address, changes)) }),
+      { code: 'public_archive_decision' });
+  }
+  await assert.rejects(run({ request: sampleRequest(address => {
+    const sample = archiveSample({}, address);
+    sample.screening.decision_digest = '1'.repeat(64);
+    return sample;
+  }) }), { code: 'public_archive_decision' });
+  await assert.rejects(run({ request: sampleRequest(address => ({ ...archiveSample({}, address), address: wrong })) }),
+    { code: 'public_archive_decision' });
+});
+
+test('a valid decision checksum cannot hide a stale, inconsistent or degraded archive sample', async () => {
+  for (const changes of [
+    { data_version: '2'.repeat(64) }, { block_number: 12363115 }, { block_hash: ROOT }, { root: BLOCK_HASH },
+    { evidence_at: '2026-12-18T13:55:43.095Z' }, { expires_at: '2026-12-19T15:55:30.854Z' },
+    { quality: 'conflict' }, { degraded: true }, { list_status: 'unknown' }, { registry_flag: null },
+    { covered_sources: ['hmt', 'ofac'] }, { policy_version: null },
+  ]) {
+    await assert.rejects(run({ request: sampleRequest(address => archiveSample({}, address, changes)) }),
+      { code: 'public_archive_decision' }, JSON.stringify(changes));
+  }
+  await assert.rejects(run({ request: sampleRequest((address, target) =>
+    archiveSample({}, address, target.host === 'api.fidesorigin.com' ? { policy_version: 'c'.repeat(64) } : {})) }),
+  { code: 'public_policy_mismatch' });
+});
+
+function runScoredProbe(signals, decision, factors, level) {
+  const archive = archiveProbes(signals);
+  return run({
+    projection: projection({ archive_samples: archive }),
+    request: sampleRequest(address => address === archive[0].address ? {
+      ...archiveSample({}, address, decision),
+      risk_factors: factors, risk_score: Number(decision.risk_score), risk_level: level, record_scope: 'live',
+    } : archiveSample({}, address)),
+  });
+}
+
+test('an archive exclusion must be independently accounted for by an active blocked member', async () => {
+  const member = { sources: ['ofac', 'openSanctions'], score: 100, review: false };
+  const signals = { historical: false, excluded: true, member };
+  const decision = { registry_flag: true, sources: member.sources, community_listed: false,
+    list_status: 'match', reason_codes: [], action: 'block', risk_score: '100.0', triggered_rule_ids: [7] };
+  const factors = [{ name: 'sanctioned_list', weight: 1, score: 100 }];
+  const result = await runScoredProbe(signals, decision, factors, 'CRITICAL');
+  await runScoredProbe({ ...signals, member: { ...member, score: 90 } }, decision, factors, 'CRITICAL');
+  assert.doesNotMatch(JSON.stringify(result), /0x[0-9a-f]{40}/i);
+  for (const bad of [{ registry_flag: false }, { sources: ['hmt'] }, { action: 'review' },
+    { list_status: 'unknown' }, { reason_codes: ['source_review_required'] }]) {
+    await assert.rejects(runScoredProbe(signals, { ...decision, ...bad }, factors, 'CRITICAL'));
+  }
+  await assert.rejects(runScoredProbe(signals, { ...decision, risk_score: '90.0' },
+    [{ ...factors[0], score: 90 }], 'HIGH'));
+  await assert.rejects(runScoredProbe({ ...signals, excluded: false }, decision, factors, 'CRITICAL'));
+  await assert.rejects(runScoredProbe({ ...signals, member: null }, decision, factors, 'CRITICAL'));
+  await assert.rejects(runScoredProbe(signals, { ...decision, triggered_rule_ids: [],
+    reason_codes: ['registry_risk_signal'] }, [{ ...factors[0], name: 'registry_risk_signal' }], 'CRITICAL'));
+  await runScoredProbe({ ...signals, member: { ...member, review: true, sources: ['openSanctions'] } },
+    { ...decision, list_status: 'unknown', sources: ['openSanctions'], triggered_rule_ids: [],
+      reason_codes: ['registry_risk_signal', 'source_review_required'] },
+    [{ ...factors[0], name: 'registry_risk_signal' }], 'CRITICAL');
+});
+
+test('a historical hit can coexist with independent live evidence, never justify the score itself', async () => {
+  for (const [signals, name, id] of [[{ scam: true }, 'scam_list', 8], [{ reports: 1 }, 'reported_address', 42]]) {
+    const decision = { risk_score: '75.0', triggered_rule_ids: [id] };
+    const factors = [{ name, weight: 1, score: 75 }];
+    await runScoredProbe(signals, decision, factors, 'MEDIUM');
+    await assert.rejects(runScoredProbe({}, decision, factors, 'MEDIUM'), { code: 'public_sample_factors' });
+    await assert.rejects(runScoredProbe(signals, decision, factors, 'UNKNOWN'));
+  }
+});
+
+test('public observations must include each independently triggered positive list and report factor', async () => {
+  await assert.rejects(run({ projection: projection({ archive_samples: archiveProbes({ scam: true }) }) }),
+    { code: 'public_sample_factors' });
+  await assert.rejects(run({ projection: projection({ archive_samples: archiveProbes({ reports: 1 }) }) }),
+    { code: 'public_sample_factors' });
+  // Legitimate factors cannot hide a missing independent hit, even at the score cap.
+  const signals = { historical: false, excluded: true, scam: true,
+    member: { score: 90, sources: ['ofac'], review: false } };
+  const decision = { registry_flag: true, sources: ['ofac'], community_listed: false,
+    list_status: 'match', reason_codes: [], action: 'block', risk_score: '100.0', triggered_rule_ids: [7] };
+  const factors = [{ name: 'sanctioned_list', weight: 1, score: 100 }];
+  await assert.rejects(runScoredProbe(signals, decision, factors, 'CRITICAL'), { code: 'public_sample_factors' });
+  await runScoredProbe(signals, { ...decision, triggered_rule_ids: [7, 8] },
+    [...factors, { name: 'scam_list', weight: 1, score: 75 }], 'CRITICAL');
+});
+
+test('a report rule uses confirmed count, its configured minimum and a cap before weighting', async () => {
+  const check = (reports, points, enabled = true) => {
+    const archive = archiveProbes({ reports });
+    const rules = projection().scoring_rules.filter(rule => rule.id !== 42);
+    if (enabled) rules.push({ id: 42, name: 'reported_address', weight: 0.5, impact: 40, min_reports: 2 });
+    return run({
+      projection: projection({ archive_samples: archive, scoring_rules: rules }),
+      request: sampleRequest(address => address === archive[0].address && points ? {
+        ...archiveSample({}, address, { risk_score: String(points), triggered_rule_ids: [42] }),
+        risk_factors: [{ name: 'reported_address', weight: 0.5, score: points }],
+        risk_level: points >= 50 ? 'MEDIUM' : 'LOW', risk_score: points, record_scope: 'live',
+      } : archiveSample({}, address)),
+    });
+  };
+  await check(1, 0);
+  await check(2, 40);
+  await check(3, 50);
+  await check(3, 0, false);
+  for (const [reports, points] of [[1, 20], [2, 0], [2, 50], [3, 40], [3, 60]]) {
+    await assert.rejects(check(reports, points), { code: 'public_sample_factors' });
+  }
+});
+
+test('a verified dynamic hit can replace a zero-score control only with another two-route control', async () => {
+  const reserve = [EXTRA, '0x' + '4'.repeat(40)];
+  const dynamic = (address, factor = {}, id = 43) => ({
+    ...archiveSample({}, address, { risk_score: '30.0', triggered_rule_ids: [id] }),
+    record_scope: 'live', risk_score: 30, risk_level: 'LOW',
+    risk_factors: [{ name: 'large_amount_transfer', weight: 1, score: 30, ...factor }],
+  });
+  const seen = [];
+  function exercise(change, indices = [1, 2], retained = archiveProbes()) {
+    seen.length = 0;
+    return run({
+      projection: projection({ archive_reserve_indices: indices, archive_samples: retained }),
+      verifyArchive: async (_, positions) => ({
+        address_count: ARCHIVE_COUNT, sha256: ARCHIVE_SHA256,
+        samples: positions.map(index => index === 1 || index === 2 ? reserve[index - 1] :
+          SAMPLES[projection().archive_sample_indices.indexOf(index)]),
+      }),
+      request: sampleRequest((address, target) => {
+        seen.push(address);
+        return change(address, target) ?? archiveSample({}, address);
+      }),
+    });
+  }
+  const hit = address => address === SAMPLES[0] ? dynamic(address) : null;
+  const result = await exercise(hit);
+  assert.equal(result.public.archive_samples, 6);
+  assert.equal(result.public.unique_observations, 8);
+  assert.equal(seen.includes(reserve[1]), false); // the retained sample was already checked
+  assert.doesNotMatch(JSON.stringify(result), /0x[0-9a-f]{40}|reserve_indices|sample_indices|large_amount_transfer/i);
+  await exercise(() => null, [1, 2], projection().archive_samples);
+  assert.equal(seen.length, 6);
+  await exercise(hit, [1, 2], projection().archive_samples);
+  assert.equal(seen.filter(address => address === EXTRA).length, 2);
+  assert.equal(seen.length, 8);
+  await exercise(address => address === EXTRA ? dynamic(address) : hit(address));
+  assert.equal(seen.filter(address => address === reserve[1]).length, 2);
+  await assert.rejects(exercise(hit, [], projection().archive_samples), { code: 'archive_sample_selection' });
+  await assert.rejects(exercise(address => dynamic(address)), { code: 'archive_sample_selection' });
+  await assert.rejects(exercise((address, target) =>
+    target.host === 'api.fidesorigin.com' ? hit(address) : null), { code: 'public_archive_scope' });
+  for (const invalid of [
+    address => dynamic(address, { weight: 0.5 }), address => dynamic(address, {}, 7),
+    address => dynamic(address, { name: 'new_address', weight: 0.8 }, 44), // 30 exceeds 20 × 0.8
+    address => ({
+      ...archiveSample({}, address, { risk_score: '75.0', triggered_rule_ids: [8] }),
+      record_scope: 'live', risk_score: 75, risk_level: 'MEDIUM',
+      risk_factors: [{ name: 'scam_list', weight: 1, score: 75 }],
+    }),
+    address => ({ ...dynamic(address), risk_score: 75, risk_level: 'MEDIUM' }),
+    address => ({ ...dynamic(address), tags: ['SCAM_SNIFFER'] }),
+  ]) {
+    await assert.rejects(exercise(address => address === SAMPLES[0] ? invalid(address) : null));
+    assert.equal(seen.includes(reserve[1]), false);
+  }
+  await assert.rejects(exercise(address => address === EXTRA ?
+    archiveSample({}, address, { policy_version: 'c'.repeat(64) }) : hit(address),
+  [1, 2], projection().archive_samples), { code: 'public_policy_mismatch' });
+  for (const invalid of [[0], [1, 1], [-1], [1, 2, 3, 4], [ARCHIVE_COUNT], ['1']]) {
+    await assert.rejects(exercise(hit, invalid), { code: 'archive_sample_selection' });
+  }
+});
+
+test('a dynamic factor may apply without a stored risk row and must use the active rule identity', async () => {
+  const decision = { risk_score: '12.5', triggered_rule_ids: [44] };
+  const factor = { name: 'new_address', weight: 0.8, score: 12.5 };
+  const check = (changes = {}, ids = [44]) => runScoredProbe({},
+    { ...decision, triggered_rule_ids: ids }, [{ ...factor, ...changes }], 'LOW');
+  const result = await check();
+  assert.doesNotMatch(JSON.stringify(result), /new_address|sanctioned_list|scam_list/);
+  await assert.rejects(check({}, [42]), { code: 'public_sample_factors' });
+  await assert.rejects(check({ weight: 1 }), { code: 'public_sample_factors' });
+  await assert.rejects(check({ name: 'unknown_rule' }), { code: 'public_sample_factors' });
+});
+
+test('review candidates count towards the public totals and require explicit review on both gateways', async () => {
+  const active = release({ review_count: 1, opensanctions_count: 145 });
+  const candidate = '0x' + 'd'.repeat(40);
+  const seen = [];
+  const auditReview = (changes = {}, overrides = {}) => run({
+    release: active,
+    projection: projection({
+      review_candidates: 1, review_samples: [probe(candidate, { candidate: true, historical: false })], ...overrides,
+    }),
+    request: async url => {
+      const target = new URL(url);
+      const address = target.searchParams.get('address');
+      if (!address) return Response.json(stats(expectedStats(normalizeRelease(active))));
+      if (address !== candidate) return readOnlyResponse(archiveSample({}, address));
+      seen.push([target.host, target.searchParams.getAll('read_only')]);
+      const sample = archiveSample({}, address, {
+        community_listed: false, known_address: false, list_status: 'unknown', reason_codes: ['source_review_required'],
+        ...changes,
+      });
+      return readOnlyResponse({ ...sample, record_scope: 'live' });
+    },
+  });
+  const result = await auditReview();
+  assert.equal(result.totals.risk_addresses_total, 145);
+  assert.equal(result.database.review_rows, 0);
+  assert.equal(result.public.review_samples, 2);
+  assert.deepEqual(seen.sort(), [['api.fidesorigin.com', ['true']], ['fidesorigin.com', ['true']]]);
+  assert.doesNotMatch(JSON.stringify(result), /0x[0-9a-f]{40}/i);
+  for (const changes of [
+    { list_status: 'no_match' }, { reason_codes: ['risk_signals'] }, { action: 'block' },
+  ]) {
+    await assert.rejects(auditReview(changes), { code: 'public_review_status' });
+  }
+  await assert.rejects(auditReview({ data_version: 'f'.repeat(64) }), { code: 'public_sample_evidence' });
+  for (const signals of [{ scam: true }, { reports: 1 }]) {
+    await assert.rejects(auditReview({}, {
+      review_samples: [probe(candidate, { candidate: true, historical: false, ...signals })],
+    }), { code: 'public_sample_factors' });
+  }
+  await assert.rejects(auditReview({}, { review_samples: [] }), { code: 'review_sample_count' });
+  await assert.rejects(auditReview({}, { review_candidates: 0 }), { code: 'review_manifest_scope' });
+  await assert.rejects(auditReview({}, { opensanctions_members: 143 }), { code: 'review_source_count' });
+});
+
+test('an archived candidate requires both signals and is checked once on each route', async () => {
+  const candidate = EXTRA;
+  const active = release({ review_count: 1, opensanctions_count: 145 });
+  let calls = 0;
+  const overlap = risk => ({ candidate: true, reports: risk ? 1 : 0 });
+  const check = (reasons, risk, ids = [42, 43]) => run({
+    release: active,
+    projection: projection({
+      review_candidates: 1, review_samples: [probe(candidate, overlap(risk))], archive_samples: archiveProbes(overlap(risk)),
+    }),
+    request: async url => {
+      const address = new URL(url).searchParams.get('address');
+      if (!address) return Response.json(stats(expectedStats(normalizeRelease(active))));
+      if (address !== candidate) return readOnlyResponse(archiveSample({}, address));
+      calls++;
+      const sample = archiveSample({}, candidate, {
+        list_status: 'unknown', reason_codes: reasons,
+        ...(risk && { action: 'block', risk_score: '100.0', triggered_rule_ids: ids }),
+      });
+      return readOnlyResponse(risk ? {
+        ...sample, risk_score: 100, risk_level: 'CRITICAL', record_scope: 'live', risk_factors: risk,
+      } : sample);
+    },
+  });
+  await check(['source_review_required', 'scam_sniffer_historical']);
+  assert.equal(calls, 2);
+  await assert.rejects(check(['source_review_required']), { code: 'public_archive_membership' });
+  await assert.rejects(check(['scam_sniffer_historical']), { code: 'public_review_status' });
+  const reasons = ['source_review_required', 'scam_sniffer_historical', 'high_risk_score'];
+  const factors = [{ name: 'reported_address', score: 75, weight: 1 },
+    { name: 'large_amount_transfer', score: 30, weight: 1 }];
+  await check(reasons, factors);
+  await assert.rejects(check(reasons, []), { code: 'public_sample_factors' });
+  await assert.rejects(check(reasons, factors.slice(0, 1)), { code: 'public_sample_factors' });
+  for (const ids of [[42], [42, 42], ['42', 43], [42, 43, 44], [42, 44]]) {
+    await assert.rejects(check(reasons, factors, ids), { code: 'public_sample_factors' });
+  }
+  for (const name of ['sanctioned_list', 'registry_risk_signal', 'database_risk_signal', 'scam_list']) {
+    await assert.rejects(check(reasons, [{ name, score: 100, weight: 1 }], [42]),
+      { code: 'public_sample_factors' });
+  }
+  await assert.rejects(check(reasons, [factors[0], factors[0]]), { code: 'public_sample_factors' });
+  await assert.rejects(check(reasons, [{ ...factors[0], weight: 0.5 }, factors[1]]),
+    { code: 'public_sample_factors' });
+});
+
 test('rolling deployments are retried only while the additive scope is absent', async () => {
   const calls = new Map();
   const result = await run({
     request: async url => {
       const target = new URL(url);
-      if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
+      if (!target.pathname.endsWith('/public/risk-observation')) return Response.json(stats());
       assert.equal(target.searchParams.get('operation'), 'screen');
       assert.equal(target.searchParams.get('chain'), 'sepolia');
       const count = (calls.get(target.toString()) ?? 0) + 1;
       calls.set(target.toString(), count);
       const sample = archiveSample({}, target.searchParams.get('address'));
-      return Response.json(count === 1 ? { ...sample, record_scope: undefined } : sample);
+      return readOnlyResponse(count === 1 ? { ...sample, record_scope: undefined } : sample);
     },
   });
   assert.equal(result.public.archive_samples, 6);
@@ -512,10 +901,10 @@ test('rate limits and transient gateway failures are retried without hiding bad 
   const result = await run({
     request: async url => {
       const target = new URL(url);
-      if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
+      if (!target.pathname.endsWith('/public/risk-observation')) return Response.json(stats());
       calls += 1;
       if (calls <= 6) return new Response(null, { status: calls % 2 === 0 ? 429 : 503 });
-      return Response.json(archiveSample({}, target.searchParams.get('address')));
+      return readOnlyResponse(archiveSample({}, target.searchParams.get('address')));
     },
   });
   assert.equal(result.public.archive_samples, 6);
@@ -524,7 +913,7 @@ test('rate limits and transient gateway failures are retried without hiding bad 
   await assert.rejects(run({
     request: async url => {
       const target = new URL(url);
-      if (!target.pathname.endsWith('/public/risk-check')) return Response.json(stats());
+      if (!target.pathname.endsWith('/public/risk-observation')) return Response.json(stats());
       return new Response(null, { status: 429 });
     },
   }), { code: 'public_archive_unavailable' });
@@ -584,4 +973,14 @@ test('the workflow is read-only, aggregate-only and has no manual or artifact pa
   assert.match(workflow, /\/data-sync\/src\/dailyRelease\.js/);
   assert.match(workflow, /\/apps\/api\/lib\/decision\.js/);
   assert.match(workflow, /\/apps\/api\/lib\/record-scope\.js/);
+});
+
+test('a failed historical observation identifies a safe check category without echoing the address', async () => {
+  for (const [patch, detail] of [
+    [{ degraded: true }, 'quality'], [{ block_number: 1 }, 'release'],
+    [{ read_at: '2026-12-19T10:30:00Z' }, 'window'],
+  ]) {
+    await assert.rejects(run({ request: sampleRequest(address => archiveSample({}, address, patch)) }),
+      { code: 'public_archive_decision', detail });
+  }
 });
