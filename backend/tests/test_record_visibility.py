@@ -149,11 +149,16 @@ async def test_search_filters_before_counting_and_paging(
     assert invalid.status_code == 422
 
 
-async def test_unmatched_legacy_row_is_absent_from_detail_without_rewriting_storage(
-    client: httpx.AsyncClient, db_session: AsyncSession
+@pytest.mark.parametrize("retired", [False, True])
+async def test_empty_legacy_row_is_absent_from_detail_without_rewriting_storage(
+    client: httpx.AsyncClient, db_session: AsyncSession, retired: bool
 ) -> None:
     address = "0x" + "91" * 20
-    prior = AddressRisk(address=address, chain="ethereum", status="PENDING", risk_level="LOW")
+    status = "CONFIRMED" if retired else "PENDING"
+    factors = [{"name": "sanctioned_list", "weight": 1, "score": 100}] if retired else []
+    prior = AddressRisk(
+        address=address, chain="ethereum", status=status, risk_level="LOW", risk_factors=factors
+    )
     db_session.add(prior)
     await db_session.commit()
     before = prior.last_updated_at
@@ -166,13 +171,47 @@ async def test_unmatched_legacy_row_is_absent_from_detail_without_rewriting_stor
     assert detail["report_count"] == 0
     await db_session.refresh(prior)
     assert prior.risk_level == "LOW" and prior.last_updated_at == before
+    assert prior.risk_factors == factors
     # A later independent report must make this record accessible again.
     db_session.add(AddressReport(address=address, chain="ethereum", report_type="fraud"))
     await db_session.commit()
-    result = await client.get(f"/api/v1/address/{address}/risk?chain=ethereum")
-    assert result.json()["status"] == "PENDING"
+    result = await client.get(f"/api/v1/address/{address}/risk?chain=ethereum&force_refresh=true")
+    assert result.json()["status"] == status
     assert result.json()["risk_score"] == 0
     assert result.json()["id"] == str(prior.id)
+    await db_session.refresh(prior)
+    assert prior.risk_factors == factors and prior.last_updated_at == before
+
+
+@pytest.mark.parametrize("with_report", [False, True])
+async def test_empty_lookup_preserves_independent_zero_score_evidence(
+    client: httpx.AsyncClient, db_session: AsyncSession, with_report: bool
+) -> None:
+    address = "0x" + "92" * 20
+    factors = [{"name": "sanctioned_list", "weight": 1, "score": 100}]
+    if with_report:
+        db_session.add(AddressReport(address=address, chain="ethereum", report_type="fraud"))
+    else:
+        factors.append({"name": "reported_address", "weight": 1, "score": 0})
+    prior = AddressRisk(
+        address=address, chain="ethereum", status="CONFIRMED", risk_level="LOW", risk_factors=factors
+    )
+    db_session.add(prior)
+    await db_session.commit()
+    before = prior.last_updated_at
+    url = "/api/v1/address/search"
+    found = await client.get(url, params={"query": address})
+    assert found.json()["total"] == 1
+    lookup = await client.get(f"/api/v1/address/{address}/risk?chain=ethereum&force_refresh=true")
+    assert lookup.status_code == 200, lookup.text
+    assert lookup.json()["risk_score"] == 0
+    assert lookup.json()["risk_factors"] == []
+    await db_session.refresh(prior)
+    assert prior.risk_factors == factors and prior.last_updated_at == before
+    assert prior.risk_level == "LOW" and prior.risk_score == 0
+    result = await client.get(url, params={"query": address})
+    assert result.status_code == 200, result.text
+    assert any(row["id"] == str(prior.id) for row in result.json()["items"])
 
 
 async def test_archive_stays_historical_without_scoring_rules_or_current_sources(

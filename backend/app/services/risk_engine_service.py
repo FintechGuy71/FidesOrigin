@@ -776,11 +776,9 @@ class RiskEngineService:
             # dashboards or public totals. Existing records are still updated
             # so a verified withdrawal can clear stale evidence.
             existing = await self.address_repo.get_by_address(address, chain)
-            # Reading an unscored legacy row must not rewrite its level or
-            # timestamp. Withdrawals with stale points or factors still clear.
-            stale_score = existing is not None and (
-                existing.risk_score not in (None, 0) or bool(existing.risk_factors)
-            )
+            # A zero-score miss must not overwrite an earlier observation,
+            # report or retired list factor. Positive withdrawals still clear.
+            stale_score = existing is not None and existing.risk_score not in (None, 0)
             if risk_factors or stale_score:
                 # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
                 # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
