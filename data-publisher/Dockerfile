@@ -54,7 +54,7 @@ USER publisher
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD wget --quiet --tries=1 --spider http://localhost:9090/health || exit 1
+    CMD wget --quiet --tries=1 --spider http://127.0.0.1:9090/health || exit 1
 
 EXPOSE 9090
 
