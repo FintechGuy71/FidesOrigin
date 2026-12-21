@@ -8,6 +8,10 @@ const copy = {
     unknown: 'List status unverified',
     valid: 'Current',
     stale: 'Expired',
+    expired: 'Evidence expired. Screen the address again.',
+    delayed: 'Still checking. This may take up to a minute.',
+    cancel: 'Cancel',
+    timeout: 'The check timed out. No result was verified. Please try again.',
     conflict: 'Conflicting sources',
     unavailable: 'Unavailable',
     block: 'Block',
@@ -25,7 +29,8 @@ const copy = {
       'Database risk tag used because the on-chain check was unavailable. The source remains unverified.',
     ofacCoverage: 'OFAC SDN coverage is incomplete. Manual review is required.',
     community: 'The historical address list could not be verified.',
-    history: 'This address appears in the Scam Sniffer archive. The entry alone cannot establish current risk.',
+    history:
+      'This address appears in the Scam Sniffer archive. The entry alone cannot establish current risk.',
     unconfirmed: 'Index freshness unverified. Review required.',
   },
   cn: {
@@ -34,6 +39,10 @@ const copy = {
     unknown: '名单状态未核实',
     valid: '有效',
     stale: '已过期',
+    expired: '证据已过期，请重新查询。',
+    delayed: '仍在核验中，可能需要一分钟。',
+    cancel: '取消查询',
+    timeout: '查询超时，尚未完成核验，请重试。',
     conflict: '来源冲突',
     unavailable: '不可用',
     block: '阻止',
@@ -59,6 +68,10 @@ const copy = {
     unknown: '名單狀態未核實',
     valid: '有效',
     stale: '已過期',
+    expired: '證據已過期，請重新查詢。',
+    delayed: '仍在核驗中，可能需要一分鐘。',
+    cancel: '取消查詢',
+    timeout: '查詢逾時，尚未完成核驗，請重試。',
     conflict: '來源衝突',
     unavailable: '無法取得',
     block: '阻止',
@@ -84,6 +97,10 @@ const copy = {
     unknown: 'リスト未確認',
     valid: '有効',
     stale: '期限切れ',
+    expired: '確認結果の有効期限が切れました。もう一度照会してください。',
+    delayed: '確認を続けています。最大で1分ほどかかる場合があります。',
+    cancel: '照会を中止',
+    timeout: '時間内に確認できませんでした。もう一度照会してください。',
     conflict: '情報源の不一致',
     unavailable: '取得不可',
     block: '拒否',
@@ -102,10 +119,36 @@ const copy = {
       'オンチェーンで確認できないため、データベースのリスクタグを使用しました。情報源は未確認です。',
     ofacCoverage: 'OFAC SDN リストの取得が不完全です。手動で確認してください。',
     community: '過去のアドレスリストを検証できませんでした。',
-    history: 'Scam Sniffer の過去の記録に掲載されたアドレスです。この記録だけでは現在のリスクを判断できません。',
+    history:
+      'Scam Sniffer の過去の記録に掲載されたアドレスです。この記録だけでは現在のリスクを判断できません。',
     unconfirmed: 'インデックスの鮮度は未確認です。再確認が必要です。',
   },
 };
+
+export function ScreeningNotice({
+  lang,
+  status,
+  onCancel,
+}: {
+  lang: Locale;
+  status: 'expired' | 'delayed' | 'timeout';
+  onCancel: () => void;
+}) {
+  return (
+    <span>
+      {copy[lang][status]}
+      {status === 'delayed' && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="min-h-11 px-3 underline underline-offset-4"
+        >
+          {copy[lang].cancel}
+        </button>
+      )}
+    </span>
+  );
+}
 
 export default function ScreeningEvidence({
   lang,
@@ -120,10 +163,12 @@ export default function ScreeningEvidence({
 }) {
   const d = copy[lang];
   if (!s) return unconfirmed ? <span>{d.unconfirmed}</span> : null;
-  const archived = s.reason_codes.includes('scam_sniffer_historical') || s.community_listed === true;
-  const summary = archived && s.list_status === 'no_match'
-    ? d[s.action]
-    : [d[s.list_status], d[s.quality], d[s.action]].join(' · ');
+  const archived =
+    s.reason_codes.includes('scam_sniffer_historical') || s.community_listed === true;
+  const summary =
+    archived && s.list_status === 'no_match'
+      ? d[s.action]
+      : [d[s.list_status], d[s.quality], d[s.action]].join(' · ');
   const notes = [
     s.reason_codes.includes('registry_risk_signal') && d.registry,
     s.reason_codes.includes('database_tag_fallback') && d.database,

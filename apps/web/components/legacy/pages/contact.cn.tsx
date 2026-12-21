@@ -22,6 +22,7 @@ const copy: ContactCopy = {
     send: '发送留言',
     sending: '正在发送…',
     success: '留言已收到。',
+    draft: '已收到之前的留言，后续修改尚未发送。',
     receipt: '回执编号',
     invalid: '请检查填写的内容后重新提交。',
     rateLimit: '提交次数过多，请稍后再试。',

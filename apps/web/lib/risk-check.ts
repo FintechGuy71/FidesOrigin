@@ -3,6 +3,7 @@ import type { Locale } from '@/i18n/locales';
 
 export const PUBLIC_RISK_CHECK_URL =
   process.env.NEXT_PUBLIC_RISK_CHECK_URL || '/api/v1/public/risk-check';
+export const SCREENING_TIMEOUT_MS = 60_000;
 
 export type Screening = {
   chain: 'sepolia';
@@ -90,7 +91,7 @@ export function isScreeningAddress(value: string) {
 export async function fetchPublicRisk(
   address: string,
   lang: Locale,
-  timeoutMs = 60_000
+  signal = AbortSignal.timeout(SCREENING_TIMEOUT_MS)
 ): Promise<PublicRisk | null> {
   if (!isScreeningAddress(address)) return null;
   const query = new URLSearchParams({
@@ -98,12 +99,11 @@ export async function fetchPublicRisk(
     chainId: String(SEPOLIA_CHAIN_ID),
     lang,
   });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${PUBLIC_RISK_CHECK_URL}?${query}`, {
       headers: { Accept: 'application/json' },
-      signal: controller.signal,
+      cache: 'no-store',
+      signal,
     });
     if (!response.ok) return null;
     const data = await response.json();
@@ -169,7 +169,5 @@ export async function fetchPublicRisk(
     };
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
