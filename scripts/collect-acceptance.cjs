@@ -10,7 +10,7 @@ const { parseEvidenceJson } = require('../data-sync/src/services/evidenceJson');
 const { repository } = require('./screening-observations.cjs');
 const { readDeadlines, onTime } = require('./screening-deadlines.cjs');
 const { buildWindow } = require('./screening-window.cjs');
-const { startDay, dateAt, dayAt, trustedRun, boundary, dailyEvidence, weeklyEvidence, buildDay, rolling } =
+const { startDay, dateAt, dayAt, trustedRun, boundary, dailyEvidence, integrityEvidence, weeklyEvidence, buildDay, rolling } =
   require('./acceptance-ledger.cjs');
 
 const api = 'https://api.github.com/repos/' + repository + '/actions/';
@@ -56,6 +56,19 @@ function reader(token, request = fetch) {
   const headers = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token };
   const read = (url, headers) => request(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(25000) });
   const get = async resource => json(await body(await read(api + resource, headers)));
+  async function deadline(trigger, event, context, now) {
+    let createdAt;
+    if (trigger === 'schedule') {
+      assert.ok(/^[1-9]\d*$/.test(context.runId));
+      const run = await get('runs/' + context.runId + '?exclude_pull_requests=true');
+      trustedRun(run, 'screening-acceptance');
+      assert.ok(String(run.id) === context.runId && run.head_sha === context.sha && run.event === trigger &&
+        run.display_title === 'Screening deadline ' + event.schedule);
+      createdAt = Date.parse(run.created_at);
+    }
+    return boundary(trigger, event, now, createdAt);
+  }
+
   async function runs(workflow, from, through) {
     const records = [];
     const ids = new Set();
@@ -114,7 +127,7 @@ function reader(token, request = fetch) {
     const files = readZip(bytes,names);
     return { files, digest: meta.digest, data: name => files[name] && json(files[name]) };
   }
-  return { runs, artifact };
+  return { deadline, runs, artifact };
 }
 
 async function collectWindow(client, day, now, firstOnly) {
@@ -164,6 +177,12 @@ async function daily(client, run) {
   return { ...row, digest: log.digest };
 }
 
+async function integrity(client, run) {
+  const file = 'screening-integrity.json';
+  const log = await client.artifact(run, 'screening-integrity-' + run.id + '-1', [file]);
+  return integrityEvidence(run, log.data(file), log.digest);
+}
+
 async function weekly(client, run) {
   const preview = await client.artifact(run, 'weekly-preview-' + run.run_number, ['weekly-preview.json']);
   const checkpoint = await client.artifact(run, 'weekly-checkpoint-' + run.id, ['weekly-checkpoint.json']);
@@ -192,9 +211,7 @@ async function inspectRuns(client, workflow, day, now, inspect) {
 async function collectDay(client, day, now) {
   const probe = await collectWindow(client, day, now, false);
   const attempts = await inspectRuns(client,'daily-sanctions-sync',day,now,daily);
-  const audits = await inspectRuns(client,'screening-integrity-audit',day,now,(_,run) => ({
-    runId: run.id, status: run.status === 'completed' && run.conclusion === 'success' ? 'success' : 'failure',
-  }));
+  const audits = await inspectRuns(client,'screening-integrity-audit',day,now,integrity);
   const weeks = await inspectRuns(client,'weekly-fatf',day,now,weekly);
   const deadlines = await readDeadlines(client, day, day === dateAt(now));
   return buildDay({ day, probe, attempts, audits, weeks, deadlines },now);
@@ -216,26 +233,43 @@ async function history(client, today, local) {
     saved.set(verified.day, [{ verified, runId: local.runId, digest: null }]);
   }
   for (const run of runs) {
-    if (run.id === local?.runId || run.display_title !== 'Screening deadline 17 9 * * *' || run.status !== 'completed' ||
-        !['success','failure'].includes(run.conclusion)) continue;
+    if (run.id === local?.runId || run.display_title !== 'Screening deadline 17 9 * * *') continue;
     const closedDay = dayAt(run.created_at.slice(0,10), -1);
+    if (!saved.has(closedDay)) saved.set(closedDay, []);
+    const entries = saved.get(closedDay);
+    // Independent jobs publish their own closed.json without waiting for one
+    // another. A later inventory can compare both completed reports.
+    if (['in_progress','queued','pending','waiting','requested'].includes(run.status)) {
+      entries.push({ runId: run.id, digest: null, status: 'pending' });
+      continue;
+    }
     try {
+      assert.ok(run.status === 'completed' && ['success','failure'].includes(run.conclusion));
       const receipt = await client.artifact(run,'screening-acceptance-' + run.id + '-1',['closed.json']);
       const data = receipt.data('closed.json');
       assert.ok(data.runId === String(run.id) && data.sha === run.head_sha && data.closed.day === closedDay);
       const verified = buildDay(data.closed,Date.parse(run.created_at));
       assert.deepEqual(verified, data.closed);
-      if (!saved.has(closedDay)) saved.set(closedDay, []);
-      saved.get(closedDay).push({ verified, runId: run.id, digest: receipt.digest });
-    } catch { /* A second independent close can supply an intact copy. Otherwise mark unobserved. */ }
+      entries.push({ verified, runId: run.id, digest: receipt.digest });
+    } catch {
+      entries.push({ runId: run.id, digest: null, status: 'unverified' });
+    }
   }
-  return [...saved.values()].map(entries => {
+  return [...saved.values()].flatMap(entries => {
     entries.sort((a,b) => a.runId - b.runId);
-    const [{ verified, runId: evidenceRun, digest: evidenceDigest }] = entries;
-    const receipts = entries.map(({ runId, digest }) => ({ runId, digest }));
-    const same = entries.every(e => require('node:util').isDeepStrictEqual(e.verified, verified));
+    const complete = entries.filter(e => e.verified);
+    if (!complete.length) return [];
+    const [{ verified, runId: evidenceRun, digest: evidenceDigest }] = complete;
+    const receipts = entries.map(({ verified, ...receipt }) => receipt);
+    const same = complete.every(e => require('node:util').isDeepStrictEqual(e.verified, verified));
     const row = { ...verified, evidenceRun, evidenceDigest, receipts };
-    return same ? row : { ...row, state: 'review', issues: [...verified.issues, 'conflicting-closes'] };
+    const issues = [...verified.issues];
+    if (!same) issues.push('conflicting-closes');
+    if (entries.some(e => e.status === 'unverified')) issues.push('unverified-close');
+    if (issues.length) return { ...row, state: 'review', issues };
+    if (row.state === 'accepted' && entries.some(e => e.status === 'pending'))
+      return { ...row, state: 'pending', issues: ['pending-close'] };
+    return row;
   });
 }
 
@@ -259,8 +293,8 @@ async function main(env = process.env) {
       env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_RUN_ATTEMPT === '1' &&
       env.GITHUB_WORKFLOW_REF === repository + '/.github/workflows/screening-acceptance.yml@refs/heads/main' &&
       /^[1-9]\d*$/.test(context.runId) && /^[a-f0-9]{40}$/.test(context.sha));
-    const scope = boundary(env.GITHUB_EVENT_NAME, json(fs.readFileSync(env.GITHUB_EVENT_PATH)), now);
     const client = reader(env.GH_TOKEN);
+    const scope = await client.deadline(env.GITHUB_EVENT_NAME, json(fs.readFileSync(env.GITHUB_EVENT_PATH)), context, now);
     const prefix = day + ' ' + scope + ' run ' + context.runId + ' ';
     const timely = onTime(day, scope, now);
     if (!timely) announce('warning',prefix + 'late deadline check. Only timely original checks can certify the day.');
@@ -293,6 +327,10 @@ async function main(env = process.env) {
     const gaps = ledger.days.filter(d => d.state === 'unobserved').length;
     announce(gaps ? 'warning' : 'notice',ledger.consecutive + '/30 consecutive closed UTC days accepted. ' +
       gaps + ' missing records. Current day remains open.');
+    const pending = ledger.days.filter(d => d.state === 'pending').map(d => d.day);
+    const earlier = ledger.days.slice(0,-1).filter(d => d.state === 'review').map(d => d.day);
+    if (pending.length) announce('warning','Independent close still pending for ' + pending.join(', ') + '.');
+    if (earlier.length) announce('warning','Review earlier UTC days in ledger.json for ' + earlier.join(', ') + '.');
     if (current.state === 'review' || ledger.days.at(-1)?.state === 'review') {
       if (ledger.days.at(-1)?.state === 'review')
         announce('error',prefix + 'prior UTC day needs review. Inspect closed.json and ledger.json.');
@@ -307,7 +345,7 @@ async function main(env = process.env) {
   }
 }
 
-module.exports = { reader, collectWindow, collectDay, readZip, daily, weekly, history };
+module.exports = { reader, collectWindow, collectDay, readZip, daily, integrity, weekly, history };
 if (require.main === module) main().then(code => { process.exitCode = code; }).catch(() => {
   console.error('Unable to write acceptance evidence.');
   process.exitCode = 1;

@@ -232,6 +232,8 @@ jobs:
         working-directory: data-sync
         env:
           CREATED_AT: ${{ steps.clock.outputs.created }}
+          WAKE_SOURCE: ${{ steps.clock.outputs.source }}
+          SCHEDULED_AT: ${{ steps.clock.outputs.scheduled_at }}
           BACKEND_DATABASE_URL: ${{ secrets.BACKEND_DATABASE_URL }}
         run: node scripts/daily-attempt.js reserve
 

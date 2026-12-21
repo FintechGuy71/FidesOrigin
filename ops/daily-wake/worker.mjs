@@ -32,7 +32,7 @@ const screeningSlots = new Map([
 function scheduledDispatch({ cron, scheduledTime }, now) {
   const slot = screeningSlots.get(cron);
   if (!slot && cron !== WORKER_TRIGGER) throw new Error('unscheduled cron');
-  if (!Number.isSafeInteger(scheduledTime)) throw new Error('unscheduled wake time');
+  if (!Number.isFinite(scheduledTime)) throw new Error('unscheduled wake time');
   const at = new Date(scheduledTime);
   if (!Number.isFinite(at.getTime())) throw new Error('unscheduled wake time');
   const stamp = at.toISOString();
@@ -42,7 +42,7 @@ function scheduledDispatch({ cron, scheduledTime }, now) {
     cron = `17 ${at.getUTCHours()} * * *`;
     if (!WAKES.has(cron) || at.getUTCMinutes() !== 18) throw new Error('unscheduled wake time');
   }
-  if (!Number.isFinite(now) || scheduledTime > now ||
+  if (!Number.isFinite(now) || at.getTime() > now ||
       stamp.slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) {
     throw new Error('outside the scheduled UTC window');
   }
@@ -72,16 +72,22 @@ async function send(env, event_type, client_payload) {
   if (env.GITHUB_REPOSITORY !== REPOSITORY) {
     throw new Error('invalid GITHUB_REPOSITORY');
   }
-  if (typeof env.GITHUB_TOKEN !== 'string' || !/^\S+$/.test(env.GITHUB_TOKEN)) {
+  // Normalize only the outer whitespace allowed by HTTP header parsing.
+  // Reject embedded controls, non-ASCII whitespace and all empty values.
+  const token = typeof env.GITHUB_TOKEN === 'string'
+    ? env.GITHUB_TOKEN.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '') : '';
+  if (!/^[\x21-\x7e]+$/.test(token)) {
     throw new Error('missing GITHUB_TOKEN');
   }
   let response;
   try {
     response = await fetch('https://api.github.com/repos/' + REPOSITORY + '/dispatches', {
       method: 'POST',
-      redirect: 'error',
+      // This compatibility date rejects redirect: 'error' before any I/O.
+      // Never forward the bearer header. Only GitHub's original 204 succeeds.
+      redirect: 'manual',
       headers: {
-        authorization: 'Bearer ' + env.GITHUB_TOKEN,
+        authorization: 'Bearer ' + token,
         accept: 'application/vnd.github+json',
         'content-type': 'application/json',
         'x-github-api-version': '2022-11-28',
@@ -100,6 +106,14 @@ async function send(env, event_type, client_payload) {
 
 export default {
   async scheduled(event, env) {
+    // A scheduled controller may use fractional epoch milliseconds. Use the
+    // same precision as Date, and never dispatch before the controller time.
+    const started = Date.now();
+    const planned = Number.isFinite(event.scheduledTime) ? Math.trunc(event.scheduledTime) : NaN;
+    const lead = planned - started;
+    if (lead > 0 && lead <= 1000 && Math.floor(planned / 60000) === Math.floor(started / 60000)) {
+      await new Promise(resolve => setTimeout(resolve, lead));
+    }
     const { type, payload } = scheduledDispatch(event, Date.now());
     const result = await send(env, type, payload);
     console.log(result.event_type + ' ' + JSON.stringify(result));

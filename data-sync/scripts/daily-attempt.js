@@ -11,6 +11,7 @@ const { targetMinute, wakeMinutes } = require('../src/dailyWakeSchedule');
 
 const repo = 'FintechGuy71/FidesOrigin';
 const chain = 'sepolia';
+const externalWindowMs = 60 * 60 * 1000;
 
 function context(env) {
   if (!isWakeTrigger(env) || !wakeMinutes.has(env.DAILY_CRON) ||
@@ -94,6 +95,17 @@ async function admission(db, env) {
     const { rows: [row] } = await db.query('SELECT clock_timestamp() AS stamp');
     const timing = slot(env, row.stamp);
     const midnight = timing.day + 'T00:00:00Z';
+    // Redis setup and the transaction lock can outlast a validated wake.
+    // Recheck at reservation only. A valid claim may finish after the hour.
+    if (env.GITHUB_EVENT_NAME === 'repository_dispatch') {
+      const offset = env.WAKE_SOURCE === 'cloudflare-worker' ? 1 : 0;
+      const start = Date.parse(midnight) + (wakeMinutes.get(env.DAILY_CRON) + offset) * 60000;
+      if (!['cloudflare-worker', 'manual'].includes(env.WAKE_SOURCE) ||
+          env.SCHEDULED_AT !== new Date(start).toISOString() || Date.parse(env.CREATED_AT) < start ||
+          row.stamp.getTime() >= start + externalWindowMs) {
+        throw Error('Invalid or expired external wake');
+      }
+    }
     const { rows: [access] } = await db.query(`
       SELECT has_table_privilege('daily_sync_attempts', 'SELECT')
         AND has_table_privilege('daily_sync_attempts', 'INSERT')

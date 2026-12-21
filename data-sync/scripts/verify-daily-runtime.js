@@ -24,9 +24,13 @@ async function fetchJson(url, { timeoutMs = 60000, observation = false } = {}) {
     ...(observation && { redirect: 'error' }),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  if (observation && (response.headers.get('X-FidesOrigin-Read-Only') !== 'true' ||
-      !response.headers.get('Cache-Control')?.split(',').some(value => value.trim().toLowerCase() === 'no-store'))) {
-    throw new Error('Server did not confirm a read-only screening observation');
+  if (observation) {
+    // A quoted field list or extension is one parameter, even if it contains commas.
+    const cache = (response.headers.get('Cache-Control') || '').replace(/"(?:[^"\\]|\\.)*(?:"|\\?$)/g, '""');
+    if (response.headers.get('X-FidesOrigin-Read-Only') !== 'true' ||
+        !/(?:^|,)[ \t]*no-store[ \t]*(?:,|$)/i.test(cache)) {
+      throw new Error('Server did not confirm a read-only screening observation');
+    }
   }
   return response.json();
 }
