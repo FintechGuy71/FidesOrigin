@@ -1,9 +1,9 @@
 'use strict';
 
-// Read-only checks for unsubstantiated stored lookups. Never use this query
-// as a deletion predicate. A zero score alone tells us nothing about scope.
-const UNMATCHED_COUNT_SQL = `
-  -- name: unmatched-risk-rows
+// Match the search projection in backend/app/repositories/address_projection.py.
+// The two implementations exercise the same PostgreSQL fixture matrix. These
+// diagnostics are read-only and must never be used as deletion predicates.
+const VISIBILITY_CTE = `
   WITH active AS (
     SELECT manifest
     FROM daily_sync_releases
@@ -11,41 +11,77 @@ const UNMATCHED_COUNT_SQL = `
   ), archive AS (
     SELECT jsonb_array_elements_text(manifest->'risk_only') AS address FROM active
     UNION SELECT jsonb_array_elements_text(manifest->'community'->'excluded') FROM active
-  ), protected AS (
+  ), listed AS (
     SELECT jsonb_object_keys(manifest->'members') AS address FROM active
     UNION SELECT jsonb_array_elements_text(manifest->'review_candidates') FROM active
     UNION SELECT jsonb_array_elements_text(manifest->'pending_removals') FROM active
-    UNION SELECT address FROM archive
-  ), candidates AS (
+  ), evidence AS (
+    -- Deduplicate before the joins. Reports and events can outnumber stored
+    -- risk records. An unscoped historical event protects any matching chain.
+    SELECT address, 'sepolia' AS chain FROM listed
+    UNION SELECT lower(address), chain FROM address_reports
+    UNION SELECT lower(address), details->>'chain' FROM risk_events
+  ), normalized AS (
+    SELECT lower(r.address) AS address, r.chain, r.risk_score, r.risk_level, r.status, r.created_at, r.first_seen_at,
+      COALESCE(NULLIF(r.tags::jsonb, 'null'::jsonb), '[]'::jsonb) AS tags,
+      COALESCE(NULLIF(r.risk_factors::jsonb, 'null'::jsonb), '[]'::jsonb) AS factors,
+      (COALESCE(r.report_count, 0) > 0 OR scoped.address IS NOT NULL OR unscoped.address IS NOT NULL) AS protected,
+      a.address IS NOT NULL AS in_archive
+    FROM address_risks r
+    LEFT JOIN archive a ON r.chain = 'sepolia' AND a.address = lower(r.address)
+    LEFT JOIN evidence scoped ON scoped.chain = r.chain AND scoped.address = lower(r.address)
+    LEFT JOIN evidence unscoped ON unscoped.chain IS NULL AND unscoped.address = lower(r.address)
+  ), flags AS (
+    SELECT *,
+      (tags @> '["SCAM_SNIFFER"]'::jsonb OR tags @> '["SCAM_SNIFFER_STATIC"]'::jsonb) AS marked,
+      (risk_score = 0 AND first_seen_at IS NULL AND upper(risk_level) IN ('LOW', 'UNKNOWN')
+        AND upper(status) IN ('PENDING', 'CONFIRMED') AND tags = '[]'::jsonb AND factors = '[]'::jsonb
+      ) IS TRUE AS empty
+    FROM normalized
+  ), classified AS (
+    SELECT *,
+      -- A generic scam tag may be independent. Strip it only when a concrete
+      -- importer marker is present, and preserve all other tags or factors.
+      ((in_archive OR marked) AND
+        (tags = '[]'::jsonb OR
+          (marked AND tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb)) AND
+        (factors = '[]'::jsonb OR (jsonb_typeof(factors) = 'array'
+          AND factors->0->>'name' = 'scam_list' AND factors->1 IS NULL))
+      ) IS TRUE AS archive_fields,
+      (empty AND upper(status) = 'PENDING' AND NOT protected AND NOT in_archive) AS pending_unmatched
+    FROM flags
+  ), projected AS (
+    SELECT *,
+      CASE
+        WHEN risk_score IS NULL OR risk_level IS NULL OR status IS NULL THEN NULL
+        WHEN protected THEN 'live'
+        WHEN archive_fields AND risk_score IN (0, 75) THEN 'historical_only'
+        WHEN NOT empty THEN 'live'
+      END AS record_scope,
+      -- A later report or event protects visibility, not the old 75 points.
+      CASE WHEN archive_fields AND risk_score IN (0, 75) THEN 0 ELSE risk_score END AS projected_score
+    FROM classified
+  )`;
+
+const UNMATCHED_COUNT_SQL = `
+  -- name: unmatched-risk-rows
+  ${VISIBILITY_CTE}, candidates AS (
     -- The one-time cleanup ran at this UTC boundary. Only the earlier
     -- Ethereum LOW cohort is retained for review, never an assumed count.
-    SELECT (risk.chain = 'ethereum' AND upper(risk.risk_level) = 'LOW'
-      AND risk.created_at < timestamptz '2026-12-19T11:32:00Z') IS TRUE AS legacy
-    FROM address_risks risk
-    WHERE risk.risk_score = 0
-      AND upper(risk.risk_level) IN ('UNKNOWN', 'LOW')
-      AND upper(risk.status) = 'PENDING'
-      AND COALESCE(risk.report_count, 0) = 0
-      AND risk.first_seen_at IS NULL
-      AND COALESCE(NULLIF(risk.tags::jsonb, 'null'::jsonb), '[]'::jsonb) = '[]'::jsonb
-      AND COALESCE(NULLIF(risk.risk_factors::jsonb, 'null'::jsonb), '[]'::jsonb) = '[]'::jsonb
-      AND NOT EXISTS (
-        SELECT 1 FROM protected
-        WHERE risk.chain = 'sepolia' AND protected.address = lower(risk.address)
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM address_reports report
-        WHERE report.chain = risk.chain AND lower(report.address) = lower(risk.address)
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM risk_events event
-        WHERE lower(event.address) = lower(risk.address)
-          AND (event.details->>'chain' IS NULL OR event.details->>'chain' = risk.chain)
-      )
+    SELECT (chain = 'ethereum' AND upper(risk_level) = 'LOW'
+      AND created_at < timestamptz '2026-12-19T11:32:00Z') IS TRUE AS legacy
+    FROM classified WHERE pending_unmatched
+  ), conflicts AS (
+    SELECT chain, lower(address)
+    FROM address_risks
+    WHERE address IS NOT NULL
+    GROUP BY chain, lower(address)
+    HAVING count(*) > 1
   ), diagnostics AS (
     -- Address overlap is diagnostic only. A Sepolia archive entry never
     -- establishes evidence for the same address on a different network.
     SELECT network.chain, count(r.address) AS total_rows,
+      (SELECT count(*) FROM conflicts c WHERE c.chain = network.chain) AS case_conflict_groups,
       count(r.address) FILTER (WHERE r.risk_score IS NULL) AS null_score_rows,
       count(r.address) FILTER (WHERE r.risk_level IS NULL) AS null_level_rows,
       count(r.address) FILTER (WHERE r.status IS NULL) AS null_status_rows,
@@ -66,4 +102,4 @@ const UNMATCHED_COUNT_SQL = `
   FROM candidates
 `;
 
-module.exports = { UNMATCHED_COUNT_SQL };
+module.exports = { UNMATCHED_COUNT_SQL, VISIBILITY_CTE };

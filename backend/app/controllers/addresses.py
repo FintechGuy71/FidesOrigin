@@ -112,6 +112,7 @@ async def batch_check_addresses(
         400: {"model": ErrorResponse, "description": "地址格式错误"},
         401: {"model": ErrorResponse, "description": "未授权"},
         404: {"model": ErrorResponse, "description": "地址未找到"},
+        409: {"model": ErrorResponse, "description": "地址记录冲突，或筛查期间版本或规则发生变化"},
         429: {"model": ErrorResponse, "description": "请求过于频繁"},
         500: {"model": ErrorResponse, "description": "服务器内部错误"},
     }

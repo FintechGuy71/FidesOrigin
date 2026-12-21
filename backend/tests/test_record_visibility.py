@@ -134,6 +134,14 @@ async def test_search_filters_before_counting_and_paging(
             if scope == "historical_only" or case["expected"].get("score") == 0:
                 assert item["risk_factors"] == [] and item["tags"] == [], case["id"]
                 assert item["risk_level"] == "UNKNOWN", case["id"]
+            if case["id"].startswith("archive-independent-"):
+                expected_tags = (
+                    ["phishing"] if "phishing" in case.get("tags", []) else case.get("tags", [])
+                )
+                assert item["tags"] == expected_tags, case["id"]
+                assert [f["name"] for f in item["risk_factors"]] == [
+                    f["name"] for f in case.get("factors", [])
+                ], case["id"]
 
     history = await client.get(url, params={"record_scope": "historical_only", "min_score": 1})
     assert history.json()["total"] == 0
@@ -239,3 +247,101 @@ async def test_history_tracks_verified_release_without_mixing_same_address_on_ot
     await db_session.commit()
     assert await visible("historical_only") == [("sepolia", MISS, 0)]
     assert await visible("live") == [("ethereum", COMMUNITY, 75)]
+
+
+@pytest.fixture
+def conflicting_records() -> list[AddressRisk]:
+    return [
+        AddressRisk(
+            address="0x" + "ab" * 20,
+            chain="ethereum",
+            tags=["fraud"],
+            risk_score=75,
+            risk_level="MEDIUM",
+            status="CONFIRMED",
+        ),
+        AddressRisk(
+            address="0x" + "AB" * 20,
+            chain="ethereum",
+            tags=["sanctioned"],
+            risk_score=100,
+            risk_level="CRITICAL",
+            status="CONFIRMED",
+        ),
+    ]
+
+
+async def test_case_conflict_stops_screening_before_writes_and_keeps_other_batch_items(
+    client: httpx.AsyncClient, db_session: AsyncSession, conflicting_records: list[AddressRisk]
+) -> None:
+    db_session.add_all(conflicting_records)
+    await db_session.commit()
+    address = conflicting_records[0].address
+    detail = await client.get(f"/api/v1/address/{address}/risk?chain=ethereum")
+    assert detail.status_code == 409, detail.text
+    assert detail.json()["error"]["details"]["reason"] == "address_record_conflict"
+    response = await client.post(
+        "/api/v1/address/batch-check", json={"addresses": [address, MISS], "chainId": 1}
+    )
+    assert response.status_code == 200, response.text
+    failed, completed = response.json()["results"]
+    assert failed["error_code"] == "evaluation_failed"
+    assert failed["evaluation_status"] == failed["record_scope"] == "unavailable"
+    assert "address_record_conflict" in failed["screening"]["reason_codes"]
+    assert failed["screening"]["action"] == "review"
+    assert completed["evaluation_status"] == "completed"
+    for row in conflicting_records:
+        await db_session.refresh(row)
+    assert [r.risk_score for r in conflicting_records] == [75, 100]
+    assert [r.status for r in conflicting_records] == ["CONFIRMED", "CONFIRMED"]
+
+
+async def test_search_marks_case_conflicts_before_filters_and_preserves_each_record(
+    client: httpx.AsyncClient, db_session: AsyncSession, conflicting_records: list[AddressRisk]
+) -> None:
+    address = conflicting_records[0].address
+    other = AddressRisk(
+        address=address,
+        chain="sepolia",
+        tags=["fraud"],
+        risk_score=60,
+        risk_level="MEDIUM",
+        status="CONFIRMED",
+    )
+    db_session.add_all([*conflicting_records, other])
+    await db_session.commit()
+    url = f"/api/v1/address/search?query={address}&page_size=1"
+    for page, row in enumerate([*reversed(conflicting_records), other], 1):
+        result = (await client.get(f"{url}&page={page}")).json()
+        assert result["total"] == result["pages"] == 3
+        (item,) = result["items"]
+        assert item["id"] == str(row.id) and item["risk_score"] == row.risk_score
+        assert item["tags"] == row.tags
+        assert item["status"] == ("CONFIRMED" if row is other else "UNDER_REVIEW")
+    critical = (await client.get(f"{url}&min_score=90")).json()
+    assert critical["total"] == 1 and critical["items"][0]["status"] == "UNDER_REVIEW"
+
+
+async def test_transaction_conflict_is_409_on_fresh_and_cached_reads(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    conflicting_records: list[AddressRisk],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.core.di import get_container
+
+    db_session.add_all(conflicting_records)
+    await db_session.commit()
+    address = conflicting_records[1].address
+    container = get_container()
+    monkeypatch.setattr(
+        container.blockscout, "get_transaction", AsyncMock(return_value={"from": {"hash": address}})
+    )
+    url = "/api/v1/transaction/0x" + "12" * 32 + "/risk"
+    for cached in (None, {"from_address": address, "indicators": []}):
+        monkeypatch.setattr(container.cache, "get_optional_json", AsyncMock(return_value=cached))
+        result = await client.get(url)
+        assert result.status_code == 409, result.text
+        assert result.json()["error"]["details"]["reason"] == "address_record_conflict"

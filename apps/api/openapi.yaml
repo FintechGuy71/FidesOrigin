@@ -82,6 +82,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/ScreeningConflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -172,6 +174,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/ScreeningConflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -209,6 +213,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ScreeningConflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -221,7 +227,8 @@ paths:
         GET /api/v1/dashboard/summary and returns the body verbatim.
 
         Admin-only: requires a JWT with role=admin. Static API keys are rejected.
-        The backend caches the payload for 30 seconds.
+        Operational counts may be cached for 30 seconds. The release and
+        its expiration are checked again for every response.
       operationId: getDashboardStats
       tags:
         - Dashboard
@@ -970,6 +977,14 @@ components:
             $ref: '#/components/schemas/ApiError'
     NotFound:
       description: Resource not found (NOT_FOUND from the gateway, or an upstream 404).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ScreeningConflict:
+      description: |
+        Address records conflict or the release or policy changed during the check.
+        Do not substitute a cached result. Repeat the check and review persistent conflicts.
       content:
         application/json:
           schema:

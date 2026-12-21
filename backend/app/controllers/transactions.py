@@ -35,6 +35,7 @@ router = APIRouter(prefix="/api/v1/transaction", tags=["交易监控"])
         400: {"model": ErrorResponse, "description": "交易哈希格式错误"},
         401: {"model": ErrorResponse, "description": "未授权"},
         404: {"model": ErrorResponse, "description": "交易未找到"},
+        409: {"model": ErrorResponse, "description": "关联地址记录或筛查版本冲突"},
         429: {"model": ErrorResponse, "description": "请求过于频繁"},
         500: {"model": ErrorResponse, "description": "服务器内部错误"},
     }

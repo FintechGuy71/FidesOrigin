@@ -727,6 +727,36 @@ async def test_search_uses_the_visible_score_for_page_counts_and_ordering(
         assert page["items"][0]["record_scope"] == ("live" if expected else "historical_only")
 
 
+async def test_independent_scam_tag_survives_archive_membership_and_rescoring(
+    client: httpx.AsyncClient, db_session: AsyncSession, rpc: dict[str, Any]
+) -> None:
+    from app.models import AddressRisk
+
+    await activate(db_session, manifest())
+    db_session.add(
+        AddressRisk(
+            address=COMMUNITY,
+            chain="sepolia",
+            tags=["scam"],
+            risk_score=75,
+            risk_level="MEDIUM",
+            risk_factors=[{"name": "scam_list", "weight": 1, "score": 75}],
+        )
+    )
+    await db_session.commit()
+    detail = await client.get(f"/api/v1/address/{COMMUNITY}/risk?chain=sepolia")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["screening"]["community_listed"] is True
+    search = await client.get(f"/api/v1/address/search?query={COMMUNITY}&min_score=75")
+    assert search.status_code == 200, search.text
+    (item,) = search.json()["items"]
+    for row in (detail.json(), item):
+        assert row["record_scope"] == "live"
+        assert row["tags"] == ["scam"] and row["risk_score"] == 75
+        assert [factor["name"] for factor in row["risk_factors"]] == ["scam_list"]
+    assert rpc["blocks"]
+
+
 async def test_verified_archive_withdrawal_overrides_leftover_tags_but_preserves_fraud(
     client: httpx.AsyncClient, db_session: AsyncSession, rpc: dict[str, Any]
 ) -> None:

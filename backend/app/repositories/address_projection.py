@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 from sqlalchemy import Text, and_, case, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
-from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel
+from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskStatus
 from app.schemas import AddressRiskResponse
 
 if TYPE_CHECKING:
@@ -82,19 +82,21 @@ async def project_records(
             account.in_(select(func.unnest(literal(sorted(listed), ARRAY(Text))))),
         ),
     )
-    historical = or_(
-        and_(
-            AddressRisk.chain == "sepolia",
-            account.in_(select(func.unnest(literal(sorted(archive), ARRAY(Text))))),
-        ),
-        *(tags.contains([marker]) for marker in ARCHIVE_SOURCES),
+    archived_address = and_(
+        AddressRisk.chain == "sepolia",
+        account.in_(select(func.unnest(literal(sorted(archive), ARRAY(Text))))),
     )
+    archive_marker = or_(*(tags.contains([marker]) for marker in ARCHIVE_SOURCES))
     # A later report or event keeps the record visible but cannot perpetuate
     # the old importer's 75 points. A distinct fraud tag or factor survives.
     imported = and_(
-        historical,
         AddressRisk.risk_score.in_([0, 75]),
-        or_(no_tags, tags.contained_by([*ARCHIVE_SOURCES, "scam"])),
+        # The importer paired "scam" with its source. Without that marker
+        # it is independent evidence, even on an address in the archive.
+        or_(
+            and_(archived_address, no_tags),
+            and_(archive_marker, tags.contained_by([*ARCHIVE_SOURCES, "scam"])),
+        ),
         or_(
             no_factors,
             and_(factors[0]["name"].astext == "scam_list", factors[1].is_(None)),
@@ -112,13 +114,13 @@ async def project_records(
         AddressRisk.id,
         AddressRisk.risk_score,
         AddressRisk.risk_level,
+        AddressRisk.status,
+        # The database key is case sensitive. Detect legacy collisions before
+        # hiding rows or applying any score, scope or pagination filters.
+        (func.count().over(partition_by=(AddressRisk.chain, account)) > 1).label("conflict"),
         func.coalesce(protected, False).label("protected"),
         func.coalesce(imported, False).label("imported"),
         empty.label("empty"),
-    ).where(
-        AddressRisk.risk_score.is_not(None),
-        AddressRisk.risk_level.is_not(None),
-        AddressRisk.status.is_not(None),
     )
     if chain is not None:
         query = query.where(AddressRisk.chain == chain)
@@ -132,6 +134,7 @@ async def project_records(
         select(
             rows.c.id,
             rows.c.imported,
+            rows.c.conflict,
             case((and_(rows.c.imported, ~rows.c.protected), "historical_only"), else_="live").label(
                 "scope"
             ),
@@ -140,19 +143,31 @@ async def project_records(
                 "level"
             ),
         )
-        .where(or_(rows.c.protected, rows.c.imported, ~rows.c.empty))
+        .where(
+            rows.c.risk_score.is_not(None),
+            rows.c.risk_level.is_not(None),
+            rows.c.status.is_not(None),
+            or_(rows.c.protected, rows.c.imported, ~rows.c.empty),
+        )
         .cte("visible")
     )
 
 
 def present_record(
-    row: AddressRisk, scope: RecordScope, imported: bool, score: Decimal, level: str
+    row: AddressRisk,
+    scope: RecordScope,
+    imported: bool,
+    score: Decimal,
+    level: str,
+    *,
+    conflict: bool = False,
 ) -> AddressRiskResponse:
     """Transform only the response. Never attach derived values to a mutable ORM row."""
     return AddressRiskResponse.model_validate(
         {
             **vars(row),
             "record_scope": scope,
+            "status": RiskStatus.UNDER_REVIEW.value if conflict else row.status,
             "tags": [] if imported else visible_tags(row.tags),
             "risk_score": score,
             "risk_level": level,
