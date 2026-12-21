@@ -30,6 +30,8 @@ jobs:
     permissions:
       contents: read
       statuses: read
+    outputs:
+      health_status: ${{ steps.health.outputs.health_status }}
     runs-on: ubuntu-latest
     timeout-minutes: 24
     steps:
@@ -51,10 +53,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/wait-production-gateway.cjs
       - name: Verify current production and public-region health
+        id: health
         working-directory: apps/web
         env:
           GLOBALPING: 'true'
           GLOBALPING_API_KEY: ${{ secrets.GLOBALPING_API_KEY }}
+          MONITOR_OUTPUT: test-results/release/production-health.json
           MONITOR_ALERT_WEBHOOK: ${{ secrets.MONITOR_ALERT_WEBHOOK }}
         run: node scripts/verify-production-health.mjs
       - name: Verify read-only decision scope and checksums on both production paths
@@ -98,9 +102,12 @@ jobs:
 
   alert:
     needs: verify
+    # Allow later UI failures to alert even if the regional probe was unavailable.
+    # Closing an existing incident requires a complete, successful measurement.
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
-      (needs.verify.result == 'success' || needs.verify.result == 'failure')
+      (needs.verify.result == 'failure' ||
+       (needs.verify.result == 'success' && needs.verify.outputs.health_status == 'passed'))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

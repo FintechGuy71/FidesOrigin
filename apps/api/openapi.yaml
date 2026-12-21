@@ -133,11 +133,58 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /v1/public/risk-observation:
+    get:
+      summary: Non-persisting public screening observation
+      description: |
+        Use this dedicated route for probes. It shares the public screening rate limits.
+        A gateway or backend that predates the route will reject the observation.
+        Never fall back to the ordinary risk lookup.
+      operationId: publicRiskObservation
+      tags:
+        - Risk Assessment
+      security: []
+      parameters:
+        - in: query
+          name: read_only
+          required: true
+          description: Supply once. Do not combine with force_refresh.
+          schema:
+            type: string
+            enum: ['true']
+        - $ref: '#/components/parameters/AddressQuery'
+        - $ref: '#/components/parameters/ChainNameQuery'
+        - $ref: '#/components/parameters/ChainIdQuery'
+        - $ref: '#/components/parameters/ScreeningOperation'
+        - $ref: '#/components/parameters/ScreeningAsset'
+      responses:
+        '200':
+          description: Read-only screening decision
+          headers:
+            X-FidesOrigin-Read-Only:
+              required: true
+              description: Confirmed by both the gateway and the backend.
+              schema:
+                type: string
+                enum: ['true']
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddressRiskDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Observation route unavailable
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          description: Invalid response or missing read-only confirmation
+
   /v1/public/risk-check:
     get:
       summary: Public Address Risk Check (keyless)
       description: |
-        Keyless, read-only risk check for public web pages (e.g. fidesorigin.com/address-check).
+        Keyless risk check for public web pages (e.g. fidesorigin.com/address-check).
         GET-only, strict rate limiting (global 60/min/IP + endpoint 20/min/IP),
         CORS-whitelisted origins.
 
@@ -149,6 +196,12 @@ paths:
         - Risk Assessment
       security: []
       parameters:
+        - in: query
+          name: read_only
+          description: Supply exactly once as true for a non-persisting audit. Cannot be combined with force_refresh.
+          schema:
+            type: string
+            enum: ['true']
         - in: query
           name: lang
           description: Display language for built-in risk evidence.
@@ -164,6 +217,12 @@ paths:
       responses:
         '200':
           description: Risk assessment result
+          headers:
+            X-FidesOrigin-Read-Only:
+              description: Present only when the backend confirms the read-only risk calculation.
+              schema:
+                type: string
+                enum: ['true']
           content:
             application/json:
               schema:
@@ -178,6 +237,8 @@ paths:
           $ref: '#/components/responses/ScreeningConflict'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '502':
+          description: Invalid screening scope or missing backend read-only confirmation
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 

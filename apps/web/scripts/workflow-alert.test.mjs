@@ -100,7 +100,10 @@ test("production alert serializes issue edits and reports only the completed ver
   assert.match(workflow, /needs: verify/);
   assert.ok(workflow.includes("ALERT_RELEASE: ${{ github.event_name == 'push' }}"));
   assert.match(workflow, /group: production-ui-alert\s+cancel-in-progress: false/);
-  assert.match(workflow, /needs\.verify\.result == 'success' \|\| needs\.verify\.result == 'failure'/);
+  // A later UI failure still opens an alert. Missing regional evidence alone
+  // must never close a previous incident as recovered.
+  assert.ok(workflow.includes("health_status: ${{ steps.health.outputs.health_status }}"));
+  assert.match(workflow, /needs\.verify\.result == 'failure' \|\|\s*\(needs\.verify\.result == 'success' && needs\.verify\.outputs\.health_status == 'passed'\)/);
   assert.match(workflow, /ALERT_STATUS:\s*\$\{\{\s*needs\.verify\.result\s*\}\}/);
   assert.doesNotMatch(workflow, /ALERT_STATUS:.*failure\(\)/);
 });
