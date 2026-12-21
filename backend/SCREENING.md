@@ -8,7 +8,7 @@
 
 ## 查询
 
-核验地址时，可在已认证的 `GET /api/v1/address/{address}/risk` 上显式指定一次 `read_only=true`。该路径保留完整策略评估、交易上下文和鉴权，跳过风险记录写入及分数缓存填充。成功响应应同时包含 `X-FidesOrigin-Read-Only: true` 和 `Cache-Control: no-store`。参数缺省时保留原查询行为，不接受伪值、重复参数和 `force_refresh` 组合。部署时先确认后台版本，再让网关转发并核实响应头。旧后台可能忽略额外参数。
+自动核验使用已认证的 `GET /api/v1/address/{address}/risk-observation`，必须显式指定一次 `read_only=true`。旧版后台在进入评估前就会拒绝这条独立路径。该路径保留完整策略评估、交易上下文和鉴权，跳过风险记录写入及分数缓存填充。成功响应应同时包含 `X-FidesOrigin-Read-Only: true` 和 `Cache-Control: no-store`。原有 `/risk` 接口兼容该标记，参数缺省时保留正常查询行为。核验请求不接受伪值、重复参数或 `force_refresh` 组合。部署时先确认后台版本，再让网关转发并核实响应头。旧后台可能忽略额外参数。
 
 公开 Scam Sniffer 地址文件自 2024 年 2 月停更。`community_scope` 为 `historical_only`。在有效版本中，`community_listed` 表示档案成员资格。命中只产生 `scam_sniffer_historical` 复核提示，不加分、不单独阻断。缺失、无效或过期时该字段为 null，不能放行。完整的旧证据仍可提供历史提示。独立风险和制裁证据按各自状态处理。
 

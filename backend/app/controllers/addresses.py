@@ -103,6 +103,17 @@ async def batch_check_addresses(
     return BatchRiskCheckResponseModel(results=results, summary=summary)
 
 
+# An older backend must return 404 before it can interpret an audit as a
+# regular risk query and persist a score.
+_RISK_OBSERVATION_PATH = "/{address}/risk-observation"
+
+
+@router.get(
+    _RISK_OBSERVATION_PATH,
+    response_model=AddressRiskDetailResponse,
+    summary="只读核验地址风险评分",
+    description="须显式传入 read_only=true，禁止 force_refresh，不写入风险记录。",
+)
 @router.get(
     "/{address}/risk",
     response_model=AddressRiskDetailResponse,
@@ -138,7 +149,7 @@ async def get_address_risk(
     - **force_refresh**: 是否强制刷新缓存数据
     - **read_only**: 只读核验，只接受 true，不能与强制刷新同时使用
     """
-    audit = read_only is not None
+    audit = read_only is not None or request.scope["route"].path.endswith(_RISK_OBSERVATION_PATH)
     if any(key.startswith("read_only[") for key in request.query_params) or (
         audit and (
             request.query_params.getlist("read_only") != ["true"]
