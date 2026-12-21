@@ -7,7 +7,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select, true, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictException, NotFoundException, ValidationException
@@ -26,6 +26,15 @@ from app.repositories.address_projection import RecordScope, present_record, pro
 from app.schemas import AddressRiskResponse, RiskFactor
 
 logger = get_logger(__name__)
+
+
+class AddressRecordConflict(ConflictException):
+    """Two physical rows claim one address on the same chain."""
+
+    reason = "address_record_conflict"
+
+    def __init__(self) -> None:
+        super().__init__("Conflicting address records require review", {"reason": self.reason})
 
 
 def _normalize_address(address: str) -> str:
@@ -71,12 +80,15 @@ class AddressRepository:
         """根据地址获取风险记录"""
         address = _normalize_address(address)
         result = await self.db.execute(
-            select(AddressRisk).where(
-                AddressRisk.address == address,
-                AddressRisk.chain == chain
-            )
+            select(AddressRisk)
+            .where(func.lower(AddressRisk.address) == address, AddressRisk.chain == chain)
+            .limit(2)
+            .execution_options(populate_existing=True)
         )
-        return result.scalar_one_or_none()
+        try:
+            return result.scalar_one_or_none()
+        except MultipleResultsFound as exc:
+            raise AddressRecordConflict() from exc
 
     async def get_by_id(self, risk_id: UUID) -> AddressRisk | None:
         """根据 ID 获取风险记录"""
@@ -235,12 +247,21 @@ class AddressRepository:
             self.db, address=_normalize_address(address), chain=chain
         )
         result = await self.db.execute(
-            select(AddressRisk, visible.c.scope, visible.c.imported, visible.c.score, visible.c.level)
+            select(
+                AddressRisk, visible.c.scope, visible.c.imported, visible.c.score,
+                visible.c.level, visible.c.conflict,
+            )
             .join(visible, AddressRisk.id == visible.c.id)
+            .limit(2)
             .execution_options(populate_existing=True)
         )
-        row = result.one_or_none()
-        return present_record(*row) if row is not None else None
+        rows = result.all()
+        if not rows:
+            return None
+        if len(rows) > 1 or rows[0].conflict:
+            raise AddressRecordConflict()
+        record, scope, imported, score, level, _ = rows[0]
+        return present_record(record, scope, imported, score, level)
 
     async def search(
         self,
@@ -276,15 +297,20 @@ class AddressRepository:
             .subquery()
         )
         result = await self.db.execute(
-            select(count.c.total, AddressRisk, window.c.imported, window.c.score, window.c.level)
-            .select_from(count.outerjoin(window, true()).outerjoin(AddressRisk, AddressRisk.id == window.c.id))
+            select(
+                count.c.total, AddressRisk, window.c.imported, window.c.score,
+                window.c.level, window.c.conflict,
+            )
+            .select_from(
+                count.outerjoin(window, true()).outerjoin(AddressRisk, AddressRisk.id == window.c.id)
+            )
             .order_by(window.c.score.desc(), window.c.id)
             .execution_options(populate_existing=True)
         )
         page_rows = result.all()
         return page_rows[0][0], [
-            present_record(row, record_scope, imported, score, level)
-            for _, row, imported, score, level in page_rows if row is not None
+            present_record(row, record_scope, imported, score, level, conflict=conflict)
+            for _, row, imported, score, level, conflict in page_rows if row is not None
         ]
 
     # ==================== 举报 ====================

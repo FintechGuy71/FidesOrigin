@@ -28,6 +28,10 @@ Sepolia 注册表 RPC 返回后，查询在 PostgreSQL 的 READ COMMITTED 事务
 
 检索展示已存记录，单查和批量请求则按本次 `screening` 判断结果来源。保留一条有举报的记录不代表举报已经核实，也不会把一次只命中历史档案的筛查升级为实时风险。
 
+旧导入器同时写入 `scam` 与 `SCAM_SNIFFER` 或 `SCAM_SNIFFER_STATIC` 来源标记。只有成对出现时才移除旧导入的 `scam` 标签。即使地址命中档案，单独的 `scam` 标签仍是独立证据。
+
+同一条链上仅大小写不同的多条记录存在身份冲突。检索保留每条可见记录的 ID 和各自证据，分数筛选和分页前将展示状态标为 `UNDER_REVIEW`。单查和涉及冲突地址的交易分析返回 HTTP 409，批量中对应项返回 `evaluation_failed` 和 `address_record_conflict`。旧版 WebSocket 初始快照通过系统错误帧返回 `reason=address_record_conflict`，`index` 从连接回执中 `monitored_addresses` 的第 0 项开始，其他地址继续发送。筛查不会自动合并或改写冲突记录。
+
 ### 历史区块的成员复查
 
 活动版本绑定终局区块。查询默认先要求 PublicNode 在该区块上执行 `isSanctioned`，并传入 `requireCanonical: true`。有的节点能提供区块头，却已裁剪该高度的合约状态。仅当默认 Sepolia 配置遇到明确的历史状态缺失、且已验证的活动版本满足复查条件时，后台才会向项目现有的 Tenderly 公共读节点查询链标识和同一规范区块上的 `getSanctionedAddresses()`。第二个节点只收到公共合约、查询方法和区块哈希，不接收用户查询地址、租户或资产。个人查询在后台与已核实的完整集合比对。

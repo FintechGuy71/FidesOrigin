@@ -491,15 +491,29 @@ async def test_legacy_stream_never_alerts_on_the_imported_archive_score(
         status="CONFIRMED",
     )
     empty = "0x" + "43" * 20
-    db_session.add_all([row, AddressRisk(address=empty, chain="ethereum", risk_level="LOW")])
+    conflict = "0x" + "ab" * 20
+    db_session.add_all(
+        [
+            row,
+            AddressRisk(address=empty, chain="ethereum", risk_level="LOW"),
+            AddressRisk(
+                address=conflict, chain="ethereum", tags=["SCAM_SNIFFER", "scam"], risk_score=75
+            ),
+            AddressRisk(address="0x" + "AB" * 20, chain="ethereum", tags=["fraud"], risk_score=90),
+        ]
+    )
     await db_session.commit()
     monkeypatch.setattr(security, "verify_api_key_record", AsyncMock(return_value=APIKey(id=701)))
     ws = FakeWebSocket([json.dumps({"type": "auth", "api_key": "synthetic"})])
     await monitor.monitor_stream(
-        ws, f"{VALID_ADDRESS},{empty}", 0.0, db_session, WebSocketManager()
+        ws, f"{conflict},{VALID_ADDRESS},{empty}", 0.0, db_session, WebSocketManager()
     )
-    assert len(ws.sent) == 2
-    first = ws.sent[1]["data"]
+    assert len(ws.sent) == 3
+    error = ws.sent[1]["data"]
+    assert isinstance(error, dict) and error["event"] == "error"
+    assert error["reason"] == "address_record_conflict" and error["index"] == 0
+    assert "risk_score" not in error and "address" not in error
+    first = ws.sent[2]["data"]
     assert isinstance(first, dict) and first["event"] == "initial_risk"
     assert first["risk_score"] == 0 and first["risk_level"] == "UNKNOWN"
     assert first["record_scope"] == "historical_only"

@@ -28,5 +28,12 @@
   {"id":"retired-confirmed-unknown","status":"CONFIRMED","expected":{"scope":null,"unmatched":false}},
   {"id":"archive-first-seen","membership":"archive","first_seen":true,"expected":{"scope":"historical_only","unmatched":false}},
   {"id":"null-level","level":null,"expected":{"scope":null,"unmatched":false}},
-  {"id":"null-status","status":null,"expected":{"scope":null,"unmatched":false}}
+  {"id":"null-status","status":null,"expected":{"scope":null,"unmatched":false}},
+  {"id":"archive-independent-scam","membership":"archive","tags":["scam"],"score":75,"level":"MEDIUM","factors":[{"name":"scam_list","weight":1,"score":75}],"expected":{"scope":"live","unmatched":false}},
+  {"id":"archive-independent-scam-unscored","membership":"archive","tags":["scam"],"expected":{"scope":"live","unmatched":false}},
+  {"id":"archive-independent-phishing","membership":"archive","tags":["SCAM_SNIFFER","scam","phishing"],"score":75,"level":"MEDIUM","factors":[{"name":"scam_list","weight":1,"score":75}],"expected":{"scope":"live","unmatched":false}},
+  {"id":"archive-independent-factor","membership":"archive","score":75,"level":"MEDIUM","factors":[{"name":"reported_address","weight":1,"score":75}],"expected":{"scope":"live","unmatched":false}},
+  {"id":"archive-without-tags","membership":"archive","score":75,"level":"MEDIUM","factors":[{"name":"scam_list","weight":1,"score":75}],"expected":{"scope":"historical_only","score":0,"unmatched":false}},
+  {"id":"marked-zero","tags":["SCAM_SNIFFER","scam"],"expected":{"scope":"historical_only","score":0,"unmatched":false}},
+  {"id":"marked-with-report","tags":["SCAM_SNIFFER","scam"],"score":75,"level":"MEDIUM","report_count":1,"expected":{"scope":"live","score":0,"unmatched":false}}
 ]

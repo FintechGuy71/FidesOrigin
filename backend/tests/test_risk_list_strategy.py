@@ -30,6 +30,7 @@ def _make_db(tags: list[str]) -> AsyncSession:
     db = MagicMock()
     result = MagicMock()
     result.scalar.return_value = tags
+    result.scalar_one_or_none.return_value = AddressRisk(address="0xabc", chain="ethereum", tags=tags)
     db.execute = AsyncMock(return_value=result)
     return db
 

@@ -17,7 +17,7 @@ from app.core.logging import get_logger
 from app.models import AddressReport, AddressRisk, RiskEvent, RiskLevel, RiskRule, Transaction
 from app.policy import executable_condition
 from app.repositories.address_projection import ARCHIVE_SOURCES
-from app.repositories.address_repository import AddressRepository
+from app.repositories.address_repository import AddressRecordConflict, AddressRepository
 from app.repositories.rule_repository import RuleRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.schemas import (
@@ -203,14 +203,8 @@ class RiskListStrategy(RiskRuleStrategy):
         return "historical_only" if historical and not live else "live"
 
     @staticmethod
-    async def signals(address: str, chain: str, db: AsyncSession) -> tuple[bool, bool]:
-        result = await db.execute(
-            select(AddressRisk.tags).where(
-                AddressRisk.address == address,
-                AddressRisk.chain == chain,
-            )
-        )
-        markers = {tag for tag in result.scalar() or [] if isinstance(tag, str)}
+    def signals(tags: list[str] | None) -> tuple[bool, bool]:
+        markers = {tag for tag in tags or [] if isinstance(tag, str)}
         historical = bool(markers.intersection(ARCHIVE_SOURCES))
         # The importer wrote "scam" alongside its source, not as corroboration.
         independent = bool(markers & {"phishing", "fraud", "hack"}) or (
@@ -227,7 +221,8 @@ class RiskListStrategy(RiskRuleStrategy):
         db: AsyncSession,
         blockscout: BlockscoutService
     ) -> tuple[float, str]:
-        _, independent = await self.signals(address, chain, db)
+        stored = await AddressRepository(db).get_by_address(address, chain)
+        _, independent = self.signals(stored.tags if stored else None)
         return self.score_for(rule, independent)
 
     @staticmethod
@@ -544,14 +539,12 @@ class RiskEngineService:
         principal: str, policy: ScreeningPolicy, evidence: ScreeningEvidence, force_refresh: bool,
         read_only: bool = False,
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
-        independent = False
-        # Historical provenance remains available even when the scoring rule is disabled.
-        if evidence.community_listed is None or any(rule.name == "scam_list" for rule in policy.rules):
-            historical, independent = await RiskListStrategy.signals(address, chain, self.db)
-            # A verified withdrawal overrides any leftover tag. Without a
-            # verified list, preserve only a historical review warning.
-            if historical and evidence.community_listed is None and HISTORICAL_REASON not in evidence.reason_codes:
-                evidence.reason_codes.append(HISTORICAL_REASON)
+        # Resolve identity before using the score cache or attempting a write.
+        stored = await self.address_repo.get_by_address(address, chain)
+        historical, independent = RiskListStrategy.signals(stored.tags if stored else None)
+        # A verified withdrawal overrides a leftover source marker.
+        if historical and evidence.community_listed is None and HISTORICAL_REASON not in evidence.reason_codes:
+            evidence.reason_codes.append(HISTORICAL_REASON)
         scope = digest([policy.version, evidence.data_version, evidence.block_hash, operation, asset, principal,
                         evidence.registry_flag, evidence.quality, evidence.community_listed, independent])
         namespace = "v3-ofac" if policy.ofac_scoped else "v2"
@@ -631,6 +624,7 @@ class RiskEngineService:
         results: list[BatchRiskCheckResultItem] = []
         for index, normalized in enumerate(validated):
             account = normalized or addresses[index][:64]
+            item_issue = snapshot_issue
             error: Literal["timeout", "evaluation_failed", "invalid_address"] | None = None
             if normalized is None:
                 error = "invalid_address"
@@ -647,13 +641,16 @@ class RiskEngineService:
                         )
                 except TimeoutError:
                     error = "timeout"
+                except AddressRecordConflict:
+                    error = "evaluation_failed"
+                    item_issue = AddressRecordConflict.reason
                 except Exception as exc:
                     logger.warning("batch_check_address_failed", chain=chain, index=index,
                                    error_type=type(exc).__name__)
                     error = "evaluation_failed"
             if error:
                 score, level, factors = 0.0, RiskLevel.UNKNOWN, []
-                reasons = [error, snapshot_issue] if snapshot_issue else [error]
+                reasons = [error, item_issue] if item_issue else [error]
                 decision = policy.decide(
                     account, chain, asset, operation, ScreeningEvidence(degraded=True, reason_codes=reasons),
                     score, factors, datetime.now(UTC),
@@ -829,6 +826,8 @@ class RiskEngineService:
 
             return total_score, risk_level, risk_factors, evaluated_at
 
+        except AddressRecordConflict:
+            raise
         except Exception as e:
             if read_only:
                 raise RiskCalculationException(message="Read-only risk calculation unavailable") from e
@@ -865,6 +864,11 @@ class RiskEngineService:
         # 检查缓存
         cached = await self.cache.get_optional_json(cache_key)
         if isinstance(cached, dict):
+            # A prior analysis can predate detection of conflicting rows.
+            for party in ("from_address", "to_address"):
+                account = cached.get(party)
+                if isinstance(account, str) and account:
+                    await self.address_repo.get_by_address(account, chain)
             return cached
 
         logger.info("transaction_analysis_started", tx_hash=tx_hash, chain=chain)
@@ -975,6 +979,8 @@ class RiskEngineService:
 
             return result
 
+        except ConflictException:
+            raise
         except Exception as e:
             await self.alert.send_alert(
                 alert_type="transaction_analysis_failed",
