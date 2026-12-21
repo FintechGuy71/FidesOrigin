@@ -64,7 +64,23 @@ function stats(overrides = {}) {
   };
 }
 
-function client(releaseRow = release(), projectionRow = projection(), unmatchedRows = 0) {
+function diagnostics(overrides = {}) {
+  return {
+    total_rows: 0, null_score_rows: 0, null_level_rows: 0, null_status_rows: 0,
+    archive_rows: 0, archive_first_seen_rows: 0, archive_null_score_rows: 0,
+    archive_null_level_rows: 0, archive_null_status_rows: 0, ...overrides,
+  };
+}
+
+function unmatched(overrides = {}) {
+  return {
+    unmatched_rows: 0, legacy_unmatched_rows: 0, unexpected_unmatched_rows: 0,
+    chain_diagnostics: { ethereum: diagnostics(), sepolia: diagnostics() },
+    ...overrides,
+  };
+}
+
+function client(releaseRow = release(), projectionRow = projection(), unmatchedRow = unmatched()) {
   const queries = [];
   return {
     queries,
@@ -73,7 +89,7 @@ function client(releaseRow = release(), projectionRow = projection(), unmatchedR
       queries.push(sql);
       if (sql === RELEASE_SQL) return { rows: [releaseRow] };
       if (sql === PROJECTION_SQL) return { rows: [projectionRow] };
-      if (sql === UNMATCHED_COUNT_SQL) return { rows: [{ unmatched_rows: unmatchedRows }] };
+      if (sql === UNMATCHED_COUNT_SQL) return { rows: [unmatchedRow] };
       return { rows: [] };
     },
     async end() { queries.push('END'); },
@@ -140,7 +156,7 @@ async function run(options = {}) {
   };
   const readers = chain(options.root, options.blockHash);
   return audit({
-    client: client(options.release, options.projection, options.unmatchedRows),
+    client: client(options.release, options.projection, options.unmatched),
     readPairOperation: readers.readPair,
     read: readers.read,
     now: options.now ?? NOW,
@@ -201,9 +217,28 @@ test('active Scam Sniffer evidence and exposed legacy scores fail', async () => 
     { code: 'legacy_75_exposed_row' });
 });
 
-test('legacy unmatched query rows fail the production audit', async () => {
-  await assert.rejects(run({ unmatchedRows: 1 }), { code: 'unmatched_risk_rows' });
-  assert.equal((await run({ unmatchedRows: 0 })).database.unmatched_rows, 0);
+test('pre-cutover rows remain visible in the audit but new unsubstantiated rows fail', async () => {
+  const legacy = unmatched({ unmatched_rows: 7, legacy_unmatched_rows: 7 });
+  const result = await run({ unmatched: legacy });
+  assert.equal(result.database.unmatched_rows, 7);
+  assert.equal(result.database.legacy_unmatched_rows, 7);
+  assert.equal(result.database.unexpected_unmatched_rows, 0);
+  await assert.rejects(run({ unmatched: { ...legacy, unmatched_rows: 8, unexpected_unmatched_rows: 1 } }),
+    { code: 'unmatched_risk_rows' });
+  await assert.rejects(run({ unmatched: { ...legacy, unmatched_rows: 8 } }), { code: 'unmatched_row_counts' });
+  await assert.rejects(run({ unmatched: { ...legacy, unexpected_unmatched_rows: null } }),
+    { code: 'invalid_aggregate' });
+  assert.equal((await run()).database.unmatched_rows, 0);
+});
+
+test('archive overlap and null fields are diagnostic aggregates only, never row data', async () => {
+  const ethereum = diagnostics({ total_rows: 4, archive_rows: 2, archive_first_seen_rows: 1 });
+  const sepolia = diagnostics({ total_rows: 2, null_level_rows: 1, archive_rows: 1, archive_null_level_rows: 1 });
+  const result = await run({ unmatched: unmatched({ chain_diagnostics: {
+    ethereum: { ...ethereum, private_key: 'never-print-this' }, sepolia, other: { address: 'never-print-this' },
+  } }) });
+  assert.deepEqual(result.database.chain_diagnostics, { ethereum, sepolia });
+  assert.doesNotMatch(JSON.stringify(result), /never-print-this/);
 });
 
 test('archive scope, count, hash and observation must match the pinned source', async () => {

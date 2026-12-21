@@ -5,6 +5,8 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { digest } = require('../src/dailyRelease');
+const { UNMATCHED_COUNT_SQL } = require('../src/riskVisibility');
+const visibility = require('../test/fixtures/risk-visibility.json');
 const {
   RELEASE_SQL, PROJECTION_SQL, normalizeProjection, normalizeRelease, validateProjection,
 } = require('./audit-screening-integrity');
@@ -92,6 +94,7 @@ async function checkManifest(client) {
   );
   await insert(address(10), 100);
   await insert(address(11), 90);
+  await client.query("UPDATE address_risks SET tags = 'null', risk_factors = 'null' WHERE address = $1", [address(11)]);
   const before = await projection();
   assert.equal(before.review_rows, 0);
   validateProjection(active, before);
@@ -106,17 +109,74 @@ async function checkManifest(client) {
   await assert.rejects(async () => validateProjection(active, await projection()));
 }
 
+async function checkVisibility(client) {
+  await client.query('CREATE TEMP TABLE address_reports (address text, chain text)');
+  await client.query('CREATE TEMP TABLE risk_events (address text, details json)');
+  for (const [index, row] of visibility.entries()) {
+    const key = address(index + 1);
+    const { chain = 'sepolia', score = 0, level = 'UNKNOWN', status = 'PENDING', membership } = row;
+    const has = kind => membership === kind ? [key] : [];
+    const manifest = {
+      members: membership === 'member' ? { [key]: {} } : {},
+      review_candidates: has('review'), pending_removals: has('pending'),
+      risk_only: has('archive'), community: { excluded: has('excluded') },
+    };
+    await client.query('SAVEPOINT visibility_case');
+    await client.query('UPDATE daily_sync_releases SET manifest = $1', [manifest]);
+    await client.query(`INSERT INTO address_risks
+      (chain,address,risk_score,risk_level,status,report_count,first_seen_at,created_at,tags,risk_factors)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [chain, key, score, level, status, row.report_count ?? 0, row.first_seen ? stamp : null,
+      '2026-12-18T14:00:00Z', JSON.stringify(row.tags ?? []), JSON.stringify(row.factors ?? [])]);
+    if (row.has_report) await client.query('INSERT INTO address_reports VALUES ($1, $2)',
+      [key.toUpperCase(), row.report_chain ?? chain]);
+    if (row.has_event) await client.query('INSERT INTO risk_events VALUES ($1, $2)',
+      [key.toUpperCase(), { chain: row.event_chain }]);
+    const read = async () => (await client.query(UNMATCHED_COUNT_SQL)).rows[0];
+    const result = await read();
+    assert.equal(result.unmatched_rows, Number(row.expected.unmatched), row.id);
+    const legacy = row.expected.unmatched && chain === 'ethereum' && level === 'LOW';
+    assert.equal(result.legacy_unmatched_rows, Number(legacy), row.id);
+    assert.equal(result.unexpected_unmatched_rows, Number(row.expected.unmatched && !legacy), row.id);
+    const summary = result.chain_diagnostics[chain];
+    const archived = ['archive', 'excluded'].includes(membership);
+    assert.equal(summary.total_rows, 1, row.id);
+    assert.equal(summary.archive_rows, Number(archived), row.id);
+    assert.equal(summary.archive_first_seen_rows, Number(archived && !!row.first_seen), row.id);
+    assert.equal(summary.null_score_rows, Number(score === null), row.id);
+    assert.equal(summary.null_level_rows, Number(level === null), row.id);
+    assert.equal(summary.null_status_rows, Number(status === null), row.id);
+    if (archived) {
+      await client.query('UPDATE address_risks SET risk_score = NULL, risk_level = NULL, status = NULL');
+      const diagnostic = (await read()).chain_diagnostics[chain];
+      assert.equal(diagnostic.archive_null_score_rows, 1);
+      assert.equal(diagnostic.archive_null_level_rows, 1);
+      assert.equal(diagnostic.archive_null_status_rows, 1);
+    }
+    if (legacy) {
+      for (const created of ['2026-12-19T11:32:00Z', stamp, null]) {
+        await client.query("UPDATE address_risks SET created_at=$1, tags='null', risk_factors=NULL", [created]);
+        assert.equal((await read()).unexpected_unmatched_rows, 1, 'a missing or new timestamp is not legacy');
+      }
+    }
+    await client.query('ROLLBACK TO SAVEPOINT visibility_case');
+    await client.query('RELEASE SAVEPOINT visibility_case');
+  }
+}
+
 async function exercise(client) {
   await client.query('BEGIN');
   try {
     await client.query('SET LOCAL search_path = pg_temp, pg_catalog');
     await client.query(`CREATE TEMP TABLE address_risks (
-      chain text, address text, risk_score numeric(5,2), risk_level text, status text, report_count integer,
+      id bigint GENERATED ALWAYS AS IDENTITY, chain text, address text,
+      risk_score numeric(5,2), risk_level text, status text, report_count integer,
       first_seen_at timestamptz, created_at timestamptz, tags json, risk_factors json, UNIQUE (chain, address))`);
     await client.query(`CREATE TEMP TABLE daily_sync_releases (version text, chain text,
       status text, manifest jsonb, activated_at timestamptz, block_number bigint, block_hash text)`);
     await client.query(`INSERT INTO daily_sync_releases (chain, status, activated_at, block_number, block_hash)
       VALUES ('sepolia', 'active', $1, 100, $2)`, [stamp, '0x' + '1'.repeat(64)]);
+    await checkVisibility(client);
     await checkManifest(client);
   } finally {
     await client.query('ROLLBACK');

@@ -130,8 +130,8 @@ const PROJECTION_SQL = `
     SELECT
       risk_score,
       COALESCE(report_count, 0) AS report_count,
-      COALESCE(tags, '[]'::json)::jsonb AS tags,
-      COALESCE(risk_factors, '[]'::json)::jsonb AS factors
+      COALESCE(NULLIF(tags::jsonb, 'null'::jsonb), '[]'::jsonb) AS tags,
+      COALESCE(NULLIF(risk_factors::jsonb, 'null'::jsonb), '[]'::jsonb) AS factors
     FROM address_risks
     WHERE chain = 'sepolia'
   ), classified AS (
@@ -260,6 +260,25 @@ function normalizeProjection(row) {
     'active_scam_sniffer_rows', 'legacy_75_exposed_rows', 'legacy_75_archived_rows',
     'member_rows', 'review_rows', 'member_score_mismatches',
   ].map(key => [key, integer(row[key])]));
+}
+
+function checkUnmatched(row) {
+  const total = integer(row.unmatched_rows);
+  const legacy = integer(row.legacy_unmatched_rows);
+  const unexpected = integer(row.unexpected_unmatched_rows);
+  check(total === legacy + unexpected, 'unmatched_row_counts');
+  check(unexpected === 0, 'unmatched_risk_rows');
+  const fields = [
+    'total_rows', 'null_score_rows', 'null_level_rows', 'null_status_rows',
+    'archive_rows', 'archive_first_seen_rows', 'archive_null_score_rows',
+    'archive_null_level_rows', 'archive_null_status_rows',
+  ];
+  return {
+    unmatched_rows: total, legacy_unmatched_rows: legacy, unexpected_unmatched_rows: unexpected,
+    chain_diagnostics: Object.fromEntries(['ethereum', 'sepolia'].map(chain => [
+      chain, Object.fromEntries(fields.map(key => [key, integer(row.chain_diagnostics?.[chain]?.[key])])),
+    ])),
+  };
 }
 
 function validateRelease(release, now) {
@@ -546,10 +565,9 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
     database.unmatched.length === 1, 'active_release_count');
   const release = normalizeRelease(database.release[0]);
   const projection = normalizeProjection(database.projection[0]);
-  const unmatchedRows = integer(database.unmatched[0].unmatched_rows);
   validateRelease(release, clock());
   validateProjection(release, projection);
-  check(unmatchedRows === 0, 'unmatched_risk_rows');
+  const unmatched = checkUnmatched(database.unmatched[0]);
 
   check(Array.isArray(publicUrls) && publicUrls.length === PUBLIC_STATS_URLS.length, 'public_route_count');
   check(PUBLIC_STATS_URLS.every(url => publicUrls.includes(url)), 'public_routes_invalid');
@@ -597,7 +615,7 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
       sha256: ARCHIVE_SHA256,
       source_verified: true,
     },
-    database: { ...projection, review_candidates: release.review_count, unmatched_rows: unmatchedRows },
+    database: { ...projection, review_candidates: release.review_count, ...unmatched },
     public: { routes: stats.length, consistent: true, archive_samples: archiveSamples.length },
     chain,
   };
