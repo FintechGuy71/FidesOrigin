@@ -154,7 +154,7 @@ jobs:
       - run: cd apps/web && python _verify.py
       - run: cd apps/web && python _crosscheck.py
       - run: cd apps/web && node scripts/verify-brand-assets.mjs
-      - run: cd apps/web && node --test scripts/workflow-alert.test.mjs scripts/verify-evidence.test.mjs scripts/wait-production.test.mjs scripts/verify-production-health.test.mjs
+      - run: cd apps/web && node --test scripts/workflow-alert.test.mjs scripts/verify-evidence.test.mjs scripts/wait-production.test.mjs scripts/verify-production-health.test.mjs scripts/observe-release-risk.test.mjs
 
   # [AUDIT 2026-12-10 P2-3] data-sync 的 npm 依赖树此前从未被任何 CI 审计覆盖：
   #   本文件的两处 `pnpm audit`（build job 的 --prod / security-scan job 的全量）只覆盖

@@ -85,6 +85,29 @@ function dailyEvidence(run, wake, release, sync) {
       eligible: Number.isSafeInteger(extra?.eligible) && extra.eligible >= 0 ? extra.eligible : null } };
 }
 
+function validAudit(day, row) {
+  const created = Date.parse(row.createdAt), checked = Date.parse(row.checkedAt);
+  return row.status === 'success' && row.trigger === 'schedule' && row.attempt === 1 &&
+    validId(row.runId) && /^[a-f0-9]{40}$/.test(row.sha) && /^sha256:[a-f0-9]{64}$/.test(row.digest) &&
+    hex(row.version) && validId(row.block) && hex(row.releaseFingerprint) &&
+    created >= Date.parse(day + 'T07:47:00Z') && created <= checked &&
+    checked < Date.parse(row.completedAt) + 1000 && checked < Date.parse(day) + dayMs &&
+    new Date(checked).toISOString() === row.checkedAt;
+}
+
+function integrityEvidence(run, receipt, digest) {
+  requireSuccess(run, 'screening-integrity-audit');
+  assert.ok(receipt?.schema === 'screening-integrity-receipt.v1' &&
+    receipt.runId === String(run.id) && receipt.sha === run.head_sha);
+  const row = {
+    runId: run.id, status: 'success', trigger: run.event, attempt: run.run_attempt, sha: run.head_sha,
+    createdAt: run.created_at, completedAt: run.updated_at, checkedAt: receipt.checkedAt, digest,
+    version: receipt.version, block: receipt.block, releaseFingerprint: receipt.releaseFingerprint,
+  };
+  assert.ok(validAudit(run.created_at.slice(0,10), row));
+  return row;
+}
+
 function weeklyEvidence(run, checkpoint, preview, final) {
   requireSuccess(run, 'weekly-fatf');
   const week = checkpoint.week;
@@ -95,9 +118,16 @@ function weeklyEvidence(run, checkpoint, preview, final) {
     hex(checkpoint.plan) && checkpoint.verification && week === dateAt(created) && week >= startDay &&
     new Date(created).getUTCDay() === 1 && created >= Date.parse(week + 'T03:17:00Z'));
   const simulated = Date.parse(preview.checkedAt);
-  assert.ok(created <= simulated && simulated < Date.parse(run.updated_at) + 1000);
-  return { runId: run.id, week, sha: run.head_sha, plan: checkpoint.plan,
-    ...validateWeeklyReport(checkpoint, preview, final) };
+  const finishedBefore = Date.parse(run.updated_at) + 1000; // Actions reports whole seconds.
+  assert.ok(created <= simulated && simulated < finishedBefore);
+  const report = validateWeeklyReport(checkpoint, preview, final);
+  // Sepolia headers use epoch seconds. Match the producer's RPC clock tolerance
+  // (weekly-fatf.js), including a Monday job that completes after midnight.
+  const skewSeconds = 240;
+  for (const { timestamp } of final?.verified ?? []) {
+    assert.ok(timestamp > simulated / 1000 - skewSeconds && timestamp < finishedBefore / 1000 + skewSeconds);
+  }
+  return { runId: run.id, week, sha: run.head_sha, plan: checkpoint.plan, ...report };
 }
 
 function buildDay({ day, probe, attempts, audits, weeks, deadlines = [] }, now) {
@@ -113,7 +143,14 @@ function buildDay({ day, probe, attempts, audits, weeks, deadlines = [] }, now) 
   if (!probe.complete || probe.needsReview || probe.slots.length !== 2 || !hex(primary?.releaseFingerprint) ||
       probe.slots.some(s => s.releaseFingerprint !== primary?.releaseFingerprint ||
         s.state !== 'observed' || s.signal !== 'current')) issues.push('public-observation');
-  if (audits.length > 1 || audits.some(a => !pending(a) && a.status !== 'success') || (closed && !audits.length)) issues.push('integrity');
+  // A still-valid previous release can pass the scheduled audit before today's
+  // activation. Wait for a missing or running audit only while the day is open.
+  const matchesAudit = a => primary && validAudit(day, a) &&
+    a.version === primary.version && a.block === primary.block && a.releaseFingerprint === primary.releaseFingerprint &&
+    Date.parse(primary.evidenceAt) <= Date.parse(a.checkedAt);
+  if (audits.length > 1 || (closed && !audits.length) || audits.some(a => !pending(a) && !matchesAudit(a))) {
+    issues.push('integrity');
+  }
   if (!confirmed(day, deadlines, primary?.releaseFingerprint, !closed)) issues.push('deadline');
   const monday = new Date(day).getUTCDay() === 1;
   if (weeks.length > (monday ? 1 : 0) ||
@@ -149,4 +186,4 @@ function rolling(through, records) {
   return { schema: 'acceptance-window.v1', through, days, consecutive, passed: consecutive === 30 };
 }
 
-module.exports = { startDay, dayAt, dateAt, trustedRun, boundary, dailyEvidence, weeklyEvidence, buildDay, rolling };
+module.exports = { startDay, dayAt, dateAt, trustedRun, boundary, dailyEvidence, integrityEvidence, weeklyEvidence, buildDay, rolling };

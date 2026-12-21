@@ -10,7 +10,7 @@ const { parseEvidenceJson } = require('../data-sync/src/services/evidenceJson');
 const { repository } = require('./screening-observations.cjs');
 const { readDeadlines, onTime } = require('./screening-deadlines.cjs');
 const { buildWindow } = require('./screening-window.cjs');
-const { startDay, dateAt, dayAt, trustedRun, boundary, dailyEvidence, weeklyEvidence, buildDay, rolling } =
+const { startDay, dateAt, dayAt, trustedRun, boundary, dailyEvidence, integrityEvidence, weeklyEvidence, buildDay, rolling } =
   require('./acceptance-ledger.cjs');
 
 const api = 'https://api.github.com/repos/' + repository + '/actions/';
@@ -164,6 +164,12 @@ async function daily(client, run) {
   return { ...row, digest: log.digest };
 }
 
+async function integrity(client, run) {
+  const file = 'screening-integrity.json';
+  const log = await client.artifact(run, 'screening-integrity-' + run.id + '-1', [file]);
+  return integrityEvidence(run, log.data(file), log.digest);
+}
+
 async function weekly(client, run) {
   const preview = await client.artifact(run, 'weekly-preview-' + run.run_number, ['weekly-preview.json']);
   const checkpoint = await client.artifact(run, 'weekly-checkpoint-' + run.id, ['weekly-checkpoint.json']);
@@ -192,9 +198,7 @@ async function inspectRuns(client, workflow, day, now, inspect) {
 async function collectDay(client, day, now) {
   const probe = await collectWindow(client, day, now, false);
   const attempts = await inspectRuns(client,'daily-sanctions-sync',day,now,daily);
-  const audits = await inspectRuns(client,'screening-integrity-audit',day,now,(_,run) => ({
-    runId: run.id, status: run.status === 'completed' && run.conclusion === 'success' ? 'success' : 'failure',
-  }));
+  const audits = await inspectRuns(client,'screening-integrity-audit',day,now,integrity);
   const weeks = await inspectRuns(client,'weekly-fatf',day,now,weekly);
   const deadlines = await readDeadlines(client, day, day === dateAt(now));
   return buildDay({ day, probe, attempts, audits, weeks, deadlines },now);
@@ -307,7 +311,7 @@ async function main(env = process.env) {
   }
 }
 
-module.exports = { reader, collectWindow, collectDay, readZip, daily, weekly, history };
+module.exports = { reader, collectWindow, collectDay, readZip, daily, integrity, weekly, history };
 if (require.main === module) main().then(code => { process.exitCode = code; }).catch(() => {
   console.error('Unable to write acceptance evidence.');
   process.exitCode = 1;
