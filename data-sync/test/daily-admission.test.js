@@ -128,3 +128,66 @@ test('missing, ambiguous, expired, mismatched or settled claims and database err
     await rejectOnce();
   }
 });
+
+// Exercise the real withBackend lifecycle. pg emits the socket error before
+// the active query rejects with the very same object on the next tick.
+function disconnect(t, code, fault) {
+  const { Client } = require('pg');
+  const events = [], clients = [], escaped = [];
+  const failure = () => Object.assign(Error('synthetic driver detail'), { code });
+  function emit(client, error) {
+    // Capture an unhandled EventEmitter error without making it look like
+    // the query rejection or terminating the test process.
+    try { client.emit('error', error); } catch (err) { escaped.push(err); }
+  }
+  t.mock.property(process, 'env', { BACKEND_DATABASE_URL: 'postgresql://localhost/unused' });
+  t.mock.method(Client.prototype, 'connect', async function () {
+    clients.push(this);
+    events.push('connect');
+    if (fault === 'connect') emit(this, failure());
+  });
+  t.mock.method(Client.prototype, 'query', async function () {
+    events.push('read');
+    if (clients.length === 1 || (clients.length === 2 && fault === 'second read')) {
+      const error = failure();
+      emit(this, error);
+      if (fault === 'extra event') emit(this, failure());
+      if (fault !== 'event only') {
+        await new Promise(resolve => process.nextTick(resolve));
+        throw fault === 'different error' ? failure() : error;
+      }
+    }
+    return { rows: [claim] };
+  });
+  t.mock.method(Client.prototype, 'end', async function () {
+    events.push('end');
+    if (fault === 'end event') emit(this, failure());
+    if (fault === 'end rejection') throw failure();
+  });
+  return { events, clients, escaped };
+}
+
+test('the same pg socket event and SELECT error allow exactly one fresh admission read', async t => {
+  for (const code of ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', '08006']) {
+    await t.test(code, async t => {
+      const { events, clients, escaped } = disconnect(t, code);
+      await assertDailyAdmission(env);
+      assert.deepEqual(escaped, []);
+      assert.deepEqual(events, ['connect', 'read', 'end', 'connect', 'read', 'end']);
+      assert.notEqual(clients[0], clients[1]);
+    });
+  }
+});
+
+test('independent pg errors and a failed second SELECT never grant admission or another read', async t => {
+  for (const fault of ['connect', 'extra event', 'different error', 'event only', 'end event', 'end rejection', 'second read']) {
+    await t.test(fault, async t => {
+      const { events, escaped } = disconnect(t, 'ECONNRESET', fault);
+      await assert.rejects(assertDailyAdmission(env), error => !error.message.includes('synthetic driver detail'));
+      assert.deepEqual(escaped, []);
+      const read = ['connect', 'read', 'end'];
+      if (fault === 'connect') assert.deepEqual(events, ['connect', 'end']);
+      else assert.deepEqual(events, fault === 'second read' ? [...read, ...read] : read);
+    });
+  }
+});

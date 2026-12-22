@@ -77,3 +77,32 @@ test('upserts initialize a new profile without erasing existing independent repo
   assert.equal((await pushToBackendDb([entry(1)])).upserted, 1);
   assert.deepEqual(events, ['BEGIN', 'SET', 'LOCK', 'INSERT', 'COMMIT', 'end']);
 });
+
+for (const fault of ['INSERT', 'COMMIT', 'end']) {
+  test(`a failed ${fault} is redacted and never reports success or replays the write`, async t => {
+    const { format } = require('node:util');
+    const client = require('pg').Client.prototype;
+    const events = [], output = [];
+    const step = action => {
+      events.push(action);
+      if (action === fault) throw Error('synthetic-private-detail');
+    };
+    t.mock.property(process, 'env', { BACKEND_DATABASE_URL: 'postgresql://localhost/unused' });
+    for (const method of ['log', 'warn', 'error']) {
+      t.mock.method(console, method, (...args) => output.push(format(...args)));
+    }
+    t.mock.method(client, 'connect', async () => step('connect'));
+    t.mock.method(client, 'end', async () => step('end'));
+    t.mock.method(client, 'query', async sql => {
+      const command = sql.trim().split(/\s+/, 1)[0];
+      if (['BEGIN', 'INSERT', 'COMMIT'].includes(command)) step(command);
+      return command === 'INSERT' ? returned([entry(1)]) : { rows: [], rowCount: null };
+    });
+    await assert.rejects(pushToBackendDb([entry(1)]), error => {
+      output.push(format(error));
+      return error instanceof Error;
+    });
+    assert.deepEqual(events, ['connect', 'BEGIN', 'INSERT', ...(fault === 'INSERT' ? [] : ['COMMIT']), 'end']);
+    assert.doesNotMatch(output.join('\n'), /synthetic-private-detail|Backend DB sync complete/i);
+  });
+}

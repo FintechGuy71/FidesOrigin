@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const { readFileSync } = require('node:fs');
 const workflow = readFileSync(require.resolve('../../.github/workflows/daily-sanctions-sync.yml'), 'utf8');
 const options = { BACKEND_DATABASE_URL: 'postgresql://localhost/unused' };
@@ -8,7 +9,7 @@ const options = { BACKEND_DATABASE_URL: 'postgresql://localhost/unused' };
 test('the database must exist, be writable and support the required privileges before a live run', async () => {
   const { requireBackend } = require('../scripts/push-to-backend-db');
   const log = [];
-  const client = {
+  const client = Object.assign(new EventEmitter(), {
     connect: async () => log.push('connected'),
     query: async (sql) => {
       log.push(sql);
@@ -16,7 +17,7 @@ test('the database must exist, be writable and support the required privileges b
       return { rows: [{ releases: true, outbox: true, writable: true }] };
     },
     end: async () => log.push('closed'),
-  };
+  });
   await assert.rejects(
     requireBackend({}, () => client),
     /configured/
@@ -43,6 +44,63 @@ test('the database must exist, be writable and support the required privileges b
     (error) => !error.message.includes('sensitive')
   );
   assert.equal(log.at(-1), 'closed');
+});
+
+test('readiness rejects an idle client failure and redacts driver shutdown errors', async () => {
+  const { requireBackend } = require('../scripts/push-to-backend-db');
+  for (const fault of ['idle', 'close']) {
+    let closed = 0;
+    const client = Object.assign(new EventEmitter(), {
+      async connect() {},
+      async query(sql) {
+        if (sql.includes('FROM daily_sync_releases')) {
+          if (fault === 'idle') this.emit('error', Error('raw diagnostic'));
+          return { rows: [] };
+        }
+        return { rows: [{ releases: true, outbox: true, writable: true }] };
+      },
+      async end() {
+        closed++;
+        if (fault === 'close') throw Error('raw diagnostic');
+      },
+    });
+    // Capture real unhandled errors separately from the readiness failure.
+    const escaped = [];
+    const emit = client.emit;
+    client.emit = function (...args) {
+      try { return emit.apply(this, args); } catch (error) { escaped.push(error); }
+    };
+    await assert.rejects(requireBackend(options, () => client), e =>
+      /not ready/.test(e.message) && !e.message.includes('raw diagnostic'));
+    assert.deepEqual(escaped, []);
+    assert.equal(closed, 1);
+  }
+});
+
+test('closing an unresponsive backend is bounded and the operation is never replayed', async t => {
+  const { withBackend } = require('../scripts/push-to-backend-db');
+  const client = require('pg').Client.prototype;
+  t.mock.property(process, 'env', options);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  t.mock.method(client, 'connect', async function () {
+    this.connection.stream.destroy = () => events.push('destroy');
+  });
+  t.mock.method(client, 'end', () => {
+    events.push('end');
+    return new Promise(() => {});
+  });
+  const result = withBackend(async () => events.push('operation'));
+  const rejected = assert.rejects(result, /Backend publication history/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['operation', 'end']);
+  t.mock.timers.tick(4999);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['operation', 'end']);
+  t.mock.timers.tick(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['operation', 'end', 'destroy']);
+  await rejected;
 });
 test('a failing public sample or database blocks the signing step', async () => {
   const { preflight } = require('../scripts/check-live-readiness');

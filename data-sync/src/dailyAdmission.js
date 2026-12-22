@@ -27,11 +27,14 @@ async function readClaim(run) {
   const values = ['sepolia', run];
   // Only the SELECT can signal a reconnect. The wrapper sanitizes errors
   // from opening or closing a connection, which are never safe to classify.
-  const result = await withBackend(async db => {
+  const result = await withBackend(async (db, acknowledgeReadError) => {
     try {
       return await db.query(text, values);
     } catch (error) {
-      if (connectionFailures.has(error?.code)) return retryRead;
+      if (connectionFailures.has(error?.code)) {
+        acknowledgeReadError?.(error);
+        return retryRead;
+      }
       throw error;
     }
   });
