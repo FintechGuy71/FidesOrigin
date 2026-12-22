@@ -5,6 +5,7 @@
 // credentials, RPC payloads or provider error bodies.
 const { Interface, toQuantity } = require('ethers');
 const { createHash } = require('node:crypto');
+const { setTimeout: sleep } = require('node:timers/promises');
 const { isDeepStrictEqual } = require('node:util');
 const { matchesScope } = require('../../apps/api/lib/decision');
 const { readPair, readOnly } = require('../src/sepoliaRead');
@@ -28,6 +29,10 @@ const PUBLIC_RISK_URLS = [
 const MAX_EVIDENCE_WINDOW_MS = 26 * 60 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const LIVE_SOURCES = ['ofac', 'hmt', 'openSanctions'];
+// Both public gateways allow 35s + 1s backoff + 15s upstream. Leave time for transit.
+const PUBLIC_REQUEST_TIMEOUT_MS = 60_000;
+// Share the retry window across all batches. The job also needs database and chain reads.
+const PUBLIC_WINDOW_MS = 9 * 60_000;
 const PUBLIC_SCOPE_ATTEMPTS = 12;
 const PUBLIC_SCOPE_RETRY_MS = 30 * 1000;
 const rootAbi = new Interface(['function merkleRoot() view returns(bytes32)']);
@@ -507,7 +512,7 @@ function validatePublic(stats, release, now) {
 async function readPublic(url, request) {
   const response = await request(url, {
     redirect: 'error',
-    signal: AbortSignal.timeout(35000),
+    signal: AbortSignal.timeout(PUBLIC_REQUEST_TIMEOUT_MS),
     headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
   });
   check(response.status === 200, 'public_unavailable');
@@ -690,6 +695,7 @@ function screeningProbes(archive, projection, reviewCount) {
 
 async function readPublicSample(url, probe, request, release, rules, {
   clock,
+  deadline,
   attempts = PUBLIC_SCOPE_ATTEMPTS,
   retryDelay = PUBLIC_SCOPE_RETRY_MS,
 } = {}) {
@@ -701,23 +707,27 @@ async function readPublicSample(url, probe, request, release, rules, {
   target.searchParams.set('read_only', 'true');
   let sample;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    if (attempt > 1) {
+      try {
+        await sleep(retryDelay, undefined, { signal: deadline });
+      } catch {
+        throw new AuditError('public_archive_unavailable');
+      }
+    }
+    check(!deadline.aborted, 'public_archive_unavailable');
     let response;
     try {
       response = await request(target.toString(), {
         redirect: 'error',
-        signal: AbortSignal.timeout(35000),
+        signal: AbortSignal.any([deadline, AbortSignal.timeout(PUBLIC_REQUEST_TIMEOUT_MS)]),
         headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
       });
     } catch {
-      if (attempt === attempts) throw new AuditError('public_archive_unavailable');
-      await new Promise(resolve => setTimeout(resolve, retryDelay));
+      if (deadline.aborted || attempt === attempts) throw new AuditError('public_archive_unavailable');
       continue;
     }
     const rolling = [429, 502, 503, 504].includes(response.status);
-    if (rolling && attempt < attempts) {
-      await new Promise(resolve => setTimeout(resolve, retryDelay));
-      continue;
-    }
+    if (rolling && attempt < attempts) continue;
     check(response.status === 200, 'public_archive_unavailable');
     check(response.headers?.get('X-FidesOrigin-Read-Only') === 'true', 'public_read_only_unconfirmed');
     // Quoted directive arguments may contain commas and are not directives.
@@ -728,10 +738,7 @@ async function readPublicSample(url, probe, request, release, rules, {
     // The audit workflow starts on the merge commit while backend and gateway
     // deployments can still be rolling. Wait only for the additive field or a
     // transient deployment response. A wrong scope or score fails immediately.
-    if (sample?.record_scope === undefined && attempt < attempts) {
-      await new Promise(resolve => setTimeout(resolve, retryDelay));
-      continue;
-    }
+    if (sample?.record_scope === undefined && attempt < attempts) continue;
     break;
   }
   check(sample && typeof sample === 'object', 'public_archive_invalid');
@@ -866,6 +873,7 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
 
   check(Array.isArray(publicUrls) && publicUrls.length === PUBLIC_STATS_URLS.length, 'public_route_count');
   check(PUBLIC_STATS_URLS.every(url => publicUrls.includes(url)), 'public_routes_invalid');
+  const deadline = AbortSignal.timeout(PUBLIC_WINDOW_MS);
   const stats = await readPublicStats(publicUrls, request, release, clock, publicRetryDelay);
 
   // Resolve the pure controls against the independently downloaded archive.
@@ -895,7 +903,7 @@ async function audit({ client, request = fetch, readPairOperation = readPair, re
     'public_sample_rules');
   const inspect = async probe => {
     const pair = await Promise.all(PUBLIC_RISK_URLS.map(url => readPublicSample(url, probe, request, release, rules, {
-      clock, attempts: publicRetryAttempts, retryDelay: publicRetryDelay,
+      clock, deadline, attempts: publicRetryAttempts, retryDelay: publicRetryDelay,
     })));
     check(pair[0].zero === pair[1].zero, 'public_archive_scope');
     check(isDeepStrictEqual(pair[0].outcome, pair[1].outcome), 'public_sample_disagreement');

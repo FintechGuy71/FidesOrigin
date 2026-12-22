@@ -7,16 +7,18 @@ const raw = 'https://raw.githubusercontent.com/scamsniffer/scam-database/main/bl
 const contents = 'https://api.github.com/repos/scamsniffer/scam-database/contents/blacklist/address.json?ref=main';
 
 async function verifyArchive(request = fetch, now = Date.now()) {
-  const get = async url => {
+  const get = async (url, timeoutMs = 35_000) => {
     const res = await request(url, {
       headers: { Accept: url === contents ? 'application/vnd.github.raw+json' : 'application/json' },
-      redirect: 'error', signal: AbortSignal.timeout(35000),
+      redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status !== 200) throw Error('Archive verification source unavailable');
     return res.json();
   };
   const [rows, stats] = await Promise.all([
-    get(raw).catch(() => get(contents)), get('https://fidesorigin.com/api/v1/public/stats'),
+    get(raw).catch(() => get(contents)),
+    // The public gateway can take 35s + 1s backoff + 15s on a cold start.
+    get('https://fidesorigin.com/api/v1/public/stats', 60_000),
   ]);
   if (!Array.isArray(rows) || !rows.length ||
       !rows.every(a => typeof a === 'string' && /^0x[0-9a-f]{40}$/i.test(a) && !/^0x0{40}$/i.test(a))) {

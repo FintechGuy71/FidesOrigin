@@ -35,15 +35,17 @@ async function handler(req, res) {
   const validAddresses = [];
   const positions = [];
   for (const [index, rawAddr] of addresses.entries()) {
-    if (typeof rawAddr !== 'string' || !isValidEthereumAddress(rawAddr)) {
+    // Keep malformed strings intact. Other JSON values are identified only by index.
+    const address = typeof rawAddr === 'string' ? rawAddr : '';
+    if (!isValidEthereumAddress(address)) {
       errors.push({
-        index, address: rawAddr, error: 'Invalid Ethereum address format',
+        index, address, error: 'Invalid Ethereum address format',
         error_code: 'invalid_address', evaluation_status: 'invalid', record_scope: 'unavailable',
       });
-      failed.push(rawAddr);
+      failed.push(address);
     } else {
       positions.push(index);
-      validAddresses.push(rawAddr);
+      validAddresses.push(address);
     }
   }
   if (validAddresses.length === 0) {

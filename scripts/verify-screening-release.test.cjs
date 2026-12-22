@@ -670,7 +670,7 @@ test('a main deployment waits for the matching production API before performing 
   await assert.rejects(waitForGateway({...opts, sha: 'main'}));
 });
 
-test('an independent archive check detects changed membership even at equal counts and rejects stale evidence', async () => {
+test('an independent archive check detects changed membership even at equal counts and rejects stale evidence', async t => {
   const { verifyArchive } = require('./verify-scam-archive.cjs');
   const values = ['0x' + 'a'.repeat(40), '0x' + 'b'.repeat(40)];
   const now = Date.now();
@@ -689,6 +689,26 @@ test('an independent archive check detects changed membership even at equal coun
   const result = await verifyArchive(get, now);
   assert.equal(result.archive_count, 2);
   assert.equal(JSON.stringify(result).includes(values[0]), false);
+  await t.test('the archive watch allows a cold stats retry while keeping both source deadlines', async t => {
+    const budgets = new Map();
+    t.mock.method(AbortSignal, 'timeout', ms => {
+      const { signal } = new AbortController();
+      budgets.set(signal, ms);
+      return signal;
+    });
+    const seen = {};
+    const checked = await verifyArchive(async (url, { signal }) => {
+      const host = new URL(url).hostname;
+      seen[host] = budgets.get(signal);
+      if (host === 'raw.githubusercontent.com') throw Error('Try the contents API');
+      if (host === 'fidesorigin.com' && seen[host] <= 52_000) throw Error('Gateway still retrying');
+      return get(url);
+    }, now);
+    assert.deepEqual(checked, result);
+    assert.deepEqual(seen, {
+      'raw.githubusercontent.com': 35_000, 'api.github.com': 35_000, 'fidesorigin.com': 60_000,
+    });
+  });
   for (rows of [[values[0], '0x' + 'c'.repeat(40)], [values[0], values[0]], [], ['invalid']]) {
     await assert.rejects(verifyArchive(get, now));
   }

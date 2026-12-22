@@ -531,12 +531,12 @@ class RiskEngineService:
         if policy is None:
             policy = await self._read_policy(protect=True)
         return await self._screen(
-            address, chain, asset, operation, principal, policy, evidence, force_refresh, read_only,
+            address, chain, asset, operation, principal, policy, daily, evidence, force_refresh, read_only,
         )
 
     async def _screen(
         self, address: str, chain: str, asset: str | None, operation: Literal["screen", "transfer"],
-        principal: str, policy: ScreeningPolicy, evidence: ScreeningEvidence, force_refresh: bool,
+        principal: str, policy: ScreeningPolicy, daily: DailyEvidence, evidence: ScreeningEvidence, force_refresh: bool,
         read_only: bool = False,
     ) -> tuple[float, RiskLevel, list[RiskFactor], ScreeningDecision]:
         # Resolve identity before using the score cache or attempting a write.
@@ -551,7 +551,7 @@ class RiskEngineService:
         cache_key = f"{self.cache.risk_key(address, chain)}:{namespace}:{scope}"
         score, level, factors, evaluated_at = await self._score(
             address, chain, policy, cache_key, force_refresh or operation == "transfer" or read_only,
-            evidence, read_only, independent,
+            daily, evidence, read_only, independent,
         )
         return score, level, factors, policy.decide(
             address, chain, asset, operation, evidence, score, factors, evaluated_at
@@ -636,7 +636,7 @@ class RiskEngineService:
                 try:
                     async with asyncio.timeout_at(deadline), self.db.begin_nested():
                         score, level, factors, decision = await self._screen(
-                            account, chain, asset, operation, principal, policy,
+                            account, chain, asset, operation, principal, policy, daily,
                             observed[account].model_copy(deep=True), False,
                         )
                 except TimeoutError:
@@ -673,7 +673,7 @@ class RiskEngineService:
 
     async def _score(
         self, address: str, chain: str, policy: ScreeningPolicy, cache_key: str, force_refresh: bool,
-        evidence: ScreeningEvidence,
+        daily: DailyEvidence, evidence: ScreeningEvidence,
         read_only: bool, independent: bool,
     ) -> tuple[float, RiskLevel, list[RiskFactor], datetime]:
 
@@ -771,15 +771,18 @@ class RiskEngineService:
                     rules_count=len(risk_factors)
                 )
 
-            # A user lookup without current or historical evidence is not risk
-            # intelligence. Keep it ephemeral so it cannot enter search,
-            # dashboards or public totals. Existing records are still updated
-            # so a verified withdrawal can clear stale evidence.
+            # Decide before writing: policy.decide() marks partial decisions
+            # degraded only after this method returns. The shared release lock
+            # covers this check and the write for both single and batch calls.
             existing = await self.address_repo.get_by_address(address, chain)
+            can_publish = chain != "sepolia" or (
+                policy.version is not None and not policy.issues
+                and daily.allows_score_write(address, evidence, total_score, datetime.now(UTC))
+            )
             # A zero-score miss must not overwrite an earlier observation,
             # report or retired list factor. Positive withdrawals still clear.
             stale_score = existing is not None and existing.risk_score not in (None, 0)
-            if risk_factors or stale_score:
+            if can_publish and (risk_factors or stale_score):
                 # [AUDIT FIX 2026-12-08 P2] 先库后缓存：原实现先写缓存再写库，
                 # 库写失败时缓存已被污染（后续请求命中"有结果"的缓存，而库里没有
                 # 对应记录），反而让后续请求 404。现在先落库，成功后才写缓存。
@@ -802,7 +805,7 @@ class RiskEngineService:
                 "level": risk_level.value,
                 "factors": [f.model_dump() for f in risk_factors]
             }
-            if cacheable:
+            if cacheable and can_publish:
                 cache_after_commit(self.db, self.cache, cache_key, cache_data, settings.RISK_CACHE_TTL)
 
             # 高风险告警

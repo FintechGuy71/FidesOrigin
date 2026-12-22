@@ -207,6 +207,34 @@ test('batch keeps original indexes across rejected inputs, duplicates and timed-
   assert.equal(send.mock.callCount(), 1);
 });
 
+test('batch reports non-string inputs by index without echoing their contents', async t => {
+  const send = t.mock.method(global, 'fetch', async () => Response.json({
+    results: [{ index: 0, address: ADDRESS, chain: 'sepolia' }],
+  }));
+  const invalid = [null, { address: ADDRESS }, ' bad address ', 42, false, [ADDRESS]];
+  const failed = ['', '', ' bad address ', '', '', ''];
+  for (const mixed of [false, true]) {
+    const addresses = [...invalid];
+    if (mixed) addresses.splice(1, 0, ADDRESS);
+    const request = req('POST', { addresses });
+    request.socket.remoteAddress = '192.0.2.18';
+    const output = res();
+    await batchHandler(request, output);
+    assert.equal(output.statusCode, 200);
+    assert.deepEqual(output.body.results.map(row => row.index), mixed ? [1] : []);
+    assert.deepEqual(output.body.failed, failed);
+    assert.deepEqual(output.body.errors, failed.map((address, i) => ({
+      index: mixed && i > 0 ? i + 1 : i,
+      address, error: 'Invalid Ethereum address format',
+      error_code: 'invalid_address', evaluation_status: 'invalid', record_scope: 'unavailable',
+    })));
+    assert.equal(send.mock.callCount(), mixed ? 1 : 0);
+  }
+  const payload = send.mock.calls[0].arguments[1].body;
+  assert.ok(typeof payload === 'string');
+  assert.deepEqual(JSON.parse(payload).addresses, [ADDRESS]);
+});
+
 function batchFailureRequest() {
   const request = req('POST', { ...transfer, addresses: [ADDRESS] });
   // Keep these additional cases in their own test client's rate-limit bucket.
