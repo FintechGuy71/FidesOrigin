@@ -20,34 +20,73 @@ function backendClient(url, env = process.env) {
   return new Client({ connectionString: url, ssl, connectionTimeoutMillis: 20000 });
 }
 
+// Only race shutdown, never the operation or its COMMIT. A missing close
+// acknowledgement cannot establish whether a write succeeded.
+async function closeClient(client) {
+  let timer;
+  try {
+    await Promise.race([
+      client.end(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Error('close timeout')), 5000); }),
+    ]);
+  } catch {
+    // pg may wait indefinitely for the peer's end event. This socket belongs
+    // to this single-use Client, never a pool or another operation.
+    client.connection?.stream?.destroy();
+    throw Error('Backend connection close unverified');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+class BackendRowMismatch extends Error {}
+
+async function useClient(open, operation, message) {
+  let client, result, failure;
+  let pending = 0, lastError;
+  // A socket failure can be emitted before pg rejects the active SELECT
+  // with the very same object. No independent event may authorize a retry.
+  function acknowledgeReadError(error) {
+    if (pending === 1 && error === lastError) pending = 0;
+  }
+  try {
+    client = open();
+    // Keep the listener for the client's entire lifetime, including teardown.
+    client.on('error', error => {
+      pending++;
+      lastError = error;
+    });
+    await client.connect();
+    if (!pending) result = await operation(client, acknowledgeReadError);
+  } catch (error) {
+    failure = error instanceof BackendRowMismatch ? error : Error(message);
+  }
+  if (client) {
+    try {
+      await closeClient(client);
+    } catch {
+      failure ??= Error(message + ' (connection close unverified)');
+    }
+  }
+  if (failure) throw failure;
+  if (pending) throw Error(message + ' (connection interrupted)');
+  return result;
+}
+
 async function withBackend(operation) {
   if (!process.env.BACKEND_DATABASE_URL) throw Error('Backend database must be configured');
-  const client = backendClient(process.env.BACKEND_DATABASE_URL);
-  try {
-    await client.connect();
-    return await operation(client);
-  } catch {
-    throw Error('Backend publication history could not be read or persisted');
-  } finally {
-    await client.end();
-  }
+  return useClient(() => backendClient(process.env.BACKEND_DATABASE_URL), operation,
+    'Backend publication history could not be read or persisted');
 }
 
 // Same role, relation and TLS policy as the live upsert, without mutating a row.
 async function requireBackend(env = process.env, connect = backendClient) {
   if (!env.BACKEND_DATABASE_URL) throw Error('Backend database must be configured');
-  let client;
-  try {
-    client = connect(env.BACKEND_DATABASE_URL, env);
-    await client.connect();
+  return useClient(() => connect(env.BACKEND_DATABASE_URL, env), async client => {
     const history = await readHistory(client);
     if (history.storage !== 'postgres') throw Error('Missing migration 009');
     return history;
-  } catch {
-    throw Error('Backend database not ready for sync');
-  } finally {
-    await client?.end();
-  }
+  }, 'Backend database not ready for sync');
 }
 
 // [回退 2026-12-09 P2] 下架清零行的 risk_level 保持 'UNKNOWN'。
@@ -66,7 +105,7 @@ const DELISTED_RISK_LEVEL = 'UNKNOWN';
 const RETURN_FIELDS = 'RETURNING address, chain, risk_score, risk_level, tags, status';
 
 function verifyRows(operation, result, chain, expected) {
-  const mismatch = () => new Error(`Backend ${operation} rows do not match the plan`);
+  const mismatch = () => new BackendRowMismatch(`Backend ${operation} rows do not match the plan`);
   if (result.rowCount !== expected.size || result.rows.length !== expected.size) throw mismatch();
   for (const row of result.rows) {
     const target = expected.get(row.address);
@@ -132,17 +171,13 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
   }
 
   console.log(`\n🗄️ Syncing ${entries.length} profiles to backend DB...`);
-  const client = backendClient(url);
-  try {
-    await client.connect();
-    const receipt = await transaction(client, chain, writeProfiles);
-    console.log(`   ✅ Backend DB sync complete: ${receipt.upserted} upserted, ${receipt.delisted} delisted`);
-    return receipt;
-  } finally {
-    await client.end();
-  }
+  const receipt = await useClient(() => backendClient(url),
+    client => transaction(client, chain, () => writeProfiles(client)),
+    'Backend connection or profile update unverified');
+  console.log(`   ✅ Backend DB sync complete: ${receipt.upserted} upserted, ${receipt.delisted} delisted`);
+  return receipt;
 
-  async function writeProfiles() {
+  async function writeProfiles(client) {
     let upserted = 0;
     const CHUNK = 25;
     for (let i = 0; i < entries.length; i += CHUNK) {
@@ -200,7 +235,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
         params
       );
       upserted += verifyRows('upsert', result, chain, expected);
-      console.log(`   📤 ${upserted}/${entries.length} upserted`);
+      console.log(`   📤 ${upserted}/${entries.length} upserts pending commit`);
     }
 
     // [P1-1] 下架地址清零：score=0 + 清空 tags（引擎 SanctionedListStrategy 按 tags 判定，
@@ -230,7 +265,7 @@ async function pushToBackendDb(entries, delistedAddresses = [], options = {}) {
           [addr.toLowerCase(), { score: 0, level: DELISTED_RISK_LEVEL, tags: [] }],
         ]));
       }
-      console.log(`   ✅ ${delisted} delisted addresses zeroed`);
+      console.log(`   ${delisted} delistings pending commit`);
     }
 
     if (publication) {
