@@ -38,7 +38,7 @@ const VISIBILITY_CTE = `
         AND upper(status) IN ('PENDING', 'CONFIRMED') AND tags = '[]'::jsonb
         -- Zeroed list removals can retain obsolete factors. Preserve any
         -- independent signal and keep this distinct from a PENDING miss.
-        AND (factors = '[]'::jsonb OR (upper(status) = 'CONFIRMED' AND NOT in_archive
+        AND (factors = '[]'::jsonb OR (upper(status) = 'CONFIRMED'
           AND jsonb_path_query_array(factors,
             '$[*] ? (@.type() == "object" && @.name.type() == "string" && (@.name == "sanctioned_list" || @.name == "scam_list"))'
           ) = factors))
@@ -48,11 +48,12 @@ const VISIBILITY_CTE = `
     SELECT *,
       -- A generic scam tag may be independent. Strip it only when a concrete
       -- importer marker is present, and preserve all other tags or factors.
-      ((in_archive OR marked) AND
+      -- Delisting can restore archive membership while old list factors remain.
+      ((in_archive AND empty) OR ((in_archive OR marked) AND
         (tags = '[]'::jsonb OR
           (marked AND tags <@ '["SCAM_SNIFFER","SCAM_SNIFFER_STATIC","scam"]'::jsonb)) AND
         (factors = '[]'::jsonb OR (jsonb_typeof(factors) = 'array'
-          AND factors->0->>'name' = 'scam_list' AND factors->1 IS NULL))
+          AND factors->0->>'name' = 'scam_list' AND factors->1 IS NULL)))
       ) IS TRUE AS archive_fields,
       (empty AND upper(status) = 'PENDING' AND NOT protected AND NOT in_archive) AS pending_unmatched
     FROM flags

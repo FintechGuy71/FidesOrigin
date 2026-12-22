@@ -1011,6 +1011,44 @@ test('rolling deployments are retried only while the additive scope is absent', 
   }), { code: 'public_archive_scope' });
 });
 
+for (const endpoint of ['stats', 'risk-observation']) {
+  test(`a cold ${endpoint} gateway can finish its own retry before the audit cancels it`, async t => {
+    // Simulate the 35s upstream attempt, 1s backoff, 15s retry and 1s of transit.
+    t.mock.method(AbortSignal, 'timeout', ms => ms <= 52_000
+      ? AbortSignal.abort(new DOMException('Gateway still retrying', 'TimeoutError'))
+      : new AbortController().signal);
+    const respond = request({ default: stats() });
+    let calls = 0;
+    const result = await run({
+      request: async (url, { signal }) => {
+        if (new URL(url).pathname.endsWith('/public/' + endpoint)) {
+          calls++;
+          signal.throwIfAborted();
+        }
+        return respond(url);
+      },
+    });
+    assert.equal(result.public.archive_samples, 6);
+    assert.equal(calls, endpoint === 'stats' ? 2 : 6);
+  });
+}
+
+test('a slow outage exhausts the shared budget before the 15-minute workflow limit', async t => {
+  const budget = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', ms => ms > 60_000 && ms < 15 * 60_000
+    ? budget.signal : new AbortController().signal);
+  let observations = 0;
+  await assert.rejects(run({
+    request: async (url, { signal }) => {
+      if (PUBLIC_STATS_URLS.includes(url)) return Response.json(stats());
+      if (++observations === 4) budget.abort();
+      signal.throwIfAborted();
+      return new Response(null, { status: 503 });
+    },
+  }), { code: 'public_archive_unavailable' });
+  assert.equal(observations, 4); // Two addresses, both routes, no retry past the deadline.
+});
+
 test('rate limits and transient gateway failures are retried without hiding bad data', async () => {
   let calls = 0;
   const attempted = new Set();

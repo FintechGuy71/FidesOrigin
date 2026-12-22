@@ -161,6 +161,26 @@ class DailyEvidence:
     community_observed_at: object = None
     historical: frozenset[str] = frozenset()
 
+    def allows_score_write(
+        self, address: str, evidence: ScreeningEvidence, score: float, now: datetime
+    ) -> bool:
+        """A Sepolia lookup cannot replace the publisher's score with a partial evaluation."""
+        manifest = self.manifest
+        if (
+            manifest is None
+            or evidence.degraded
+            or evidence.quality != "valid"
+            or not manifest.evidence_at <= now < manifest.expires_at
+        ):
+            return False
+        member = manifest.members.get(address)
+        if member is not None:
+            # Includes already published, review-only aggregator members.
+            return evidence.registry_flag is True and score == member.score
+        # Only a verified absence can clear an old score. New candidates and
+        # pending removals have unknown list status and cannot change the row.
+        return evidence.list_status == "no_match" and evidence.registry_flag is False
+
     @staticmethod
     def _preparing(chain: str) -> Exists:
         pending = aliased(DailySyncRelease)

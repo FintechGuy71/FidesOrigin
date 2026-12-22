@@ -93,7 +93,7 @@ async def project_records(
     archive_marker = or_(*(tags.contains([marker]) for marker in ARCHIVE_SOURCES))
     # A later report or event keeps the record visible but cannot perpetuate
     # the old importer's 75 points. A distinct fraud tag or factor survives.
-    imported = and_(
+    archive_import = and_(
         AddressRisk.risk_score.in_([0, 75]),
         # The importer paired "scam" with its source. Without that marker
         # it is independent evidence, even on an address in the archive.
@@ -111,7 +111,6 @@ async def project_records(
     # Current members, reports and events still take precedence below.
     retired_list = and_(
         func.upper(AddressRisk.status) == "CONFIRMED",
-        ~archived_address,
         func.jsonb_path_query_array(factors, cast(literal(_LIST_FACTORS), JSONPATH)) == factors,
     )
     empty = and_(
@@ -122,6 +121,9 @@ async def project_records(
         no_tags,
         or_(no_factors, retired_list),
     )
+    # After delisting, a former overlap can return to the archive with stale
+    # list factors. Keep the historical record without surfacing those factors.
+    imported = or_(archive_import, and_(archived_address, empty))
     query = select(
         AddressRisk.id,
         AddressRisk.risk_score,
