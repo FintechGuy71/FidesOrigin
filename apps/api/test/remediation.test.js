@@ -230,7 +230,9 @@ test('batch reports non-string inputs by index without echoing their contents', 
     })));
     assert.equal(send.mock.callCount(), mixed ? 1 : 0);
   }
-  assert.deepEqual(JSON.parse(send.mock.calls[0].arguments[1].body).addresses, [ADDRESS]);
+  const payload = send.mock.calls[0].arguments[1].body;
+  assert.ok(typeof payload === 'string');
+  assert.deepEqual(JSON.parse(payload).addresses, [ADDRESS]);
 });
 
 function batchFailureRequest() {
