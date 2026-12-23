@@ -88,11 +88,19 @@ jobs:
           args=()
           if [[ "$REFRESH" == true ]]; then args+=(--refresh); fi
           python -B reference.py "$RUNNER_TEMP/reference" "${args[@]}"
+      - name: Verify the previous version has reached both production domains
+        id: online
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: python -I -S verify_online.py "$RUNNER_TEMP/reference"
       - name: Publish verified assets and rotate only the data pointers
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -I -S distribution.py publish "$RUNNER_TEMP/reference"
       - name: Record coverage and surface degraded sources
+        env:
+          READBACK: ${{ steps.online.outcome }}
         run: |
           jq '{generated,run_id,totals,coverage,audit,steps}' "$RUNNER_TEMP/reference/new.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -e 'all(.steps[]; .ok == true)' "$RUNNER_TEMP/reference/new.json"
+          test "$READBACK" != failure

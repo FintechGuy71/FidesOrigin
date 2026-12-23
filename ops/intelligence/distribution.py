@@ -138,7 +138,7 @@ class Release:
 
     def get(self, name):
         asset = self.assets.get(name)
-        if not asset:
+        if not asset or asset["state"] != "uploaded":
             return None
         raw = request(f"{BASE}/assets/{int(asset['id'])}", binary=True)
         check(asset["digest"] == "sha256:" + sha(raw), "GitHub digest mismatch")

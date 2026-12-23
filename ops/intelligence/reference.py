@@ -62,14 +62,28 @@ def thaw(root, raw):
                 )
 
 
+def check_issuer_steps(steps):
+    by_name = {s["name"]: s for s in steps}
+    # A bounded batch may leave historical claims queued. They remain explicitly
+    # unverified in the viewer and never enter the issuer log or state calculation.
+    receipts = by_name.get("receipts", {})
+    incomplete_batch = (
+        receipts.get("pending", 0) > 0
+        and "updated" in receipts
+        and "error" not in receipts
+        and not receipts.get("results", {}).get("mismatch")
+    )
+    check(
+        all(by_name.get(key, {}).get("ok") for key in ("follow", "states"))
+        and (receipts.get("ok") or incomplete_batch),
+        "issuer verification incomplete",
+    )
+
+
 def package(directory, root, run_id):
     report = json.loads((root / "latest.json").read_bytes())
     checks = audit(root)
-    statuses = {s["name"]: s["ok"] for s in report["steps"]}
-    check(
-        all(statuses.get(key) for key in ("follow", "states", "receipts")),
-        "issuer verification incomplete",
-    )
+    check_issuer_steps(report["steps"])
     with closing(connect(root)) as db:
         data = _assemble(db)
     data["generated"] = report["generated"]

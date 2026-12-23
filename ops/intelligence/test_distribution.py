@@ -1,6 +1,6 @@
 import unittest
 
-from distribution import switch
+from distribution import Release, switch
 
 
 class Memory:
@@ -21,6 +21,11 @@ class Memory:
 
 
 class DistributionTests(unittest.TestCase):
+    def test_interrupted_backup_is_not_read_as_a_complete_file(self):
+        store = Release.__new__(Release)
+        store.assets = {"standby.json": {"state": "starter"}}
+        self.assertIsNone(store.get("standby.json"))
+
     def test_interruption_keeps_preceding_manifest(self):
         for name in ("current.json", "standby.json"):
             with self.subTest(name=name):

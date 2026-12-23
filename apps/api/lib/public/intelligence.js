@@ -81,7 +81,8 @@ function parseManifest(bytes) {
 const readManifest = aggregateCache(async () => {
   for (const name of ['current.json', 'standby.json']) {
     try {
-      return parseManifest(await download(name, 128 * 1024, 4000));
+      const manifest = parseManifest(await download(name, 128 * 1024, 4000));
+      return { manifest, ...artifactReaders(manifest) };
     } catch {
       // A pointer may be missing briefly during replacement. Never log signed URLs.
     }
@@ -89,14 +90,9 @@ const readManifest = aggregateCache(async () => {
   return null;
 });
 
-// One cache slot per instance, independent of user input. Reuse the immutable
-// artifact across manifest refreshes until the publisher changes the digest.
-let artifact;
-function getArtifact({ sha256, file, size }) {
-  if (artifact?.sha256 === sha256 && artifact.size === size) return artifact;
-  let retryAt = 0;
+// Readers share the public manifest's one-minute lifetime. Nothing is keyed by a visitor.
+function artifactReaders({ sha256, file, size }) {
   const readBytes = aggregateCache(async () => {
-    if (Date.now() < retryAt) throw new Error('Release unavailable');
     try {
       const bytes = await download(file, size, 12000);
       if (bytes.length !== size || bytes[0] !== 0x1f || bytes[1] !== 0x8b
@@ -104,14 +100,14 @@ function getArtifact({ sha256, file, size }) {
         throw new Error('Invalid release bytes');
       }
       return bytes;
-    } catch (error) {
-      retryAt = Date.now() + 30000;
-      throw error;
+    } catch {
+      return null;
     }
-  }, 3600000);
+  });
   // Only scoped reads need decompression. Cache public rows, never address queries.
   const readRows = aggregateCache(async () => {
     const { value: bytes } = await readBytes();
+    if (!bytes) throw new Error('Evidence unavailable');
     const json = await gunzip(bytes, { maxOutputLength: MAX_JSON });
     const data = JSON.parse(json.toString('utf8'));
     for (const rows of [data.facts, data.statuses, data.events]) {
@@ -121,9 +117,8 @@ function getArtifact({ sha256, file, size }) {
     }
     if (!data.facts.every(fact => typeof fact.chain === 'string')) throw new Error('Missing chain');
     return data;
-  }, 3600000);
-  artifact = { sha256, size, readBytes, readRows };
-  return artifact;
+  });
+  return { readBytes, readRows };
 }
 
 // Match run.py lookup normalization. The unscoped 'evm' bucket is separate
@@ -137,7 +132,7 @@ function normalize(chain, address) {
   if (chain === 'tron' && /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address)) return address;
   if (chain === 'bitcoin') {
     if (/^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(address)) return address;
-    if (/^bc1[ac-hj-np-z02-9]{11,87}$/i.test(address)
+    if (/^bc1[ac-hj-np-z02-9]{11,71}$/i.test(address)
         && (address === address.toLowerCase() || address === address.toUpperCase())) return address.toLowerCase();
   }
   return null;
@@ -169,9 +164,9 @@ function freshness(generated) {
   return { stale: remaining < 0, remaining };
 }
 
-async function lookup(res, manifest, query) {
+async function lookup(res, { manifest, readRows }, query) {
   const { chain, address } = query;
-  const rows = await getArtifact(manifest).readRows().catch(() => null);
+  const rows = await readRows().catch(() => null);
   if (!rows || rows.value.generated !== manifest.generated) return unavailable(res);
   const data = rows.value;
   const { generated, coverage, sources, audit, sha256 } = manifest;
@@ -195,15 +190,16 @@ async function handler(req, res) {
   const query = parseQuery(req);
   if (!query) return sendError(res, 400, 'BAD_REQUEST', 'Invalid intelligence query');
 
-  const { value: manifest, expiresAt } = await readManifest();
-  if (!manifest) return unavailable(res);
-  if (query.mode === 'lookup') return lookup(res, manifest, query);
+  const { value: snapshot, expiresAt } = await readManifest();
+  if (!snapshot) return unavailable(res);
+  const { manifest, readBytes } = snapshot;
+  if (query.mode === 'lookup') return lookup(res, snapshot, query);
   if (query.mode === 'gzip') {
     if (query.sha256 !== manifest.sha256) {
       return sendError(res, 409, 'INTELLIGENCE_CHANGED', 'Reload the evidence manifest');
     }
-    const bytes = await getArtifact(manifest).readBytes().catch(() => null);
-    if (!bytes) return unavailable(res);
+    const bytes = await readBytes().catch(() => null);
+    if (!bytes?.value) return unavailable(res);
     res.setHeader('Content-Type', 'application/gzip');
     res.setHeader('Content-Length', manifest.size);
     res.setHeader('Cache-Control', 'public, max-age=86400, immutable, no-transform');
