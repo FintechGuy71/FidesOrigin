@@ -123,6 +123,25 @@ for (const viewport of viewports) {
   );
 }
 
+test('reduced motion keeps linked studio illustrations still on hover and focus', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const [url, selector] of [
+    ['/', '.segment-index article'],
+    ['/blog', '.blog-card'],
+  ]) {
+    await page.goto(url);
+    const card = page.locator(selector).first();
+    const picture = card.locator('.studio-image');
+    await card.hover();
+    await expect(picture).toHaveCSS('transform', 'none');
+    await page.mouse.move(0, 0);
+    await (url === '/' ? card.getByRole('link') : card).focus();
+    await expect(picture).toHaveCSS('transform', 'none');
+  }
+});
+
 test('mobile risk illustration stays legible and clear of the heading', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.route('https://api.studio.thegraph.com/**', (route) => route.abort());

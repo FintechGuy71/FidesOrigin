@@ -1,9 +1,49 @@
 import { test, expect } from '@playwright/test';
 import { readdir } from 'node:fs/promises';
 
+test('data saver keeps the poster until a single playback is requested', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'connection', {
+      value: Object.assign(new EventTarget(), { saveData: true }),
+    });
+  });
+  await page.goto('/');
+  const film = page.locator('.origin-film');
+  const play = page.getByRole('button', { name: 'Play assembly' });
+  await expect(play).toBeVisible();
+  expect(await film.evaluate((v: HTMLVideoElement) => [v.currentSrc, v.paused])).toEqual([
+    '',
+    true,
+  ]);
+  await play.click();
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
+  expect(await film.evaluate((v: HTMLVideoElement) => v.loop)).toBe(false);
+});
+
+test('a browser autoplay refusal leaves the poster and a manual start', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => {
+    const play = HTMLVideoElement.prototype.play;
+    HTMLVideoElement.prototype.play = function () {
+      HTMLVideoElement.prototype.play = play;
+      return Promise.reject(new DOMException('Gesture required', 'NotAllowedError'));
+    };
+  });
+  await page.goto('/');
+  const button = page.locator('.origin-play');
+  await expect(button).toHaveAccessibleName('Pause');
+  await expect(button).toHaveAccessibleName('Play assembly', { timeout: 10000 });
+  await expect(page.locator('.origin-field-canvas')).toHaveCSS('opacity', '1');
+  await button.press('Enter');
+  await expect(page.locator('.origin-film')).toHaveCSS('opacity', '1');
+  await expect(button).toHaveAccessibleName('Pause');
+});
+
 test('assembly can be cancelled while loading and a late error cannot replace a new play', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/', { waitUntil: 'networkidle' });
   const button = page.locator('.origin-play');
   const film = page.locator('.origin-film');
@@ -20,24 +60,24 @@ test('assembly can be cancelled while loading and a late error cannot replace a 
       });
   });
   await button.click();
-  await expect(button).toHaveText('Cancel load');
+  await expect(button).toHaveAccessibleName('Cancel load');
   await button.click();
-  await expect(button).toHaveText('Play assembly');
+  await expect(button).toHaveAccessibleName('Play assembly');
   await expect(film).toHaveCSS('opacity', '0');
   await button.click();
-  await expect(button).toHaveText('Pause');
+  await expect(button).toHaveAccessibleName('Pause');
   const original = await film.evaluate((v: HTMLVideoElement) => v.src);
   await film.dispatchEvent('reject-first-play');
   await expect
     .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
     .toBeGreaterThan(0.55);
   await button.click();
-  await expect(button).toHaveText('Resume');
+  await expect(button).toHaveAccessibleName('Resume');
   await film.evaluate((v: HTMLVideoElement) => {
     Object.defineProperty(v, 'error', { value: { code: 3 } });
     v.dispatchEvent(new Event('error'));
   });
-  await expect(button).toHaveText('Resume');
+  await expect(button).toHaveAccessibleName('Resume');
   expect(await film.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
   expect(original).toMatch(/mechanism\.(mp4|webm)$/);
 });
@@ -45,6 +85,7 @@ test('assembly can be cancelled while loading and a late error cannot replace a 
 test('a failed movie falls back once and keeps the original poster until an explicit retry', async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/', { waitUntil: 'networkidle' });
   const film = page.locator('.origin-film');
   const button = page.locator('.origin-play');
@@ -64,7 +105,7 @@ test('a failed movie falls back once and keeps the original poster until an expl
     };
   });
   await button.click();
-  await expect(button).toHaveText('Retry animation');
+  await expect(button).toHaveAccessibleName('Retry animation');
   await expect(film).toHaveAttribute(
     'data-attempts',
     '/studio/mechanism.mp4,/studio/mechanism.webm'
@@ -72,7 +113,7 @@ test('a failed movie falls back once and keeps the original poster until an expl
   await expect(page.locator('.origin-field-canvas')).toHaveCSS('opacity', '1');
   await expect(film).toHaveCSS('opacity', '0');
   await button.click();
-  await expect(button).toHaveText('Pause');
+  await expect(button).toHaveAccessibleName('Pause');
   await expect
     .poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime))
     .toBeGreaterThan(0.55);

@@ -6,7 +6,7 @@ function stalledFilm(end = () => 5) {
   const film = document.createElement('video');
   const play = vi.fn(async () => {});
   Object.defineProperties(film, {
-    paused: { value: false },
+    paused: { value: false, configurable: true },
     readyState: { value: 2 },
     duration: { value: 5 },
     buffered: { value: { length: 1, end } },
@@ -53,6 +53,36 @@ describe('assembly playback recovery', () => {
     player.dispose();
     expect(revoke).toHaveBeenCalledWith('blob:test-clip');
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the native source when a loop crosses the end of the clip', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { film, player, play } = stalledFilm();
+    film.loop = true;
+    film.currentTime = 4.8;
+    await vi.advanceTimersByTimeAsync(750);
+    film.currentTime = 0.55;
+    await vi.advanceTimersByTimeAsync(750);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(play).toHaveBeenCalledTimes(1);
+    player.dispose();
+  });
+
+  it.each([true, false])('resumes a native loop pause at zero (seeking=%s)', (seeking) => {
+    const { film, player, play } = stalledFilm();
+    film.loop = true;
+    film.currentTime = 4.9;
+    film.dispatchEvent(new Event('timeupdate'));
+    Object.defineProperties(film, {
+      paused: { value: true },
+      seeking: { value: seeking },
+    });
+    film.currentTime = 0.001;
+    film.dispatchEvent(new Event('timeupdate'));
+    film.dispatchEvent(new Event('pause'));
+    expect(play).toHaveBeenCalledTimes(2);
+    player.dispose();
   });
 
   it('keeps native playback while frames advance even at HAVE_CURRENT_DATA', async () => {

@@ -1,9 +1,102 @@
 export type AssemblyState = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error';
 
+// Let the poster and its callouts settle before requesting the full film.
+// Returning to the viewport resumes only playback that visibility suspended.
+export function observeAssembly(
+  film: HTMLVideoElement,
+  show: (state: AssemblyState | 'intro') => void
+) {
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const connection = (
+    navigator as Navigator & {
+      connection?: EventTarget & { saveData?: boolean; effectiveType?: string };
+    }
+  ).connection;
+  let inView = typeof IntersectionObserver === 'undefined';
+  let state: AssemblyState | 'intro' = 'idle';
+  let pending: 'intro' | 'resume' | null = null;
+  let manualPause = false;
+  let timer = 0;
+  const display = (next: typeof state) => {
+    state = next;
+    show(next);
+  };
+  const player = assemblyPlayer(film, display);
+  function sync() {
+    window.clearTimeout(timer);
+    if (document.hidden || !inView) {
+      if (state === 'intro') display('idle');
+      if (state === 'playing' || state === 'loading') {
+        pending = 'resume';
+        player.pause();
+      }
+    } else if (pending === 'resume') {
+      pending = null;
+      player.start();
+    } else if (pending === 'intro' && document.readyState === 'complete') {
+      display('intro');
+      // Five 800ms traces staggered by 300ms, then a 400ms hold.
+      timer = window.setTimeout(() => {
+        pending = null;
+        player.start();
+      }, 2400);
+    }
+  }
+  let automatic: boolean | undefined;
+  function preference() {
+    const allowed =
+      !motion.matches && !connection?.saveData && !connection?.effectiveType?.includes('2g');
+    // Network change events also fire for bandwidth fluctuations.
+    if (allowed === automatic) return;
+    automatic = allowed;
+    film.loop = allowed;
+    if (!film.loop) {
+      pending = null;
+      player.pause();
+      if (state === 'intro' || state === 'idle') display('idle');
+    } else if (!manualPause && (state === 'idle' || state === 'paused')) {
+      pending = state === 'paused' ? 'resume' : 'intro';
+    }
+    sync();
+  }
+  const observer = inView
+    ? null
+    : new IntersectionObserver(([entry]) => {
+        inView = entry.isIntersecting;
+        sync();
+      });
+  observer?.observe(film);
+  film.muted = true;
+  preference();
+  motion.addEventListener('change', preference);
+  connection?.addEventListener?.('change', preference);
+  document.addEventListener('visibilitychange', sync);
+  window.addEventListener('load', sync);
+  return {
+    toggle() {
+      window.clearTimeout(timer);
+      pending = null;
+      manualPause = state === 'intro' || state === 'loading' || state === 'playing';
+      if (state === 'intro') display('idle');
+      else player.toggle();
+    },
+    dispose() {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+      motion.removeEventListener('change', preference);
+      connection?.removeEventListener?.('change', preference);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('load', sync);
+      player.dispose();
+    },
+  };
+}
+
 export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblyState) => void) {
   let active = false;
   let playing = false;
   let playFrom = 0;
+  let lastPlayingTime = 0;
   let disposed = false;
   let timer = 0;
   let generation = 0;
@@ -38,11 +131,12 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
     play();
   }
 
-  function play() {
+  function play(keepFrame = false) {
     const request = ++generation;
     playFrom = film.ended ? 0 : film.currentTime;
+    lastPlayingTime = playFrom;
     playing = false;
-    show('loading');
+    if (!keepFrame) show('loading');
     watch();
     void film.play().catch((reason) => {
       if (!active || generation !== request || reason.name === 'AbortError') return;
@@ -91,7 +185,11 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
 
   // WebKit can advance at HAVE_CURRENT_DATA even when no future frame is ready.
   function advancing(from: number) {
-    return film.currentTime > from + 0.02 && film.readyState >= film.HAVE_CURRENT_DATA;
+    // Across the native loop boundary the clock advances back to zero.
+    const delta = film.currentTime - from;
+    return (
+      (delta > 0.02 || (film.loop && delta < -0.02)) && film.readyState >= film.HAVE_CURRENT_DATA
+    );
   }
 
   function watch() {
@@ -124,8 +222,8 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
     show(ready ? 'paused' : 'idle');
   }
 
-  function toggle() {
-    if (active) return pause();
+  function start() {
+    if (active || disposed) return;
     active = true;
     if (film.src && !film.error) return play();
     formats = [];
@@ -143,6 +241,7 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
   // On resume, WebKit may emit timeupdate but defer playing until the clip ends.
   // A stale event at the paused position must not dismiss the loading control.
   const progressed = () => {
+    if (!film.paused && !film.seeking) lastPlayingTime = film.currentTime;
     if (!playing && !film.seeking && advancing(playFrom)) started();
   };
   const ended = () => {
@@ -155,7 +254,12 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
     if (film.error && !recovery) nextFormat();
   };
   const interrupted = () => {
-    if (!recovery && film.paused && !film.ended && !film.error) pause();
+    if (!active || recovery || !film.paused || film.ended || film.error) return;
+    // WebKit on Windows can emit pause just before OR after the loop seek
+    // finishes. Only resume an actual wrap. User pauses already cleared active.
+    if (playing && film.loop && lastPlayingTime > film.duration - 1 && film.currentTime < 0.1)
+      play(true);
+    else pause();
   };
   film.addEventListener('playing', started);
   film.addEventListener('timeupdate', progressed);
@@ -165,7 +269,8 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
   film.addEventListener('ended', ended);
   film.addEventListener('error', failed);
   return {
-    toggle,
+    start,
+    toggle: () => (active ? pause() : start()),
     pause,
     dispose() {
       active = false;
