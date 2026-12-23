@@ -107,6 +107,76 @@ test("hero screening validates, submits once and renders a real result state", a
   expect(requests).toBe(1);
 });
 
+test("the assembly loops in view without a play prompt or losing the example link", async ({ page }) => {
+  await mockMetrics(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const hero = page.locator(".origin-field");
+  const film = hero.locator("video");
+  await expect(hero).not.toContainText("Play assembly");
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) =>
+    v.loop && v.muted && v.hasAttribute("playsinline") && !v.paused && v.currentTime > 0
+  ), { timeout: 10000 }).toBe(true);
+  await expect(film).toHaveCSS("opacity", "1");
+  await expect(hero.getByRole("link", { name: /50 ≤ 1M/ })).toHaveAttribute("href", "#transfer-limit");
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime),
+      { timeout: 8000, intervals: [150] }).toBeGreaterThan(4);
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) =>
+      v.currentTime > 0 && v.currentTime < 2 && !v.paused && !v.seeking
+    )).toBe(true);
+  }
+  await expect(hero.getByRole("button", { name: "Pause" })).toBeVisible();
+});
+
+test("the callouts wait for the artwork to enter a short viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 320 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await mockMetrics(page);
+  await page.goto("/", { waitUntil: "networkidle" });
+  const film = page.locator(".origin-field video");
+  const entry = page.locator(".origin-annotation path").first();
+  await expect(film).not.toBeInViewport();
+  expect(await entry.evaluate(el => el.getAnimations().length)).toBe(0);
+  expect(await film.evaluate((v: HTMLVideoElement) => v.currentSrc)).toBe("");
+  await film.scrollIntoViewIfNeeded();
+  await expect.poll(() => entry.evaluate(el =>
+    el.getAnimations().some(animation => animation.playState === "running")
+  )).toBe(true);
+  await expect(film).toHaveCSS("opacity", "1", { timeout: 10000 });
+});
+
+test("the callouts follow the rings and respect a manual pause across scrolling", async ({ page }) => {
+  await mockMetrics(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const film = page.locator(".origin-field video");
+  const entryX = () => page.locator(".origin-annotation svg").evaluate(svg => {
+    const lead = svg.querySelector("path")!;
+    return lead.getPointAtLength(lead.getTotalLength()).x;
+  });
+  const closed = await entryX();
+  await expect(film).toHaveCSS("opacity", "1", { timeout: 10000 });
+  await expect.poll(entryX).toBeLessThan(closed - 40);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  const at = await entryX();
+  const scroll = (y: number) => page.evaluate(top => window.scrollTo({ top, behavior: "instant" }), y);
+  await scroll(1800);
+  await expect(film).not.toBeInViewport();
+  await scroll(0);
+  const resume = page.getByRole("button", { name: "Resume", exact: true });
+  await expect(resume).toBeVisible();
+  expect(await entryX()).toBeCloseTo(at, 0);
+  await resume.click();
+  await expect.poll(entryX).not.toBeCloseTo(at, 0);
+  await scroll(1800);
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  await scroll(0);
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+});
+
 test("hero remains fully readable with reduced motion on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });

@@ -283,8 +283,8 @@ function Leader({ point: [x, y, via], bottom = false, start, color }: {
   const path = `M${origin} ${bottom ? 422 : 28} ${route} L${x} ${y}`;
   return (
     <g>
-      <path className="studio-halo" d={path} />
-      <path d={path} />
+      <path className="studio-halo" d={path} pathLength="1" />
+      <path d={path} pathLength="1" />
       <circle cx={x} cy={y} r={color ? 8 : 6} fill={color ?? "var(--signal)"} />
     </g>
   );

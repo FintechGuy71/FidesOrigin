@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { SEPOLIA_CHAIN_ID } from '@/lib/deployment';
-import { assemblyPlayer, type AssemblyState } from '@/lib/assembly-player';
+import { observeAssembly, type AssemblyState } from '@/lib/assembly-player';
 import { HeroFieldArt } from '@/components/art/HeroFieldArt';
+import { AssemblyGuides } from '@/components/art/AssemblyGuides';
 import type { Locale } from '@/i18n/locales';
 
 const cancel = { en: 'Cancel load', cn: '取消加载', tw: '取消載入', jp: '読み込みを中止' };
@@ -45,8 +46,8 @@ export default function OriginField({ lang }: { lang: Locale }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const playback = useRef<HTMLVideoElement>(null);
-  const player = useRef<ReturnType<typeof assemblyPlayer> | null>(null);
-  const [state, setState] = useState<AssemblyState>('idle');
+  const player = useRef<ReturnType<typeof observeAssembly> | null>(null);
+  const [state, setState] = useState<AssemblyState | 'intro' | null>(null);
   const [play, pause, resume, replay, error] = controls[lang];
 
   useEffect(() => {
@@ -59,19 +60,8 @@ export default function OriginField({ lang }: { lang: Locale }) {
     let disposed = false;
     // Some native players advance the clock without exposing pixels from a
     // hidden video to drawImage. Let the browser composite the movie directly.
-    const assembly = assemblyPlayer(film, setState);
+    const assembly = observeAssembly(film, setState);
     player.current = assembly;
-    const hide = () => {
-      if (document.hidden) assembly.pause();
-    };
-    const observer =
-      typeof IntersectionObserver === 'undefined'
-        ? null
-        : new IntersectionObserver(([entry]) => {
-            if (!entry.isIntersecting) assembly.pause();
-          });
-    observer?.observe(canvas);
-    document.addEventListener('visibilitychange', hide);
     // Also cover client-side navigation, where the inline script may not run.
     const drawPoster = () => {
       const ready = () => {
@@ -86,8 +76,6 @@ export default function OriginField({ lang }: { lang: Locale }) {
     return () => {
       disposed = true;
       still.removeEventListener('load', drawPoster);
-      observer?.disconnect();
-      document.removeEventListener('visibilitychange', hide);
       player.current = null;
       assembly.dispose();
     };
@@ -95,37 +83,37 @@ export default function OriginField({ lang }: { lang: Locale }) {
 
   const toggle = () => player.current?.toggle();
   const moving = state === 'playing' || state === 'paused';
+  const running = state === 'playing' || state === 'intro';
+  const label =
+    state &&
+    {
+      intro: pause,
+      idle: play,
+      loading: cancel[lang],
+      playing: pause,
+      paused: resume,
+      ended: replay,
+      error,
+    }[state];
   return (
-    <div className="origin-field">
+    <div className="origin-field" data-motion={state}>
       <div className="origin-annotation">
         <span className="origin-network">
           Sepolia · {SEPOLIA_CHAIN_ID} · {example[lang]}
           <strong> · {transfer[lang]}</strong>
         </span>
-        {!moving && (
-          <span className="origin-outcome">
-            <a href="#transfer-limit">
-              {allowed[lang][0]}
-              <br />
-              50 ≤ 1M <b>{allowed[lang][1]}</b>
-            </a>
-          </span>
-        )}
-        <svg viewBox="0 0 838 658" aria-hidden="true" visibility={moving ? 'hidden' : 'visible'}>
-          <path d="M101 76V103H175L248 176" />
-          <circle cx="248" cy="176" r="6" />
-          <path d="M711 300L769 358V414" />
-          <circle cx="711" cy="300" r="6" />
-          <g className="origin-leads">
-            <path d="M304 533L268 569H183V601 M435 506L355 586V601 M592 434L528 498V601" />
-          </g>
-          <g className="origin-leads-small">
-            <path d="M304 533L264 573H161V601 M435 506L419 522V601 M592 434V527L667 602" />
-          </g>
-          <circle cx="304" cy="533" r="6" />
-          <circle cx="435" cy="506" r="6" />
-          <circle cx="592" cy="434" r="6" />
-        </svg>
+        <span className="origin-outcome">
+          <a href="#transfer-limit">
+            {allowed[lang][0]}
+            <br />
+            50 ≤ 1M <b>{allowed[lang][1]}</b>
+          </a>
+        </span>
+        <AssemblyGuides
+          video={playback}
+          playing={state === 'playing'}
+          paused={state === 'paused'}
+        />
       </div>
       <div className="origin-stage" data-moving={moving || undefined}>
         <link
@@ -168,31 +156,39 @@ export default function OriginField({ lang }: { lang: Locale }) {
       </div>
       <div className="origin-key">
         <HeroFieldArt lang={lang} />
-        <button className="origin-play" type="button" onClick={toggle}>
-          <svg viewBox="0 0 20 20" aria-hidden="true" fill="currentColor">
+      </div>
+      {label && (
+        <button
+          className="origin-play"
+          type="button"
+          aria-label={label}
+          title={label}
+          onClick={toggle}
+        >
+          <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor">
+            <circle cx="16" cy="16" r="14" opacity=".42" />
+            <circle
+              className="origin-dial"
+              cx="16"
+              cy="16"
+              r="14"
+              pathLength="1"
+              strokeDasharray=".22 1"
+            />
             <path
+              stroke="none"
+              fill="currentColor"
               d={
                 state === 'loading'
-                  ? 'M5 5h10v10H5z'
-                  : state === 'playing'
-                    ? 'M5 4h3v12H5zm7 0h3v12h-3z'
-                    : 'M5 3.5v13l11-6.5Z'
+                  ? 'M12 12h8v8h-8z'
+                  : running
+                    ? 'M12.5 11h2v10h-2zm5 0h2v10h-2z'
+                    : 'M13 10.5v11l9-5.5Z'
               }
             />
           </svg>
-          {state === 'loading'
-            ? cancel[lang]
-            : state === 'idle'
-              ? play
-              : state === 'playing'
-                ? pause
-                : state === 'paused'
-                  ? resume
-                  : state === 'ended'
-                    ? replay
-                    : error}
         </button>
-      </div>
+      )}
     </div>
   );
 }

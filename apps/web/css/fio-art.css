@@ -174,9 +174,6 @@
   .scenario-figure { margin: 2rem 0; }
   .scenario-figure figcaption { color: var(--p-muted); }
   .blog-card { display: grid; grid-template-columns: minmax(0,1fr); align-items: center; }
-  .segment-emblem .studio-image, .blog-card .studio-image { transition: transform .7s var(--ease-out); }
-  .blog-card:is(:hover,:focus-visible) .studio-image,
-  .segment-index article:is(:hover,:focus-within) .studio-image { transform: scale(1.045); }
   :root[lang="en"] .fio-page-hero .display {
     font-family: var(--font-display);
     font-size: clamp(3.5rem,5.65vw,5.8rem) !important;
@@ -198,21 +195,33 @@
   .legal-page .legal-section { padding-block: 2rem 1rem; border-top: 1px solid var(--hairline-paper); }
   .legal-page .legal-section p { line-height: 1.85; }
   .docs-content .docs-version { vertical-align: middle; font: 500 .75rem/1.6 var(--font-sans); }
-  @media (prefers-reduced-motion: no-preference) {
-    @supports (animation-timeline: view()) {
-      /* Keep captions and source links at full contrast throughout the reveal. */
-      .capability-visual { --studio-start-opacity: 1; }
-      .capability-visual, .segment-emblem, .workflow-ledger > .studio-picture {
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .segment-emblem .studio-image, .blog-card .studio-image { transition: transform .7s var(--ease-out); }
+    .blog-card:focus-visible .studio-image, .segment-index article:has(:focus-visible) .studio-image { transform: scale(1.025); }
+    @media (hover: hover) and (pointer: fine) {
+      .blog-card:hover .studio-image, .segment-index article:hover .studio-image { transform: scale(1.025); }
+    }
+    @supports (animation-timeline: view()) and (animation-range: entry 55%) {
+      /* An annotated plate moves as one piece. Captions and links stay still. */
+      .studio-frame, :not(.studio-frame) > .studio-picture {
         animation: fio-studio-reveal linear both;
         animation-timeline: view();
-        animation-range: entry 0% entry 50%;
+        animation-range: entry 0% entry 55%;
+      }
+      .studio-frame { view-timeline-name: --plate; }
+      .studio-leaders path {
+        stroke-dasharray: 1;
+        animation: fio-leader-trace linear both;
+        animation-timeline: --plate;
+        animation-range: entry 0% entry 55%;
       }
     }
   }
   @keyframes fio-studio-reveal {
-    from { opacity: var(--studio-start-opacity, .72); transform: translateY(1.4rem); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: .8; transform: translateY(.875rem); }
+    to { opacity: 1; transform: none; }
   }
+  @keyframes fio-leader-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
   @media (min-width: 42rem) {
     .blog-card { grid-template-columns: 31% minmax(0,1fr) auto; gap: clamp(2rem,5vw,5rem); }
   }
