@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>FidesOrigin · 链上情报台</title>
+<style>
+:root{
+  --ink:#142847;--sub:#4d6380;--blue:#1656c2;--line:#dfe6ef;--pale:#f1f5fa;
+  font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--ink);
+  background:#f4f7fb;overflow-wrap:anywhere;
+}
+*{box-sizing:border-box}
+body,h1,h2,h3,p{margin:0}
+.wrap{width:min(1280px,94%);margin:auto}
+.row,nav,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.row{justify-content:space-between}
+header{background:white;border-bottom:1px solid var(--line)}
+header .wrap{height:68px;justify-content:start;gap:42px}
+.brand{font-weight:750;font-size:21px;letter-spacing:-.7px;gap:8px;color:#102c59}
+nav{gap:26px}
+a{text-decoration:none;color:var(--sub)}
+a:hover{color:var(--blue)}
+.local{margin-left:auto;color:#526781;font-size:13px}
+.local:before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;background:#258579}
+main{padding:22px 0 0}
+.hero{
+  color:white;padding:24px 30px 28px;border-radius:16px;isolation:isolate;
+  background:radial-gradient(ellipse at 102% 168%,#2854a0,transparent 63%),linear-gradient(113deg,#0a203f,#123263);
+  position:relative;overflow:hidden;
+}
+.hero:before{
+  content:"";position:absolute;inset:0;z-index:-1;
+  background-image:linear-gradient(#acc7ff13 1px,transparent 1px),linear-gradient(90deg,#acc7ff13 1px,transparent 1px);
+  background-size:30px 30px;mask-image:linear-gradient(125deg,transparent 36%,black)
+}
+h1{font-size:24px;letter-spacing:.02em;font-weight:600}
+h2{font-size:18px;line-height:1.4}
+h3{font-size:14px;margin:14px 0 4px}
+#stamp{font-size:13px;color:#c8d9f4;font-variant-numeric:tabular-nums}
+.metrics{display:grid;grid-template-columns:repeat(5,1fr);margin-top:22px}
+.metrics>div{color:#c8d9f4;padding-left:12%;border-left:1px solid #c8d9f438}
+.metrics>div:first-child{padding:0;border:0}
+.metrics strong{display:block;margin-top:5px;font-size:clamp(23px,2.4vw,34px);line-height:1.15;color:white;font-weight:600;letter-spacing:-.025em}
+.notice{font-size:13px;line-height:1.65;color:var(--sub);padding:13px 2px 16px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,26%);gap:20px;align-items:start}
+.panel{min-width:0;padding:22px 24px;border-radius:14px;background:white;border:1px solid var(--line);scroll-margin-top:12px;box-shadow:0 3px 14px #203c6004}
+aside{min-width:0}
+aside .panel+.panel{margin-top:18px}
+p,.empty,#amount,#pager{font-size:13px;color:var(--sub)}
+p{margin-top:10px;line-height:1.8}
+.empty{padding:14px 16px;border-radius:8px;background:#f5f8fc}
+.filters{display:grid;grid-template-columns:minmax(0,1fr) 148px 120px;gap:10px;margin:18px 0 8px}
+input,select,button{appearance:auto;font:inherit;color:inherit;border:1px solid #d0dbeb;border-radius:8px;background:white;max-width:100%}
+input,select{min-width:0;padding:10px;height:45px}
+input{padding-left:16px}
+input::placeholder{color:#607694}
+button,summary,select{cursor:pointer}
+button{color:var(--blue);padding:5px 12px;font-size:13px}
+button:hover:not(:disabled){background:#edf4ff;border-color:#a4c2f3}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid #4382db;outline-offset:2px}
+#examples{gap:12px;justify-content:start}
+#examples button,.inline{border:0;padding:3px;background:none}
+#examples button{color:var(--sub)}
+.toolbar{margin-top:22px;border-bottom:1px solid var(--line);padding-bottom:14px}
+#types{gap:4px;justify-content:start}
+#types button{font-size:14px;padding:6px 11px;border:0;color:var(--sub)}
+#types button[aria-pressed=true],#types button[aria-pressed=true]:hover{color:white;background:#1952af}
+article{padding:18px 0;border-bottom:1px solid var(--line)}
+article .row{justify-content:start}
+article .row button{margin-left:auto}
+article .watching{color:var(--sub);border-color:transparent;background:var(--pale)}
+article code{color:#1c3356;user-select:all}
+code,pre,.inline{font:13px/1.6 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+article code{font-size:14px}
+pre{max-height:220px;overflow:auto}
+.tags{gap:6px;margin:9px 0 11px}
+.tag,.network{display:inline-block;line-height:1.65;padding:3px 9px;border-radius:5px;background:var(--pale);color:var(--sub);font-size:12.5px}
+.network{font-weight:650;color:#204f9a;background:#eaf2ff}
+.warn{color:#944015}
+.tag.warn{background:#fff1e6}
+.ok{color:#057467}
+summary{color:var(--blue);font-size:13px}
+summary:hover{text-decoration:underline}
+.record{margin-top:12px;padding:11px 15px;border-left:2px solid #3470bf;border-radius:0 8px 8px 0;background:#f6f9fe;color:var(--sub);font-size:13px}
+.record b{color:var(--ink);margin-right:14px}
+.record time{display:inline-block;font-size:12px}
+.record div{margin-top:4px}
+#pager{justify-content:center;gap:20px}
+#pager:not(:empty){padding-top:18px}
+#sourcesBody details,.watchRow{border-bottom:1px solid var(--line);padding:10px 0}
+#sourcesBody summary{color:var(--ink);font-size:14px}
+#sourcesBody summary span{float:right;font-size:13px}
+#sourcesBody details>div,aside code{color:var(--sub);display:block;margin-top:5px;font-size:12px}
+#watchBody{max-height:480px;overflow:auto}
+.watchRow .inline{display:block;margin:4px 0}
+.watchRow .row:last-child{justify-content:start}
+footer{text-align:center;color:var(--sub);font-size:12px;padding:24px}
+@media(max-width:980px){
+  .panel{padding:18px}
+  .layout{gap:12px;grid-template-columns:minmax(0,1fr) 260px}
+  .filters{grid-template-columns:1fr 1fr}
+  input{grid-column:1/-1}
+  article code{order:3;width:100%}
+}
+@media(max-width:760px){
+  .layout{display:block}
+  aside{margin-top:14px}
+  header .wrap{height:58px;justify-content:space-between;gap:6px}
+  .brand{font-size:18px;gap:5px}
+  .brand img{width:25px;height:25px}
+  .local{display:none}
+  nav{gap:12px;font-size:13px}
+  main{padding-top:12px}
+  h1{font-size:20px}
+  .hero{padding:16px}
+  .hero .row{gap:4px}
+  .metrics{grid-template-columns:1fr 1fr 1fr;gap:16px 6px;margin-top:18px}
+  .metrics>div{padding:0;border:0;font-size:12px}
+  .metrics strong{font-size:21px}
+  #types button{padding:6px;font-size:13px}
+  .panel{padding:16px}
+  .toolbar{margin-top:14px;padding-bottom:10px}
+  .notice{font-size:12px}
+  #examples{gap:6px}
+  article code{font-size:13px}
+}
+@media(max-width:420px){
+  #stamp{font-size:12px}
+  .metrics{grid-template-columns:1fr 1fr}
+  #types button{font-size:12px;padding:6px 5px}
+  .panel{padding:12px}
+  #examples{gap:4px}
+  #examples button{font-size:12px}
+  .filters{gap:6px}
+  code,pre{font-size:12px}
+}
+#freshness{padding-top:0}
+.empty button{margin-top:10px}
+[hidden]{display:none!important}
+@media(max-width:360px){header .wrap{height:auto;min-height:58px;padding:8px 0}}
+</style>
+</head>
+<body>
+<header><div class="wrap row">
+  <b class="brand"><img width="31" height="31" alt="" src="data:image/png;base64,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">FidesOrigin</b>
+  <nav><a href="#search">查询</a><a href="#watch">观察清单</a><a href="#sources">来源</a></nav>
+  <span class="local">本地查询</span>
+</div></header>
+<main class="wrap">
+  <section class="hero">
+    <div class="row"><h1>链上情报台</h1><div class="row" id="snapshot"><div id="stamp" role="status">等待载入数据</div></div></div>
+    <div class="metrics" id="metrics"></div>
+  </section>
+  <div class="notice">只读快照，仅供参考，不提供交易授权。未命中不代表安全，发行方限制与官方列名分别核实，合约身份不保证安全。</div>
+  <noscript>请启用 JavaScript 以在本机查询快照。</noscript>
+  <div class="notice warn" id="freshness" hidden role="status"></div>
+  <div class="layout" hidden>
+    <section class="panel" id="search">
+      <h2>查询证据</h2>
+      <div class="filters">
+        <input type="search" id="query" aria-label="查找地址、交易、合约或主体" placeholder="输入地址、交易哈希、协议或主体 ID" autocomplete="off" spellcheck="false">
+        <select id="network" aria-label="网络"><option value="">全部网络</option></select>
+        <select id="asset" aria-label="资产"><option value="">全部资产</option></select>
+      </div>
+      <div id="examples" class="row"></div>
+      <div class="row toolbar">
+        <div class="row" id="types"></div>
+        <span id="amount" aria-live="polite"></span>
+      </div>
+      <div id="results"></div>
+      <div class="row" id="pager"></div>
+    </section>
+    <aside>
+      <section id="watch" class="panel"><h2>观察清单</h2><div id="watchBody"></div></section>
+      <section id="sources" class="panel"><h2>数据来源</h2>
+        <p>时间均为 UTC。刷新页面可重新载入快照。</p>
+        <div id="sourcesBody"></div>
+      </section>
+    </aside>
+  </div>
+  <footer>FidesOrigin · 查询内容和观察清单均留在当前浏览器</footer>
+</main>
+<script>
+'use strict';
+let data = /*__PAYLOAD__*/null;
+const byId = id => document.getElementById(id);
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+function button(text, fn, cls) {
+  const btn = el('button', text, cls);
+  btn.type = 'button';
+  btn.addEventListener('click', fn);
+  return btn;
+}
+const format = n => Number(n).toLocaleString('en-US');
+const short = a => a.length > 22 ? a.slice(0,10) + '…' + a.slice(-8) : a;
+const time = t => Number.isFinite(Date.parse(t)) ? new Date(t).toISOString().slice(0,16).replace('T',' ') : '时间未知';
+const networks = {
+  'eip155:1':'Ethereum', 'eip155:11155111':'Sepolia', 'eip155:137':'Polygon', 'eip155:10':'Optimism',
+  'eip155:8453':'Base', 'eip155:42161':'Arbitrum', 'eip155:56':'BNB Chain', 'eip155:43114':'Avalanche',
+  tron:'TRON', bitcoin:'Bitcoin', evm:'EVM · 网络未定'
+};
+const names = {ofac:'OFAC', uksl:'UKSL', erc7730:'ERC-7730', aave:'Aave', ethereum:'Ethereum RPC', trust:'TrustSniffer'};
+const kind = {restricted:'新增限制',released:'解除限制',destroyed:'资金销毁'};
+const display = chain => networks[chain] || chain;
+const classify = f => ['ofac','uksl'].includes(f.source) ? 'official' : f.source==='trust' ? 'hint' : 'contract';
+function describe(f) {
+  const state=f.until?' · 已结束':fresh(f.source)?'':' · 待复核';
+  if (f.source==='trust') {
+    const match={matched:'已与主网回执匹配',mismatch:'回执不符待复核'}[f.details?.check] || '未核实';
+    return '历史线索 · '+f.asset+' '+(f.label==='reported_restricted'?'报告受限':'报告解除')+' · '+match+state;
+  }
+  if (f.source==='aave') return '地址簿引用 · '+f.details.role+state;
+  if (f.source==='erc7730') return (f.label==='calldata_descriptor'?'调用描述':'签名描述')+' · '+f.entity+' '+(f.details.role || '')+state;
+  if (f.label==='official_reference' || f.source==='uksl')
+    return '官方名单备注提及 · 待复核 · '+f.entity+(f.until?' · 已结束':'');
+  return '官方列名 '+f.entity+(f.asset?' / '+f.asset:'')+state;
+}
+const mainnet = 'eip155:1';
+const bucket = new Map();
+function group(chain, address) {
+  const key = chain + '/' + address;
+  if (!bucket.has(key)) bucket.set(key, {key, chain, address, facts:[], events:[], states:[]});
+  return bucket.get(key);
+}
+const source = name => data.sources.find(s => s.name === name);
+function fresh(name) {
+  const s = source(name);
+  const age = Date.now() - Date.parse(s?.checked);
+  return !data.stale && s?.ok === true && age >= -300000 && age <= (name === 'ethereum' ? 2 : 48)*3600000;
+}
+function history(g) {
+  const items = [];
+  for (const f of g.facts) {
+    items.push({
+      at:f.source==='trust' ? f.details?.at : f.until || f.since, title:describe(f),
+      lines:[(names[f.source]||f.source)+' / '+f.entity+' / '+f.label+(f.asset?' / '+f.asset:''),
+        '原始引用 '+f.ref,'首次观察 '+time(f.since), f.version?'采入版本 '+f.version:'',f.end_version?'结束版本 '+f.end_version:'',JSON.stringify(f.details)]
+    });
+  }
+  for(const e of g.events) items.push({at:e.at, title:e.asset+' · '+kind[e.kind],
+    lines:['Ethereum · 区块 '+format(e.block)+' / 日志 '+e.idx, '交易 '+e.tx]});
+  for(const s of g.states) items.push({at:s.at, title:s.asset+' · 状态回读',
+    lines:['Ethereum · 区块 '+format(s.block),s.restricted?'该区块受限':'该区块未受限，不代表合规']});
+  return items.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+}
+function status(g, asset) {
+  const last = g.events.find(e => e.asset===asset && ['restricted','released'].includes(e.kind));
+  const check = g.states.find(s=>s.asset===asset);
+  const c=data.coverage;
+  const recent=c.segments.at(-1);
+  const past=check?' · 历史回读 #'+check.block+(check.restricted?' 受限':' 未受限，不代表合规'):'';
+  if (!fresh('ethereum') || !recent || !c.end || recent[1]!==c.end || c.head!==c.end)
+    return asset+' · 未知 / 覆盖或时效不足'+past;
+  const inRange=entry=>entry && entry.block>=recent[0] && entry.block<=recent[1];
+  if (inRange(check) && (!last || check.block>=last.block)) {
+    if (inRange(last) && (last.kind==='restricted')!==check.restricted) return asset+' · 冲突，需复核'+past;
+    return asset+' · '+(check.restricted?'受限':'未受限')+' / 回读 #'+check.block+(check.restricted?'':'，不代表合规');
+  }
+  return inRange(last) ? asset+' · '+(last.kind==='restricted'?'受限':'已解除')+' / 事件推断至 #'+c.end+past
+    : asset+' · 未知 / 缺少连续证据'+past;
+}
+// Read-only evidence stays in the snapshot. Only the local browser sees saved watches.
+const storageKey='FidesOrigin:offline-watch:v1';
+let watches = new Map(), saveError='';
+function fingerprint(g) {
+  if(!g) return '[]';
+  const values=[
+    ...g.events.map(e=>[e.asset,e.tx,e.idx,e.kind]),
+    ...g.states.map(s=>[s.asset,s.restricted]),
+    ...g.facts.map(f=>[f.source,f.label,f.entity,f.asset,f.ref,f.since,f.until,f.details])
+  ];
+  return JSON.stringify(values.map(a=>JSON.stringify(a)).sort());
+}
+function readWatch(){
+  try {
+    watches=new Map(JSON.parse(localStorage.getItem(storageKey)||'[]'));
+    for (const [key,value] of watches) {
+      if (typeof key!=='string' || !/^[a-z0-9:_-]+\/[0-9a-z]+$/i.test(key) || typeof value!=='string') throw Error();
+    }
+    saveError='';
+    return true;
+  } catch {
+    watches.clear();
+    saveError='本地观察清单读取失败。请检查浏览器的存储权限。';
+    return false;
+  }
+}
+function setWatch(key, include) {
+  if (readWatch()){
+    const next=new Map(watches);
+    if(include) next.set(key,fingerprint(bucket.get(key)));
+    else next.delete(key);
+    try {
+      localStorage.setItem(storageKey,JSON.stringify([...next]));
+      watches=next;
+    } catch {
+      saveError='本地保存失败，观察清单未改动。请检查浏览器存储权限与可用空间。';
+    }
+  }
+  drawWatch(); render();
+  if (saveError) byId('watch').scrollIntoView();
+}
+function drawWatch(){
+  const target=byId('watchBody');
+  target.replaceChildren(el('p','按网络与地址观察全部资产。清单仅保存在当前浏览器，重新载入快照时比较变化，不会外发提醒。'));
+  if(saveError) target.append(el('p',saveError,'warn'));
+  if(!watches.size) target.append(el('p','选择一条记录，点击「加入观察」。','empty'));
+  for(const [key,previous] of watches) {
+    const [chain,address]=key.split('/');
+    const current=bucket.get(key);
+    const changed=fingerprint(current)!==previous;
+    const item=el('div',null,'watchRow');
+    const head=el('div',null,'row');
+    head.append(el('b',display(chain)));
+    if (changed) head.append(el('span','有变化','tag warn'));
+    else if (!current) head.append(el('span','等待首条证据','tag'));
+    const addressBtn=button(short(address),()=>find(address,chain),'inline');
+    addressBtn.title=address;
+    const controls=el('div',null,'row');
+    if(changed) controls.append(button('标为已读',()=>setWatch(key,true)));
+    controls.append(button('移除',()=>setWatch(key,false)));
+    item.append(head,addressBtn,controls);
+    target.append(item);
+  }
+}
+function card(g) {
+  const row = el('article');
+  const top = el('div',null,'row');
+  top.append(el('span',display(g.chain),'network'),el('code',g.address));
+  const watching=watches.has(g.key);
+  top.append(button(watching?'取消观察':'加入观察',()=>setWatch(g.key,!watching),watching?'watching':''));
+  row.append(top);
+  const tags = el('div',null,'row tags');
+  for(const asset of new Set([...g.events,...g.states].map(e=>e.asset))) {
+    const state=status(g,asset);
+    tags.append(el('span',state,'tag '+(/ · (受限|冲突)/.test(state)?'warn':'')));
+  }
+  const labels = [...new Set(g.facts.map(f=>(names[f.source] || f.source)+' · '+describe(f)))];
+  for (const label of labels.slice(0,3)) tags.append(el('span',label,'tag'));
+  if (labels.length>3) tags.append(el('span','另 '+(labels.length-3)+' 项'));
+  const entities=new Set(g.facts.filter(f=>classify(f)==='official').map(f=>f.entity));
+  for(const entity of entities) tags.append(button('关联主体 '+entity,()=>find(entity),'inline'));
+  row.append(tags);
+  const details = el('details');
+  details.append(el('summary','查看证据与时间线'));
+  details.addEventListener('toggle',()=>{
+    if (!details.open || details.children.length>1) return;
+    for (const item of history(g)) {
+      const record=el('div',null,'record');
+      record.append(el('b',item.title),el('time',time(item.at)+' UTC'));
+      for (const line of item.lines) if(line && line!=='{}') record.append(el('div',line));
+      details.append(record);
+    }
+  });
+  row.append(details);
+  return row;
+}
+const query=byId('query'), network=byId('network'), asset=byId('asset');
+let type='', page=0, groups=[];
+const pageSize=12;
+const categories = {'':'全部', event:'发行方事件', official:'官方来源', contract:'协议描述', hint:'历史线索'};
+function searchable(g) {
+  return [g.address,...g.events.map(e=>e.tx),...g.facts.flatMap(f=>[f.entity,f.label,f.ref,f.details?.role])].join(' ').toLowerCase();
+}
+function scoped(g) {
+  if (!type && !asset.value) return g;
+  const matches=f=>!asset.value || f.asset===asset.value;
+  const events=!type || type==='event';
+  return {...g, search:null, facts:g.facts.filter(f=>matches(f) && (!type || type===classify(f))),
+    events:events?g.events.filter(matches):[], states:events?g.states.filter(matches):[]};
+}
+// Full identifiers must never fall through to substring matches on a different field.
+function matcher(term) {
+  const norm=term.toLowerCase();
+  if(!term) return ()=>true;
+  if(/^0x[0-9a-f]{40}$/.test(norm)) return g=>g.address===norm;
+  if(/^(?:[13][A-Za-z0-9]{25,34}|[Tt][A-Za-z0-9]{33})$/.test(term)) return g=>g.address===term;
+  if(/^bc1[a-z0-9]{11,71}$/.test(norm)) return g=>g.address===norm && (term===norm || term===term.toUpperCase());
+  if(/^(?:0x)?[0-9a-f]{64}$/.test(norm)) {
+    const evmTx=norm.startsWith('0x')?norm:'0x'+norm;
+    return g=>g.events.some(e=>e.tx===evmTx) ||
+      g.facts.some(f=>f.source==='trust' && (f.ref===norm || f.ref===evmTx));
+  }
+  if(/^(ofac|uksl):/.test(norm)) return g=>g.facts.some(f=>f.entity.toLowerCase()===norm);
+  return g=>(g.search || searchable(g)).includes(norm);
+}
+function pendingAddress(chain,term) {
+  if(chain.startsWith('eip155:') && /^0x[0-9a-f]{40}$/i.test(term)) return term.toLowerCase();
+  if(chain==='tron' && /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(term)) return term;
+  if(chain==='bitcoin') {
+    if (/^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(term)) return term;
+    if (/^bc1[ac-hj-np-z02-9]{11,71}$/i.test(term) &&
+        (term===term.toLowerCase() || term===term.toUpperCase())) return term.toLowerCase();
+  }
+  return null;
+}
+function noMatch(term) {
+  const box=el('div',null,'empty');
+  box.append(el('div','当前筛选范围未找到证据。请核对网络、资产与地址，未命中不代表安全。'));
+  const chain=network.value;
+  const address=pendingAddress(chain,term);
+  if (!chain && term) box.append(el('p','选定网络并输入完整地址，可在首次命中前加入本地观察。'));
+  if (address) {
+    const key=chain+'/'+address;
+    if (bucket.has(key)) box.append(button('查看该地址全部证据',()=>find(address,chain)));
+    else {
+      const watching=watches.has(key);
+      box.append(el('p',display(chain)+' · 仅按输入格式观察，未验证校验和、地址归属或链上活动。'),
+        button(watching?'取消观察':'加入观察',()=>setWatch(key,!watching)));
+    }
+  }
+  return box;
+}
+function render() {
+  const term=query.value.trim();
+  const matches=matcher(term);
+  const rows=groups.filter(g=>(!network.value || network.value===g.chain) &&
+    (!type || g.types.has(type)) && (!asset.value || g.assets.has(asset.value)) && matches(g))
+    .map(scoped).filter(g=>(g.facts.length || g.events.length || g.states.length) &&
+      ((!type && !asset.value) || matches(g)));
+  byId('amount').textContent=format(rows.length)+' 个地址';
+  const results=byId('results');
+  results.replaceChildren(...rows.slice(page*pageSize,(page+1)*pageSize).map(card));
+  if(!rows.length) results.append(noMatch(term));
+  const pager=byId('pager');
+  pager.replaceChildren();
+  const pages=Math.ceil(rows.length/pageSize);
+  if(pages>1) {
+    const turn=n=>{page=n;render();byId('search').scrollIntoView();};
+    const back=button('上一页',()=>turn(page-1)),next=button('下一页',()=>turn(page+1));
+    back.disabled=page===0;next.disabled=page===pages-1;
+    pager.append(back,el('span',(page+1)+' / '+format(pages)),next);
+  }
+  for(const b of byId('types').children) b.setAttribute('aria-pressed', String(b.value===type));
+}
+function reset() {page=0;render();}
+function find(text,chain='') {
+  query.value=text; network.value=chain; asset.value=''; type=''; reset();
+  byId('search').scrollIntoView();
+}
+function overview(){
+  const coverage=data.coverage;
+  byId('stamp').textContent='生成于 '+time(data.generated)+' UTC';
+  const byType=id=>groups.filter(g=>g.types.has(id)).length;
+  byId('metrics').replaceChildren();
+  for(const [name,n] of [['跨链地址记录',groups.length],['官方来源地址⁎',byType('official')],
+      ['协议描述地址⁎',byType('contract')],['主网发行方事件',data.events.length],['第三方历史线索',data.facts.filter(f=>f.source==='trust').length]]) {
+    const item=el('div');
+    item.append(el('div',name),el('strong',format(n)));
+    byId('metrics').append(item);
+  }
+  const stale=data.sources.filter(s=>!fresh(s.name)).map(s=>names[s.name]||s.name);
+  const warning=byId('freshness');
+  warning.hidden=!stale.length;
+  warning.textContent=data.stale?'快照已过期，仅供历史查阅。请刷新获取最近快照。':
+    stale.length?'来源过期或未核实 · '+stale.join('、')+'。请查看来源检查时间，刷新获取最近快照。':'';
+  const body=byId('sourcesBody');
+  body.replaceChildren();
+  body.append(el('p','⁎ 按网络与地址去重，含历史记录。第三方线索与主网已核实事件可能重合，数量不可相加。'));
+  for (const s of data.sources) {
+    const item=el('details'), head=el('summary'), ok=fresh(s.name);
+    head.append(el('b',names[s.name] || s.name),el('span',ok?'已检查':s.ok?'已过期':'待核实',ok?'ok':'warn'));
+    item.append(head,el('div','最近检查 '+time(s.checked)),el('div','版本 '+(s.version||'未知')),
+      el('div','发布 '+(s.published||'未提供')),el('div','记录 '+format(s.count)),el('code',s.url),el('div',s.error||''));
+    const {notice,...meta}=s.meta||{};
+    if(Object.keys(meta).length) item.append(el('pre',JSON.stringify(meta,null,2)));
+    if(notice) item.append(el('h3','许可原文'),el('pre',notice));
+    body.append(item);
+  }
+  body.append(el('h3','以太坊主网事件覆盖'),el('p',coverage.end?'已采至 #'+format(coverage.end)+' / 终局 #'+format(coverage.head)+'，'+(coverage.complete?'范围完整':'历史覆盖不完整'):'未获得区块范围'));
+  body.append(el('p','主网事件包含按交易回执补充的历史记录。连续日志覆盖仅包括下列扫描区间。'+
+    (coverage.complete?'':'未逐块回溯部署以来的全部历史。')));
+  if (coverage.segments.length){
+    const list=el('details');
+    list.append(el('summary','查看连续区间'));
+    for (const [lo,hi] of coverage.segments) list.append(el('code','#'+format(lo)+' – #'+format(hi)));
+    body.append(list);
+  }
+  body.append(el('p','发行方事件检查超过 2 小时、其余来源超过 48 小时按过期处理。'));
+  if (source('uksl')) body.append(el('p','UKSL · Contains public sector information licensed under the Open Government Licence v3.0.'),
+    el('code','https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/'));
+  if (source('trust')) body.append(el('p','TrustSniffer · CC BY 4.0（已筛选和整理）。历史线索只供复核，不参与限制判定。'),
+    el('code','https://trustsniffer.com/usdt-freeze-tracker'),el('code','https://creativecommons.org/licenses/by/4.0/'));
+}
+function init(snapshot){
+  data=snapshot;
+  for(const f of data.facts) group(f.chain,f.address).facts.push(f);
+  for(const e of data.events) group(mainnet,e.address).events.push(e);
+  for(const s of data.statuses||[]) group(mainnet,s.address).states.push(s);
+  groups=Array.from(bucket.values());
+  for(const g of groups) {
+    g.events.sort((a,b)=>b.block-a.block || b.idx-a.idx);
+    g.states.sort((a,b)=>b.block-a.block);
+    g.assets=new Set([...g.facts,...g.events,...g.states].map(f=>f.asset).filter(Boolean));
+    g.types=new Set(g.facts.map(classify));
+    if(g.events.length || g.states.length) g.types.add('event');
+    g.search=searchable(g);
+  }
+  groups.sort((a,b)=>(b.events[0]?.block||0)-(a.events[0]?.block||0) || a.address.localeCompare(b.address));
+  for(const name of [...new Set(groups.map(g=>g.chain))].sort((a,b)=>display(a).localeCompare(display(b))))
+    network.add(new Option(display(name),name));
+  for(const name of [...new Set(groups.flatMap(g=>[...g.assets]))].sort()) asset.add(new Option(name,name));
+  query.oninput=network.onchange=asset.onchange=reset;
+  for(const [id,name] of Object.entries(categories)){
+    const entry=button(name,()=>{type=id; reset();});
+    entry.value=id;
+    byId('types').append(entry);
+  }
+  byId('examples').append(button('重置',()=>find('')));
+  for(const [id,name] of [['event','限制记录'],['official','官方记录'],['contract','协议示例']]){
+    const g=groups.find(x=>x.types.has(id));
+    if(g) byId('examples').append(button(name+' ↗',()=>find(g.address,g.chain)));
+  }
+  overview();
+  readWatch();
+  drawWatch();
+  render();
+  document.querySelector('.layout').hidden=false;
+  window.addEventListener('storage',()=>{readWatch(); drawWatch(); render();});
+  const freshness=()=>[data.stale,...data.sources.map(s=>fresh(s.name))].join();
+  let previous=freshness();
+  function checkFreshness(){
+    if (data.expiresAt && Date.now()>data.expiresAt) data.stale=true;
+    const next=freshness();
+    if (next!==previous) { previous=next; overview(); render(); }
+  }
+  setInterval(checkFreshness,60000);
+  window.addEventListener('pageshow',checkFreshness);
+  document.addEventListener('visibilitychange',checkFreshness);
+}
+if (data) init(data);
+else byId('stamp').textContent='当前为模板，请打开导出的本地快照。';
+/*__WEB__*/
+</script>
+</body>
+</html>

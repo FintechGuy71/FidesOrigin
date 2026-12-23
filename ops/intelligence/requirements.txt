@@ -1,0 +1,4 @@
+defusedxml==0.7.1
+eth-abi==6.0.0
+eth-utils==6.0.0
+eth-hash[pycryptodome]==0.8.0

@@ -37,7 +37,7 @@ const MIME = {
 function resolvePath(url) {
   let p = decodeURIComponent(url.split("?")[0]);
   if (p.endsWith("/")) p += "index.html";
-  else if (!extname(p)) p += ".html";
+  else if (!extname(p) && p !== "/intelligence") p += ".html";
   const full = normalize(join(ROOT, p));
   if (!full.startsWith(normalize(ROOT))) return null; // 防目录穿越
   return full;
@@ -116,7 +116,7 @@ createServer(async (req, res) => {
   }
   try {
     const data = await readFile(file);
-    const extension = extname(file);
+    const extension = pathname === '/intelligence' ? '.html' : extname(file);
     const headers = { "content-type": MIME[extension] || "application/octet-stream" };
     if (extension === ".zip") {
       const rule = deployment.headers.find(entry => entry.source === pathname);

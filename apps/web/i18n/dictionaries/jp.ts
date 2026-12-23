@@ -99,6 +99,7 @@ const jp: Dict = {
     tierLabel: 'リスク層',
     sourceLabel: 'ソース',
     sourcesLabel: '主な情報源',
+    intelligenceLink: 'オンチェーン情報を調べ、この端末でアドレスを追跡する（中国語簡体字）',
     tagsLabel: 'タグ',
     invalidAddress: '無効なアドレス',
     checking: '確認中...',

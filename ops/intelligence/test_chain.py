@@ -1,0 +1,248 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from eth_utils import add_0x_prefix
+
+from chain import decode_log, receipt_events
+from store import connect
+
+TX = add_0x_prefix("f55a6ef2938f6b00cf95e692e228f9e71b118aeb8608c95aff395e7f617b58b7")
+HASH = add_0x_prefix("ba542a5f3f1393d3523f15ed70fa8f11490c1742c07801ac3b582266f189d932")
+WHO = "0xcb1de8312df58e2982e89d35ab6c104e4b47dfff"
+LOG: dict = {
+    "address": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    "blockNumber": "0x19738d3",
+    "blockHash": HASH,
+    "transactionHash": TX,
+    "logIndex": "0xa",
+    "topics": [
+        add_0x_prefix(
+            "42e160154868087d6bfdc0ca23d96a1c1cfa32f1b72ba9ba27b69b98a0d819dc"
+        )
+    ],
+    "data": "0x" + "0" * 24 + WHO[2:],
+    "blockTimestamp": "0x6b2abf97",
+    "removed": False,
+}
+RCPT = {
+    "transactionHash": TX,
+    "blockNumber": LOG["blockNumber"],
+    "blockHash": HASH,
+    "status": "0x1",
+    "logs": [LOG],
+}
+
+
+class Ethereum(unittest.TestCase):
+    def test_receipt_contract_signature_and_transaction(self):
+        (event,) = receipt_events(RCPT, TX)
+        self.assertEqual(
+            (
+                event["asset"],
+                event["address"],
+                event["kind"],
+                event["block"],
+                event["at"],
+            ),
+            ("USDT", WHO, "restricted", 26687699, "2026-12-22T18:21:11Z"),
+        )
+        for bad in [
+            dict(RCPT, status="0x0"),
+            dict(RCPT, transactionHash=HASH),
+            dict(RCPT, logs=[dict(LOG, removed=True)]),
+            dict(RCPT, blockHash=TX),
+        ]:
+            with self.assertRaises(ValueError):
+                receipt_events(bad, TX)
+        self.assertEqual(
+            receipt_events(dict(RCPT, logs=[dict(LOG, address=WHO)]), TX), []
+        )
+
+    def test_anchored_window_replay_and_partial_failure(self):
+        from contextlib import closing
+
+        from chain import evidence, follow
+
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            head = [26687699]
+
+            def read(url, method, params):
+                if method == "eth_chainId":
+                    return "0x1"
+                if method == "eth_getBlockByNumber":
+                    n = head[0] if params[0] == "finalized" else int(params[0], 16)
+                    return {
+                        "number": hex(n),
+                        "hash": HASH,
+                        "timestamp": LOG["blockTimestamp"],
+                    }
+                if method == "eth_getTransactionReceipt":
+                    return RCPT
+                if method == "eth_getLogs":
+                    if head[0] > 26687699:
+                        raise OSError("offline")
+                    return [LOG]
+                raise AssertionError(method)
+
+            follow(db, read, clock=1797963671)
+            self.assertEqual(len(evidence(db)["events"]), 1)
+            follow(db, read, clock=1797963671)
+            self.assertEqual(len(evidence(db)["events"]), 1)
+            head[0] += 10
+            with self.assertRaises(OSError):
+                follow(db, read, clock=1797963671)
+            self.assertEqual(evidence(db)["coverage"]["end"], 26687699)
+
+    def test_backfill_validates_each_claim_and_never_extends_coverage(self):
+        from contextlib import closing
+
+        from backfill import claims, reconcile
+        from chain import evidence
+        from store import publish
+
+        f = {
+            "chain": "eip155:1",
+            "asset": "USDT",
+            "address": WHO,
+            "entity": "Tether",
+            "ref": TX,
+            "label": "reported_restricted",
+            "details": {"block": 26687699, "at": "2026-12-22T18:21:11Z"},
+        }
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            publish(
+                db,
+                "trust",
+                {
+                    "version": "a",
+                    "published": "",
+                    "url": "",
+                    "facts": [f, dict(f, asset="USDC")],
+                    "meta": {},
+                },
+            )
+
+            def fetch(group):
+                return {TX: RCPT}
+
+            reconcile(db, fetch, 26687700)
+            self.assertEqual(len(evidence(db)["events"]), 1)
+            self.assertEqual(evidence(db)["coverage"]["segments"], [])
+            self.assertEqual(sorted(claims(db).values()), ["matched", "mismatch"])
+            self.assertEqual(reconcile(db, fetch, 26687700), 0)
+
+    def test_state_read_is_atomic_when_secondary_disagrees(self):
+        from contextlib import closing
+
+        from chain import evidence, init_chain, insert_event, verify_states
+        from eth_abi import encode
+
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            init_chain(db)
+            with db:
+                insert_event(db, decode_log(LOG))
+                db.execute(
+                    "INSERT INTO windows VALUES(?,?,?,?)",
+                    (26687698, 26687699, HASH, "2026-12-22T18:21:11Z"),
+                )
+            secondary = [False]
+
+            def read(node, method, params):
+                if method == "eth_getBlockByNumber":
+                    return {"hash": HASH}
+                if params[0]["to"] == LOG["address"]:
+                    self.assertEqual(params[0]["data"], "0xe47d6060" + LOG["data"][2:])
+                    return "0x" + encode(["bool"], secondary).hex()
+                return (
+                    "0x"
+                    + encode(
+                        ["(bool,bytes)[]"], [[(True, encode(["bool"], [True]))]]
+                    ).hex()
+                )
+
+            with self.assertRaises(ValueError):
+                verify_states(db, read)
+            self.assertEqual(evidence(db)["statuses"], [])
+            secondary[0] = True
+            self.assertEqual(verify_states(db, read), 1)
+            self.assertTrue(evidence(db)["statuses"][0]["restricted"])
+            self.assertEqual(verify_states(db, read), 0)
+
+    def test_verified_backscan_prioritizes_downtime_and_rejects_a_missing_known_event(
+        self,
+    ):
+        from contextlib import closing
+
+        from chain import evidence, fill_history, init_chain, insert_event
+
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            init_chain(db)
+            with db:
+                insert_event(db, decode_log(LOG))
+                db.executemany(
+                    "INSERT INTO windows VALUES(?,?,?,?)",
+                    [(26686000, 26687698, HASH, "a"), (26687700, 26688000, HASH, "b")],
+                )
+            reply: list[dict] = []
+
+            def read(url, method, args):
+                if method == "eth_chainId":
+                    return "0x1"
+                if method == "eth_getTransactionReceipt":
+                    return RCPT
+                if method == "eth_getBlockByNumber":
+                    return {
+                        "hash": HASH,
+                        "number": args[0],
+                        "timestamp": LOG["blockTimestamp"],
+                    }
+                self.assertEqual(int(args[0]["fromBlock"], 16), 26687699)
+                return reply
+
+            with self.assertRaises(ValueError):
+                fill_history(db, read, 1)
+            self.assertEqual(len(evidence(db)["coverage"]["segments"]), 2)
+            reply.append(LOG)
+            fill_history(db, read, 1)
+            self.assertEqual(
+                evidence(db)["coverage"]["segments"], [[26686000, 26688000]]
+            )
+            self.assertEqual(len(evidence(db)["events"]), 1)
+
+    def test_missing_receipt_does_not_starve_other_finalized_work(self):
+        from contextlib import closing
+
+        from backfill import claims, reconcile
+        from store import publish
+
+        f = {
+            "chain": "eip155:1",
+            "asset": "USDT",
+            "address": WHO,
+            "entity": "Tether",
+            "ref": TX,
+            "label": "reported_restricted",
+            "details": {"block": 26687699, "at": "2026-12-22T18:21:11Z"},
+        }
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            publish(
+                db,
+                "trust",
+                {
+                    "version": "a",
+                    "published": "",
+                    "url": "",
+                    "facts": [
+                        f,
+                        dict(f, ref=HASH, details={"block": 26687700}),
+                        dict(f, ref="future", details={"block": 26687800}),
+                    ],
+                    "meta": {},
+                },
+            )
+            for _ in range(2):
+                reconcile(
+                    db, lambda txs: {TX: RCPT} if TX in txs else {}, 26687750, limit=1
+                )
+            self.assertEqual(list(claims(db).values()), ["matched"])
