@@ -1,6 +1,31 @@
 import { expect, test } from '@playwright/test';
 import sample from './public-stats.json';
+import { siteMetrics } from '../../i18n/metrics.generated';
 import { mockIntelligence, snapshot } from './chain-intelligence-fixture.mjs';
+
+test('a newly generated response cannot roll back the build evidence on first load', async ({
+  page,
+}) => {
+  const old = Date.parse(siteMetrics.evidenceAt) - 60000;
+  await page.route('**/api/v1/public/stats*', (route) =>
+    route.fulfill({
+      json: {
+        ...sample,
+        generated_at: new Date().toISOString(),
+        evidence_at: new Date(old).toISOString(),
+        archive: { ...sample.archive, checked_at: null },
+        expires_at: new Date(old + 86400000).toISOString(),
+      },
+    })
+  );
+  await page.route('**/api/v1/public/onchain-profiles*', (route) =>
+    route.fulfill({ json: { onchain_profiles_total: 155 } })
+  );
+  await page.goto('/cn/verification');
+  await expect(
+    page.locator('[data-metrics-status="cached"][data-profiles-status="live"] time')
+  ).toHaveAttribute('datetime', siteMetrics.evidenceAt);
+});
 
 test('source labels follow the active screening version and keep multi-chain evidence separate', async ({
   page,

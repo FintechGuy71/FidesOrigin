@@ -58,7 +58,10 @@ let latestProfiles: string | undefined;
 const VERIFIED_CACHE_KEY = `fidesorigin:verified-metrics:${METHODOLOGY}`;
 
 function requireCurrentObservation<T extends Screening>(value: T): T {
-  if (snapshot.generatedAt && Date.parse(value.generatedAt) < Date.parse(snapshot.generatedAt)) {
+  if (
+    Date.parse(value.generatedAt) < Date.parse(snapshot.generatedAt) ||
+    Date.parse(value.evidenceAt) < Date.parse(snapshot.evidenceAt)
+  ) {
     throw new Error('Statistics predate the verified build snapshot');
   }
   if (

@@ -65,15 +65,17 @@ async function assertNoOverflow(page, name) {
 }
 
 async function readMetrics(page) {
-  const metric = page.locator('[data-metrics-status="live"], [data-metrics-status="cached"]').first();
+  const metric = page.locator(':is([data-metrics-status="live"], [data-metrics-status="cached"]):is([data-profiles-status="live"], [data-profiles-status="cached"])').first();
   await metric.waitFor({ state: 'visible', timeout: 60000 });
   const status = await metric.getAttribute('data-metrics-status');
+  const profilesStatus = await metric.getAttribute('data-profiles-status');
+  assert.equal(profilesStatus, 'live', `${page.url()} did not obtain the live on-chain profile count`);
   const updatedAt = await metric.locator('time').getAttribute('datetime');
   assert.ok(updatedAt && Number.isFinite(Date.parse(updatedAt)), `${page.url()} has no valid metrics timestamp`);
   if (status === 'live') liveMetricsSeen = true;
   const generatedAt = await metric.getAttribute('data-generated-at');
   const releaseStatus = await metric.getAttribute('data-release-status');
-  result.metrics[page.url()] = { status, updatedAt, generatedAt, releaseStatus };
+  result.metrics[page.url()] = { status, profilesStatus, updatedAt, generatedAt, releaseStatus };
   return status;
 }
 

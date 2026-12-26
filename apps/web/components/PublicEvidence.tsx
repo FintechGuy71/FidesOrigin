@@ -3,6 +3,7 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { Locale } from '@/i18n/locales';
 import { EvidenceTime } from './PublicationStatus';
+import { useScreeningExpiry } from '@/lib/useScreeningExpiry';
 
 const copy = {
   cn: [
@@ -140,7 +141,10 @@ export default function PublicEvidence({
     };
   }, [details]);
   const d = copy[lang];
-  const expired = version && (version.stale || Date.now() - version.time > maxAge);
+  const timedOut = useScreeningExpiry(
+    version ? { expiresAt: new Date(version.time + maxAge).toISOString() } : null
+  );
+  const expired = version && (version.stale || timedOut);
   return (
     <div className="intelligence-breakdown" id="public-intelligence">
       <div>
