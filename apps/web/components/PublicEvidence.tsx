@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useState, type RefObject } from 'react';
 import type { Locale } from '@/i18n/locales';
 import { EvidenceTime } from './PublicationStatus';
 import { useScreeningExpiry } from '@/lib/useScreeningExpiry';
-import { intelligenceEndpoint, issuerSummary, snapshotLifetime } from '@/lib/issuer-labels';
-import { IssuerCounts } from './IssuerLabels';
+
+const IssuerCounts = lazy(() =>
+  import('./IssuerLabels').then(({ IssuerCounts }) => ({ default: IssuerCounts }))
+);
 
 const copy = {
   cn: [
@@ -54,6 +56,9 @@ const copy = {
   ],
 };
 async function load(signal: AbortSignal) {
+  // Load verification code only when the evidence panel opens.
+  const { intelligenceEndpoint, issuerSummary, snapshotLifetime } =
+    await import('@/lib/issuer-labels');
   const response = await fetch(intelligenceEndpoint, {
     signal,
     credentials: 'omit',
@@ -89,6 +94,7 @@ async function load(signal: AbortSignal) {
   return {
     generated: String(generated),
     time,
+    expiresAt: new Date(time + snapshotLifetime).toISOString(),
     counts: counts.map((n) => n.toLocaleString('en-US')),
     stale: stale !== false,
     issuer: issuerSummary(issuer, generated, coverage?.end),
@@ -143,9 +149,7 @@ export default function PublicEvidence({
     };
   }, [details]);
   const d = copy[lang];
-  const timedOut = useScreeningExpiry(
-    version ? { expiresAt: new Date(version.time + snapshotLifetime).toISOString() } : null
-  );
+  const timedOut = useScreeningExpiry(version ?? null);
   const expired = version && (version.stale || timedOut);
   return (
     <>
@@ -172,7 +176,11 @@ export default function PublicEvidence({
           ))}
         </dl>
       </div>
-      {version && <IssuerCounts lang={lang} summary={offline || expired ? null : version.issuer} />}
+      {version && (
+        <Suspense fallback={null}>
+          <IssuerCounts lang={lang} summary={offline || expired ? null : version.issuer} />
+        </Suspense>
+      )}
     </>
   );
 }

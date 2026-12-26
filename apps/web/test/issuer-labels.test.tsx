@@ -103,7 +103,7 @@ it('checks the local snapshot tree and only trusts the matching anchored manifes
     await verifiedSnapshotLabels(doc, { ...snapshot, issuer_labels: { ...one, anchor: null } })
   ).toBeNull();
 });
-function check(payload: unknown) {
+async function check(payload: unknown) {
   vi.stubGlobal('crypto', webcrypto);
   const get = vi.fn(async (url: string) =>
     url.includes('intelligence') ? Response.json(payload) : new Response(null, { status: 503 })
@@ -115,7 +115,7 @@ function check(payload: unknown) {
   const requests = () => get.mock.calls.filter(([url]) => url.includes('intelligence'));
   fireEvent.change(ui.getByRole('textbox'), { target: { value: address } });
   expect(requests()).toHaveLength(0);
-  fireEvent.click(ui.getByText('Ethereum 主网 · 发行方限制'));
+  fireEvent.click(await ui.findByText('Ethereum 主网 · 发行方限制'));
   const field = ui.getByRole('searchbox');
   expect((field as HTMLInputElement).value).toBe('');
   fireEvent.change(field, { target: { value: address } });
@@ -127,7 +127,7 @@ function check(payload: unknown) {
   return ui;
 }
 it('checks a mainnet address only on request and verifies its proof before showing a label', async () => {
-  const ui = check(lookup);
+  const ui = await check(lookup);
   await ui.findByText('USDT · 发行方限制');
   expect(ui.container.querySelector('a[href="https://etherscan.io/tx/' + tx + '"]')).toBeTruthy();
   expect(ui.container.querySelector('.ac-result')).toBeNull();
@@ -142,6 +142,7 @@ it('separates anchored Ethereum labels and unique addresses from the multichain 
   );
   const ui = render(<Panel />);
   await ui.findByText('23');
+  await ui.findByText('正式限制标签');
   const details = ui.container.querySelector('#issuer-labels');
   expect(details?.textContent).toContain('正式限制标签3');
   expect(details?.textContent).toContain('去重地址2');
@@ -153,7 +154,7 @@ it('separates anchored Ethereum labels and unique addresses from the multichain 
   );
 });
 it('does not treat a missing match as permission to transfer', async () => {
-  const ui = check({ ...lookup, labels: [], events: [], statuses: [] });
+  const ui = await check({ ...lookup, labels: [], events: [], statuses: [] });
   await ui.findByText(/未命中正式标签，不代表地址安全/);
 });
 it.each([
@@ -194,7 +195,7 @@ it.each([
   ],
   ['unrestricted', { ...lookup, statuses: [{ ...lookup.statuses[0], restricted: false }] }],
 ])('hides formal results for %s', async (_, payload) => {
-  const ui = check(payload);
+  const ui = await check(payload);
   await ui.findByText(/暂时无法确认有效的链上版本/);
   expect(ui.queryByText(/USDT · 发行方限制/)).toBeNull();
   expect(ui.queryByText(/未命中正式标签/)).toBeNull();
