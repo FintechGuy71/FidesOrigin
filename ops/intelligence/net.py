@@ -30,6 +30,14 @@ READS = {
 }
 
 
+class TemporaryHTTPError(OSError):
+    """An upstream timeout or gateway failure without a retry deadline."""
+
+
+class UpstreamHTTPError(OSError):
+    """Other HTTP failures are left for the next scheduled check."""
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -75,13 +83,20 @@ def _read(url, hosts, method, limit, body=None, redirects=False):
                 "/" + origin.path.split("/")[-1]
             ):
                 return _read(location, {BUCKET}, method, limit)
-        raise OSError(f"HTTP {exc.code} from {origin.netloc}") from None
+        message = f"HTTP {exc.code} from {origin.netloc}"
+        if exc.code in (408, 500, 502, 503, 504) and not exc.headers.get("Retry-After"):
+            raise TemporaryHTTPError(message) from None
+        raise UpstreamHTTPError(message) from None
 
 
 def get(url, *, method="GET", max_bytes=16777216, redirects=False):
     if method not in ("HEAD", "GET"):
         raise ValueError("read only")
-    return _read(url, SITES, method, max_bytes, redirects=redirects)
+    try:
+        return _read(url, SITES, method, max_bytes, redirects=redirects)
+    except TemporaryHTTPError:
+        time.sleep(2)
+        return _read(url, SITES, method, max_bytes, redirects=redirects)
 
 
 class PrunedHistory(ValueError):
@@ -93,7 +108,7 @@ def rpc(url, method, params):
         try:
             return _rpc(url, method, params)
         except (OSError, LookupError) as exc:
-            if attempt == 2 or str(exc).startswith("HTTP 4"):
+            if attempt == 2 or isinstance(exc, UpstreamHTTPError):
                 raise
             time.sleep(1 + attempt)
 

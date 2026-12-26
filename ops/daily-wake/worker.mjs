@@ -1,6 +1,7 @@
 // Independent wakes for the FidesOrigin daily sync and public screening checks.
 // A range trigger covers eight daily slots. Three separate triggers dispatch
-// the two read-only checks and their window close.
+// the two read-only checks and their window close. A fifth checks public
+// intelligence separately and never initiates a screening or daily wake.
 //
 // It only creates the event. It never signs, never claims a UTC day, never
 // touches a chain and never reads a repository secret. The workflow keeps the
@@ -104,6 +105,59 @@ async function send(env, event_type, client_payload) {
   return { event_type, ...client_payload, at: new Date(Date.now()).toISOString() };
 }
 
+const INTELLIGENCE_TRIGGER = '6,21,36,51 * * * *';
+const INTELLIGENCE_URL = 'https://api.fidesorigin.com/v1/public/intelligence';
+const MANIFEST_LIMIT = 128 * 1024;
+
+function intelligenceSlot(planned, now) {
+  const at = new Date(planned);
+  if (![6, 21, 36, 51].includes(at.getUTCMinutes())) throw new Error('unscheduled wake time');
+  const start = at.setUTCSeconds(0, 0);
+  const stamp = at.toISOString();
+  if (!Number.isFinite(now) || now < planned || now >= start + 15 * 60000 ||
+      stamp.slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) {
+    throw new Error('outside the scheduled UTC window');
+  }
+  return stamp;
+}
+
+async function hasFreshIntelligence() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(INTELLIGENCE_URL, {
+      method: 'GET', redirect: 'manual', signal: controller.signal,
+      headers: { accept: 'application/json' },
+    });
+    if (response.status !== 200 || response.redirected || !response.body ||
+        response.headers.get('content-type')?.split(';')[0] !== 'application/json' ||
+        Number(response.headers.get('content-length')) > MANIFEST_LIMIT) return false;
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let bytes = 0, json = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MANIFEST_LIMIT) return false;
+      json += decoder.decode(value, { stream: true });
+    }
+    const doc = JSON.parse(json + decoder.decode());
+    const generated = Date.parse(doc.generated);
+    const age = Date.now() - generated;
+    return doc.schema === 1 && doc.stale === false && doc.transaction_authorized === false &&
+      typeof doc.sha256 === 'string' && /^[a-f0-9]{64}$/.test(doc.sha256) &&
+      typeof doc.generated === 'string' && age >= 0 && age < 40 * 60000 &&
+      new Date(generated).toISOString().replace('.000Z', 'Z') === doc.generated.replace('.000Z', 'Z');
+  } catch {
+    // Let the producer check its own release if the public reader is unavailable.
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+}
+
 export default {
   async scheduled(event, env) {
     // A scheduled controller may use fractional epoch milliseconds. Use the
@@ -113,6 +167,15 @@ export default {
     const lead = planned - started;
     if (lead > 0 && lead <= 1000 && Math.floor(planned / 60000) === Math.floor(started / 60000)) {
       await new Promise(resolve => setTimeout(resolve, lead));
+    }
+    if (event.cron === INTELLIGENCE_TRIGGER) {
+      intelligenceSlot(planned, Date.now());
+      if (await hasFreshIntelligence()) return;
+      const result = await send(env, 'intelligence-wake', {
+        cron: INTELLIGENCE_TRIGGER, scheduled_at: intelligenceSlot(planned, Date.now()), source: 'cloudflare-worker',
+      });
+      console.log(result.event_type + ' ' + JSON.stringify(result));
+      return;
     }
     const { type, payload } = scheduledDispatch(event, Date.now());
     const result = await send(env, type, payload);

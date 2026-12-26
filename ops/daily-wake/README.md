@@ -1,17 +1,18 @@
-# 日更与公开筛查的独立唤醒器
+# 日更、公开筛查与多链情报的独立唤醒器
 
 Cloudflare Worker `fidesorigin-daily-wake` 按 UTC 定时向 `FintechGuy71/FidesOrigin` 发送
 `repository_dispatch`。GitHub 自带的日更计划仍可兜底。Worker 不接触发布数据库、签名器或链，
 也不提供 HTTP 入口。`wrangler.jsonc` 关闭了 `workers.dev` 与预览地址，未绑定公开路由。
 
-## 四个定时触发器
+## 五个定时触发器
 
-| Cloudflare cron | 事件类型                 | UTC 用途与有效窗口                              |
-| --------------- | ------------------------ | ----------------------------------------------- |
-| `18 7-14 * * *` | `daily-wake`             | 每小时一次，从 07:18 至 14:18。各次有效 60 分钟 |
-| `53 7 * * *`    | `screening-watch`        | 第一次只读巡检，07:53 至 08:47                  |
-| `47 8 * * *`    | `screening-watch`        | 第二次只读巡检，08:47 至 09:17                  |
-| `17 9 * * *`    | `screening-window-close` | 只读核对当天观测记录，09:17 至 10:17            |
+| Cloudflare cron      | 事件类型                 | UTC 用途与有效窗口                                                      |
+| -------------------- | ------------------------ | ----------------------------------------------------------------------- |
+| `18 7-14 * * *`      | `daily-wake`             | 每小时一次，从 07:18 至 14:18。各次有效 60 分钟                         |
+| `53 7 * * *`         | `screening-watch`        | 第一次只读巡检，07:53 至 08:47                                          |
+| `47 8 * * *`         | `screening-watch`        | 第二次只读巡检，08:47 至 09:17                                          |
+| `17 9 * * *`         | `screening-window-close` | 只读核对当天观测记录，09:17 至 10:17                                    |
+| `6,21,36,51 * * * *` | `intelligence-wake`      | 每 15 分钟检查多链情报，当前时段有效 15 分钟，最迟于 UTC 日期切换时截止 |
 
 所有窗口均含起点、不含终点。Worker 先核对 `scheduledTime` 的原始 UTC 日期、时分和当前时间。
 同一分钟内的秒和毫秒会向下归零，例如 `07:18:57.123Z` 记为 `07:18:00.000Z`。
@@ -35,8 +36,14 @@ Cloudflare Worker `fidesorigin-daily-wake` 按 UTC 定时向 `FintechGuy71/Fides
 }
 ```
 
-两次巡检和收窗的载荷只有 `cron`、`scheduled_at`、`source` 三个字段。
+两次巡检、收窗和多链情报的载荷只有 `cron`、`scheduled_at`、`source` 三个字段。
 `cron` 直接使用表中的触发表达式，`source` 固定为 `cloudflare-worker`。
+
+多链情报独立检查[公开清单](https://api.fidesorigin.com/v1/public/intelligence)。请求不携带身份信息或地址，
+不跟随重定向，限时 8 秒，最多接受 128 KiB。清单有效、未过期且生成时间距今不足 40 分钟时立即结束。
+清单已满 40 分钟、无效或不可用时，先再次核对时段，再向 GitHub 单独派发 `intelligence-wake`。
+该事件由[公开情报工作流](../../.github/workflows/intelligence.yml)接收，不认领日更名额，也不启动筛查。
+原有日更和巡检无需访问情报清单。
 即使收窗与第三次 GitHub 日更同在 09:17，两类事件也由各自的工作流接收。
 巡检和收窗不参加日更认领。
 

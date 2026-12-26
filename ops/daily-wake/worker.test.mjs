@@ -56,16 +56,134 @@ test('invalid flags and missing, future or closed manual slots exit with a clear
   }
 });
 
-test('deployment binds only the intended repository and four Cron Triggers, with no public endpoint', () => {
+const intelligenceCron = '6,21,36,51 * * * *';
+const intelligenceUrl = 'https://api.fidesorigin.com/v1/public/intelligence';
+const intelligenceTime = Date.parse('2026-12-26T08:21:00Z');
+const manifest = {
+  schema: 1, transaction_authorized: false, stale: false,
+  generated: '2026-12-26T07:41:01Z', sha256: 'a'.repeat(64),
+};
+
+test('deployment binds only the intended repository and five Cron Triggers, with no public endpoint', () => {
   const config = JSON.parse(readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
   assert.deepEqual(config.vars, { GITHUB_REPOSITORY: repository });
-  assert.deepEqual(config.triggers.crons, ['18 7-14 * * *', '53 7 * * *', '47 8 * * *', '17 9 * * *']);
+  assert.deepEqual(config.triggers.crons, ['18 7-14 * * *', '53 7 * * *', '47 8 * * *', '17 9 * * *', intelligenceCron]);
   assert.equal(config.workers_dev, false);
   assert.equal(Object.hasOwn(config, 'observability'), false);
   assert.equal(config.preview_urls, false);
   assert.equal(config.routes, undefined);
   assert.equal(config.route, undefined);
   assert.equal(worker.fetch, undefined);
+});
+
+test('fresh intelligence only needs an anonymous, fixed-origin check', async t => {
+  t.mock.method(Date, 'now', () => intelligenceTime);
+  const probe = t.mock.method(globalThis, 'fetch', async () => Response.json(manifest));
+  await worker.scheduled({ cron: intelligenceCron, scheduledTime: intelligenceTime }, env);
+  assert.equal(probe.mock.callCount(), 1);
+  const [url, init] = probe.mock.calls[0].arguments;
+  assert.equal(url, intelligenceUrl);
+  assert.equal(init.method, 'GET');
+  assert.equal(init.redirect, 'manual');
+  assert.equal(new Headers(init.headers).has('authorization'), false);
+  assert.equal(init.body, undefined);
+  assert.doesNotMatch(JSON.stringify(init), /test-token/);
+  assert.ok(init.signal instanceof AbortSignal);
+});
+
+test('at 40 minutes, on invalid data or on outage, only intelligence is woken', async t => {
+  let respond;
+  t.mock.method(Date, 'now', () => intelligenceTime);
+  t.mock.method(console, 'log', line => assert.doesNotMatch(line, /test-token|sensitive/));
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url, init });
+    return url === intelligenceUrl ? respond() : new Response(null, { status: 204 });
+  });
+  for (respond of [
+    () => Response.json({ ...manifest, generated: '2026-12-26T07:41:00Z' }),
+    () => Response.json({ ...manifest, generated: '2026-12-26T08:22:00Z' }),
+    () => Response.json({ ...manifest, stale: true }),
+    () => Response.json({ ...manifest, transaction_authorized: true }),
+    () => Response.json({ ...manifest, sha256: 'invalid' }),
+    () => Response.json({ ...manifest, padding: 'x'.repeat(128 * 1024) }),
+    () => Response.json(manifest, { headers: { 'content-length': '150000' } }),
+    () => new Response('{', { headers: { 'content-type': 'application/json' } }),
+    () => new Response(null, { status: 503 }),
+    () => Response.redirect('https://example.invalid', 302),
+    () => { throw new Error('sensitive transport detail'); },
+  ]) {
+    requests.length = 0;
+    await worker.scheduled({ cron: intelligenceCron, scheduledTime: intelligenceTime }, env);
+    assert.deepEqual(requests.map(r => r.url), [intelligenceUrl, 'https://api.github.com/repos/' + repository + '/dispatches']);
+    const post = requests[1].init;
+    assert.equal(post.method, 'POST');
+    assert.equal(post.redirect, 'manual');
+    assert.equal(post.headers.authorization, 'Bearer test-token');
+    assert.deepEqual(JSON.parse(post.body), {
+      event_type: 'intelligence-wake',
+      client_payload: { cron: intelligenceCron, scheduled_at: '2026-12-26T08:21:00.000Z', source: 'cloudflare-worker' },
+    });
+  }
+});
+
+test('a timed-out probe can only dispatch one intelligence wake and never follows a GitHub redirect', async t => {
+  t.mock.method(Date, 'now', () => intelligenceTime);
+  let stop, budget;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    stop = callback;
+    budget = delay;
+  });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url, init });
+    if (url !== intelligenceUrl) return Response.redirect('https://example.invalid', 307);
+    return new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+      stop();
+    });
+  });
+  await assert.rejects(worker.scheduled({ cron: intelligenceCron, scheduledTime: intelligenceTime }, env),
+    /github returned HTTP 307/);
+  assert.equal(budget, 8000);
+  assert.deepEqual(requests.map(r => r.url), [intelligenceUrl, 'https://api.github.com/repos/' + repository + '/dispatches']);
+  assert.equal(JSON.parse(requests[1].init.body).event_type, 'intelligence-wake');
+});
+
+test('the quarter-hour intelligence window is enforced before the probe and again before dispatch', async t => {
+  let now, latency = 0;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(console, 'log', () => {});
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url, init });
+    if (url === intelligenceUrl) {
+      now += latency;
+      return new Response(null, { status: 503 });
+    }
+    return new Response(null, { status: 204 });
+  });
+  const run = scheduledTime => worker.scheduled({ cron: intelligenceCron, scheduledTime }, env);
+  now = intelligenceTime;
+  for (const time of [NaN, String(now), now - 60000, now + 60000, now - 900000, now + 1001, now - 86400000]) {
+    await assert.rejects(run(time));
+  }
+  now = Date.parse('2026-12-27T00:00:01Z');
+  await assert.rejects(run(Date.parse('2026-12-26T23:51:00Z')));
+  assert.equal(requests.length, 0);
+  for (const minute of ['06', '21', '36', '51']) {
+    const stamp = '2026-12-26T15:' + minute + ':00.000Z';
+    const start = Date.parse(stamp);
+    now = start + 899999;
+    await run(start + 57123.5);
+    assert.equal(JSON.parse(requests.at(-1).init.body).client_payload.scheduled_at, stamp);
+  }
+  assert.equal(requests.length, 8);
+  latency = 500;
+  now = intelligenceTime + 899900;
+  await assert.rejects(run(intelligenceTime), /window/);
+  assert.equal(requests.length, 9);
+  assert.equal(requests.at(-1).url, intelligenceUrl);
 });
 
 test('the Worker mirrors the eight approved daily wakes behind one range trigger', () => {
