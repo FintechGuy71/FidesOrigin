@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -195,6 +196,41 @@ def restore(store, directory):
     (directory / "restore.gz").write_bytes(body)
 
 
+def approval(doc, run_id):
+    """Pass only the audited fixed fields of this job's published root to the isolated writer."""
+    summary = doc.get("issuer_labels")
+    checks = {s["name"]: s["ok"] for s in doc["steps"]}
+    if not (
+        summary
+        and doc.get("anchor_due") is True
+        and run_id == doc["run_id"]
+        and doc.get("dual_state_reads") is True
+        and doc["transaction_authorized"] is False
+        and all(checks.get(k) is True for k in ("follow", "receipts", "states"))
+        and all(
+            doc["audit"][k] == 0
+            for k in (
+                "missing_state_reads",
+                "unverified_mainnet_claims",
+                "state_differences",
+            )
+        )
+        and summary["chain"] == "eip155:1"
+        and summary["as_of_block"] == doc["coverage"]["end"]
+        and summary["active"] > 0
+        and re.fullmatch("0x[0-9a-f]{64}", summary["root"])
+    ):
+        return None
+    return {
+        "run": run_id,
+        "block": summary["as_of_block"],
+        "root": summary["root"],
+        "count": summary["active"],
+        "generated": int(datetime.fromisoformat(doc["generated"]).timestamp()),
+        "expires": int(datetime.fromisoformat(summary["expires_at"]).timestamp()),
+    }
+
+
 def publish(store, directory):
     raw = (directory / "new.json").read_bytes()
     doc = json.loads(raw)
@@ -232,6 +268,15 @@ def publish(store, directory):
             if item["name"] not in protected:
                 store.remove(item["name"])
     print("Verified release", doc["generated"], doc["sha256"], doc["totals"])
+    if os.getenv("GITHUB_OUTPUT"):
+        candidate = approval(doc, os.environ["GITHUB_RUN_ID"])
+        if candidate:
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print(
+                    "proposal=" + json.dumps(candidate, separators=(",", ":")),
+                    file=output,
+                )
+                print("required=true", file=output)
 
 
 if __name__ == "__main__":

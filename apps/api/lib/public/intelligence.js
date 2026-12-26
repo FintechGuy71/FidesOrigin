@@ -7,6 +7,7 @@ const gunzip = promisify(require('node:zlib').gunzip);
 const { withMiddleware, sendError, SCOPE, isValidEthereumAddress } = require('../../api/_lib/utils');
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
 const { aggregateCache } = require('./aggregate-cache');
+const { labelSummary, labelTree, lookupLabels } = require('./issuer-labels');
 
 const LIMIT = { max: 20, window: 60, prefix: 'ratelimit:public-intelligence' };
 const BASE = 'https://github.com/FintechGuy71/FidesOrigin/releases/download/intelligence-data-v1/';
@@ -55,7 +56,7 @@ function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function parseManifest(bytes) {
+function parseManifest(bytes, current) {
   const doc = JSON.parse(bytes.toString('utf8'));
   const { schema, generated, file, sha256, size, totals, coverage, audit, sources, run_id, steps } = doc;
   const time = Date.parse(generated);
@@ -71,8 +72,12 @@ function parseManifest(bytes) {
       || !(Number.isSafeInteger(run_id) && run_id > 0 || typeof run_id === 'string' && run_id.length)) {
     throw new Error('Invalid release manifest');
   }
+  // A backup can keep raw evidence available during publication. It may
+  // describe a superseded commitment, so never publish its label summary.
+  const issuer_labels = current && labelSummary(doc);
   return {
     schema, generated, file, sha256, size, totals, coverage, audit, sources, run_id,
+    ...(issuer_labels && { issuer_labels }),
     ...(steps && { steps }), transaction_authorized: false,
   };
 }
@@ -81,7 +86,7 @@ function parseManifest(bytes) {
 const readManifest = aggregateCache(async () => {
   for (const name of ['current.json', 'standby.json']) {
     try {
-      const manifest = parseManifest(await download(name, 128 * 1024, 4000));
+      const manifest = parseManifest(await download(name, 128 * 1024, 4000), name === 'current.json');
       return { manifest, ...artifactReaders(manifest) };
     } catch {
       // A pointer may be missing briefly during replacement. Never log signed URLs.
@@ -91,7 +96,8 @@ const readManifest = aggregateCache(async () => {
 });
 
 // Readers share the public manifest's one-minute lifetime. Nothing is keyed by a visitor.
-function artifactReaders({ sha256, file, size }) {
+function artifactReaders(manifest) {
+  const { sha256, file, size } = manifest;
   const readBytes = aggregateCache(async () => {
     try {
       const bytes = await download(file, size, 12000);
@@ -116,7 +122,7 @@ function artifactReaders({ sha256, file, size }) {
       }
     }
     if (!data.facts.every(fact => typeof fact.chain === 'string')) throw new Error('Missing chain');
-    return data;
+    return { data, levels: labelTree(manifest, data) };
   });
   return { readBytes, readRows };
 }
@@ -161,19 +167,25 @@ function unavailable(res) {
 
 function freshness(generated) {
   const remaining = Date.parse(generated) + STALE_MS - Date.now();
-  return { stale: remaining < 0, remaining };
+  return { stale: remaining <= 0, remaining };
 }
 
 async function lookup(res, { manifest, readRows }, query) {
   const { chain, address } = query;
   const rows = await readRows().catch(() => null);
-  if (!rows || rows.value.generated !== manifest.generated) return unavailable(res);
-  const data = rows.value;
+  if (!rows || rows.value.data.generated !== manifest.generated) return unavailable(res);
+  const { data } = rows.value;
   const { generated, coverage, sources, audit, sha256 } = manifest;
+  // Suppress the summary on verification failure so clients can distinguish
+  // unavailable evidence from a verified empty result.
+  const issuer_labels = rows.value.levels || !manifest.issuer_labels?.anchor ? manifest.issuer_labels : null;
+  const { stale } = freshness(generated);
   const issuerRow = row => chain === 'eip155:1' && row.address === address;
   const result = {
     chain, address, generated, coverage, sources, audit, sha256,
-    stale: freshness(generated).stale,
+    stale,
+    ...(issuer_labels && { issuer_labels }),
+    labels: lookupLabels(issuer_labels, rows.value, chain, address, stale),
     transaction_authorized: false,
     facts: data.facts.filter(row => row.chain === chain && row.address === address),
     statuses: data.statuses.filter(issuerRow),
@@ -207,7 +219,10 @@ async function handler(req, res) {
     return res.status(200).end(bytes.value);
   }
   const { stale, remaining } = freshness(manifest.generated);
-  const cacheMs = expiresAt - Date.now();
+  const now = Date.now();
+  const info = manifest.issuer_labels;
+  const deadline = info?.anchor && Math.min(Date.parse(info.expires_at), Date.parse(info.anchor.valid_until));
+  const cacheMs = (deadline > now ? Math.min(expiresAt, deadline) : expiresAt) - now;
   const ttl = Math.max(0, Math.floor((stale ? cacheMs : Math.min(cacheMs, remaining)) / 1000));
   res.setHeader('Cache-Control', `public, max-age=${ttl}`);
   res.setHeader('Vercel-CDN-Cache-Control', `public, s-maxage=${ttl}`);

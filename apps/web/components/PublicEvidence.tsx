@@ -4,6 +4,8 @@ import { useEffect, useState, type RefObject } from 'react';
 import type { Locale } from '@/i18n/locales';
 import { EvidenceTime } from './PublicationStatus';
 import { useScreeningExpiry } from '@/lib/useScreeningExpiry';
+import { intelligenceEndpoint, issuerSummary, snapshotLifetime } from '@/lib/issuer-labels';
+import { IssuerCounts } from './IssuerLabels';
 
 const copy = {
   cn: [
@@ -51,11 +53,8 @@ const copy = {
     '一部の情報源は要確認',
   ],
 };
-const endpoint = '/api/v1/public/intelligence';
-const maxAge = 3 * 3600000;
-
 async function load(signal: AbortSignal) {
-  const response = await fetch(endpoint, {
+  const response = await fetch(intelligenceEndpoint, {
     signal,
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
@@ -70,6 +69,8 @@ async function load(signal: AbortSignal) {
     totals,
     audit,
     transaction_authorized: authorized,
+    issuer_labels: issuer,
+    coverage,
   } = await response.json();
   const counts = [totals.facts, totals.issuer_events, totals.chain_addresses];
   const time = Date.parse(generated);
@@ -90,6 +91,7 @@ async function load(signal: AbortSignal) {
     time,
     counts: counts.map((n) => n.toLocaleString('en-US')),
     stale: stale !== false,
+    issuer: issuerSummary(issuer, generated, coverage?.end),
     degraded:
       sources.some((s) => s.ok !== true) || steps?.some((s: { ok: boolean }) => s.ok !== true),
   };
@@ -142,32 +144,35 @@ export default function PublicEvidence({
   }, [details]);
   const d = copy[lang];
   const timedOut = useScreeningExpiry(
-    version ? { expiresAt: new Date(version.time + maxAge).toISOString() } : null
+    version ? { expiresAt: new Date(version.time + snapshotLifetime).toISOString() } : null
   );
   const expired = version && (version.stale || timedOut);
   return (
-    <div className="intelligence-breakdown" id="public-intelligence">
-      <div>
-        <h3>{d[0]}</h3>
-        <p>{d[1]}</p>
-        <p role="status">
-          {offline ? d[6] : expired ? d[7] : version?.degraded ? d[8] : ''}{' '}
-          <EvidenceTime value={version?.generated ?? null} />
-        </p>
-        {/* This standalone static document has no Next router payload. */}
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-        <a className="inline-block py-3 underline" href="/intelligence" hrefLang="zh-CN">
-          {d[5]} ↗
-        </a>
+    <>
+      <div className="intelligence-breakdown" id="public-intelligence">
+        <div>
+          <h3>{d[0]}</h3>
+          <p>{d[1]}</p>
+          <p role="status">
+            {offline ? d[6] : expired ? d[7] : version?.degraded ? d[8] : ''}{' '}
+            <EvidenceTime value={version?.generated ?? null} />
+          </p>
+          {/* This standalone static document has no Next router payload. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a className="inline-block py-3 underline" href="/intelligence" hrefLang="zh-CN">
+            {d[5]} ↗
+          </a>
+        </div>
+        <dl>
+          {d.slice(2, 5).map((name, i) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{version?.counts[i] ?? '—'}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
-      <dl>
-        {d.slice(2, 5).map((name, i) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>{version?.counts[i] ?? '—'}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
+      {version && <IssuerCounts lang={lang} summary={offline || expired ? null : version.issuer} />}
+    </>
   );
 }

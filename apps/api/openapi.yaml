@@ -398,9 +398,14 @@ paths:
         These modes are mutually exclusive. Each IP has a shared limit of 20 requests
         per minute across all three modes at the gateway.
 
-        The stale flag indicates that generation was more than three hours ago.
+        The stale flag indicates that generation was at least three hours ago.
         Always check individual sources and coverage for gaps. Only eip155:1 has
         issuer events and states. Historical facts can include a withdrawal date.
+        issuer_labels describes the whole snapshot, including pending roots.
+        Scoped labels include only verified restrictions for the requested
+        Ethereum mainnet address. Expired, pending, fallback or inconsistent
+        evidence yields no scoped labels. An empty list never establishes safety.
+        Each label concerns one token. It makes no sanctions determination.
         No result authorizes a transaction or changes a screening decision.
         Address queries reach the gateway in the URL and are served with no-store.
         To keep addresses local, download the file and filter it on the client.
@@ -434,7 +439,11 @@ paths:
               schema:
                 type: string
                 format: binary
-                description: Verify sha256 on the raw bytes before gzip decompression.
+                description: |
+                  Verify sha256 on the raw bytes before gzip decompression.
+                  Optional labels in the snapshot are candidate rows without
+                  code, action or proof. Check the current manifest, anchor,
+                  evidence, expiry and root before using them.
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':
@@ -1727,6 +1736,66 @@ components:
           type: integer
           description: Number of events returned (at most 20).
 
+    IssuerLabelSummary:
+      type: object
+      description: |
+        The publisher counts active pairs of token and address separately from
+        distinct addresses. An anchor records an independently confirmed Sepolia
+        commitment. A null anchor means publication is pending. A commitment may
+        be reused while its root remains unchanged. Check that stale is false
+        and the time is strictly before both expires_at and anchor.valid_until.
+      required:
+        [schema, chain, active, addresses, usdt, usdc, root, as_of_block, expires_at, anchor]
+      properties:
+        schema: { type: integer, enum: [1] }
+        chain: { type: string, enum: ['eip155:1'] }
+        active: { type: integer, minimum: 0, description: Total USDT and USDC labels. }
+        addresses: { type: integer, minimum: 0, description: Distinct Ethereum addresses. }
+        usdt: { type: integer, minimum: 0 }
+        usdc: { type: integer, minimum: 0 }
+        root: { type: string, pattern: '^0x[0-9a-f]{64}$' }
+        as_of_block: { type: integer, minimum: 1, description: Latest covered Ethereum block. }
+        expires_at: { type: string, format: date-time }
+        anchor:
+          type: object
+          nullable: true
+          required: [chain, contract, block, source_block, valid_until]
+          properties:
+            chain: { type: string, enum: ['eip155:11155111'] }
+            contract: { type: string, enum: ['0x5ad0a4ebfb918a06e9ae2eeb6761aa6872c467a7'] }
+            block: { type: integer, minimum: 1, description: Sepolia confirmation block. }
+            source_block:
+              { type: integer, minimum: 1, description: Ethereum block committed with the root. }
+            valid_until: { type: string, format: date-time }
+
+    IssuerReviewLabel:
+      type: object
+      description: |
+        Latest restriction event corroborated by a current issuer state read.
+        A burn alone never establishes a restriction or release. Verify proof
+        against issuer_labels.root using SHA-256. Start with byte 0x00, ASCII
+        "FidesOrigin:issuer:v1:eip155:1:" followed by the ASCII asset symbol,
+        the 20 address bytes, the 32 transaction hash bytes and the 4-byte
+        unsigned big-endian log index. Hash their concatenation. For each
+        sibling, hash byte 0x01 followed by the two 32-byte digests in ascending
+        byte order. Rows sort by asset then address. An unpaired node moves up
+        unchanged and contributes no sibling. An empty tree has a zero root.
+        Verify block numbers and current status separately against the evidence.
+      required: [code, action, asset, address, tx, idx, block, state_block, proof]
+      properties:
+        code: { type: string, enum: [ISSUER_RESTRICTED] }
+        action: { type: string, enum: [REVIEW] }
+        asset: { type: string, enum: [USDC, USDT] }
+        address: { type: string, pattern: '^0x[0-9a-f]{40}$' }
+        tx: { type: string, pattern: '^0x[0-9a-f]{64}$' }
+        idx: { type: integer, minimum: 0, maximum: 4294967295 }
+        block: { type: integer, minimum: 1, description: Restriction event block. }
+        state_block: { type: integer, minimum: 1, description: Block of the issuer state read. }
+        proof:
+          type: array
+          maxItems: 32
+          items: { type: string, pattern: '^0x[0-9a-f]{64}$' }
+
     EvidenceMetadata:
       type: object
       required: [generated, stale, sha256, coverage, sources, audit, transaction_authorized]
@@ -1737,6 +1806,8 @@ components:
         coverage: { type: object }
         sources: { type: array, items: { type: object } }
         audit: { type: object }
+        issuer_labels:
+          $ref: '#/components/schemas/IssuerLabelSummary'
         transaction_authorized: { type: boolean, enum: [false] }
 
     EvidenceManifest:
@@ -1759,13 +1830,18 @@ components:
       allOf:
         - $ref: '#/components/schemas/EvidenceMetadata'
         - type: object
-          required: [chain, address, facts, events, statuses]
+          required: [chain, address, facts, events, statuses, labels]
           properties:
             chain: { type: string }
             address: { type: string }
             facts: { type: array, items: { type: object } }
             events: { type: array, items: { type: object } }
             statuses: { type: array, items: { type: object } }
+            labels:
+              type: array
+              maxItems: 2
+              items:
+                $ref: '#/components/schemas/IssuerReviewLabel'
 
     PublicStats:
       type: object

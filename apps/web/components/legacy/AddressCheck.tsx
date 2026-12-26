@@ -1,6 +1,7 @@
 'use client';
 
 import { StudioImage } from '@/components/art/StudioImage';
+import { IssuerLookup } from '@/components/IssuerLabels';
 import { useEffect, useState } from 'react';
 import { useHydrationReady } from '@/lib/useHydrationReady';
 import type { Dict } from '@/i18n/dictionaries/en';
@@ -382,6 +383,7 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
             </div>
           )}
 
+          <IssuerLookup lang={lang} />
           <div
             className="compliance-panel"
             id="compliance-panel"

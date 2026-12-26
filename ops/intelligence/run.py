@@ -177,7 +177,7 @@ def _stage(name, operation):
         return {"name": name, "ok": False, "error": _error(exc)}
 
 
-def sync(db, root, force=False):
+def sync(db, root, force=False, *, recheck_all_states=False):
     steps = [refresh(db, name, loader, force) for name, loader in SOURCES.items()]
     follow_step = _stage("follow", lambda: follow(db, rpc))
     steps.append(follow_step)
@@ -209,7 +209,9 @@ def sync(db, root, force=False):
                 return fill_history(db, rpc, 12, cache.lookup)
 
         steps.append(_stage("historical_blocks", extend_archive))
-        states_step = _stage("states", lambda: verify_states(db, rpc))
+        states_step = _stage(
+            "states", lambda: verify_states(db, rpc, force=recheck_all_states)
+        )
         steps.append(states_step)
         if not states_step["ok"]:
             mark_failed(db, "ethereum", states_step["error"])

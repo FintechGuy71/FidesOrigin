@@ -1,4 +1,4 @@
-/* global byId, button, el, init */
+/* global byId, button, el, init, verifiedSnapshotLabels */
 // Inlined only in the web export, after the shared read-only viewer.
 async function loadIntelligence() {
   const home = el('a');
@@ -95,10 +95,13 @@ async function loadIntelligence() {
       throw Error('Invalid snapshot');
     // Match the public gateway cutoff even when the tab stays open.
     const expiresAt = Date.parse(generated) + 3 * 3600000;
-    return { ...snapshot, stale: stale || Date.now() > expiresAt, expiresAt };
+    // A missing or invalid label proof must never hide the raw evidence.
+    const formal = await verifiedSnapshotLabels(manifest, snapshot).catch(() => null);
+    return { data: { ...snapshot, stale: stale || Date.now() > expiresAt, expiresAt }, formal };
   }
   try {
-    init(await download());
+    const { data, formal } = await download();
+    init(data, formal);
   } catch {
     controller.abort();
     stamp.textContent = '快照获取或校验失败，暂时无法查询。请稍后刷新快照。';
