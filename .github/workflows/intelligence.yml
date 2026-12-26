@@ -3,6 +3,8 @@ name: Public intelligence
 on:
   schedule:
     - cron: '11,41 * * * *'
+  repository_dispatch:
+    types: [intelligence-wake]
   workflow_dispatch:
     inputs:
       refresh:
@@ -59,7 +61,10 @@ jobs:
 
   release:
     if: >-
-      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'repository_dispatch' && github.event.action == 'intelligence-wake')) &&
+      github.ref == 'refs/heads/main' &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false
     permissions:
       contents: write
@@ -79,7 +84,14 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/reference"
           python -I -S distribution.py restore "$RUNNER_TEMP/reference"
+      - name: Check the last release under the production lock
+        id: cadence
+        run: python -I -S cadence.py "$RUNNER_TEMP/reference/previous.json" >> "$GITHUB_OUTPUT"
+      - name: Record a redundant automatic wake
+        if: steps.cadence.outputs.due == 'false'
+        run: echo 'Skipped automatic wake. The last release is under 20 minutes old.' >> "$GITHUB_STEP_SUMMARY"
       - name: Test and build the reference package without release credentials
+        if: steps.cadence.outputs.due == 'true'
         env:
           REFRESH: ${{ inputs.refresh || github.event_name == 'push' }}
         run: |
@@ -90,14 +102,18 @@ jobs:
           python -B reference.py "$RUNNER_TEMP/reference" "${args[@]}"
       - name: Verify the previous version has reached both production domains
         id: online
-        if: github.event_name == 'schedule'
+        if: >-
+          steps.cadence.outputs.due == 'true' &&
+          (github.event_name == 'schedule' || github.event_name == 'repository_dispatch')
         continue-on-error: true
         run: python -I -S verify_online.py "$RUNNER_TEMP/reference"
       - name: Publish verified assets and rotate only the data pointers
+        if: steps.cadence.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -I -S distribution.py publish "$RUNNER_TEMP/reference"
       - name: Record coverage and surface degraded sources
+        if: steps.cadence.outputs.due == 'true'
         env:
           READBACK: ${{ steps.online.outcome }}
         run: |
