@@ -73,6 +73,26 @@ function labelRelease(data = labeledSnapshot()) {
 }
 
 let client = 0;
+test('all risk routes share a verified index without leaking the entire package', async t => {
+  const { manifest, bytes } = labelRelease();
+  const requests = t.mock.method(global, 'fetch', async url =>
+    url === base + 'current.json' ? Response.json(manifest) : new Response(bytes));
+  gateway();
+  const { readIssuerSnapshot } = require('../lib/public/intelligence');
+  const [s, other] = await Promise.all([readIssuerSnapshot(), readIssuerSnapshot()]);
+  assert.deepEqual(s.lookup('0x' + '9'.repeat(40)).labels, []);
+  assert.equal(s.lookup(address).labels.length, 2);
+  assert.equal(other.lookup(otherAddress).labels.length, 1);
+  assert.equal(s.lookup(address).events.length, 2);
+  assert.equal(s.lookup(address).facts, undefined);
+  assert.equal(s.lookup(address).coverage.latest, generated);
+  assert.equal(s.lookup(address).sha256, manifest.sha256);
+  assert.equal(requests.mock.callCount(), 2);
+  t.mock.method(Date, 'now', () => Date.parse(until));
+  assert.equal(s.lookup(address), null);
+  assert.equal(await readIssuerSnapshot(), null);
+});
+
 function gateway() {
   delete require.cache[require.resolve('../api/v1/public/[action]')];
   delete require.cache[require.resolve('../lib/public/intelligence')];

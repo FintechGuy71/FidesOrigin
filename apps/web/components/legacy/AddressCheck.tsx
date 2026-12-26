@@ -147,6 +147,7 @@ function presentRisk(data: PublicRisk, unconfirmed: boolean, dict: D, lang: Loca
     score: String(data.risk_score),
     tier: data.risk_level,
     screening: data.screening,
+    issuer: data.issuer,
     unconfirmed,
     source: unconfirmed ? dict.subgraphSource : dict.backendSource,
     tags: formatRiskTags(lang, data.tags),
@@ -380,6 +381,7 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
                   <ScreeningEvidence
                     lang={lang}
                     screening={result.screening}
+                    issuer={result.issuer}
                     unconfirmed={result.unconfirmed}
                   />
                 </>

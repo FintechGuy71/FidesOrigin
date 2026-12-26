@@ -12,8 +12,9 @@ info:
     Response schemas follow the backend models and controllers. GET /v1/rules
     reshapes pagination, POST /v1/risk/batch-check combines error lists, and
     GET /v1/public/risk-check translates built-in risk factor descriptions.
-    GET /v1/public/stats validates and returns only the documented aggregates.
-    GET /v1/public/intelligence reads published evidence independently of screening.
+    Ethereum risk checks incorporate verified USDC and USDT issuer restrictions.
+    GET /v1/public/stats can include a distinct EVM address count across both sets.
+    GET /v1/public/intelligence provides the underlying evidence without scoring.
 
     Base URL note: use the dedicated API hostname for integrations. The
     serverless functions live under /api/**, and apps/api/vercel.json rewrites
@@ -61,8 +62,10 @@ paths:
         Assess the risk level of a single blockchain address.
 
         The gateway validates the address, resolves chain / chainId, then proxies to
-        backend GET /api/v1/address/{address}/risk?chain=<name> and returns the
-        backend body verbatim (AddressRiskDetailResponse).
+        backend GET /api/v1/address/{address}/risk?chain=<name>. Ethereum checks
+        automatically assess both issuers when asset is omitted. A mainnet USDC
+        or USDT contract selects that token only. Native assets, other contracts
+        and other chains retain their base assessment.
       operationId: checkRisk
       tags:
         - Risk Assessment
@@ -104,7 +107,9 @@ paths:
         request-level deadline across the whole batch (BATCH_RISK_DEADLINE_SECONDS,
         default 20s); addresses not reached before the deadline, and addresses whose
         calculation raised, are returned as risk_level UNKNOWN placeholders with
-        risk_score 0 rather than failing the batch.
+        risk_score 0 rather than failing the batch. Completed Ethereum rows share
+        one issuer snapshot under the same asset rules as GET /v1/risk/check.
+        The summary counts the returned levels, including repeated addresses.
       operationId: batchCheckRisk
       tags:
         - Risk Assessment
@@ -142,7 +147,8 @@ paths:
       description: |
         Use this dedicated route for probes. It shares the public screening rate limits.
         A gateway or backend that predates the route will reject the observation.
-        Never fall back to the ordinary risk lookup.
+        Never fall back to the ordinary risk lookup. Ethereum issuer checks
+        apply automatically under the same asset rules as GET /v1/risk/check.
       operationId: publicRiskObservation
       tags:
         - Risk Assessment
@@ -155,6 +161,7 @@ paths:
           schema:
             type: string
             enum: ['true']
+        - $ref: '#/components/parameters/IncludeIssuer'
         - $ref: '#/components/parameters/AddressQuery'
         - $ref: '#/components/parameters/ChainNameQuery'
         - $ref: '#/components/parameters/ChainIdQuery'
@@ -192,8 +199,8 @@ paths:
         CORS-whitelisted origins.
 
         Uses the same risk assessment as GET /v1/risk/check. The optional lang parameter
-        localizes built-in factor descriptions. Custom evidence, scores, tags and rule names
-        are returned as supplied by the backend.
+        localizes built-in factor descriptions. Ethereum issuer checks apply
+        automatically. A Sepolia screen can request a separate issuer assessment.
       operationId: publicRiskCheck
       tags:
         - Risk Assessment
@@ -205,6 +212,7 @@ paths:
           schema:
             type: string
             enum: ['true']
+        - $ref: '#/components/parameters/IncludeIssuer'
         - in: query
           name: lang
           description: Display language for built-in risk evidence.
@@ -360,9 +368,11 @@ paths:
 
         GET only. Global limit 60/min/IP and endpoint limit 20/min/IP. The gateway
         validates the upstream aggregates before caching and returns no addresses
-        or individual events. Successful responses allow up to 60 seconds of
-        freshness and 300 seconds of stale-while-revalidate. Upstream errors
-        and inconsistent aggregates are never cached.
+        or individual events. The optional risk_union combines current screening
+        and Ethereum issuer addresses. Use risk_addresses_total for the screening
+        list alone when the union is absent or expired. Responses with risk_union
+        are cached for at most 60 seconds and never beyond its expiry. Only the
+        base statistics allow 300 seconds of stale-while-revalidate.
       operationId: getPublicStats
       tags:
         - Public Statistics
@@ -406,7 +416,8 @@ paths:
         Ethereum mainnet address. Expired, pending, fallback or inconsistent
         evidence yields no scoped labels. An empty list never establishes safety.
         Each label concerns one token. It makes no sanctions determination.
-        No result authorizes a transaction or changes a screening decision.
+        This lookup never authorizes a transaction or persists a score.
+        Screening routes use verified labels for issuer review.
         Address queries reach the gateway in the URL and are served with no-store.
         To keep addresses local, download the file and filter it on the client.
       operationId: getPublicIntelligence
@@ -1046,6 +1057,16 @@ components:
       in: query
       name: asset
       schema: { $ref: '#/components/schemas/ScreeningAsset' }
+    IncludeIssuer:
+      in: query
+      name: include_issuer
+      description: |
+        Supply true once with explicit chain=sepolia or chainId=11155111.
+        Omit asset and use operation=screen or omit operation. The response
+        adds issuer_screening for the same address on Ethereum mainnet while
+        preserving the Sepolia score and decision. Other uses return 400.
+        Omit this flag for automatic Ethereum screening.
+      schema: { type: string, enum: ['true'] }
     ChainNameQuery:
       name: chain
       in: query
@@ -1332,6 +1353,7 @@ components:
         chain: { $ref: '#/components/schemas/Chain' }
         asset: { type: string, nullable: true }
         operation: { type: string, enum: [screen, transfer] }
+        issuer: { $ref: '#/components/schemas/IssuerDecision' }
         list_status: { type: string, enum: [match, no_match, unknown] }
         quality: { type: string, enum: [valid, stale, conflict, unavailable] }
         action: { type: string, enum: [block, review, allow] }
@@ -1376,9 +1398,9 @@ components:
     AddressRiskDetail:
       type: object
       description: |
-        GET /v1/risk/check, GET /v1/risk/address/{address} and GET /v1/public/risk-check
-        use the same AddressRiskDetailResponse from GET /api/v1/address/{address}/risk.
-        The public gateway localizes descriptions of built-in factors.
+        Single-address checks and read-only observations share this response.
+        The gateway adds scoped issuer evidence when applicable and localizes
+        built-in factor descriptions on public routes.
       required:
         - id
         - address
@@ -1395,6 +1417,7 @@ components:
         - recent_events
       properties:
         screening: { $ref: '#/components/schemas/Screening' }
+        issuer_screening: { $ref: '#/components/schemas/IssuerScreening' }
         id:
           type: string
           format: uuid
@@ -1516,6 +1539,7 @@ components:
         - known_address
       properties:
         screening: { $ref: '#/components/schemas/Screening' }
+        issuer_screening: { $ref: '#/components/schemas/IssuerScreening' }
         index: { type: integer, minimum: 0, description: Zero-based original input position. }
         record_scope:
           type: string
@@ -1736,6 +1760,99 @@ components:
           type: integer
           description: Number of events returned (at most 20).
 
+    IssuerDecision:
+      type: object
+      description: |
+        Present on a verified Ethereum hit. The gateway binds the base decision
+        and issuer proof metadata into a new decision_digest. The screening
+        list status, list root and stored base score remain unchanged.
+      required:
+        [
+          policy_version,
+          assets,
+          root,
+          sha256,
+          expires_at,
+          valid_until,
+          base_decision_id,
+          base_decision_digest,
+          base_risk_score,
+          base_action,
+        ]
+      properties:
+        policy_version: { type: string, enum: [issuer-review-75.v1] }
+        assets:
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items: { type: string, enum: [USDC, USDT] }
+        root: { type: string, pattern: '^0x[0-9a-f]{64}$' }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        expires_at: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        base_decision_id: { type: string, nullable: true }
+        base_decision_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        base_risk_score: { type: string }
+        base_action: { type: string, enum: [allow, review, block] }
+
+    IssuerScreening:
+      type: object
+      description: |
+        A match supplies review and a score floor of 75. For Ethereum the gateway
+        applies max(base score, 75) once per address, adds issuer_restricted and
+        preserves a stricter block. A no_match preserves the base decision.
+        Unavailable evidence downgrades an Ethereum allow to degraded review.
+        Sepolia include_issuer returns this assessment separately. Missing or
+        negative evidence never grants clearance. Both non-match statuses have
+        null action and risk_score. Only unavailable has null evidence.
+      required: [status, action, risk_score, transaction_authorized, evidence]
+      properties:
+        status: { type: string, enum: [match, no_match, unavailable] }
+        action: { type: string, nullable: true, enum: [review, null] }
+        risk_score: { type: integer, nullable: true, enum: [75, null] }
+        transaction_authorized: { type: boolean, enum: [false] }
+        evidence:
+          type: object
+          nullable: true
+          description: |
+            Scoped Ethereum rows from a verified release with a confirmed anchor.
+            Check both issuer_labels.expires_at and issuer_labels.anchor.valid_until.
+          required:
+            [
+              chain,
+              address,
+              generated,
+              sha256,
+              coverage,
+              stale,
+              transaction_authorized,
+              issuer_labels,
+              labels,
+              events,
+              statuses,
+            ]
+          properties:
+            chain: { type: string, enum: ['eip155:1'] }
+            address: { type: string, pattern: '^0x[0-9a-f]{40}$' }
+            generated: { type: string, format: date-time }
+            sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            coverage:
+              type: object
+              required: [end, latest]
+              properties:
+                end: { type: integer, minimum: 1 }
+                latest: { type: string, format: date-time }
+            stale: { type: boolean, enum: [false] }
+            transaction_authorized: { type: boolean, enum: [false] }
+            issuer_labels: { $ref: '#/components/schemas/IssuerLabelSummary' }
+            labels:
+              type: array
+              maxItems: 2
+              items: { $ref: '#/components/schemas/IssuerReviewLabel' }
+            events: { type: array, items: { type: object } }
+            statuses: { type: array, maxItems: 2, items: { type: object } }
+
     IssuerLabelSummary:
       type: object
       description: |
@@ -1843,6 +1960,38 @@ components:
               items:
                 $ref: '#/components/schemas/IssuerReviewLabel'
 
+    RiskUnion:
+      type: object
+      description: |
+        Count each lowercased EVM address once. screening equals risk_addresses_total.
+        total = screening + issuer_addresses - overlap. issuer_labels counts active
+        token/address pairs. An address restricted for both tokens contributes one
+        issuer address and two labels. The earliest release or anchor expiry applies.
+      required:
+        [
+          methodology,
+          total,
+          screening,
+          issuer_addresses,
+          issuer_labels,
+          overlap,
+          issuer_root,
+          issuer_block,
+          issuer_generated_at,
+          expires_at,
+        ]
+      properties:
+        methodology: { type: string, enum: [evm-address-union-v1] }
+        total: { type: integer, minimum: 0 }
+        screening: { type: integer, minimum: 0 }
+        issuer_addresses: { type: integer, minimum: 0 }
+        issuer_labels: { type: integer, minimum: 0 }
+        overlap: { type: integer, minimum: 0 }
+        issuer_root: { type: string, pattern: '^0x[0-9a-f]{64}$' }
+        issuer_block: { type: integer, minimum: 1, description: Ethereum coverage end block. }
+        issuer_generated_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+
     PublicStats:
       type: object
       additionalProperties: false
@@ -1870,6 +2019,7 @@ components:
         methodology:
           type: string
           enum: [sepolia-attributed-v2]
+        risk_union: { $ref: '#/components/schemas/RiskUnion' }
         risk_addresses_total:
           type: integer
           minimum: 0

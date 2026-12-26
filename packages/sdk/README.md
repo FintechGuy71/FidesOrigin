@@ -47,6 +47,12 @@ The client checks the requested chain, asset, address and operation against the 
 - `action` is the policy recommendation. Even `allow` leaves execution to the asset contract. `isSafe(risk)` rechecks the decision and its expiry on every call. It also requires a known low-risk profile with positive confidence. Legacy profiles, level strings and unsigned data without a matching decision digest return false.
 - `verifyScreeningDigest(decision)` recomputes the backend's screening.v1 SHA-256 over canonical JSON, including nulls and additional wire fields. It returns false for absent, changed or unsupported data. An unsigned digest cannot authenticate the server, prove the underlying records or establish freshness.
 
+## Ethereum issuer restrictions in this checkout
+
+The source build exposes `issuer_screening` on raw single and batch rows and `issuerScreening` on the convenience results. These typed additions are pending a package release. A screen with `chain: 'ethereum'` and no asset checks both USDC and USDT. An explicit Ethereum token contract limits coverage to that token. Native assets, other contracts and other chains receive no issuer assessment.
+
+On a match the gateway applies a score floor of 75 once. Keep the returned score and any stricter block. The original decision ID and digest, asset names, archive hash, root and deadlines are in `screening.issuer`. The SDK checks the scope, expiry and membership proof against the HTTP response and compares each token's latest restriction or release with the recorded contract state. Verify the root independently against the current Sepolia anchor before relying on a proof. A `no_match` means no active label in the covered snapshot. An `unavailable` result requires review. Neither grants transfer permission.
+
 ## Upgrade from 0.3
 
 The convenience methods expose `AddressRisk` with nullable `assessedAt` and confidence. Legacy calls without a scope default to Ethereum and can still receive older responses without `screening`. Treat those as lacking current screening evidence. The lower-level `checkRisk` and `batchCheckRisk` take `chainId` and keep snake_case fields such as `error_code`. Both interfaces retain the same nested screening object for valid responses.

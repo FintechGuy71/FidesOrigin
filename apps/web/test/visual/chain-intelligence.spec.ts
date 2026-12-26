@@ -197,10 +197,11 @@ test('users explicitly request and verify an issuer proof from the mainnet count
     return route.fulfill({
       json: {
         ...manifest,
+        coverage: { ...manifest.coverage, latest: manifest.generated },
         address,
         chain: 'eip155:1',
         statuses,
-        events: [{ ...evidence, kind: 'restricted' }],
+        events: [{ ...evidence, kind: 'restricted', at: statuses[0].at }],
         labels: [
           { ...evidence, state_block: 140, proof: [], code: 'ISSUER_RESTRICTED', action: 'REVIEW' },
         ],

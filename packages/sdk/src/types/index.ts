@@ -17,6 +17,7 @@ import type { FidesOriginWebSocket } from '../websocket';
    构建会报 TS2304。补上与 packages/shared 一致的自包含定义。 */
 export type RiskFlag =
   | 'sanctions'
+  | 'issuer_restricted'
   | 'fraud'
   | 'phishing'
   | 'hack'
@@ -38,8 +39,84 @@ export interface ScreeningScope {
   operation?: 'screen' | 'transfer';
 }
 
+export type IssuerAsset = 'USDC' | 'USDT';
+
+interface IssuerRecord {
+  chain?: 'eip155:1';
+  asset: IssuerAsset;
+  address: string;
+  block: number;
+}
+
+interface IssuerLog extends IssuerRecord {
+  tx: string;
+  idx: number;
+}
+
+/** Ethereum evidence. Sepolia only anchors the publisher's root. */
+export interface IssuerEvidence {
+  chain: 'eip155:1';
+  address: string;
+  generated: string;
+  sha256: string;
+  coverage: { end: number; latest: string };
+  stale: false;
+  transaction_authorized: false;
+  issuer_labels: {
+    schema: 1;
+    chain: 'eip155:1';
+    active: number;
+    addresses: number;
+    usdc: number;
+    usdt: number;
+    as_of_block: number;
+    root: string;
+    expires_at: string;
+    anchor: {
+      chain: 'eip155:11155111';
+      contract: string;
+      block: number;
+      source_block: number;
+      valid_until: string;
+    };
+  };
+  labels: Array<IssuerLog & {
+    state_block: number;
+    code: 'ISSUER_RESTRICTED';
+    action: 'REVIEW';
+    proof: string[];
+  }>;
+  events: Array<IssuerLog & {
+    kind: 'restricted' | 'released' | 'destroyed';
+    at: string;
+    block_hash: string;
+  }>;
+  statuses: Array<IssuerRecord & { at: string; hash: string; restricted: boolean }>;
+}
+
+export type IssuerScreening = { transaction_authorized: false } & (
+  | { status: 'match'; risk_score: 75; action: 'review'; evidence: IssuerEvidence }
+  | { status: 'no_match'; risk_score: null; action: null; evidence: IssuerEvidence }
+  | { status: 'unavailable'; risk_score: null; action: null; evidence: null }
+);
+
+/** Included in the gateway checksum on a restriction match. */
+export interface IssuerDecision {
+  policy_version: 'issuer-review-75.v1';
+  assets: IssuerAsset[];
+  root: string;
+  sha256: string;
+  expires_at: string;
+  valid_until: string;
+  base_decision_id: string | null;
+  base_decision_digest: string;
+  base_risk_score: string;
+  base_action: Screening['action'];
+}
+
 /** Wire fields are preserved to allow exact comparison with the HTTP decision. */
 export interface Screening {
+  issuer?: IssuerDecision;
   schema_version?: 'screening.v1';
   address?: string;
   decision_digest?: string;
@@ -112,6 +189,7 @@ export interface BatchRiskCheckRequest extends ScreeningScope {
 // ============================================================================
 
 export interface RiskCheckResult {
+  issuer_screening?: IssuerScreening;
   /** Absent on older API versions. */
   screening?: Screening;
   index?: number;
@@ -192,6 +270,7 @@ export interface BatchRiskCheckResult {
     highRisk: number;
     mediumRisk: number;
     lowRisk: number;
+    unknownRisk?: number;
   };
 }
 
@@ -278,6 +357,7 @@ export interface RiskScore {
 }
 
 export interface AddressRisk {
+  issuerScreening?: IssuerScreening;
   /** Read-only screening. An allow action does not authorize a transaction. */
   screening?: Screening;
   index?: number;

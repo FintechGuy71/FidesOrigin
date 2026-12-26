@@ -16,6 +16,15 @@ export function normalizeRiskLevel(value: unknown): RiskLevel {
   return RISK_LEVELS.has(normalized) ? normalized : 'unknown';
 }
 
+export function riskFlags(result: RiskCheckResult): AddressRisk['flags'] {
+  const flags = new Set(result.flags ?? []);
+  for (const factor of result.risk_factors ?? []) {
+    const name = typeof factor === 'string' ? factor : factor?.name;
+    flags.add((name || 'suspicious_activity') as AddressRisk['flags'][number]);
+  }
+  return [...flags];
+}
+
 export function toAddressRisk(result: RiskCheckResult): AddressRisk {
   // [P2-2] 空响应体（204 / 空 body）不得被解引用 —— 抛结构化的 SDK 错误
   if (!result || typeof result !== 'object') {
@@ -33,11 +42,10 @@ export function toAddressRisk(result: RiskCheckResult): AddressRisk {
       level,
       confidence: result.confidence ?? null,
     },
-    flags: (result.risk_factors ?? result.flags ?? []).map((factor) => (
-      typeof factor === 'string' ? factor : factor.name || 'suspicious_activity'
-    ) as AddressRisk['flags'][number]),
+    flags: riskFlags(result),
     assessedAt: result.screening?.evaluated_at ?? result.timestamp ?? null,
     ...(result.screening ? { screening: result.screening } : {}),
+    ...(result.issuer_screening ? { issuerScreening: result.issuer_screening } : {}),
     ...(result.index !== undefined ? { index: result.index } : {}),
     ...(result.error_code ? { errorCode: result.error_code } : {}),
   };

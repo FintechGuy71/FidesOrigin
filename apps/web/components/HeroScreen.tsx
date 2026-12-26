@@ -95,8 +95,13 @@ export default function HeroScreen({
               {d.scoreLabel} {data.risk_score}/100
             </span>
             {data.risk_level === 'UNKNOWN' && <span>{d.unknownHint}</span>}
-            <ScreeningEvidence lang={lang} compact screening={data.screening} />
-            {tag && <span>{riskTagLabel(lang, tag)}</span>}
+            <ScreeningEvidence
+              lang={lang}
+              compact
+              screening={data.screening}
+              issuer={data.issuer}
+            />
+            {tag && tag !== data.issuer?.tag && <span>{riskTagLabel(lang, tag)}</span>}
             <Link href={localize('/demo', lang)} prefetch={false}>
               {d.fullDemo} ↗
             </Link>

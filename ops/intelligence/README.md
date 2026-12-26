@@ -2,7 +2,7 @@
 
 ## 生产服务
 
-官网四种语言的地址检查页均可进入[链上情报台](https://fidesorigin.com/intelligence)。页面在下载后核对 SHA-256，搜索、加入观察、变更比较和已读均在浏览器内执行。列表按站点和浏览器隔离。超过三小时的快照提示过期。独立的 [GET 接口](https://api.fidesorigin.com/v1/public/intelligence) 返回版本清单，指定 chain 和 address 可作只读查询，详见 [OpenAPI](../../apps/api/openapi.yaml)。直接查询会把这两个参数发送至网关。证据和状态不提供交易授权，不写入现有风险评分。
+官网四种语言的地址检查页均可进入[链上情报台](https://fidesorigin.com/intelligence)。页面在下载后核对 SHA-256，搜索、加入观察、变更比较和已读均在浏览器内执行。列表按站点和浏览器隔离。超过三小时的快照提示过期。独立的 [GET 接口](https://api.fidesorigin.com/v1/public/intelligence) 返回版本清单，指定 chain 和 address 可作只读查询，详见 [OpenAPI](../../apps/api/openapi.yaml)。直接查询会把这两个参数发送至网关。情报接口只提供证据。筛查网关使用已核实的发行方限制计算复核分数，保留后端原始评分。查询不授予交易权限。
 
 [生产工作流](../../.github/workflows/intelligence.yml) 在公开主仓库的标准 Linux 运行器中构建，使用单次任务令牌。每小时 UTC 第 11 和 41 分钟尝试增量发布。默认按 24 小时核查五个外部来源，失败一小时后重试。变更采集逻辑合入主线时会全量复核，也可通过 workflow_dispatch 的 refresh 输入触发。每轮从[专用数据预发布](https://github.com/FintechGuy71/FidesOrigin/releases/tag/intelligence-data-v1)恢复公开字段和回执，重建临时库，验证状态及回执后发布新版本。关闭本机任务不会影响它。参见[费用和调度限制](HOSTING.md)。
 
@@ -14,13 +14,33 @@
 
 [USDT](https://tether.to/en/supported-protocols/) 与 [USDC](https://developers.circle.com/stablecoins/usdc-contract-addresses) 只按以太坊主网发行合约、资产和地址认定。每项取最后一次限制或解除决定，独立记录销毁。连续覆盖区间以前的历史决定须有精确匹配的有效线索与发行合约回执。首次升级重读全部状态，后续对新事件、覆盖断点和定期到期的条目进行双节点逐项复核。缺失、冲突、过期或解除均不能形成有效命中。其他链、名单线索及合约用途说明保留各自的证据类型。
 
-每轮按同一组证据生成唯一地址数、按资产标签数及证明根。一个地址涉及两种资产会计两条。网关回查时重算成员集合和证明，官网在浏览器复核证明。只返回 `ISSUER_RESTRICTED` 与 `REVIEW`，供人工复核发行方限制，不推断政府制裁、犯罪或资产归属。原有 Sepolia 名单、风险评分、交易授权和链上档案计数保持独立。可在[核验中心](https://fidesorigin.com/cn/verification#intelligence-method)、[地址检查](https://fidesorigin.com/cn/address-check#issuer-restrictions)和情报台查看。观察清单在本地检测转正或撤下。云端自动发布任务回读上一轮的两个域名、版本和标签统计，存在有效标签时抽取一个已公开的事件核对查询结果与整条证明。
+每轮按同一组证据生成唯一地址数、按资产标签数及证明根。一个地址涉及两种资产会计两条标签。网关回查时重算成员集合和证明，官网在浏览器复核证明。`ISSUER_RESTRICTED` 与 `REVIEW` 提示人工复核发行方限制，不推断政府制裁、犯罪或资产归属。可在[核验中心](https://fidesorigin.com/cn/verification#intelligence-method)、[地址检查](https://fidesorigin.com/cn/address-check#issuer-restrictions)和情报台查看。观察清单在本地检测转正或撤下。
+
+### 筛查和评分
+
+以太坊主网（`chain=ethereum` 或 `chainId=1`）的网关单查、批查及公共查询自动检查两种资产。指定主网 USDC 或 USDT 合约时只检查该资产。`native`、其他合约及其他链不自动套用主网标签。批查共用一个快照，跳过评估失败的行。按返回的 `issuer_screening.status` 解释结果。
+
+- `match` 使主网返回分数取原始分与 75 的较大值。两种资产同时命中也只应用一次。决定至少为 `review`，已有 `block` 保留。`screening.issuer` 记录原始分数、决定、摘要、命中资产、证明根和有效期。网关重新计算决定摘要，复核分数不写回后端。
+- `no_match` 保留原始决定。解除经核实并随新根生效后，该资产不再提高分数。其他资产或来源的风险仍可生效。
+- `unavailable` 表示证据缺失、待确认、过期、校验失败或读取超时。网关保留基础分数，把主网的 `allow` 降为 `review`，保留已有阻断。字段缺失也不能解读为未命中。
+
+官网在 `/v1/public/risk-check` 显式指定 Sepolia 并传一次 `include_issuer=true`，不传 `asset`，操作省略或为 `screen`。`/v1/public/risk-observation` 同样支持该参数，且必须传 `read_only=true`。两条路由都单独附上主网评估，Sepolia 分数、名单与决定保持原值。官网核验证明后展示综合分和原始分，主网证据不可用时提示复核。所有发行方评估的 `transaction_authorized` 均为 `false`。
+
+### 首页去重统计
+
+确认锚点后，发布任务生成按摘要命名的 `membership-*.json.gz`。后端核对摘要、成员根和数量，再按小写 EVM 地址与当前筛查名单求并集。网关核对发行方版本、根、区块和有效期后，在 `GET /v1/public/stats` 附加可选的 `risk_union`（`evm-address-union-v1`）。
+
+首页显示 `total = screening + issuer_addresses - overlap`。`screening` 等于原字段 `risk_addresses_total`，包含待复核地址。`issuer_addresses` 已跨资产去重，`issuer_labels` 单列标签数，`overlap` 只扣除两组共有的地址。有效期取名单、发行方快照和锚点中最早的截止时间。并集缺失、版本不一致或过期时，首页恢复筛查名单的标题和数量。Sepolia 链上档案数独立更新。
+
+### 链上确认与发布回读
 
 公开主仓库的首次主线变更、定时任务和自动唤醒在审核通过后可请求独立签名任务。手动运行和重跑没有签名路径。写入只允许在 [Sepolia 测试网](https://ethereum.org/en/developers/docs/networks/) 部署固定的 [IssuerRestrictionRoot](../../apps/contracts/contracts/IssuerRestrictionRoot.sol) 或更新同一个地址。签名端与现有同步共用并发组和写锁，核对两个节点、交易模拟、余额与 nonce。转账金额固定为零。部署最多消耗 0.00022 测试 ETH，更新最多消耗 0.00002 测试 ETH，保留至少 1 测试 ETH。用 `python compile_registry.py <solc-0.8.26>` 重现编译产物。发布端只在成员根变化或有效期剩余不超过 12 小时且源块推进时申请写入，拒绝空集和异常大幅变化。
 
 链上快照有效期 35 小时。新根进入两个节点一致的终局块后，下轮发布才能激活正式命中。过渡期保留原始证据，官网和网关暂停正式命中。核验须同时检查清单摘要、主网终局块时间（3 小时）、逐项状态时效（27 小时）、锚点有效期和当前根。旧证明在旧根被替换或到期前仍可能通过合约验证。合约单独验证只说明某项属于该次发布。查询未命中不代表安全。
 
-回退时可暂停签名任务或整个 Public intelligence，网关和官网会按时效停止提供有效标签。旧链上记录不可撤销，纠正时须使用更新的源块和复核后的完整集合。回退证据应核验备用清单和两个摘要，使用 distribution.switch 恢复时移除旧标签锚点，待新一轮终局复核。应用可单独回滚官网和网关至上一生产部署，随后通过 PR 恢复代码。
+自动发布前，工作流回读上一轮的两个域名、版本和标签统计，并核对公开样本的成员证明。主线推送、定时或自动唤醒首次运行发布了成员文件和样本后，独立的 `issuer-readback` 任务构建[链上 SDK](../../packages/on-chain-sdk/README.md)，运行[只读校验脚本](../../packages/on-chain-sdk/scripts/verify-issuer.mjs)。脚本只使用公开样本，在两个 Sepolia 节点核对 SDK 结果与合约 `verify`，通过只读观察路由确认主网命中、分数和决定，再校验官网统计接口的根、标签数、去重公式与期限。可在仓库根目录依次执行 `pnpm --dir packages/on-chain-sdk build` 和 `node packages/on-chain-sdk/scripts/verify-issuer.mjs --application` 复核。
+
+云端回读失败会间隔一分钟重试，最多执行五次。最终失败标记任务异常，不触发签名、写入评分或自动回滚。回退时可暂停签名任务或整个 Public intelligence，网关和官网会按时效停止提供有效标签。旧链上记录不可撤销，纠正时须使用更新的源块和复核后的完整集合。回退证据应核验备用清单中各文件的摘要，使用 `distribution.switch` 恢复时移除旧标签锚点及 `membership`，待新一轮终局复核。应用可单独回滚官网和网关至上一生产部署，随后通过 PR 恢复代码。
 
 ## 本机独立工具
 

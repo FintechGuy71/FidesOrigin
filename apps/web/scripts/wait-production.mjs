@@ -52,6 +52,21 @@ export async function waitForRelease(sha, { fetchPage = fetch, sleep = pause, at
   }
 }
 
+// Only the homepage switches to the deduplicated union. The verification
+// panel continues reporting the independent daily list through a rotation.
+export function homeRiskMetric(locale, { releaseStatus, evidence }) {
+  const [dailyLabel, unionLabel] = {
+    '/': ['Addresses in screening data', 'Unique risk addresses'],
+    '/cn': ['筛查名单收录地址', '风险地址 · 去重'],
+    '/tw': ['篩查名單收錄地址', '風險地址 · 去重'],
+    '/jp': ['審査リストのアドレス数', 'リスクアドレス（重複除外）'],
+  }[locale];
+  const union = evidence.risk_union;
+  return releaseStatus === 'current' && union && Date.parse(union.expires_at) > Date.now()
+    ? { label: unionLabel, count: union.total }
+    : { label: dailyLabel, count: evidence.risk_addresses_total };
+}
+
 // CountUp can still display zero or an intermediate number when the status
 // becomes live. Read the risk metric itself and require the observed API total.
 export async function readRiskCount(page, expected, timeout = 5000) {

@@ -9,6 +9,7 @@
 const { localizeEvidence } = require('./risk-descriptions');
 const { screeningContext, matchesScope } = require('../screening');
 const { withRecordScope } = require('../record-scope');
+const { screenIssuers } = require('../issuer-screening');
 const { proxyToBackend } = require('../../api/_lib/proxy');
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
 const {
@@ -52,6 +53,15 @@ async function handler(req, res) {
   // Reject ambiguous requests before a normal lookup can persist a score.
   const readOnly = Object.hasOwn(req.query, 'read_only');
   const raw = new URLSearchParams(req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '');
+  const includeIssuer = Object.hasOwn(req.query, 'include_issuer');
+  const includeFlags = raw.getAll('include_issuer');
+  if ([...Object.keys(req.query), ...raw.keys()].some(key => key.startsWith('include_issuer[')) ||
+      (includeFlags.length && (!includeIssuer || includeFlags.length !== 1 || includeFlags[0] !== 'true')) ||
+      (includeIssuer && (req.query.include_issuer !== 'true' ||
+        (!req.query.chain && !req.query.chainId) || resolved.chain !== 'sepolia' ||
+        resolved.fields.asset !== undefined || resolved.fields.operation === 'transfer'))) {
+    return sendError(res, 400, 'BAD_REQUEST', 'include_issuer=true requires an explicit Sepolia screen without an asset');
+  }
   const flags = raw.getAll('read_only');
   if ((req.query.action === 'risk-observation' && !readOnly) ||
       [...Object.keys(req.query), ...raw.keys()].some(key => key.startsWith('read_only[')) ||
@@ -61,7 +71,7 @@ async function handler(req, res) {
   }
   // The dedicated route also fails closed if a backend is rolled back.
   const path = readOnly ? 'risk-observation' : 'risk';
-  if (readOnly) res.setHeader('Cache-Control', 'no-store');
+  if (readOnly || includeIssuer || resolved.chain === 'ethereum') res.setHeader('Cache-Control', 'no-store');
   try {
     const response = await proxyToBackend(
       `/api/v1/address/${address}/${path}?${resolved.query}${readOnly ? '&read_only=true' : ''}`,
@@ -78,7 +88,8 @@ async function handler(req, res) {
     if (!scoped || !matchesScope(scoped, address, resolved)) {
       return sendError(res, 502, 'SCREENING_MISMATCH', 'Unverified risk response scope');
     }
-    const localized = localizeEvidence(scoped, lang);
+    const [checked] = await screenIssuers([scoped], resolved, { lang, includeIssuer });
+    const localized = localizeEvidence(checked, lang);
     if (readOnly) res.setHeader(READ_ONLY_HEADER, 'true');
     return res.status(response.status).json(localized);
   } catch (error) {

@@ -326,6 +326,19 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
                 {d.registryLink}
               </a>
             </div>
+            {metrics.riskUnion && (
+              <div className="intelligence-history" data-risk-union>
+                <h3>{{ cn: '风险地址去重', tw: '風險地址去重', en: 'Unique risk addresses', jp: 'リスクアドレスの重複除外' }[lang]}</h3>
+                <p>{{ cn: '按 EVM 地址去重，筛查名单 + 主网发行方限制地址 − 重叠地址',
+                  tw: '按 EVM 地址去重，篩查名單 + 主網發行方限制地址 − 重疊地址',
+                  en: 'Count each EVM address once. Screening list + restricted Ethereum addresses − shared addresses',
+                  jp: 'EVM アドレスで重複を除外。審査リスト + メインネットの発行者制限対象 − 重複アドレス' }[lang]}</p>
+                <p className="fio-num">
+                  {metrics.riskAddresses} + {metrics.riskUnion.issuer_addresses.toLocaleString('en-US')} − {metrics.riskUnion.overlap.toLocaleString('en-US')} = <strong>{metrics.riskUnion.total.toLocaleString('en-US')}</strong>
+                  {' · '}Ethereum #{metrics.riskUnion.issuer_block}
+                </p>
+              </div>
+            )}
             <PublicEvidence lang={lang} details={methodRef} />
             <div className="intelligence-history">
               <h3>{d.historicLabel}</h3>

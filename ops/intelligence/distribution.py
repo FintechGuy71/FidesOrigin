@@ -15,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 REPO = "FintechGuy71/FidesOrigin"
 TAG = "intelligence-data-v1"
 BASE = f"https://api.github.com/repos/{REPO}/releases"
-ASSET = re.compile(r"(?:evidence|checkpoint)-[0-9a-f]{64}\.json\.gz")
+ASSET = re.compile(r"(?:evidence|checkpoint|membership)-[0-9a-f]{64}\.json\.gz")
 SLOTS = ("current.json", "standby.json")
 
 
@@ -30,13 +30,17 @@ def check(condition, message):
 
 def validate(doc):
     check(doc["schema"] == 1 and doc["generated"].endswith("Z"), "bad metadata")
-    for prefix, blob in (("evidence", doc), ("checkpoint", doc["checkpoint"])):
+    blobs = [("evidence", doc), ("checkpoint", doc["checkpoint"])]
+    if "membership" in doc:
+        check(doc["issuer_labels"]["anchor"] is not None, "unconfirmed membership")
+        blobs.append(("membership", doc["membership"]))
+    for prefix, blob in blobs:
         name = blob["file"]
         check(
             ASSET.fullmatch(name) and name == f"{prefix}-{blob['sha256']}.json.gz",
             "invalid asset name",
         )
-        cap = 3950000 if prefix == "evidence" else 64000000
+        cap = {"evidence": 3950000, "checkpoint": 64000000, "membership": 1000000}[prefix]
         check(0 < blob["size"] <= cap, "snapshot size out of bounds")
     audit = doc["audit"]
     check(
@@ -244,7 +248,9 @@ def publish(store, directory):
             and doc["coverage"]["end"] >= old["coverage"]["end"],
             "release rollback",
         )
-    for item in (doc, doc["checkpoint"]):
+    for item in (doc, doc["checkpoint"], doc.get("membership")):
+        if item is None:
+            continue
         name = item["file"]
         body = (directory / name).read_bytes()
         verify_bytes(item, body)
@@ -256,9 +262,10 @@ def publish(store, directory):
     protected = {
         v["file"]
         for d in (doc, json.loads(prior) if prior else doc)
-        for v in (d, d["checkpoint"])
+        for v in (d, d["checkpoint"], d.get("membership"))
+        if v is not None
     }
-    for prefix in ("checkpoint-", "evidence-"):
+    for prefix in ("checkpoint-", "evidence-", "membership-"):
         assets = [
             a
             for n, a in store.assets.items()
@@ -270,6 +277,9 @@ def publish(store, directory):
     print("Verified release", doc["generated"], doc["sha256"], doc["totals"])
     if os.getenv("GITHUB_OUTPUT"):
         candidate = approval(doc, os.environ["GITHUB_RUN_ID"])
+        if doc.get("membership") and doc.get("issuer_probe"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print("monitor=true", file=output)
         if candidate:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print(

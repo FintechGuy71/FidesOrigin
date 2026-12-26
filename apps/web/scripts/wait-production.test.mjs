@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkRelease, readRiskCount, waitForRelease } from './wait-production.mjs';
+import { checkRelease, homeRiskMetric, readRiskCount, waitForRelease } from './wait-production.mjs';
 
 const current = 'a'.repeat(40);
 const old = 'b'.repeat(40);
@@ -32,6 +32,31 @@ test('requires the target revision on all four public homepages without cache bu
     return page(current, url);
   });
   assert.deepEqual(seen.sort(), ['https://fidesorigin.com/', 'https://fidesorigin.com/cn', 'https://fidesorigin.com/jp', 'https://fidesorigin.com/tw']);
+});
+
+test('only the homepage uses the localized union while both releases are current', () => {
+  const now = Date.now();
+  const daily = { risk_addresses_total: 144 };
+  const union = { total: 3457, expires_at: new Date(now + 5000).toISOString() };
+  const evidence = { ...daily, risk_union: union };
+  for (const [locale, label, listLabel] of [
+    ['/', 'Unique risk addresses', 'Addresses in screening data'],
+    ['/cn', '风险地址 · 去重', '筛查名单收录地址'],
+    ['/tw', '風險地址 · 去重', '篩查名單收錄地址'],
+    ['/jp', 'リスクアドレス（重複除外）', '審査リストのアドレス数'],
+  ]) {
+    assert.deepEqual(homeRiskMetric(locale, { releaseStatus: 'current', evidence }), { label, count: 3457 });
+    for (const metrics of [
+      { releaseStatus: 'expired', evidence },
+      { releaseStatus: 'unverified', evidence },
+      { releaseStatus: 'current', evidence: daily },
+      { releaseStatus: 'current', evidence: { ...daily, risk_union: null } },
+      { releaseStatus: 'current', evidence: {
+        ...daily, risk_union: { ...union, expires_at: new Date(now).toISOString() },
+      } },
+    ]) assert.deepEqual(homeRiskMetric(locale, metrics), { label: listLabel, count: 144 });
+  }
+  assert.equal(evidence.risk_addresses_total, 144);
 });
 
 test('the live address count must finish animating to the total in its own response', async (t) => {

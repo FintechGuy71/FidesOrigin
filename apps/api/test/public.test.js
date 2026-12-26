@@ -69,6 +69,40 @@ test('public statistics keep historical addresses separate and preserve expired 
   assert.equal(fetchMock.mock.calls[0].arguments[0], 'https://backend.example.com/api/v1/public/stats?methodology=sepolia-attributed-v2');
 });
 
+test('the public union is bound to both current releases and never mutates the original list', async t => {
+  const reader = require('../lib/public/intelligence');
+  const time = new Date(Date.now() - 60000).toISOString();
+  const end = new Date(Date.now() + 120000).toISOString();
+  const root = '0x' + '11'.repeat(32);
+  const valid = {
+    methodology: 'evm-address-union-v1', total: 6, screening: 4, issuer_addresses: 3, issuer_labels: 5,
+    overlap: 1, issuer_root: root, issuer_block: 500, issuer_generated_at: time, expires_at: end,
+  };
+  const manifest = { generated: time, issuer_labels: {
+    root, as_of_block: 500, active: 5, addresses: 3, expires_at: end, anchor: { valid_until: end },
+  } };
+  const current = t.mock.method(reader, 'readIssuerManifest', async () => manifest);
+  let union;
+  t.mock.method(global, 'fetch', async (_url, options) => {
+    assert.equal(options.headers['X-FidesOrigin-Risk-Union'], 'evm-v1');
+    return Response.json({ ...statsExample, data_version: 'ac'.repeat(32), block_number: 600,
+      root, generated_at: time, expires_at: end, risk_union: union });
+  });
+  for (const change of [{}, { total: 7 }, { overlap: -1 }, { issuer_labels: 3 }, { issuer_root: 'old' },
+    { issuer_block: 499 }, { expires_at: time }, { screening: 3, total: 5 }, { unavailable: true }]) {
+    union = { ...valid, members: ['private'], ...change };
+    if (change.unavailable) current.mock.mockImplementation(async () => null);
+    const file = require.resolve('../lib/public/stats');
+    delete require.cache[file];
+    const res = response(), req = request('GET');
+    req.socket.remoteAddress = '192.0.2.63';
+    await require(file)(req, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.risk_addresses_total, 4);
+    assert.deepEqual(res.body.risk_union, Object.keys(change).length ? undefined : valid);
+  }
+});
+
 test('statistics relay a consistent official/review partition and proof of the same release', async t => {
   const file = require.resolve('../lib/public/stats');
   delete require.cache[file];

@@ -148,6 +148,21 @@ describe('useRiskCheck request lifecycle', () => {
     hook.unmount();
   });
 
+  it('maps gateway factors to batch flags and preserves legacy flags', async () => {
+    const hit = { ...riskPayload('MEDIUM'), risk_score: 75, risk_factors: [{ name: 'issuer_restricted' }] };
+    mockFetch.mockResolvedValueOnce(jsonResponse({ results: [
+      { ...hit, index: 0 },
+      { ...riskPayload('HIGH'), index: 1, flags: ['sanctions'] },
+      { ...hit, index: 2, flags: ['issuer_restricted'] },
+    ] }));
+    const hook = renderHook(() => reactEntry.useBatchRiskCheckByOptions({ baseUrl: BASE_URL }));
+    await act(async () => { await hook.current()?.check([ADDRESS, ADDRESS, ADDRESS], 1); });
+    expect(hook.current()?.data.map(row => row.flags)).toEqual([
+      ['issuer_restricted'], ['sanctions'], ['issuer_restricted'],
+    ]);
+    hook.unmount();
+  });
+
   it('preserves batch failures in the options hook without inventing a timestamp', async () => {
     mockFetch.mockResolvedValueOnce(jsonResponse({
       results: [{ ...riskPayload('UNKNOWN'), index: 0, error_code: 'timeout' }],

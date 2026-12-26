@@ -11,6 +11,13 @@ import { useLiveMetrics } from "@/lib/live-metrics";
 
 export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: Locale }) {
   const liveMetrics = useLiveMetrics();
+  const union = liveMetrics.riskUnion;
+  const unionLabel = {
+    cn: "风险地址 · 去重",
+    tw: "風險地址 · 去重",
+    jp: "リスクアドレス（重複除外）",
+    en: "Unique risk addresses",
+  }[lang];
 
   return (
     <>
@@ -53,13 +60,13 @@ export default function HeroHome({ d, lang }: { d: Dict["home"]["hero"]; lang: L
             {d.metrics.map((metric, index) => {
               const value =
                 index === 0
-                  ? liveMetrics.riskAddresses
+                  ? union?.total.toLocaleString("en-US") ?? liveMetrics.riskAddresses
                   : index === 1
                     ? liveMetrics.onchainProfiles
                     : metric.value;
               return (
                 <div className="origin-metric" key={metric.label}>
-                  <dt>{index === 0 ? <Link href={localize("/verification", lang) + "#intelligence-method"} prefetch={false}>{metric.label}</Link> : metric.label}</dt>
+                  <dt>{index === 0 ? <Link href={localize("/verification", lang) + "#intelligence-method"} prefetch={false}>{union ? unionLabel : metric.label}</Link> : metric.label}</dt>
                   <dd>
                     <strong className="fio-num">
                       {index < 2 ? value : <CountUp value={value} />}

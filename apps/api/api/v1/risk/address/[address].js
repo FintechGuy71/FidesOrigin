@@ -1,5 +1,6 @@
 const { screeningContext, matchesScope } = require('../../../../lib/screening');
 const { withRecordScope } = require('../../../../lib/record-scope');
+const { screenIssuers } = require('../../../../lib/issuer-screening');
 const { proxyToBackend } = require('../../../_lib/proxy');
 const {
   withMiddleware,
@@ -39,7 +40,9 @@ async function handler(req, res) {
     if (!scoped || !matchesScope(scoped, address, resolved)) {
       return sendError(res, 502, 'SCREENING_MISMATCH', 'Unverified risk response scope');
     }
-    return res.status(response.status).json(scoped);
+    if (resolved.chain === 'ethereum') res.setHeader('Cache-Control', 'no-store');
+    const [checked] = await screenIssuers([scoped], resolved);
+    return res.status(response.status).json(checked);
   } catch (error) {
     console.error('[risk/address] Proxy error:', error.message);
     return sendError(res, 502, 'PROXY_ERROR', 'Backend unavailable');

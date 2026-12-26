@@ -53,6 +53,21 @@ import {
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 import { readSanctionStatus, OFAC_RISK_SCORE, OFAC_RISK_TIER } from './sanctions';
+import {
+  readIssuerRestrictions,
+  type IssuerQuery,
+  type IssuerRestriction,
+  type IssuerTransfer,
+  type IssuerTransferPrecheck,
+} from './issuer';
+export { ISSUER_REGISTRY, ISSUER_TOKENS } from './issuer';
+export type {
+  IssuerAccount,
+  IssuerQuery,
+  IssuerRestriction,
+  IssuerTransfer,
+  IssuerTransferPrecheck,
+} from './issuer';
 export { OFAC_RISK_SCORE, OFAC_RISK_TIER };
 export { verifyMerkleMembership } from './sanctions';
 export type { CompleteSet, SanctionStatus } from './sanctions';
@@ -231,6 +246,30 @@ export class FidesOriginSDK {
   }
 
   /* ── Guard：交易前校验（零 Gas view）──────────────────────────────────── */
+
+  /** Check a mainnet token restriction against a finalized Sepolia commitment. */
+  async getIssuerRestriction(query: IssuerQuery): Promise<IssuerRestriction> {
+    await this.assertChainId();
+    const [result] = await readIssuerRestrictions(this.provider, this.expectedChainId, query, [query]);
+    return result;
+  }
+
+  /** Review only. A negative membership proof cannot authorize either party. */
+  async precheckIssuerTransfer(query: IssuerTransfer): Promise<IssuerTransferPrecheck> {
+    await this.assertChainId();
+    const [from, to] = await readIssuerRestrictions(this.provider, this.expectedChainId, query, [
+      query.from,
+      query.to,
+    ]);
+    const scores = [from.riskScore, to.riskScore].filter((s): s is number => s !== null);
+    return {
+      from,
+      to,
+      riskScore: scores.length ? Math.max(...scores) : null,
+      action: from.action === 'REVIEW' || to.action === 'REVIEW' ? 'REVIEW' : 'UNKNOWN',
+      transactionAuthorized: false,
+    };
+  }
 
   /**
    * 校验一笔转账的合规性（直连引擎路径）。

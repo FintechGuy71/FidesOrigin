@@ -59,6 +59,35 @@ async def test_official_and_review_counts_follow_one_release(
 
 
 @pytest.mark.noauth
+async def test_union_intersects_the_verified_daily_set_without_exposing_members(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import AsyncMock
+
+    from app.services.issuer_union import IssuerIndex, issuer_reader
+
+    now = datetime.now(UTC)
+    index = IssuerIndex(frozenset({HIT, REVIEW, "0x" + "da" * 20}),
+                        "0x" + "ab" * 32, 4, now, now + timedelta(hours=1), 500)
+    fetch = AsyncMock(side_effect=[index, None])
+    monkeypatch.setattr(issuer_reader, "current", fetch)
+    await activate(db_session, archived_release(healthy=True))
+    url = "/api/v1/public/stats?methodology=sepolia-attributed-v2"
+    headers = {"X-FidesOrigin-Risk-Union": "evm-v1"}
+    stats = (await client.get(url, headers=headers)).json()
+    assert stats["risk_addresses_total"] == 2
+    assert stats["risk_union"]["total"] == 3
+    assert stats["risk_union"]["overlap"] == 2
+    assert HIT not in str(stats)
+    empty: dict[str, str] = {}
+    for opts in (empty, headers):
+        fallback = (await client.get(url, headers=opts)).json()
+        assert "risk_union" not in fallback
+        assert fallback["risk_addresses_total"] == 2
+
+
+@pytest.mark.noauth
 async def test_unsuccessful_match_is_not_intelligence(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

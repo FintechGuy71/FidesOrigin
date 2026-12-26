@@ -1,5 +1,6 @@
 import type { Locale } from '@/i18n/locales';
 import type { Screening } from '@/lib/risk-check';
+import type { IssuerAssessment } from '@/lib/issuer-assessment';
 
 const copy = {
   en: {
@@ -159,11 +160,13 @@ export function ScreeningNotice({
 export default function ScreeningEvidence({
   lang,
   screening: s,
+  issuer,
   compact,
   unconfirmed,
 }: {
   lang: Locale;
   screening?: Screening;
+  issuer?: IssuerAssessment;
   compact?: boolean;
   unconfirmed?: boolean;
 }) {
@@ -171,11 +174,14 @@ export default function ScreeningEvidence({
   if (!s) return unconfirmed ? <span>{d.unconfirmed}</span> : null;
   const archived =
     s.reason_codes.includes('scam_sniffer_historical') || s.community_listed === true;
+  const review =
+    issuer && issuer.status !== 'no_match' && s.action !== 'block' && s.list_status === 'no_match';
   const summary =
-    archived && s.list_status === 'no_match'
-      ? d[s.action]
+    review || (archived && s.list_status === 'no_match')
+      ? d[review ? 'review' : s.action]
       : [d[s.list_status], d[s.quality], d[s.action]].join(' · ');
   const notes = [
+    issuer?.note,
     s.reason_codes.includes('registry_risk_signal') && d.registry,
     s.reason_codes.includes('database_tag_fallback') && d.database,
     s.reason_codes.includes('ofac_coverage_unavailable') && d.ofacCoverage,
@@ -193,6 +199,29 @@ export default function ScreeningEvidence({
       <details>
         <summary style={{ cursor: 'pointer' }}>{d.details}</summary>
         <dl>
+          {issuer && (
+            <div>
+              <dt>Sepolia</dt>
+              <dd>
+                {d[s.list_status]} · {d[s.quality]}
+              </dd>
+            </div>
+          )}
+          {issuer?.traces.map(({ asset, tx }) => (
+            <div key={asset}>
+              <dt>Ethereum · {asset}</dt>
+              <dd>
+                <a
+                  className="underline"
+                  href={'https://etherscan.io/tx/' + tx}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {tx} ↗
+                </a>
+              </dd>
+            </div>
+          ))}
           {[
             [
               d.source,

@@ -1,5 +1,6 @@
 const { screeningContext, matchesScope } = require('../../../lib/screening');
 const { withBatchRecordScope } = require('../../../lib/record-scope');
+const { screenIssuers } = require('../../../lib/issuer-screening');
 const { proxyToBackend } = require('../../_lib/proxy');
 const {
   withMiddleware,
@@ -7,6 +8,20 @@ const {
   sendError,
   sendUpstreamError,
 } = require('../../_lib/utils');
+
+// Mirror backend/app/controllers/addresses.py after a gateway score change.
+// Count each returned index, including duplicates and unavailable evaluations.
+function summarize(results) {
+  const summary = { total: results.length, highRisk: 0, mediumRisk: 0, lowRisk: 0 };
+  let unknownRisk = 0;
+  for (const row of results) {
+    if (row.risk_level === 'HIGH' || row.risk_level === 'CRITICAL') summary.highRisk++;
+    else if (row.risk_level === 'MEDIUM') summary.mediumRisk++;
+    else if (row.risk_level === 'LOW') summary.lowRisk++;
+    else unknownRisk++;
+  }
+  return unknownRisk ? { ...summary, unknownRisk } : summary;
+}
 
 // POST /v1/risk/batch-check
 // Body: { addresses: string[], chainId?: number | string, amount?: string }
@@ -80,9 +95,12 @@ async function handler(req, res) {
       }
       results[i] = { ...scoped, index: positions[i] };
     }
+    if (context.chain === 'ethereum') res.setHeader('Cache-Control', 'no-store');
+    const checked = await screenIssuers(results, context);
     return res.status(response.status).json({
       ...data,
-      results,
+      results: checked,
+      ...(checked.some((row, i) => row.risk_level !== results[i].risk_level) ? { summary: summarize(checked) } : {}),
       ...(errors.length ? { errors } : {}),
       ...(failed.length ? { failed } : {}),
     });

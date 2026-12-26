@@ -21,6 +21,21 @@ class Memory:
 
 
 class DistributionTests(unittest.TestCase):
+    def test_only_public_membership_keys_are_distributed_for_deduplication(self):
+        import gzip
+        import json
+
+        from reference import membership
+
+        label = {
+            "asset": "USDC", "address": "0x" + "ab"*20,
+            "tx": "0x" + "cd"*32, "idx": 3, "state_block": 200,
+        }
+        first = membership([label])
+        self.assertEqual(first, membership([dict(label, state_block=201)]))
+        self.assertEqual(json.loads(gzip.decompress(first)),
+                         [["USDC", label["address"], label["tx"], 3]])
+
     def test_interrupted_backup_is_not_read_as_a_complete_file(self):
         store = Release.__new__(Release)
         store.assets = {"standby.json": {"state": "starter"}}
