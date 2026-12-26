@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,7 @@ from app.core.exceptions import ServiceUnavailableException
 from app.core.logging import get_logger
 from app.models import RiskEvent, RiskLevel, Transaction
 from app.services.daily_evidence import DailyEvidence
+from app.services.issuer_union import issuer_reader
 
 if TYPE_CHECKING:
     from app.services.cache_service import CacheService
@@ -195,10 +196,22 @@ def _get_cache() -> "CacheService | None":
 async def get_public_stats(
     db: AsyncSession = Depends(get_db),
     methodology: Literal["sepolia-attributed-v2", "sepolia-tagged-v1"] = "sepolia-tagged-v1",
+    union: str | None = Header(None, alias="X-FidesOrigin-Risk-Union"),
 ) -> dict[str, Any]:
     """The previous gateway can still consume its compact field set during rollout."""
-    data = await _release_stats(db)
+    # Load only public data before opening a database transaction. A missing
+    # issuer release must never change or disable the original statistics.
+    index = await issuer_reader.current() if union == "evm-v1" and methodology == SCREENING_METHODOLOGY else None
+    daily = await DailyEvidence.load(db, "sepolia")
+    data = await _release_stats(db, daily)
     if methodology == SCREENING_METHODOLOGY:
+        if (index and daily.manifest and daily.base.quality == "valid"
+                and daily.manifest.evidence_at <= datetime.now(UTC)):
+            addresses = set(daily.manifest.members).union(daily.manifest.review_candidates)
+            if len(addresses) == data["risk_addresses_total"]:
+                merged = index.combine(addresses, daily.manifest.expires_at)
+                if merged:
+                    return {**data, "risk_union": merged}
         return data
     return {
         "methodology": "sepolia-tagged-v1",
@@ -206,7 +219,7 @@ async def get_public_stats(
     }
 
 
-async def _release_stats(db: AsyncSession) -> dict[str, Any]:
+async def _release_stats(db: AsyncSession, daily: DailyEvidence) -> dict[str, Any]:
     """
     公开聚合统计（免鉴权）
 
@@ -218,7 +231,7 @@ async def _release_stats(db: AsyncSession) -> dict[str, Any]:
     """
     # A 30-second cache can span activation, withdrawal or UTC midnight.
     # Revalidate the active release before reusing the operational counts.
-    counts = screening_snapshot(await DailyEvidence.load(db, "sepolia"))
+    counts = screening_snapshot(daily)
     now = datetime.now(UTC)
     cache = _get_cache()
     if cache is not None:

@@ -9,7 +9,7 @@ import { FidesOriginClient } from './client';
 import type { ClientOptions, RiskCheckResult } from './types';
 import { FidesOriginError } from './error';
 
-import { normalizeRiskLevel } from './risk-mapper';
+import { normalizeRiskLevel, riskFlags } from './risk-mapper';
 
 export interface UseRiskCheckByOptionsState {
   /** Risk assessment result */
@@ -259,7 +259,7 @@ export function useBatchRiskCheckByOptions(options: ClientOptions = {}): UseBatc
           overallScore: row.risk_score ?? row.overallScore ?? 0,
           overallLevel: normalizeRiskLevel(row.risk_level ?? row.overallLevel),
           scores: row.scores ?? [],
-          flags: row.flags ?? [],
+          flags: riskFlags(row),
           addressType: row.addressType ?? 'unknown',
           timestamp: row.screening?.evaluated_at ?? row.timestamp,
           relatedEntities: row.relatedEntities ?? [],

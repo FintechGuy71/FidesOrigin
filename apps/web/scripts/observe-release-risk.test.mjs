@@ -86,12 +86,56 @@ test('the page receives the exact verified body through a single same-origin obs
   assert.equal(ui.aborted(), 0);
 });
 
+const issuer = {
+  status: 'no_match', action: null, risk_score: null, transaction_authorized: false,
+  evidence: { chain: 'eip155:1', address, transaction_authorized: false, stale: false, labels: [] },
+};
+
+test('an issuer opt-in reaches the same read-only observation alongside the Sepolia decision', async () => {
+  for (const assessment of [
+    issuer,
+    { ...issuer, status: 'unavailable', evidence: null },
+    { ...issuer, status: 'match', action: 'review', risk_score: 75,
+      evidence: { ...issuer.evidence, labels: [{ asset: 'USDC', address }] } },
+  ]) {
+    const payload = { ...decision(), issuer_screening: assessment };
+    const ui = browser({ url: lookup + '&include_issuer=true', reply: () => Response.json(payload, { headers: proof }) });
+    assert.deepEqual(await ui.run(), payload);
+    assert.equal(ui.calls.length, 1);
+    const url = new URL(ui.calls[0].target);
+    assert.equal(url.pathname, '/api/v1/public/risk-observation');
+    assert.equal(url.searchParams.get('read_only'), 'true');
+    assert.deepEqual(url.searchParams.getAll('include_issuer'), ['true']);
+    assert.deepEqual(JSON.parse(ui.fulfilled[0].body), payload);
+  }
+});
+
+test('a missing, wrongly scoped or authorizing issuer assessment never reaches the page', async () => {
+  for (const assessment of [
+    undefined, { ...issuer, status: 'unknown' }, { ...issuer, transaction_authorized: true },
+    { ...issuer, action: 'allow' }, { ...issuer, risk_score: 75 },
+    { ...issuer, status: 'match', action: 'review', risk_score: 75 },
+    { ...issuer, status: 'unavailable' },
+    ...[{ chain: 'eip155:11155111' }, { address: 'wrong' }, { transaction_authorized: true },
+      { stale: true }, { labels: [{ asset: 'USDC', address }] },
+    ].map(change => ({ ...issuer, evidence: { ...issuer.evidence, ...change } })),
+  ]) {
+    const ui = browser({ url: lookup + '&include_issuer=true',
+      reply: () => Response.json({ ...decision(), issuer_screening: assessment }, { headers: proof }) });
+    await assert.rejects(ui.run(), /Read-only UI observation failed/);
+    assert.equal(ui.calls.length, 1);
+    assert.equal(ui.aborted(), 1);
+    assert.equal(ui.fulfilled.length, 0);
+  }
+});
+
 test('cross-origin, malformed or ambiguous lookups are blocked before any upstream request', async () => {
   for (const url of [
     lookup.replace(base, 'https://other.example'), lookup.replace('risk-check', 'risk'),
     lookup.replace(base, 'https://forged:NEVER_LOG_THIS@fidesorigin.com'),
     lookup.replace(address, '0x' + '2'.repeat(40)), lookup.replace('11155111', '1'),
     lookup + '&address=' + address, lookup + '&force_refresh=true', lookup + '&token=NEVER_LOG_THIS',
+    lookup + '&include_issuer=false', lookup + '&include_issuer=true&include_issuer=true',
   ]) {
     const ui = browser({ url });
     await assert.rejects(ui.run(), /Read-only UI observation failed/);

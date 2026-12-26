@@ -49,7 +49,7 @@ const jp: Dict = {
     micro: 'デモ',
     titlePre: '今すぐ体験',
     titleEm: 'ライブデモ',
-    lead: 'FidesOrigin の公開 API で Sepolia のアドレスを照会します。ウォレットの接続は不要です。',
+    lead: 'Sepolia のリスクと Ethereum メインネットの USDT・USDC の発行者制限を一度に確認できます。ウォレット接続は不要です。',
     tabScreen: 'アドレススクリーニング',
     tabRisk: 'リスクスコア',
     screenDesc: 'イーサリアムアドレスのリスク区分とタグを確認します。',
@@ -70,7 +70,7 @@ const jp: Dict = {
     step1Desc: 'ブラウザから公開リスク API にアドレスと Sepolia のネットワーク ID を送信します。',
     step2Title: '根拠を確認',
     step2Desc:
-      'オフチェーンのリスク情報と Sepolia レジストリのリスクフラグを照会し、リストへの掲載は別途確認します。',
+      'リスト掲載と発行者制限は個別に確認します。制限がある場合、総合スコアは元の点数と 75 点の高い方です。両方の通貨が対象でも重複加算しません。',
     step3Title: 'スコアを読み取る',
     step3Desc:
       'UNKNOWN は評価がないことを示します。このデモでは取引の実行や承認の判断は行いません。',
@@ -84,7 +84,7 @@ const jp: Dict = {
     micro: 'コンプライアンスツール',
     title: 'アドレスリスクチェック',
     titleAccent: 'リスクチェック',
-    lead: 'アドレスのリスクスコアと情報源を確認できます。公開 API の結果と Sepolia の集計は別々に表示します。',
+    lead: 'Sepolia のリスクと Ethereum メインネットの USDT・USDC の発行者制限を確認します。総合スコアは審査の参考用です。オンチェーンの集計は別に示します。',
     statsTitle: 'Sepolia のスクリーニング実績',
     statsLoading: 'Sepolia の集計を読み込んでいます…',
     statsUnavailable: '現在、Sepolia の集計を取得できません。',
@@ -191,7 +191,7 @@ const jp: Dict = {
         scoreLabel: 'リスク',
         fullDemo: 'フルデモ',
         unknownHint: '評価なし。0点でも安全とは限りません。',
-        sources: 'OFAC · UKSL · OpenSanctions',
+        sources: 'OFAC · UKSL · OpenSanctions · メインネット USDT / USDC',
       },
       metrics: [
         { value: siteMetrics.riskAddresses, label: '審査リストのアドレス数' },

@@ -48,7 +48,7 @@ const en = {
     micro: 'Demo',
     titlePre: 'Try it',
     titleEm: 'live',
-    lead: 'Look up address risk with the public FidesOrigin API for Sepolia. No wallet required.',
+    lead: 'Check Sepolia risk and USDT or USDC issuer restrictions on Ethereum mainnet. No wallet required.',
     tabScreen: 'Address Screening',
     tabRisk: 'Risk Score',
     screenDesc: 'Check the risk level and tags for an Ethereum address.',
@@ -69,7 +69,7 @@ const en = {
     step1Desc: 'Your browser sends the address to the public risk API with the Sepolia network ID.',
     step2Title: 'Check the evidence',
     step2Desc:
-      'The service checks off-chain risk information and the Sepolia registry. List membership is verified separately.',
+      'List checks and issuer restrictions are verified separately. A restriction on either or both tokens raises the displayed score to at least 75, without stacking points.',
     step3Title: 'Interpret the score',
     step3Desc:
       'UNKNOWN means no rating is available. This demo does not execute a transaction or decide whether to approve one.',
@@ -83,7 +83,7 @@ const en = {
     micro: 'Compliance Tool',
     title: 'Address Risk Check',
     titleAccent: 'Risk Check',
-    lead: 'Look up a risk score and its source. Public API results and Sepolia activity are reported separately.',
+    lead: 'Check Sepolia risk alongside USDT and USDC issuer restrictions on Ethereum mainnet. The combined score supports review. On-chain activity is shown separately.',
     statsTitle: 'Sepolia screening activity',
     statsLoading: 'Loading Sepolia screening activity…',
     statsUnavailable: 'Sepolia screening totals are temporarily unavailable.',
@@ -190,7 +190,7 @@ const en = {
         scoreLabel: 'Risk',
         fullDemo: 'Full demo',
         unknownHint: 'No rating. A zero score does not establish safety.',
-        sources: 'OFAC · UKSL · OpenSanctions',
+        sources: 'OFAC · UKSL · OpenSanctions · Mainnet USDT / USDC',
       },
       metrics: [
         { value: siteMetrics.riskAddresses, label: 'Addresses in screening data' },

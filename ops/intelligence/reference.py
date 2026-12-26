@@ -35,6 +35,13 @@ def compressed(value):
     return gzip.compress(encode(value).encode(), compresslevel=6, mtime=0)
 
 
+def membership(labels):
+    # Keep the exact Merkle preimages stable across daily state rechecks.
+    return compressed([
+        [r["asset"], r["address"], r["tx"], r["idx"]] for r in labels
+    ])
+
+
 def freeze(root):
     records = {}
     with closing(connect(root)) as db, closing(ReceiptCache(root)) as receipts:
@@ -125,10 +132,14 @@ def package(directory, root, run_id):
         anchor_due=due,
         dual_state_reads=True,
     )
-    for target, prefix, raw in (
+    assets = [
         (doc, "evidence", compressed(data)),
         (doc["checkpoint"], "checkpoint", freeze(root)),
-    ):
+    ]
+    if summary and summary["anchor"]:
+        doc["membership"] = {}
+        assets.append((doc["membership"], "membership", membership(labels)))
+    for target, prefix, raw in assets:
         digest = sha(raw)
         name = f"{prefix}-{digest}.json.gz"
         (directory / name).write_bytes(raw)

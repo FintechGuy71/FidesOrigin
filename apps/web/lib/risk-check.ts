@@ -1,5 +1,6 @@
 import { SEPOLIA_CHAIN_ID } from './deployment';
 import type { Locale } from '@/i18n/locales';
+import type { IssuerAssessment } from './issuer-assessment';
 
 export const PUBLIC_RISK_CHECK_URL =
   process.env.NEXT_PUBLIC_RISK_CHECK_URL || '/api/v1/public/risk-check';
@@ -67,6 +68,7 @@ function validScreening(s: Screening): boolean {
 }
 
 export type PublicRisk = {
+  issuer?: IssuerAssessment;
   chain?: 'sepolia';
   screening?: Screening;
   address: string;
@@ -90,6 +92,26 @@ export function isScreeningAddress(value: string) {
 /** An index fallback cannot resolve conflicting records or a change of policy. */
 export class ScreeningConflict extends Error {}
 
+// This fallback must remain available even when a previous deployment's proof chunk is gone.
+function unavailableIssuer(base: PublicRisk, lang: Locale): IssuerAssessment {
+  const note = {
+    cn: 'Ethereum 主网发行方限制暂时无法核实',
+    tw: 'Ethereum 主網發行方限制暫時無法核實',
+    en: 'Ethereum mainnet issuer restrictions unavailable',
+    jp: 'Ethereum メインネットの発行者制限は確認できません',
+  }[lang];
+  return {
+    status: 'unavailable',
+    rating: {
+      risk_score: base.risk_score,
+      risk_level: base.risk_level === 'LOW' ? 'UNKNOWN' : base.risk_level,
+    },
+    expiresAt: null,
+    note: 'Sepolia ' + base.risk_score + '/100 · ' + note,
+    traces: [],
+  };
+}
+
 /** A valid UNKNOWN result is distinct from an unavailable or malformed response. */
 export async function fetchPublicRisk(
   address: string,
@@ -101,6 +123,7 @@ export async function fetchPublicRisk(
     address: address.trim(),
     chainId: String(SEPOLIA_CHAIN_ID),
     lang,
+    include_issuer: 'true',
   });
   try {
     const response = await fetch(`${PUBLIC_RISK_CHECK_URL}?${query}`, {
@@ -154,7 +177,7 @@ export async function fetchPublicRisk(
     if (screening?.action === 'allow' && (tags.some(isRiskSignal) || factors.some(factorSignal)))
       return null;
 
-    return {
+    const result: PublicRisk = {
       address: address.trim(),
       chain: data.chain,
       // Keep positive risk signals visible during degraded operation. A stale,
@@ -171,6 +194,18 @@ export async function fetchPublicRisk(
           : undefined,
       last_updated_at: typeof data.last_updated_at === 'string' ? data.last_updated_at : null,
     };
+    if (screening) {
+      if (data.issuer_screening?.evidence) {
+        try {
+          const { assessIssuer } = await import('./issuer-assessment');
+          result.issuer = await assessIssuer(result, data.issuer_screening, lang);
+        } catch {
+          // Preserve the independent Sepolia assessment, especially a block.
+        }
+      }
+      result.issuer ??= unavailableIssuer(result, lang);
+    }
+    return result;
   } catch (error) {
     if (error instanceof ScreeningConflict) throw error;
     return null;

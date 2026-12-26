@@ -67,6 +67,7 @@ jobs:
     outputs:
       required: ${{ steps.publish.outputs.required }}
       proposal: ${{ steps.publish.outputs.proposal }}
+      monitor: ${{ steps.publish.outputs.monitor }}
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
@@ -128,6 +129,43 @@ jobs:
           jq '{generated,run_id,totals,coverage,audit,steps,issuer_labels,anchor_due}' "$RUNNER_TEMP/reference/new.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -e 'all(.steps[]; .ok == true)' "$RUNNER_TEMP/reference/new.json"
           test "$READBACK" != failure
+
+  # Independent post-publication readback. No token, signer, visitor or write route.
+  issuer-readback:
+    needs: release
+    if: >-
+      always() && needs.release.outputs.monitor == 'true' &&
+      github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      (github.event_name == 'push' || github.event_name == 'schedule' ||
+       (github.event_name == 'repository_dispatch' && github.event.action == 'intelligence-wake'))
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.6.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false --filter @fintechguy71/on-chain-sdk...
+      - run: pnpm --dir packages/on-chain-sdk build
+      - name: Verify screening, website statistics and finalized proofs
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if node packages/on-chain-sdk/scripts/verify-issuer.mjs --application; then exit 0; fi
+            if [ "$attempt" != 5 ]; then sleep 60; fi
+          done
+          exit 1
 
   # No pull request, manual dispatch, rerun, or user-supplied transaction data.
   # Keep the signing key out of checkout, setup, builds and all data parsers.

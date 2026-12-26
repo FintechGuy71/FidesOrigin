@@ -86,9 +86,35 @@ function publicStatistics(data) {
   return result;
 }
 
+// Only relay an intersection computed by the backend from the same two
+// verified sets. Independent cached versions can briefly disagree on rotation.
+async function riskUnion(base, union) {
+  if (!union || !base.data_version || union.methodology !== 'evm-address-union-v1') return null;
+  const { methodology, screening, total, issuer_addresses, issuer_labels, overlap,
+    issuer_root, issuer_block, issuer_generated_at, expires_at } = union;
+  if (![screening, total, issuer_addresses, issuer_labels, overlap].every(n => Number.isSafeInteger(n) && n >= 0)
+      || screening !== base.risk_addresses_total || overlap > Math.min(screening, issuer_addresses)
+      || total !== screening + issuer_addresses - overlap) return null;
+  try {
+    const manifest = await require('./intelligence').readIssuerManifest();
+    const active = manifest?.issuer_labels;
+    if (!active?.anchor || active.root !== issuer_root || active.active !== issuer_labels
+        || active.addresses !== issuer_addresses || active.as_of_block !== issuer_block
+        || instant(issuer_generated_at) !== instant(manifest.generated)
+        || instant(base.evidence_at) > Date.now() || instant(expires_at) <= Date.now()
+        || instant(expires_at) !== Math.min(instant(active.expires_at),
+          instant(active.anchor.valid_until), instant(base.expires_at))) return null;
+    return { methodology, screening, total, issuer_addresses, issuer_labels, overlap,
+      issuer_root, issuer_block, issuer_generated_at, expires_at };
+  } catch {
+    return null;
+  }
+}
+
 const readStats = aggregateCache(async () => {
   // A 28s cold start used to interrupt the first request. Keep the 51s total budget.
   const response = await proxyToBackend('/api/v1/public/stats?methodology=sepolia-attributed-v2', {
+    headers: { 'X-FidesOrigin-Risk-Union': 'evm-v1' },
     timeoutMs: 35000,
     retries: 1,
     retryDelayMs: 1000,
@@ -98,7 +124,10 @@ const readStats = aggregateCache(async () => {
     throw Object.assign(new Error('Statistics unavailable'), { status: response.status });
   }
   if (response.status !== 200) throw new Error('Unexpected statistics status');
-  return publicStatistics(await response.json().catch(() => null));
+  const upstream = await response.json().catch(() => null);
+  const stats = publicStatistics(upstream);
+  const combined = await riskUnion(stats, upstream.risk_union);
+  return combined ? { ...stats, risk_union: combined } : stats;
 });
 
 async function handler(req, res) {
@@ -109,7 +138,15 @@ async function handler(req, res) {
   if (!(await checkRateLimit(req, res, PUBLIC_LIMIT))) return;
 
   try {
-    return sendAggregate(res, await readStats());
+    const result = await readStats();
+    const union = result.value.risk_union;
+    if (!union) return sendAggregate(res, result);
+    const remaining = Math.min(result.expiresAt, Date.parse(union.expires_at)) - Date.now();
+    const ttl = Math.max(0, Math.floor(remaining / 1000));
+    res.setHeader('Cache-Control', 'public, max-age=' + ttl);
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=' + ttl);
+    if (remaining > 0) return res.status(200).json(result.value);
+    return res.status(200).json(publicStatistics(result.value));
   } catch (error) {
     res.setHeader('Cache-Control', 'no-store');
     if (Number.isInteger(error.status) && error.status >= 400 && error.status < 600) {

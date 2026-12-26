@@ -54,6 +54,7 @@ const REFRESH_MS = 10 * 60_000;
 let verifiedCache: { createdAt: number; value: VerifiedMetrics } | null = null;
 let metricsInFlight: Observations | null = null;
 let latestScreening: Screening | undefined;
+let latestUnion = snapshot.riskUnion;
 let latestProfiles: string | undefined;
 const VERIFIED_CACHE_KEY = `fidesorigin:verified-metrics:${METHODOLOGY}`;
 
@@ -70,6 +71,15 @@ function requireCurrentObservation<T extends Screening>(value: T): T {
       Date.parse(value.evidenceAt) < Date.parse(latestScreening.evidenceAt))
   ) {
     throw new Error('Statistics predate the last verified observation');
+  }
+  const union = value.riskUnion;
+  if (union) {
+    if (latestUnion && (union.issuer_block < latestUnion.issuer_block ||
+        Date.parse(union.issuer_generated_at) < Date.parse(latestUnion.issuer_generated_at))) {
+      value = { ...value, riskUnion: null };
+    } else {
+      latestUnion = union;
+    }
   }
   latestScreening = value;
   return value;
@@ -220,5 +230,10 @@ export function useLiveMetrics(): RuntimeMetricState {
   }, []);
 
   const expired = useScreeningExpiry(state.releaseStatus === 'current' ? state : undefined);
-  return expired ? { ...state, releaseStatus: 'expired' } : state;
+  const issuerExpired = useScreeningExpiry(state.riskUnion);
+  return {
+    ...state,
+    releaseStatus: expired ? 'expired' : state.releaseStatus,
+    riskUnion: !expired && !issuerExpired && state.releaseStatus === 'current' ? state.riskUnion : null,
+  };
 }

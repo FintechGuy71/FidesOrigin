@@ -1,5 +1,17 @@
 import decision from '../../api/lib/decision.js';
 
+// The browser also checks membership proofs before displaying the score.
+function issuerScope(value, address) {
+  if (value?.transaction_authorized !== false) return false;
+  const { status, evidence } = value;
+  const hit = status === 'match';
+  if (value.action !== (hit ? 'review' : null) || value.risk_score !== (hit ? 75 : null)) return false;
+  if (status === 'unavailable') return evidence === null;
+  return (hit || status === 'no_match') && evidence?.chain === 'eip155:1' &&
+    evidence.address === address.toLowerCase() && evidence.transaction_authorized === false &&
+    evidence.stale === false && Array.isArray(evidence.labels) && (evidence.labels.length > 0) === hit;
+}
+
 // The automation context is discarded after this lookup. Never release a
 // rejected request to the ordinary page endpoint, even on a deployment error.
 export async function observeReleaseRisk(page, base, address, submit, request = fetch) {
@@ -22,17 +34,20 @@ export async function observeReleaseRisk(page, base, address, submit, request = 
         return route.fallback();
       }
       const query = url.searchParams;
+      const includeIssuer = query.get('include_issuer') === 'true';
       if (started || failed || original.method() !== 'GET' || url.origin !== origin ||
           url.username || url.password || url.hash ||
-          url.pathname !== '/api/v1/public/risk-check' || query.size !== 3 ||
+          url.pathname !== '/api/v1/public/risk-check' ||
+          query.size !== (includeIssuer ? 4 : 3) ||
           query.get('address') !== address || query.get('chainId') !== '11155111' ||
           !['en', 'cn', 'tw', 'jp'].includes(query.get('lang'))) throw failure;
       started = true;
-      // Construct a fresh request without forwarding browser credentials,
-      // cookies, custom headers or arbitrary query parameters.
+      // Construct a fresh request without browser credentials, cookies,
+      // custom headers or arbitrary query parameters.
       const target = new URL('/api/v1/public/risk-observation', origin);
       target.search = new URLSearchParams({
         address, chainId: '11155111', lang: query.get('lang'), operation: 'screen', read_only: 'true',
+        ...(includeIssuer && { include_issuer: 'true' }),
       });
       const response = await request(target.href, {
         method: 'GET', redirect: 'error', signal: AbortSignal.timeout(60_000),
@@ -47,6 +62,7 @@ export async function observeReleaseRisk(page, base, address, submit, request = 
       if (!payload?.screening || payload.error_code != null || !decision.matchesScope(payload, address, {
         chain: 'sepolia', fields: { operation: 'screen' },
       })) throw failure;
+      if (includeIssuer && !issuerScope(payload.issuer_screening, address)) throw failure;
       await route.fulfill({
         status: 200, contentType: 'application/json', body,
         headers: { 'Cache-Control': 'no-store', 'X-FidesOrigin-Read-Only': 'true' },

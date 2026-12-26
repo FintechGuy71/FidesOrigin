@@ -24,6 +24,7 @@ export function useScreeningQuery(lang: Locale, fallback?: Fallback) {
   const active = useRef<AbortController | null>(null);
   const accepted = state.kind === 'done' ? state : undefined;
   const expired = useScreeningExpiry(accepted?.result.screening, accepted?.lookupId);
+  const issuerExpired = useScreeningExpiry(accepted?.result.issuer, accepted?.lookupId);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -63,7 +64,12 @@ export function useScreeningQuery(lang: Locale, fallback?: Fallback) {
       const result = api ?? (await fallback?.(address, signal));
       // A cancelled request can settle after the next lookup has already completed.
       if (signal.aborted) return;
-      setState(result ? { kind: 'done', lookupId, result, unconfirmed: !api } : { kind: 'error' });
+      // All display surfaces share the same composite rating. Keep the
+      // original screening record intact for its source and list decision.
+      const view = result?.issuer ? { ...result, ...result.issuer.rating } : result;
+      setState(
+        view ? { kind: 'done', lookupId, result: view, unconfirmed: !api } : { kind: 'error' }
+      );
     } catch (error) {
       if (!signal.aborted) {
         setState({ kind: error instanceof ScreeningConflict ? 'ambiguous' : 'error' });
@@ -74,7 +80,7 @@ export function useScreeningQuery(lang: Locale, fallback?: Fallback) {
     }
   };
 
-  const query: Query = expired ? { kind: 'expired' } : state;
+  const query: Query = expired || issuerExpired ? { kind: 'expired' } : state;
   const notice =
     query.kind === 'checking' && query.delayed
       ? ('delayed' as const)

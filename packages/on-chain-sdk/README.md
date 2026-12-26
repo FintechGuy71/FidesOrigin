@@ -107,6 +107,28 @@ const tags = await sdk.getTags('0x...');
 > `getRiskProfile` 的字段顺序严格按合约 `RiskRegistry.getRiskProfile`：
 > `(riskScore, tier, tags, lastUpdated, sanctioned)`。
 
+## 以太坊主网 USDC 和 USDT 发行方限制
+
+以下接口随本仓库源码构建，已发布的 0.2.0 保持原状。传入以太坊主网代币地址和对应账户的公开证据。调用方可从 `GET /v1/public/intelligence?chain=eip155%3A1&address=...` 获取，直接查询会把地址发送给 FidesOrigin。SDK 对这两个入口只向 Sepolia 节点发送合约和区块读取请求，在本地验证成员证明。
+
+```ts
+import { ISSUER_TOKENS } from '@fintechguy71/on-chain-sdk';
+
+const scope = { chainId: 1, token: ISSUER_TOKENS.USDC } as const;
+const from = { address: sender, evidence: senderEvidence, riskScore: existingMainnetScore };
+const to = { address: recipient, evidence: recipientEvidence };
+const account = await sdk.getIssuerRestriction({ ...scope, ...from });
+const transfer = await sdk.precheckIssuerTransfer({ ...scope, from, to });
+```
+
+SDK 校验 [Sepolia 注册表](https://sepolia.etherscan.io/address/0x5ad0a4ebfb918a06e9ae2eeb6761aa6872c467a7) 的代码、终局和最新快照，以及证据时效、最后一次限制或解除记录、合约状态和资产证明。同一笔预检的双方使用同一份链上快照。
+
+- 有效命中返回 `ISSUER_RESTRICTED` 和 `REVIEW`，该资产分数下限为 75，保留更高的主网评分。转账预检取双方已知分数的最大值。调用方已有的阻断及隔离决定仍优先。
+- 无法证明命中时返回 `UNKNOWN`，保留输入分值，缺少分值时为 `null`。缺证、解除、换根和过期均不能证明安全。网络或输入不匹配时拒绝请求。
+- `transactionAuthorized` 恒为 `false`，该复核不改变制裁判定、Sepolia 画像和原有引擎预检。证明根承诺资产、地址和限制事件。证据更新时间及状态明细由公开数据包提供。
+
+在本目录执行 `pnpm build`，再执行 `node scripts/verify-issuer.mjs`，可使用当前发布的公开事件样本，分别核验两个公共节点上的 SDK 结果和合约 `verify` 返回值。脚本也接受一个已发布的公开清单文件路径，供自动回读指定版本。该脚本只读，无需签名或私钥。
+
 ## 名单判定与 0.2 迁移
 
 ```ts

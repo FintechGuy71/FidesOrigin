@@ -17,6 +17,7 @@ const address = '0x' + '81'.repeat(20);
 const tx = '0x' + 'ab'.repeat(32);
 const contract = '0x5ad0a4ebfb918a06e9ae2eeb6761aa6872c467a7';
 const expiry = new Date(Date.now() + 120000).toISOString();
+const generated = new Date().toISOString();
 const summary = {
   schema: 1,
   chain: 'eip155:1',
@@ -37,10 +38,10 @@ const summary = {
 };
 const manifest = {
   schema: 1,
-  generated: new Date().toISOString(),
+  generated,
   stale: false,
   transaction_authorized: false,
-  coverage: { end: 200 },
+  coverage: { end: 200, latest: generated },
   totals: { facts: 23, issuer_events: 12, chain_addresses: 17 },
   audit: { verified_facts: 23, events: 12 },
   sources: [{ name: 'ethereum', ok: true }],
@@ -76,8 +77,18 @@ const lookup = {
   address,
   issuer_labels: { ...summary, root },
   labels: [record],
-  events: [{ asset: 'USDT', address, tx, idx: 258, block: 120, kind: 'restricted' }],
-  statuses: [{ asset: 'USDT', address, block: 180, restricted: true }],
+  events: [
+    {
+      asset: 'USDT',
+      address,
+      tx,
+      idx: 258,
+      block: 120,
+      at: manifest.generated,
+      kind: 'restricted',
+    },
+  ],
+  statuses: [{ asset: 'USDT', address, block: 180, at: manifest.generated, restricted: true }],
 };
 it('checks the local snapshot tree and only trusts the matching anchored manifest', async () => {
   vi.stubGlobal('crypto', webcrypto);

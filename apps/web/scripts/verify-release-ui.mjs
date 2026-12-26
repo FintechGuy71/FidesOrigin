@@ -8,7 +8,7 @@ import {
   PUBLIC_EVIDENCE_SHA256, RELEASE_EVIDENCE_URL, RELEASE_URL,
 } from '../lib/verification-release.mjs';
 import { checkEvidenceLinks, verifyBrowserEvidence, verifyEvidenceArchive, verifyPublicEvidence } from './verify-evidence.mjs';
-import { readRiskCount } from './wait-production.mjs';
+import { homeRiskMetric, readRiskCount } from './wait-production.mjs';
 import { parsePublicStats } from '../lib/public-metrics.mjs';
 import { observeReleaseRisk } from './observe-release-risk.mjs';
 
@@ -116,7 +116,7 @@ function observePublicStats(page) {
       assert.equal(recorded.releaseStatus, 'expired', 'An expired release appears current');
     }
     recorded.evidence = observed;
-    return observed.risk_addresses_total;
+    return recorded;
   };
 }
 
@@ -124,7 +124,7 @@ async function openHome(browser, name, locale, viewport, expected, image) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
   await observe(page, name);
-  const readTotal = observePublicStats(page);
+  const readStats = observePublicStats(page);
   const response = await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   const peer = await response.serverAddr();
   const edge = (await response.headerValue('cf-ray'))?.split('-').pop();
@@ -136,7 +136,10 @@ async function openHome(browser, name, locale, viewport, expected, image) {
   for (const text of expected) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
-  const renderedCounts = [await readRiskCount(page, await readTotal())];
+  const { label, count } = homeRiskMetric(locale, await readStats());
+  const renderedCounts = [await readRiskCount(page, count)];
+  const title = page.locator('.origin-metrics .origin-metric:first-child dt');
+  assert.equal((await title.innerText()).trim(), label, `${name} has an incorrect risk metric label`);
   for (const text of ['<50ms', '6 Networks', '6 条网络', '6 ネットワーク', 'RiskRegistryV2', '0xdA4D86D812b4AdF3e0023a6D4b1FF20139abD3b3']) {
     assert.strictEqual(await page.getByText(text, { exact: false }).count(), 0, `${name} contains retired claim ${text}`);
   }
@@ -161,7 +164,7 @@ async function openHome(browser, name, locale, viewport, expected, image) {
       domContentLoadedMs: Math.round(nav.domContentLoadedEventEnd || 0),
     };
   }, edge);
-  result.checks[name] = { visibleText: expected, renderedCounts, metrics: result.metrics[page.url()], dimensions, placeholderLinks: 0 };
+  result.checks[name] = { visibleText: [label, ...expected], renderedCounts, metrics: result.metrics[page.url()], dimensions, placeholderLinks: 0 };
   await context.close();
 }
 
@@ -169,16 +172,16 @@ async function openVerification(browser, name, locale, viewport, expected, image
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
   await observe(page, name);
-  const readTotal = observePublicStats(page);
+  const readStats = observePublicStats(page);
   await page.goto(`${base}${locale}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.evaluate(() => document.fonts.ready);
   for (const text of expected) {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15000 });
   }
-  const expectedCount = (await readTotal()).toLocaleString('en-US');
+  const { evidence: observed } = await readStats();
+  const expectedCount = observed.risk_addresses_total.toLocaleString('en-US');
   const counter = page.locator('.verification-panels .fio-num').first();
   assert.equal((await counter.textContent())?.trim(), expectedCount, `${name} has an incorrect sourced count`);
-  const { evidence: observed } = result.metrics[page.url()];
   const { archive } = observed;
   if (observed.official_list_addresses !== undefined) {
     const values = await page.locator('[data-review-counts] dd').allTextContents();
@@ -298,9 +301,26 @@ async function verifyLiveQuery(browser) {
     await page.locator('#hero-screen-result').getByText('Scam Sniffer archive', { exact: false })
       .first().waitFor({ state: 'visible' });
   }
-  await page.getByText(`${payload.risk_score}/100`, { exact: false }).waitFor({ state: 'visible' });
+  // The base score appears both in the evidence and, for a non-hit, in the badge.
+  const verdict = page.locator('#hero-screen-result');
+  const issuer = payload.issuer_screening;
+  const displayed = issuer?.status === 'match' ? Math.max(payload.risk_score, 75) : payload.risk_score;
+  const badge = verdict.locator('.fio-num');
+  await badge.waitFor({ state: 'visible' });
+  assert.equal((await badge.innerText()).trim(), `Risk ${displayed}/100`);
+  if (issuer) {
+    const text = await verdict.innerText();
+    assert.ok(text.includes(`Sepolia ${payload.risk_score}/100`));
+    assert.ok(text.includes({
+      match: 'Ethereum mainnet issuer restriction ·',
+      no_match: 'No USDT / USDC issuer restriction found on Ethereum mainnet',
+      unavailable: 'Ethereum mainnet issuer restrictions unavailable',
+    }[issuer.status]));
+    if (issuer.status !== 'no_match') assert.ok(!text.includes('Screening passed'));
+  }
   await screenshot(page, 'live-query.jpg');
-  result.checks.liveQuery = { page: '/verification', http: 200, readOnly: true, riskScore: payload.risk_score, action: payload.screening.action, quality: payload.screening.quality };
+  result.checks.liveQuery = { page: '/verification', http: 200, readOnly: true, riskScore: payload.risk_score,
+    displayedRiskScore: displayed, issuerStatus: issuer?.status, action: payload.screening.action, quality: payload.screening.quality };
   await context.close();
 }
 
@@ -350,10 +370,10 @@ const browser = await chromium.launch({
   ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 try {
-  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['Addresses in screening data', 'On-chain profiles · Sepolia', 'Automated verification cycle'], 'desktop-en.jpg');
-  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['筛查名单收录地址', '链上档案 · Sepolia', '自动验证周期'], 'mobile-cn.jpg');
-  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['篩查名單收錄地址', '鏈上檔案 · Sepolia', '自動驗證週期']);
-  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['審査リストのアドレス数', 'オンチェーンプロファイル · Sepolia', '自動検証サイクル']);
+  await openHome(browser, 'desktop-en', '/', { width: 1440, height: 1000 }, ['On-chain profiles · Sepolia', 'Automated verification cycle'], 'desktop-en.jpg');
+  await openHome(browser, 'mobile-cn', '/cn', { width: 375, height: 812 }, ['链上档案 · Sepolia', '自动验证周期'], 'mobile-cn.jpg');
+  await openHome(browser, 'desktop-tw', '/tw', { width: 1280, height: 900 }, ['鏈上檔案 · Sepolia', '自動驗證週期']);
+  await openHome(browser, 'desktop-jp', '/jp', { width: 1280, height: 900 }, ['オンチェーンプロファイル · Sepolia', '自動検証サイクル']);
 
   await openVerification(browser, 'verification-en', '/verification', { width: 1440, height: 1000 }, ['Public Verification', 'Current Sepolia deployments', 'Download evidence bundle'], 'verification-en.jpg');
   await openVerification(browser, 'verification-cn', '/cn/verification', { width: 1280, height: 900 }, ['公开验证中心', '当前 Sepolia 合约部署', '下载验证证据包'], 'verification-cn.jpg');

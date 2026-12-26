@@ -14,7 +14,7 @@ import {
   riskSummaryTags,
 } from '@/lib/risk-presentation';
 
-// Both demo tabs query the same public risk endpoint for Sepolia.
+// Both tabs share one Sepolia decision and optional Ethereum issuer assessment.
 
 const DEMO_CSS = `
 .demo-hero { padding: 140px 0 60px; text-align: center; }
@@ -183,7 +183,7 @@ export default function DemoExperience({ dict, lang }: { dict: D; lang: Locale }
                 {data.risk_score}/100
               </strong>
               {data.risk_level === 'UNKNOWN' && <div>{dict.unknownHint}</div>}
-              <ScreeningEvidence lang={lang} screening={data.screening} />
+              <ScreeningEvidence lang={lang} screening={data.screening} issuer={data.issuer} />
               <div>
                 {dict.addressLabel}
                 {colon}

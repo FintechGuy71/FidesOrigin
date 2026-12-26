@@ -21,6 +21,8 @@ async function download(file, limit, timeout) {
   const init = {
     redirect: /** @type {const} */ ('manual'),
     headers: { 'Accept-Encoding': 'identity' },
+    // Pointer assets are replaced in place. Revalidate after our minute cache.
+    ...(file.endsWith('.json') && { cache: /** @type {const} */ ('no-store') }),
     signal: AbortSignal.timeout(timeout),
   };
   let response = await fetch(BASE + file, init);
@@ -96,6 +98,16 @@ const readManifest = aggregateCache(async () => {
 });
 
 // Readers share the public manifest's one-minute lifetime. Nothing is keyed by a visitor.
+function groupByAddress(items, key) {
+  const groups = new Map();
+  for (const item of items) {
+    const address = key(item);
+    if (!groups.has(address)) groups.set(address, []);
+    groups.get(address).push(item);
+  }
+  return groups;
+}
+
 function artifactReaders(manifest) {
   const { sha256, file, size } = manifest;
   const readBytes = aggregateCache(async () => {
@@ -122,7 +134,16 @@ function artifactReaders(manifest) {
       }
     }
     if (!data.facts.every(fact => typeof fact.chain === 'string')) throw new Error('Missing chain');
-    return { data, levels: labelTree(manifest, data) };
+    const levels = labelTree(manifest, data);
+    if (!levels) return { data, levels };
+    // Group public data once per release. Neither the keys nor the size of
+    // these indexes depend on which addresses visitors choose to screen.
+    return {
+      data, levels,
+      byAccount: groupByAddress(data.labels.entries(), ([, row]) => row.address),
+      events: groupByAddress(data.events, row => row.address),
+      statuses: groupByAddress(data.statuses, row => row.address),
+    };
   });
   return { readBytes, readRows };
 }
@@ -229,4 +250,36 @@ async function handler(req, res) {
   return res.status(200).json({ ...manifest, stale });
 }
 
+// Share the immutable artifact and one audited tree across a whole batch.
+// Never cache the requesting address or send it to a third-party data provider.
+async function readIssuerSnapshot() {
+  const { value } = await readManifest();
+  const info = value?.manifest.issuer_labels;
+  if (!value || !info?.anchor) return null;
+  const { generated, sha256, coverage } = value.manifest;
+  const deadline = Math.min(Date.parse(generated) + STALE_MS, Date.parse(info.expires_at),
+    Date.parse(info.anchor.valid_until));
+  if (!(Date.now() < deadline)) return null;
+  const rows = await value.readRows().catch(() => null);
+  if (!rows?.value.levels || rows.value.data.generated !== generated || Date.now() >= deadline) return null;
+  const { events, statuses } = rows.value;
+  return {
+    summary: info,
+    lookup(input) {
+      const address = normalize('eip155:1', input);
+      if (!address || Date.now() >= deadline) return null;
+      const labels = lookupLabels(info, rows.value, 'eip155:1', address, false);
+      if (Date.now() >= deadline) return null;
+      return {
+        chain: 'eip155:1', address, generated, sha256,
+        coverage: { end: coverage.end, latest: coverage.latest },
+        stale: false, transaction_authorized: false, issuer_labels: info, labels,
+        events: events.get(address) || [], statuses: statuses.get(address) || [],
+      };
+    },
+  };
+}
+
 module.exports = withMiddleware(handler, SCOPE.PUBLIC);
+module.exports.readIssuerSnapshot = readIssuerSnapshot;
+module.exports.readIssuerManifest = async () => (await readManifest()).value?.manifest ?? null;

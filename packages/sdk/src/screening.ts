@@ -1,6 +1,7 @@
 import type { AddressRisk, BatchRiskCheckResult, Chain, RiskCheckResult, Screening, ScreeningScope } from './types';
 import { FidesOriginError } from './error';
 import { sha256, toUtf8Bytes } from 'ethers';
+import { consistentIssuer } from './issuer-screening';
 
 // Mirrors backend/app/services/screening.py. The schema encodes decimal scores as strings.
 function canonical(value: unknown): string {
@@ -150,7 +151,8 @@ function decisionIssue(
 export function hasCurrentAllow(profile: AddressRisk): boolean {
   const value = profile.screening;
   return value?.action === 'allow' && value.known_address === true &&
-    decisionIssue(value, profile.address, profile.chain, profile.risk.score, profile.errorCode) === null;
+    decisionIssue(value, profile.address, profile.chain, profile.risk.score, profile.errorCode) === null &&
+    consistentIssuer(value, profile.issuerScreening);
 }
 
 /** Bind the assessment to the requested address, network and intent before exposing it. */
@@ -168,7 +170,7 @@ export function scopedResult(
   const screening = result.screening;
   if (screening === undefined) {
     // Only unscoped callers can use a pre-screening API response.
-    return scope.asset === undefined && scope.operation === undefined
+    return scope.asset === undefined && scope.operation === undefined && result.issuer_screening === undefined
       ? result
       : unavailable(address, scope, 'screening_unavailable');
   }
@@ -179,7 +181,13 @@ export function scopedResult(
     screening.asset?.toLowerCase() !== scope.asset?.toLowerCase()
   ) return unavailable(address, scope, 'scope_mismatch');
   const issue = decisionIssue(screening, address, scope.chain, result.risk_score, result.error_code);
-  if (!issue) return result;
+  if (!issue) {
+    if (consistentIssuer(screening, result.issuer_screening)) return result;
+    if (screening.action === 'block') {
+      return { ...result, issuer_screening: undefined, error_code: 'invalid_issuer_evidence' };
+    }
+    return unavailable(address, scope, 'invalid_issuer_evidence');
+  }
   const failure = unavailable(address, scope, issue);
   if (issue === 'evidence_outside_window' && failure.screening) {
     failure.screening.quality = 'stale';

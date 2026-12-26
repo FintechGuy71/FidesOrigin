@@ -4,6 +4,25 @@ import stats from '../test/visual/public-stats.json';
 import { parsePublicStats, formatMetrics, parseMetricsSnapshot } from './public-metrics.mjs';
 
 describe('public risk intelligence counts', () => {
+  it('keeps each EVM address once across lists, both tokens and the session cache', () => {
+    const risk_union = {
+      methodology: 'evm-address-union-v1', screening: 144, issuer_addresses: 3353,
+      issuer_labels: 3391, overlap: 40, total: 3457, issuer_block: 999,
+      issuer_root: '0x' + 'ad'.repeat(32), issuer_generated_at: stats.generated_at,
+      expires_at: '2026-12-17T17:00:00Z',
+    };
+    const input = { ...stats, data_version: 'ab'.repeat(32), root: '0x' + 'aa'.repeat(32),
+      block_number: 100, risk_union };
+    const observed = formatMetrics(input, 147);
+    expect(observed.riskAddresses).toBe('144');
+    expect(observed.riskUnion?.total).toBe(3457);
+    expect(parseMetricsSnapshot(observed)).toEqual(observed);
+    for (const bad of [{ total: 3497 }, { overlap: 145 }, { issuer_labels: 2 },
+      { screening: 154 }, { issuer_root: 'bad' }, { expires_at: stats.evidence_at }]) {
+      expect(formatMetrics({ ...input, risk_union: { ...risk_union, ...bad } }, 147).riskUnion).toBeNull();
+    }
+  });
+
   it('keeps review counts and the exact release together through the browser cache', () => {
     const release = {
       official_list_addresses: 129,

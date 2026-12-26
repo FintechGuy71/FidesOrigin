@@ -225,12 +225,11 @@ function proof(levels, index) {
   return path;
 }
 
-function lookupLabels(info, { data, levels }, chain, address, stale) {
+function lookupLabels(info, { byAccount, levels }, chain, address, stale) {
   if (chain !== MAINNET || stale || !levels || !info?.anchor
       || Date.now() >= Math.min(Date.parse(info.expires_at), Date.parse(info.anchor.valid_until))) return [];
   const matches = [];
-  for (const [index, row] of data.labels.entries()) {
-    if (row.address !== address) continue;
+  for (const [index, row] of byAccount.get(address) || []) {
     const { asset, tx, idx, block, state_block } = row;
     matches.push({ asset, address, tx, idx, block, state_block,
       code: 'ISSUER_RESTRICTED', action: 'REVIEW', proof: proof(levels, index) });

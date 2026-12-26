@@ -17,6 +17,24 @@ function utc(time) {
   return /(?:Z|\+00:00)$/.test(time) ? time : new Date(time).toISOString();
 }
 
+// The daily list remains independently reportable during a root rotation.
+function addressUnion(value, base, expires) {
+  if (value?.methodology !== 'evm-address-union-v1') return null;
+  const { methodology, total, screening, issuer_labels, issuer_addresses, overlap,
+    issuer_root, issuer_block, issuer_generated_at, expires_at } = value;
+  try {
+    if (screening !== base || count(issuer_labels) < count(issuer_addresses)
+        || issuer_labels > 2 * issuer_addresses || count(overlap) > Math.min(base, issuer_addresses)
+        || count(total) !== base + issuer_addresses - overlap || !count(issuer_block)
+        || typeof issuer_root !== 'string' || !/^0x(?!0{64}$)[a-f0-9]{64}$/.test(issuer_root)) return null;
+    const start = Date.parse(utc(issuer_generated_at));
+    const end = Date.parse(utc(expires_at));
+    if (start > Date.now() + 300000 || end <= start || end > Math.min(Date.parse(expires), start + 10800000)) return null;
+    return { methodology, total, screening, issuer_labels, issuer_addresses, overlap,
+      issuer_root, issuer_block, issuer_generated_at, expires_at };
+  } catch { return null; }
+}
+
 export function parsePublicStats(data) {
   if (data?.methodology !== METHODOLOGY) throw new Error('Unexpected statistics methodology');
   const generated = utc(data.generated_at);
@@ -66,6 +84,7 @@ export function parsePublicStats(data) {
   return {
     methodology: METHODOLOGY,
     risk_addresses_total: total,
+    ...(published && data.risk_union && { risk_union: addressUnion(data.risk_union, total, expiry) }),
     ...(split ? {
       official_list_addresses: data.official_list_addresses,
       review_required_addresses: data.review_required_addresses,
@@ -105,6 +124,7 @@ export function formatScreeningMetrics(data) {
   return {
     methodology: stats.methodology,
     riskAddresses: fmt(stats.risk_addresses_total),
+    riskUnion: stats.risk_union ?? null,
     officialListAddresses: stats.official_list_addresses === undefined ? null : fmt(stats.official_list_addresses),
     reviewRequiredAddresses: stats.review_required_addresses === undefined ? null : fmt(stats.review_required_addresses),
     release: stats.data_version === undefined ? null : {
@@ -148,6 +168,7 @@ export function parseMetricsSnapshot(value) {
   return formatMetrics({
     methodology: value.methodology,
     risk_addresses_total: readCount(value.riskAddresses),
+    risk_union: value.riskUnion,
     ...(value.officialListAddresses == null && value.reviewRequiredAddresses == null ? {} : {
       official_list_addresses: readCount(value.officialListAddresses),
       review_required_addresses: readCount(value.reviewRequiredAddresses),
@@ -186,6 +207,7 @@ export function parseMetricsSnapshot(value) {
 export const unavailableMetrics = {
   methodology: METHODOLOGY,
   riskAddresses: '—',
+  riskUnion: null,
   officialListAddresses: null,
   reviewRequiredAddresses: null,
   release: null,

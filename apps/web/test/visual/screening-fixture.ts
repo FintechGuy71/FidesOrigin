@@ -4,6 +4,8 @@ import type { Route } from '@playwright/test';
 export function confirmedLow(route: Route, score = 0) {
   const address = new URL(route.request().url()).searchParams.get('address');
   const now = Date.now();
+  const generated = new Date(now - 60000).toISOString();
+  const expires = new Date(now + 3600000).toISOString();
   return {
     address,
     chain: 'sepolia',
@@ -12,6 +14,42 @@ export function confirmedLow(route: Route, score = 0) {
     known_address: true,
     tags: [],
     risk_factors: [],
+    issuer_screening: {
+      status: 'no_match',
+      risk_score: null,
+      action: null,
+      transaction_authorized: false,
+      evidence: {
+        chain: 'eip155:1',
+        address: address?.toLowerCase(),
+        generated,
+        stale: false,
+        transaction_authorized: false,
+        sha256: 'a1'.repeat(32),
+        coverage: { end: 200, latest: generated },
+        issuer_labels: {
+          schema: 1,
+          chain: 'eip155:1',
+          active: 1,
+          addresses: 1,
+          usdt: 1,
+          usdc: 0,
+          root: '0x' + '42'.repeat(32),
+          as_of_block: 200,
+          expires_at: expires,
+          anchor: {
+            chain: 'eip155:11155111',
+            contract: '0x5ad0a4ebfb918a06e9ae2eeb6761aa6872c467a7',
+            block: 300,
+            source_block: 190,
+            valid_until: expires,
+          },
+        },
+        labels: [],
+        events: [],
+        statuses: [],
+      },
+    },
     screening: {
       address,
       chain: 'sepolia',
