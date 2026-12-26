@@ -5,6 +5,7 @@ import { siteMetrics } from '@/i18n/metrics.generated';
 import { useScreeningExpiry } from './useScreeningExpiry';
 import {
   formatMetrics,
+  formatScreeningMetrics,
   METHODOLOGY,
   parseMetricsSnapshot,
   snapshotOrUnknown,
@@ -13,9 +14,12 @@ import {
 export type MetricStatus = 'snapshot' | 'updating' | 'live' | 'cached';
 
 type VerifiedMetrics = ReturnType<typeof formatMetrics>;
+type Screening = ReturnType<typeof formatScreeningMetrics>;
+type Observations = { screening: Promise<Screening>; profiles: Promise<string> };
 
 export type RuntimeMetricState = VerifiedMetrics & {
   status: MetricStatus;
+  profilesStatus: MetricStatus;
   releaseStatus: 'unverified' | 'current' | 'expired';
 };
 
@@ -46,14 +50,25 @@ export async function fetchOnchainProfileCount(signal: AbortSignal): Promise<num
 
 // 与公开统计接口的 60s CDN 窗口一致；只复用成功结果，失败仍走明确的缓存状态。
 const VERIFIED_CACHE_MS = 60000;
+const REFRESH_MS = 10 * 60_000;
 let verifiedCache: { createdAt: number; value: VerifiedMetrics } | null = null;
-let metricsInFlight: Promise<VerifiedMetrics> | null = null;
+let metricsInFlight: Observations | null = null;
+let latestScreening: Screening | undefined;
+let latestProfiles: string | undefined;
 const VERIFIED_CACHE_KEY = `fidesorigin:verified-metrics:${METHODOLOGY}`;
 
-function requireCurrentObservation(value: VerifiedMetrics): VerifiedMetrics {
+function requireCurrentObservation<T extends Screening>(value: T): T {
   if (snapshot.generatedAt && Date.parse(value.generatedAt) < Date.parse(snapshot.generatedAt)) {
     throw new Error('Statistics predate the verified build snapshot');
   }
+  if (
+    latestScreening &&
+    (Date.parse(value.generatedAt) < Date.parse(latestScreening.generatedAt) ||
+      Date.parse(value.evidenceAt) < Date.parse(latestScreening.evidenceAt))
+  ) {
+    throw new Error('Statistics predate the last verified observation');
+  }
+  latestScreening = value;
   return value;
 }
 
@@ -89,31 +104,39 @@ function writeVerifiedCache(value: VerifiedMetrics) {
   }
 }
 
-async function getVerifiedMetrics(): Promise<VerifiedMetrics> {
+function getVerifiedMetrics(): Observations {
   const cached = readVerifiedCache();
-  if (cached) return cached;
+  if (cached) {
+    const { onchainProfiles, ...screening } = cached;
+    latestProfiles = onchainProfiles;
+    return { screening: Promise.resolve(screening), profiles: Promise.resolve(onchainProfiles) };
+  }
   if (metricsInFlight) return metricsInFlight;
 
   const controller = new AbortController();
   // 网关统计请求的两次尝试及等待合计最多 51 秒。
   const timeout = setTimeout(() => controller.abort(), 60000);
-  const request = Promise.all([
-    fetchJson(STATS_URL, controller.signal),
-    fetchOnchainProfileCount(controller.signal),
-  ]).then(([stats, onchainCount]) => requireCurrentObservation(formatMetrics(stats, onchainCount)));
-  metricsInFlight = request;
-  try {
-    const value = await request;
-    writeVerifiedCache(value);
-    return value;
-  } finally {
+  const screening = fetchJson(STATS_URL, controller.signal)
+    .then(formatScreeningMetrics)
+    .then(requireCurrentObservation);
+  const profiles = fetchOnchainProfileCount(controller.signal).then((count) => {
+    latestProfiles = count.toLocaleString('en-US');
+    return latestProfiles;
+  });
+  // Deliver each response immediately. Only a complete pair may enter the session cache.
+  metricsInFlight = { screening, profiles };
+  void Promise.allSettled([screening, profiles]).then(([stats, chain]) => {
     clearTimeout(timeout);
-    if (metricsInFlight === request) metricsInFlight = null;
-  }
+    metricsInFlight = null;
+    if (stats.status === 'fulfilled' && chain.status === 'fulfilled') {
+      writeVerifiedCache({ ...stats.value, onchainProfiles: chain.value });
+    }
+  });
+  return metricsInFlight;
 }
 
 // Transport freshness is separate from the validity of the last release.
-function releaseStatus(metrics: VerifiedMetrics): RuntimeMetricState['releaseStatus'] {
+function releaseStatus(metrics: Screening): RuntimeMetricState['releaseStatus'] {
   const now = Date.now();
   if (!(Date.parse(metrics.evidenceAt) <= now)) return 'unverified';
   return now < Date.parse(metrics.expiresAt) ? 'current' : 'expired';
@@ -123,6 +146,7 @@ export function useLiveMetrics(): RuntimeMetricState {
   const [state, setState] = useState<RuntimeMetricState>({
     ...snapshot,
     status: 'snapshot',
+    profilesStatus: 'snapshot',
     releaseStatus: 'unverified',
   });
 
@@ -131,24 +155,64 @@ export function useLiveMetrics(): RuntimeMetricState {
     setState((current) => ({
       ...current,
       status: 'updating',
+      profilesStatus: 'updating',
       releaseStatus: releaseStatus(current),
     }));
 
-    getVerifiedMetrics()
-      .then((value) => {
-        if (!active) return;
-        setState({
-          ...value,
-          status: 'live',
-          releaseStatus: releaseStatus(value),
-        });
-      })
-      .catch(() => {
-        if (active) setState((current) => ({ ...current, status: 'cached' }));
-      });
+    const refresh = () => {
+      const { screening, profiles } = getVerifiedMetrics();
+      void screening.then(
+        (value) => {
+          if (active)
+            setState((current) => ({
+              ...current,
+              ...value,
+              status: 'live',
+              releaseStatus: releaseStatus(value),
+            }));
+        },
+        () => {
+          const fallback = latestScreening ?? snapshot;
+          if (active)
+            setState((current) => ({
+              ...current,
+              ...fallback,
+              onchainProfiles: current.onchainProfiles,
+              status: 'cached',
+              releaseStatus: releaseStatus(fallback),
+            }));
+        }
+      );
+      void profiles.then(
+        (onchainProfiles) => {
+          if (active)
+            setState((current) => ({ ...current, onchainProfiles, profilesStatus: 'live' }));
+        },
+        () => {
+          const onchainProfiles = latestProfiles ?? snapshot.onchainProfiles;
+          if (active)
+            setState((current) => ({ ...current, onchainProfiles, profilesStatus: 'cached' }));
+        }
+      );
+    };
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const resume = (event: PageTransitionEvent) => {
+      if (event.persisted) refreshIfVisible();
+    };
+    refresh();
+    const timer = window.setInterval(refreshIfVisible, REFRESH_MS);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    window.addEventListener('online', refreshIfVisible);
+    window.addEventListener('pageshow', resume);
 
     return () => {
       active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      window.removeEventListener('online', refreshIfVisible);
+      window.removeEventListener('pageshow', resume);
     };
   }, []);
 

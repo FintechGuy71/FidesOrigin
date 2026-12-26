@@ -13,6 +13,7 @@ from store import encode, mark_ok, now
 
 PUBLIC = "https://ethereum-rpc.publicnode.com"
 SECOND = "https://eth.drpc.org"
+ZERO_ADDRESS = "0x" + "0" * 40
 CONTRACTS = {
     "USDT": "0xdac17f958d2ee523a2206206994597c13d831ec7",
     "USDC": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
@@ -76,8 +77,11 @@ def decode_log(log):
             "unexpected USDT log data",
         )
         word = data[:66]
+    # USDT has emitted DestroyedBlackFunds for address(0), e.g. block 25,594,383.
+    address = "0x" + word[-40:]
     require(
-        re.fullmatch(r"0x0{24}[0-9a-f]{40}", word) and int(word, 16),
+        re.fullmatch(r"0x0{24}[0-9a-f]{40}", word)
+        and (kind == "destroyed" or address != ZERO_ADDRESS),
         "invalid issuer subject",
     )
     require(
@@ -87,7 +91,7 @@ def decode_log(log):
     return {
         "asset": token,
         "kind": kind,
-        "address": "0x" + word[-40:],
+        "address": address,
         "block": number(log["blockNumber"]),
         "idx": number(log["logIndex"]),
         "tx": log["transactionHash"],
@@ -330,7 +334,8 @@ def verify_states(db, read):
         {
             (e["asset"], e["address"])
             for e in info["events"]
-            if prior.get((e["asset"], e["address"]), 0)
+            if e["address"] != ZERO_ADDRESS
+            and prior.get((e["asset"], e["address"]), 0)
             < max(e["block"], lower, height - 6800)
         }
     )

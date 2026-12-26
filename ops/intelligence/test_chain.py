@@ -2,13 +2,11 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from eth_utils import add_0x_prefix
-
 from chain import decode_log, receipt_events
 from store import connect
 
-TX = add_0x_prefix("f55a6ef2938f6b00cf95e692e228f9e71b118aeb8608c95aff395e7f617b58b7")
-HASH = add_0x_prefix("ba542a5f3f1393d3523f15ed70fa8f11490c1742c07801ac3b582266f189d932")
+TX = "0x" + "f55a6ef2938f6b00cf95e692e228f9e71b118aeb8608c95aff395e7f617b58b7"
+HASH = "0x" + "ba542a5f3f1393d3523f15ed70fa8f11490c1742c07801ac3b582266f189d932"
 WHO = "0xcb1de8312df58e2982e89d35ab6c104e4b47dfff"
 LOG: dict = {
     "address": "0xdac17f958d2ee523a2206206994597c13d831ec7",
@@ -17,9 +15,7 @@ LOG: dict = {
     "transactionHash": TX,
     "logIndex": "0xa",
     "topics": [
-        add_0x_prefix(
-            "42e160154868087d6bfdc0ca23d96a1c1cfa32f1b72ba9ba27b69b98a0d819dc"
-        )
+        "0x" + "42e160154868087d6bfdc0ca23d96a1c1cfa32f1b72ba9ba27b69b98a0d819dc"
     ],
     "data": "0x" + "0" * 24 + WHO[2:],
     "blockTimestamp": "0x6b2abf97",
@@ -35,6 +31,79 @@ RCPT = {
 
 
 class Ethereum(unittest.TestCase):
+    def test_pruned_history_keeps_verified_usdt_destruction_at_zero_address(self):
+        from contextlib import closing
+
+        from chain import (
+            HISTORICAL,
+            PUBLIC,
+            SECOND,
+            evidence,
+            fill_history,
+            init_chain,
+            verify_states,
+        )
+        from net import PrunedHistory
+
+        # Mainnet block 25,594,383. Tether destroyed a balance held at address(0).
+        log = dict(
+            LOG,
+            topics=[
+                "0x"
+                + "61e6e66b0d6339b2980aecc6ccc0039736791f0ccde9ed512e789a7fbdd698c6"
+            ],
+            data="0x" + "0" * 118 + "f0b2b7bc12",
+            blockNumber="0x1868a0f",
+            blockHash="0x"
+            + "fc2acb2b41d5a57a68bf42ff58bbeb292774a3760ba0742b977312433c3e996f",
+            blockTimestamp="0x6a61d767",
+            transactionHash="0x"
+            + "34440fc209f3e8ccc2d0e561700916dce8167d2c85ff6f76cad3648330b1b6a6",
+            logIndex="0x1f4",
+        )
+        receipt = dict(
+            RCPT,
+            transactionHash=log["transactionHash"],
+            blockNumber=log["blockNumber"],
+            blockHash=log["blockHash"],
+            logs=[log],
+        )
+
+        def read(node, method, args):
+            if method == "eth_chainId":
+                return "0x1"
+            if method == "eth_getLogs":
+                if node == HISTORICAL:
+                    raise PrunedHistory()
+                self.assertEqual(node, SECOND)
+                return [log]
+            if method == "eth_getTransactionReceipt":
+                self.assertEqual(node, PUBLIC)
+                return receipt
+            self.assertEqual(method, "eth_getBlockByNumber")
+            return {"hash": HASH, "number": args[0], "timestamp": LOG["blockTimestamp"]}
+
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            init_chain(db)
+            with db:
+                db.execute(
+                    "INSERT INTO windows VALUES(?,?,?,?)",
+                    (25594391, 25594491, HASH, "a"),
+                )
+            receipt["logs"] = [dict(log, data=LOG["data"] + log["data"][66:])]
+            with self.assertRaisesRegex(ValueError, "receipt contradicts"):
+                fill_history(db, read, 1)
+            self.assertEqual(evidence(db)["coverage"]["start"], 25594391)
+            receipt["logs"] = [log]
+            self.assertEqual(fill_history(db, read, 1), 100)
+            info = evidence(db)
+            self.assertEqual(info["coverage"]["segments"], [[25594291, 25594491]])
+            (event,) = info["events"]
+            self.assertEqual(event["address"], "0x" + "0" * 40)
+            self.assertEqual(event["kind"], "destroyed")
+            self.assertEqual(verify_states(db, read), 0)
+            self.assertEqual(evidence(db)["statuses"], [])
+
     def test_receipt_contract_signature_and_transaction(self):
         (event,) = receipt_events(RCPT, TX)
         self.assertEqual(
@@ -51,6 +120,7 @@ class Ethereum(unittest.TestCase):
             dict(RCPT, status="0x0"),
             dict(RCPT, transactionHash=HASH),
             dict(RCPT, logs=[dict(LOG, removed=True)]),
+            dict(RCPT, logs=[dict(LOG, data="0x" + "0" * 64)]),
             dict(RCPT, blockHash=TX),
         ]:
             with self.assertRaises(ValueError):

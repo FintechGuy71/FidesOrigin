@@ -24,6 +24,7 @@ import {
   etherscanAddress,
 } from '@/lib/deployment';
 import { useLiveMetrics } from '@/lib/live-metrics';
+import PublicEvidence from './PublicEvidence';
 import addressSnapshot from '../public/studio/intelligence-snapshot.json';
 import feedSnapshot from '../public/studio/feed-snapshot.json';
 
@@ -325,6 +326,7 @@ export default function VerificationCenter({ d, hero, lang }: Props) {
                 {d.registryLink}
               </a>
             </div>
+            <PublicEvidence lang={lang} details={methodRef} />
             <div className="intelligence-history">
               <h3>{d.historicLabel}</h3>
               <a href="/studio/intelligence-snapshot.json">
