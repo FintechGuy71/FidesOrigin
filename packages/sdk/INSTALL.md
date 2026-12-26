@@ -6,10 +6,10 @@
 @fintechguy71:registry=https://npm.pkg.github.com
 ```
 
-0.4.0 发布后，在已有 React 18 或 19 的项目中安装固定版本。
+在已有 React 18 或 19 的项目中安装固定版本。
 
 ```sh
-pnpm add @fintechguy71/fidesorigin-sdk@0.4.0
+pnpm add @fintechguy71/fidesorigin-sdk@0.5.0
 ```
 
 服务端接入、按链筛查、批量错误和摘要复算见 [README](./README.md)。浏览器使用同源代理，API 密钥与 HMAC 密钥只保留在服务端。`@fintechguy71/fidesorigin-sdk/react` 提供 `useRiskCheck` 和 `useBatchRiskCheck`。

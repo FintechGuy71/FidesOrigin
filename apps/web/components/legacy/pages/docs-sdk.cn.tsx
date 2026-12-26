@@ -28,8 +28,8 @@ export default function ContentDocsSdkCN() {
 
 
     <div className="docs-content">
-<h1>SDK <span className="docs-version">REST SDK v0.4.0 · 已发布</span></h1>
-<p className="docs-note">本页示例对应已发布的软件包。接入前请核实已安装的软件包版本和来源。旧版的布尔查询不能用来放行交易。</p>
+<h1>SDK <span className="docs-version">REST SDK v0.5.0 · 接口指南</span></h1>
+<p className="docs-note">接入前请核实软件包的版本和来源。<code>issuerScreening</code> 命中经验证的发行方限制时，风险评分至少为 75，需复核。旧版布尔查询不能用来放行交易。</p>
       <p className="docs-lead">用于 REST API 集成、只读链上查询和显式配置合约控制的 JavaScript SDK。</p>
 
       <h2>Packages</h2>
@@ -172,7 +172,8 @@ export default function ContentDocsSdkCN() {
       </div>
 
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · 已发布</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.0 · 接口指南</span></h2>
+      <p><code>precheckIssuerTransfer</code> 通过 Sepolia 注册表核验发行方证据。只读结果不能授权转账。</p>
       <p>如需直接与合约交互，请使用 On-Chain SDK，并沿用上述 GitHub Packages 注册表配置。只读 <code>eth_call</code> 查询本身不要求支付交易手续费。若在状态变更交易中调用 view 函数，仍会在该交易内消耗 gas。</p>
 
       <h3>安装</h3>

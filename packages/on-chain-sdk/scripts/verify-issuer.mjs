@@ -147,7 +147,9 @@ async function main() {
   if (
     !label ||
     evidence.sha256 !== manifest.sha256 ||
-    evidence.issuer_labels?.root !== summary.root
+    evidence.issuer_labels?.root !== summary.root ||
+    evidence.issuer_labels?.anchor?.source_block !== summary.anchor.source_block ||
+    evidence.issuer_labels?.anchor?.valid_until !== summary.anchor.valid_until
   )
     throw Error('Unexpected live release');
   const query = { chainId: 1, token: ISSUER_TOKENS[probe.asset], address: probe.address, evidence };
@@ -157,6 +159,8 @@ async function main() {
     JSON.stringify({
       release: manifest.sha256,
       root: result.root,
+      source: summary.anchor.source_block,
+      until: summary.anchor.valid_until,
       asset: result.asset,
       action: result.action,
       riskScore: result.riskScore,

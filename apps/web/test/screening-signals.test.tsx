@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ScreeningEvidence from '@/components/ScreeningEvidence';
 import HeroScreen from '@/components/HeroScreen';
@@ -32,6 +32,13 @@ const screening: Screening = {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+function evidenceValue(result: HTMLElement, label: string) {
+  const term = within(result).getByText(label, { selector: 'details dt' });
+  const value = term.nextElementSibling;
+  expect(value?.tagName).toBe('DD');
+  return value!;
+}
 
 describe.each([
   [
@@ -101,19 +108,31 @@ describe.each([
       tw: 'Scam Sniffer 歷史紀錄',
       jp: 'Scam Sniffer の過去の記録',
     }[lang];
-    for (const result of [
-      home.getByRole('status'),
-      checker.container.querySelector('.ac-result'),
-    ]) {
+    const full = checker.container.querySelector<HTMLElement>('.ac-result')!;
+    for (const result of [home.getByRole('status'), full]) {
       await waitFor(() => expect(result?.textContent).toContain('UNKNOWN'));
       expect(result?.textContent).toContain(note);
       expect(result?.textContent).toContain(
         { en: 'Review required', cn: '需要复核', tw: '需要複核', jp: '要確認' }[lang]
       );
       expect(result?.textContent).not.toContain(dict.addressCheck.notInDatabase);
-      expect(result?.textContent).not.toMatch(
-        /SCAM_SNIFFER|No match|未命中|一致なし|\bscam\b(?! Sniffer)/
-      );
+      expect(result.textContent).not.toMatch(/SCAM_SNIFFER|\bscam\b(?! Sniffer)/);
+      // Only the collapsed Sepolia evidence may report a scoped non-match.
+      const verdict = result.cloneNode(true) as HTMLElement;
+      if (result === full) {
+        const status = evidenceValue(verdict, 'Sepolia');
+        expect(status.closest('details')?.open).toBe(false);
+        expect(status.textContent).toBe(
+          {
+            en: 'No match in the stated scope · Current',
+            cn: '指定范围内未命中 · 有效',
+            tw: '指定範圍內未命中 · 有效',
+            jp: '対象範囲内に一致なし · 有効',
+          }[lang]
+        );
+        status.remove();
+      }
+      expect(verdict.textContent).not.toMatch(/No match|未命中|一致なし/);
     }
   });
 
@@ -240,7 +259,8 @@ describe.each([
     fireEvent.click(view.getByRole('button', { name: dict.screenBtn }));
     const result = view.getByRole('status');
     await waitFor(() => expect(result.textContent).toContain(historical));
-    expect(result.querySelector('dd')?.textContent).toBe('hmt');
+    const source = { en: 'Sources', cn: '来源', tw: '來源', jp: '情報源' }[lang];
+    expect(evidenceValue(result, source).textContent).toBe('hmt');
     expect(result.textContent).toContain(registry);
     expect(result.textContent).not.toContain('OFAC');
   });

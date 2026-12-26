@@ -19,7 +19,10 @@ const launch = (...args) => execFileSync(process.execPath, args, { cwd, stdio: '
 const consumer = chain ? `
   import { FidesOriginSDK, PILOT_TRANSFER_SELECTOR, verifyMerkleMembership, checkPilotCall,
     buildPilotIntent, verifyPilotEvidence, assessTransferEffect } from '${name}';
-  if (typeof FidesOriginSDK !== 'function' || typeof buildPilotIntent !== 'function' ||
+  if (typeof FidesOriginSDK !== 'function' ||
+      typeof FidesOriginSDK.prototype.getIssuerRestriction !== 'function' ||
+      typeof FidesOriginSDK.prototype.precheckIssuerTransfer !== 'function' ||
+      typeof buildPilotIntent !== 'function' ||
       PILOT_TRANSFER_SELECTOR !== '0x643cc0f7' || verifyPilotEvidence({}).consistent ||
       verifyMerkleMembership('0x01', '0x02', []) ||
       typeof assessTransferEffect !== 'function' || typeof checkPilotCall !== 'function')
@@ -48,6 +51,9 @@ try {
   launch('consumer.cjs');
   launch('consumer.mjs');
   if (chain) {
+    const issuer = installed.bin['fides-verify-issuer'];
+    assert.equal(issuer.replace(/^\.\//, ''), 'scripts/verify-issuer.mjs');
+    launch('--check', join(root, issuer));
     const bin = installed.bin['fides-verify-pilot'];
     assert.equal(bin.replace(/^\.\//, ''), 'scripts/verify-pilot.mjs');
     if (process.env.FIDES_PILOT_VECTOR) launch(join(root, bin), resolve(process.env.FIDES_PILOT_VECTOR));

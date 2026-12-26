@@ -32,8 +32,8 @@ export default function ContentDocsSdkEN() {
 
     
     <div className="docs-content">
-<h1>SDK <span className="docs-version">REST SDK v0.4.0 · published</span></h1>
-<p className="docs-note">Examples target the published packages. Verify the installed version and package source. Never authorize a transfer from a legacy boolean lookup.</p>
+<h1>SDK <span className="docs-version">REST SDK v0.5.0 · API guide</span></h1>
+<p className="docs-note">Check the installed version and registry before integration. A verified issuer restriction in <code>issuerScreening</code> sets a risk score floor of 75 for review. A legacy boolean cannot authorize transfers.</p>
       <p className="docs-lead">JavaScript SDKs for REST API integration, read-only on-chain queries, and explicitly configured contract controls.</p>
 
       <h2>Packages</h2>
@@ -211,7 +211,8 @@ export default function ContentDocsSdkEN() {
         </table>
       </div>
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.2.0 · published</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.0 · API guide</span></h2>
+      <p><code>precheckIssuerTransfer</code> checks issuer evidence against the Sepolia registry. Its read-only result never authorizes a transfer.</p>
       <p>For direct contract interaction, use the On-Chain SDK with the GitHub Packages registry described above. Read-only <code>eth_call</code> queries do not themselves require a transaction fee. A view invoked inside a state-changing transaction still consumes gas within that transaction.</p>
 
       <h3>Installation</h3>
