@@ -21,7 +21,7 @@ const nextConfig = {
     // Only CI can temporarily override via NEXT_TS_IGNORE_BUILD_ERRORS env var
     ignoreBuildErrors: process.env.NEXT_TS_IGNORE_BUILD_ERRORS === 'true',
   },
-  webpack: (config, { isServer, webpack }) => {
+  webpack: (config, { isServer, dev, webpack }) => {
     // The HTML and its initial metrics are one observation. Only the server
     // reads the generated file. Keeping it out of client chunks prevents
     // timestamp-only builds from retiring a shared script during navigation.
@@ -32,6 +32,20 @@ const nextConfig = {
           path.resolve(__dirname, 'i18n/metrics.browser.ts')
         )
       );
+      // The layout and the page both validate the same public snapshot. Keep
+      // their browser implementation in one content-hashed production chunk.
+      const groups = config.optimization?.splitChunks?.cacheGroups;
+      if (!dev && groups) {
+        groups.publicMetrics = {
+          test: /[\\/](?:lib[\\/]public-metrics\.mjs|i18n[\\/]metrics\.browser\.ts)$/,
+          chunks: 'all',
+          minChunks: 2,
+          priority: 40,
+          enforce: true,
+          reuseExistingChunk: true,
+          name: 'public-metrics',
+        };
+      }
     }
     config.resolve.alias = {
       ...config.resolve.alias,

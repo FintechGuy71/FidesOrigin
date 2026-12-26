@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 import sample from './public-stats.json';
+import { siteMetrics } from '../../i18n/metrics.generated';
 
 test('homepage counts verified identifiers once and reverts to the list on expiry', async ({ page }) => {
+  expect('riskUnion' in siteMetrics && siteMetrics.riskUnion != null).toBe(false);
   const now = Date.now();
   await page.clock.install({ time: new Date(now) });
   const stats = {
