@@ -271,40 +271,58 @@ class Ethereum(unittest.TestCase):
     def test_state_read_is_atomic_when_secondary_disagrees(self):
         from contextlib import closing
 
-        from eth_abi import encode
-
-        from chain import evidence, init_chain, insert_event, verify_states
+        from chain import (
+            MULTICALL,
+            PUBLIC,
+            SECOND,
+            evidence,
+            init_chain,
+            insert_event,
+            verify_states,
+        )
+        from eth_abi import decode, encode
 
         with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
             init_chain(db)
             with db:
                 insert_event(db, decode_log(LOG))
+                insert_event(db, dict(decode_log(LOG), address="0x" + "f" * 40, idx=11))
                 db.execute(
                     "INSERT INTO windows VALUES(?,?,?,?)",
                     (26687698, 26687699, HASH, "2026-12-22T18:21:11Z"),
                 )
-            secondary = [False]
+            secondary = [True, False]
+            visited = []
 
             def read(node, method, params):
                 if method == "eth_getBlockByNumber":
                     return {"hash": HASH}
-                if params[0]["to"] == LOG["address"]:
-                    self.assertEqual(params[0]["data"], "0xe47d6060" + LOG["data"][2:])
-                    return "0x" + encode(["bool"], secondary).hex()
+                self.assertEqual(params[0]["to"], MULTICALL)
+                self.assertEqual(params[1], hex(26687699))
+                (calls,) = decode(
+                    ["(address,bool,bytes)[]"], bytes.fromhex(params[0]["data"][10:])
+                )
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0][2].hex(), "e47d6060" + LOG["data"][2:])
+                visited.append(node)
+                values = [True, True] if node == PUBLIC else secondary
                 return (
                     "0x"
                     + encode(
-                        ["(bool,bytes)[]"], [[(True, encode(["bool"], [True]))]]
+                        ["(bool,bytes)[]"],
+                        [[(True, encode(["bool"], [v])) for v in values]],
                     ).hex()
                 )
 
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "independent state"):
                 verify_states(db, read)
             self.assertEqual(evidence(db)["statuses"], [])
-            secondary[0] = True
-            self.assertEqual(verify_states(db, read), 1)
+            secondary[1] = True
+            self.assertEqual(verify_states(db, read), 2)
             self.assertTrue(evidence(db)["statuses"][0]["restricted"])
             self.assertEqual(verify_states(db, read), 0)
+            self.assertEqual(verify_states(db, read, force=True), 2)
+            self.assertEqual(visited, [PUBLIC, SECOND] * 3)
 
     def test_verified_backscan_prioritizes_downtime_and_rejects_a_missing_known_event(
         self,

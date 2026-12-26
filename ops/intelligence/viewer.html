@@ -159,6 +159,7 @@ footer{text-align:center;color:var(--sub);font-size:12px;padding:24px}
   <div class="notice">只读快照，仅供参考，不提供交易授权。未命中不代表安全，发行方限制与官方列名分别核实，合约身份不保证安全。</div>
   <noscript>请启用 JavaScript 以在本机查询快照。</noscript>
   <div class="notice warn" id="freshness" hidden role="status"></div>
+  <div class="notice" id="issuerStatus" hidden role="status"></div>
   <div class="layout" hidden>
     <section class="panel" id="search">
       <h2>查询证据</h2>
@@ -229,14 +230,18 @@ const mainnet = 'eip155:1';
 const bucket = new Map();
 function group(chain, address) {
   const key = chain + '/' + address;
-  if (!bucket.has(key)) bucket.set(key, {key, chain, address, facts:[], events:[], states:[]});
+  if (!bucket.has(key)) bucket.set(key, {key, chain, address, facts:[], events:[], states:[], labels:[]});
   return bucket.get(key);
 }
 const source = name => data.sources.find(s => s.name === name);
+let formal = null;
+const activeLabels = () => !!formal && !data.stale && Date.now()<formal.expiresAt;
 function fresh(name) {
   const s = source(name);
   const age = Date.now() - Date.parse(s?.checked);
-  return !data.stale && s?.ok === true && age >= -300000 && age <= (name === 'ethereum' ? 2 : 48)*3600000;
+  // Verified releases share the gateway's cutoff. Older exports lack that deadline.
+  return !data.stale && s?.ok === true && age >= -300000 &&
+    (name==='ethereum' ? activeLabels() || age<=2*3600000 : age<=48*3600000);
 }
 function history(g) {
   const items = [];
@@ -275,6 +280,7 @@ let watches = new Map(), saveError='';
 function fingerprint(g) {
   if(!g) return '[]';
   const values=[
+    ...(activeLabels()?g.labels.map(label=>[label.asset,label.tx,label.idx]):[]),
     ...g.events.map(e=>[e.asset,e.tx,e.idx,e.kind]),
     ...g.states.map(s=>[s.asset,s.restricted]),
     ...g.facts.map(f=>[f.source,f.label,f.entity,f.asset,f.ref,f.since,f.until,f.details])
@@ -341,6 +347,8 @@ function card(g) {
   top.append(button(watching?'取消观察':'加入观察',()=>setWatch(g.key,!watching),watching?'watching':''));
   row.append(top);
   const tags = el('div',null,'row tags');
+  if(activeLabels()) for(const label of g.labels)
+    tags.append(el('span',label.asset+' · 正式限制标签 · 需复核','tag warn'));
   for(const asset of new Set([...g.events,...g.states].map(e=>e.asset))) {
     const state=status(g,asset);
     tags.append(el('span',state,'tag '+(/ · (受限|冲突)/.test(state)?'warn':'')));
@@ -355,6 +363,14 @@ function card(g) {
   details.append(el('summary','查看证据与时间线'));
   details.addEventListener('toggle',()=>{
     if (!details.open || details.children.length>1) return;
+    if(activeLabels()) for(const label of g.labels) {
+      const record=el('div',null,'record');
+      record.append(el('b','Ethereum · '+label.asset+' · ISSUER_RESTRICTED · REVIEW'),
+        el('div','发行方限制 · 区块 '+format(label.block)+' / 日志 '+label.idx+' · 状态回读 #'+label.state_block),
+        el('div','交易 '+label.tx),el('div','Sepolia 注册表 '+formal.contract),
+        el('div','已核对快照根 '+formal.root));
+      details.append(record);
+    }
     for (const item of history(g)) {
       const record=el('div',null,'record');
       record.append(el('b',item.title),el('time',time(item.at)+' UTC'));
@@ -374,9 +390,11 @@ function searchable(g) {
 }
 function scoped(g) {
   if (!type && !asset.value) return g;
-  const matches=f=>!asset.value || f.asset===asset.value;
-  const events=!type || type==='event';
+  const matches=f=>(!asset.value || f.asset===asset.value) &&
+    (type!=='label' || (activeLabels() && g.labels.some(row=>row.asset===f.asset)));
+  const events=!type || type==='event' || type==='label';
   return {...g, search:null, facts:g.facts.filter(f=>matches(f) && (!type || type===classify(f))),
+    labels:events?g.labels.filter(matches):[],
     events:events?g.events.filter(matches):[], states:events?g.states.filter(matches):[]};
 }
 // Full identifiers must never fall through to substring matches on a different field.
@@ -461,6 +479,11 @@ function overview(){
   }
   const stale=data.sources.filter(s=>!fresh(s.name)).map(s=>names[s.name]||s.name);
   const warning=byId('freshness');
+  const verified=byId('issuerStatus');
+  verified.hidden=!data.issuer_labels;
+  verified.textContent=activeLabels()?
+    'Ethereum 主网 · 正式限制标签 '+format(formal.rows.length)+' 条，涉及 '+format(byType('label'))+' 个地址。仅针对对应资产，需人工复核。':
+    '主网发行方限制标签已过期或未经确认，暂不可用。';
   warning.hidden=!stale.length;
   warning.textContent=data.stale?'快照已过期，仅供历史查阅。请刷新获取最近快照。':
     stale.length?'来源过期或未核实 · '+stale.join('、')+'。请查看来源检查时间，刷新获取最近快照。':'';
@@ -492,17 +515,23 @@ function overview(){
   if (source('trust')) body.append(el('p','TrustSniffer · CC BY 4.0（已筛选和整理）。历史线索只供复核，不参与限制判定。'),
     el('code','https://trustsniffer.com/usdt-freeze-tracker'),el('code','https://creativecommons.org/licenses/by/4.0/'));
 }
-function init(snapshot){
+function init(snapshot,verified=null){
   data=snapshot;
+  formal=verified;
   for(const f of data.facts) group(f.chain,f.address).facts.push(f);
   for(const e of data.events) group(mainnet,e.address).events.push(e);
   for(const s of data.statuses||[]) group(mainnet,s.address).states.push(s);
+  if(activeLabels()) {
+    categories.label='正式限制标签';
+    for(const label of formal.rows) group(mainnet,label.address).labels.push(label);
+  }
   groups=Array.from(bucket.values());
   for(const g of groups) {
     g.events.sort((a,b)=>b.block-a.block || b.idx-a.idx);
     g.states.sort((a,b)=>b.block-a.block);
     g.assets=new Set([...g.facts,...g.events,...g.states].map(f=>f.asset).filter(Boolean));
     g.types=new Set(g.facts.map(classify));
+    if(g.labels.length) g.types.add('label');
     if(g.events.length || g.states.length) g.types.add('event');
     g.search=searchable(g);
   }
@@ -527,14 +556,21 @@ function init(snapshot){
   render();
   document.querySelector('.layout').hidden=false;
   window.addEventListener('storage',()=>{readWatch(); drawWatch(); render();});
-  const freshness=()=>[data.stale,...data.sources.map(s=>fresh(s.name))].join();
+  const freshness=()=>[data.stale,activeLabels(),...data.sources.map(s=>fresh(s.name))].join();
   let previous=freshness();
   function checkFreshness(){
     if (data.expiresAt && Date.now()>data.expiresAt) data.stale=true;
+    if(formal && !activeLabels()){
+      formal=null;
+      drawWatch();
+      byId('types').querySelector('[value="label"]')?.remove();
+      if(type==='label'){ type=''; page=0; }
+    }
     const next=freshness();
     if (next!==previous) { previous=next; overview(); render(); }
   }
   setInterval(checkFreshness,60000);
+  if(formal) setTimeout(checkFreshness,Math.max(formal.expiresAt-Date.now(),0));
   window.addEventListener('pageshow',checkFreshness);
   document.addEventListener('visibilitychange',checkFreshness);
 }

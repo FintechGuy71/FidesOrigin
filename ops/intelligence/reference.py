@@ -6,12 +6,15 @@ import json
 import os
 import sys
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
+from anchor import inspect_anchor
 from audit import audit
 from backfill import ReceiptCache
 from chain import init_chain
 from distribution import check, sha, validate, verify_bytes
+from issuer import project
 from run import _assemble, exclusive, sync
 from store import connect, encode
 
@@ -88,6 +91,24 @@ def package(directory, root, run_id):
         data = _assemble(db)
     data["generated"] = report["generated"]
     data["sources"] = report["sources"]
+    # Only the validated release (never a local watch list or user query) can
+    # propose a root. A new commitment is pending until two readers finalize it.
+    try:
+        summary, labels = project(data)
+    except ValueError:
+        # Independent evidence remains useful even when promotion is unavailable.
+        # An omitted label set never requests an empty commitment.
+        summary, due = None, False
+        report["steps"].append(
+            {"name": "issuer_labels", "ok": False, "error": "ineligible evidence"}
+        )
+    else:
+        summary["anchor"], due = inspect_anchor(summary, datetime.now(UTC))
+        data.update(issuer_labels=summary, labels=labels)
+        if not summary["anchor"] and not due:
+            report["steps"].append(
+                {"name": "issuer_labels", "ok": False, "error": "settlement unverified"}
+            )
     check(len(encode(data).encode()) <= 32 * 1024 * 1024, "viewer capacity exceeded")
     doc = {
         key: report[key]
@@ -99,6 +120,10 @@ def package(directory, root, run_id):
         audit=checks,
         checkpoint={},
         transaction_authorized=False,
+        issuer_labels=summary,
+        issuer_probe=labels[0] if summary and labels else None,
+        anchor_due=due,
+        dual_state_reads=True,
     )
     for target, prefix, raw in (
         (doc, "evidence", compressed(data)),
@@ -115,6 +140,8 @@ def package(directory, root, run_id):
             {
                 "generated": doc["generated"],
                 "steps": doc["steps"],
+                "issuer_labels": summary,
+                "anchor_due": due,
                 "size": doc["size"],
                 "audit": checks,
                 "coverage": doc["coverage"],
@@ -130,7 +157,12 @@ def build(directory, refresh=False):
     root = directory / "workspace"
     thaw(root, raw)
     with exclusive(root), closing(connect(root)) as db:
-        report = sync(db, root, force=refresh)
+        report = sync(
+            db,
+            root,
+            force=refresh,
+            recheck_all_states=prior.get("dual_state_reads") is not True,
+        )
         print(encode(report["steps"]), flush=True)
         package(directory, root, os.environ["GITHUB_RUN_ID"])
 

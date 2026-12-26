@@ -1,7 +1,7 @@
 'use client';
 
 import { StudioImage } from '@/components/art/StudioImage';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useHydrationReady } from '@/lib/useHydrationReady';
 import type { Dict } from '@/i18n/dictionaries/en';
 import type { Locale } from '@/i18n/locales';
@@ -14,6 +14,11 @@ import {
   SEPOLIA_CHAIN_ID,
   SUBGRAPH_URL as defaultSubgraph,
 } from '@/lib/deployment';
+
+// Keep the proof verifier out of the shared home-page bundle.
+const IssuerLookup = lazy(() =>
+  import('@/components/IssuerLabels').then(({ IssuerLookup }) => ({ default: IssuerLookup }))
+);
 
 const AC_CSS = `
 .ac-hero { padding: 140px 0 60px; text-align: center; }
@@ -382,6 +387,9 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
             </div>
           )}
 
+          <Suspense fallback={null}>
+            <IssuerLookup lang={lang} />
+          </Suspense>
           <div
             className="compliance-panel"
             id="compliance-panel"

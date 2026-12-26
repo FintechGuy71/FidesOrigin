@@ -43,6 +43,74 @@ test('download once per visit, then search and acknowledge evidence locally', as
   await expect(page.locator('#results')).toContainText('USDT · 已解除');
 });
 
+test('verified asset labels and their event traces stay local and expire independently', async ({
+  page,
+}) => {
+  const current = snapshot(
+    'restricted',
+    [{ asset: 'USDT', address, block: 140, restricted: true, at: new Date().toISOString() }],
+    true
+  );
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(request.url()));
+  await page.clock.install({ time: new Date(current.manifest.generated) });
+  await mockIntelligence(page, current);
+  await page.goto('/intelligence');
+  await expect(page.locator('#issuerStatus')).toContainText('正式限制标签 1 条，涉及 1 个地址');
+  const category = page.getByRole('button', { name: '正式限制标签' });
+  await category.click();
+  await page.getByRole('searchbox').fill(address);
+  const result = page.locator('#results article');
+  await expect(result).toContainText('USDT · 正式限制标签 · 需复核');
+  await result.locator('summary').click();
+  await expect(result).toContainText('ISSUER_RESTRICTED');
+  await expect(result).toContainText(tx);
+  await expect(result).toContainText('Sepolia 注册表');
+  await page.clock.setSystemTime(Date.parse(current.manifest.generated) + 11 * 60000);
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+  );
+  await expect(page.locator('#issuerStatus')).toContainText('暂不可用');
+  await expect(category).toHaveCount(0);
+  await expect(result).not.toContainText('正式限制标签');
+  expect(requests).toHaveLength(3);
+});
+
+test('watch detects promotion, ignores renewal and uses the verified label deadline', async ({
+  page,
+}) => {
+  const generated = new Date().toISOString();
+  const statuses = [{ asset: 'USDT', address, block: 140, restricted: true, at: generated }];
+  const release = (minutes: number, pending = false) =>
+    snapshot('restricted', statuses, true, { generated, minutes, pending });
+  const current = release(160, true);
+  await page.clock.install({ time: new Date(generated) });
+  await mockIntelligence(page, current);
+  await page.goto('/intelligence');
+  await page.getByRole('button', { name: '加入观察' }).click();
+  const watch = page.locator('#watchBody');
+  await expect(watch).not.toContainText('有变化');
+  Object.assign(current, release(160));
+  await page.reload();
+  await expect(watch).toContainText('有变化');
+  await watch.getByRole('button', { name: '标为已读' }).click();
+  Object.assign(current, release(165));
+  await page.clock.setSystemTime(Date.parse(generated) + 140 * 60000);
+  await page.reload();
+  const result = page.locator('#results article');
+  await expect(result).toContainText('USDT · 正式限制标签');
+  await expect(result).toContainText('USDT · 受限');
+  await expect(result).not.toContainText('未知');
+  await expect(watch).not.toContainText('有变化');
+  await page.clock.setSystemTime(Date.parse(generated) + 166 * 60000);
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+  );
+  await expect(result).toContainText('USDT · 未知');
+  await expect(result).not.toContainText('正式限制标签');
+  await expect(watch).toContainText('有变化');
+});
+
 test('expired snapshots cannot imply a current issuer restriction, even after tab restore', async ({
   page,
 }) => {
@@ -104,6 +172,59 @@ test('a release change during download refreshes the manifest once', async ({ pa
   await page.goto('/intelligence');
   await expect(page.locator('#results')).toContainText('USDT · 已解除', { timeout: 1500 });
   expect(manifests).toBe(2);
+});
+
+test('users explicitly request and verify an issuer proof from the mainnet counts', async ({
+  page,
+}) => {
+  const statuses = [
+    { asset: 'USDT', address, block: 140, restricted: true, at: new Date().toISOString() },
+  ];
+  const { manifest } = snapshot('restricted', statuses, true);
+  const evidence = { asset: 'USDT', address, tx, block: 125, idx: 1 };
+  const requests: string[] = [];
+  await page.route('**' + endpoint + '*', (route) => {
+    const { search } = new URL(route.request().url());
+    if (!search)
+      return route.fulfill({
+        json: {
+          ...manifest,
+          totals: { ...manifest.totals, chain_addresses: 1 },
+          audit: { verified_facts: 1, events: 1 },
+        },
+      });
+    requests.push(search);
+    return route.fulfill({
+      json: {
+        ...manifest,
+        address,
+        chain: 'eip155:1',
+        statuses,
+        events: [{ ...evidence, kind: 'restricted' }],
+        labels: [
+          { ...evidence, state_block: 140, proof: [], code: 'ISSUER_RESTRICTED', action: 'REVIEW' },
+        ],
+      },
+    });
+  });
+  await page.goto('/cn/verification#intelligence-method');
+  const panel = page.locator('#issuer-labels');
+  await expect(panel.locator('dd')).toHaveText(['1', '0', '1', '1']);
+  await panel.getByRole('link', { name: /查询发行方标签/ }).click();
+  const lookup = page.locator('#issuer-restrictions');
+  const input = lookup.getByRole('searchbox');
+  await expect(input).toBeVisible();
+  await page.locator('.ac-search input').fill(address);
+  await expect(input).toHaveValue('');
+  await input.fill(address);
+  expect(requests).toHaveLength(0);
+  await lookup.getByRole('button').click();
+  await expect(lookup).toContainText('USDT · 发行方限制');
+  await expect(lookup.getByRole('link', { name: /查看限制交易/ })).toHaveAttribute(
+    'href',
+    'https://etherscan.io/tx/' + tx
+  );
+  expect(requests).toEqual(['?chain=eip155%3A1&address=' + address]);
 });
 
 test('localized address checks offer a visible entry point without forwarding user input', async ({

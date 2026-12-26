@@ -18,9 +18,13 @@ on:
       - '.github/workflows/intelligence.yml'
   pull_request:
     paths:
+      - 'apps/contracts/contracts/IssuerRestrictionRoot.sol'
+      - 'data-sync/scripts/issuer-anchor.cjs'
+      - 'data-sync/test/issuer-anchor.test.js'
       - 'ops/intelligence/**'
       - '.github/workflows/intelligence.yml'
       - 'apps/api/lib/public/intelligence.js'
+      - 'apps/api/lib/public/issuer-labels.js'
       - 'apps/web/app/intelligence/**'
 
 permissions:
@@ -60,6 +64,9 @@ jobs:
         run: python -B reference.py "$RUNNER_TEMP/reference" --refresh
 
   release:
+    outputs:
+      required: ${{ steps.publish.outputs.required }}
+      proposal: ${{ steps.publish.outputs.proposal }}
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
@@ -108,6 +115,7 @@ jobs:
         continue-on-error: true
         run: python -I -S verify_online.py "$RUNNER_TEMP/reference"
       - name: Publish verified assets and rotate only the data pointers
+        id: publish
         if: steps.cadence.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,6 +125,73 @@ jobs:
         env:
           READBACK: ${{ steps.online.outcome }}
         run: |
-          jq '{generated,run_id,totals,coverage,audit,steps}' "$RUNNER_TEMP/reference/new.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq '{generated,run_id,totals,coverage,audit,steps,issuer_labels,anchor_due}' "$RUNNER_TEMP/reference/new.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -e 'all(.steps[]; .ok == true)' "$RUNNER_TEMP/reference/new.json"
           test "$READBACK" != failure
+
+  # No pull request, manual dispatch, rerun, or user-supplied transaction data.
+  # Keep the signing key out of checkout, setup, builds and all data parsers.
+  issuer-anchor:
+    needs: release
+    if: >-
+      needs.release.result == 'success' && needs.release.outputs.required == 'true' &&
+      github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      (github.event_name == 'push' || github.event_name == 'schedule' ||
+       (github.event_name == 'repository_dispatch' && github.event.action == 'intelligence-wake'))
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: fidesorigin-daily-sanctions-sync
+      cancel-in-progress: false
+      queue: max
+    defaults:
+      run:
+        working-directory: .
+    env:
+      ISSUER_PROPOSAL: ${{ needs.release.outputs.proposal }}
+      WAKE_ACTION: ${{ github.event.action }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            data-sync
+            ops/intelligence
+            apps/contracts/contracts
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Prepare writer lock
+        id: redis
+        run: node scripts/redis-runner.cjs start
+      - name: Require a verified loopback service
+        env:
+          REDIS_PORT: ${{ steps.redis.outputs.port }}
+          REDIS_CONTAINER: ${{ steps.redis.outputs.container }}
+        run: |
+          [[ "$REDIS_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$REDIS_PORT" =~ ^[1-9][0-9]{3,4}$ ]] && (( REDIS_PORT >= 1024 && REDIS_PORT <= 65535 ))
+      - name: Verify release context, artifact, balance, nonce and two public simulations
+        run: |
+          (cd data-sync && npm ci --ignore-scripts --no-audit --omit=dev)
+          node --test data-sync/test/issuer-anchor.test.js
+          node data-sync/scripts/issuer-anchor.cjs --check
+      - name: Commit only this verified root on Sepolia
+        if: github.run_attempt == '1' && github.ref == 'refs/heads/main'
+        timeout-minutes: 4
+        env:
+          REDIS_URL: redis://127.0.0.1:${{ steps.redis.outputs.port }}
+          CHAIN_WRITE_REDIS_REQUIRED: ${{ vars.CHAIN_WRITE_REDIS_REQUIRED || 'false' }}
+          CHAIN_WRITE_REDIS_URL: ${{ secrets.CHAIN_WRITE_REDIS_URL }}
+          SEPOLIA_SIGNER: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+        run: node data-sync/scripts/issuer-anchor.cjs --submit
+      - name: Stop the isolated Redis lock service
+        if: always() && steps.redis.outputs.container != ''
+        env:
+          REDIS_RUNNER_ID: ${{ steps.redis.outputs.container }}
+        run: node scripts/redis-runner.cjs stop

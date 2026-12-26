@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import re
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -21,12 +23,63 @@ def read(url, limit=131072):
         return raw
 
 
+def verify_issuer(expected):
+    summary = expected.get("issuer_labels")
+    if not summary or not summary["anchor"] or not summary["active"]:
+        return
+    now = datetime.now(UTC)
+    if now >= min(
+        datetime.fromisoformat(summary["expires_at"]),
+        datetime.fromisoformat(summary["anchor"]["valid_until"]),
+    ):
+        return
+    # The only input is a previously published issuer event, never a visitor query.
+    probe = expected["issuer_probe"]
+    address = probe["address"]
+    if not re.fullmatch("0x[0-9a-f]{40}", address):
+        raise ValueError("invalid public sample")
+    result = json.loads(read(API + "?chain=eip155:1&address=" + address))
+    if (
+        result.get("transaction_authorized") is not False
+        or result.get("chain") != "eip155:1"
+        or result.get("stale") is not False
+        or result.get("sha256") != expected["sha256"]
+        or result.get("issuer_labels") != summary
+    ):
+        raise ValueError("wrong issuer lookup scope")
+    for row in result["labels"]:
+        if not all(row.get(k) == probe[k] for k in ("asset", "address", "tx", "idx")):
+            continue
+        if row["code"] != "ISSUER_RESTRICTED" or row["action"] != "REVIEW":
+            raise ValueError("wrong issuer action")
+        digest = hashlib.sha256(
+            b"\x00FidesOrigin:issuer:v1:eip155:1:"
+            + row["asset"].encode("ascii")
+            + bytes.fromhex(address[2:])
+            + bytes.fromhex(row["tx"][2:])
+            + row["idx"].to_bytes(4, "big")
+        ).digest()
+        for sibling in row["proof"]:
+            if not re.fullmatch("0x[0-9a-f]{64}", sibling):
+                raise ValueError("invalid proof node")
+            lo, hi = sorted((digest, bytes.fromhex(sibling[2:])))
+            digest = hashlib.sha256(b"\x01" + lo + hi).digest()
+        if "0x" + digest.hex() == summary["root"]:
+            return
+    raise ValueError("missing verified issuer label")
+
+
 def verify(expected, full):
     version = expected["sha256"]
     for endpoint in (API, WEB):
         manifest = json.loads(read(endpoint))
-        if manifest["sha256"] != version or manifest["totals"] != expected["totals"]:
+        if (
+            manifest["sha256"] != version
+            or manifest["totals"] != expected["totals"]
+            or manifest.get("issuer_labels") != expected.get("issuer_labels")
+        ):
             raise ValueError("production differs from the published reference")
+    verify_issuer(expected)
     if full:
         if b"/api/v1/public/intelligence" not in read(SITE + "/intelligence"):
             raise ValueError("site missing the evidence reader")

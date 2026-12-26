@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from eth_abi import decode as abi_decode
 from eth_abi import encode as abi_encode
 from eth_utils import keccak
-
 from net import MissingRPCResult, PrunedHistory
 from store import encode, mark_ok, now
 
@@ -315,26 +314,22 @@ def _read_states(read, pairs, height):
     payload = bytes.fromhex("82ad56cb") + abi_encode(
         ["(address,bool,bytes)[]"], [calls]
     )
-    raw = read(
-        PUBLIC,
-        "eth_call",
-        [{"to": MULTICALL, "data": "0x" + payload.hex()}, hex(height)],
-    )
+    params = [{"to": MULTICALL, "data": "0x" + payload.hex()}, hex(height)]
+    raw = read(PUBLIC, "eth_call", params)
     (results,) = abi_decode(["(bool,bytes)[]"], bytes.fromhex(raw.removeprefix("0x")))
     require(
         len(results) == len(pairs)
         and all(ok and len(data) == 32 for ok, data in results),
         "incomplete issuer state response",
     )
-    target, _, message = calls[0]
-    sample = read(
-        SECOND, "eth_call", [{"to": target, "data": "0x" + message.hex()}, hex(height)]
-    )
-    require(sample == "0x" + results[0][1].hex(), "independent state read disagrees")
+    # Both nodes execute every call at the same finalized height. A disagreement
+    # anywhere in the ABI response invalidates the whole refresh before commit.
+    peer = read(SECOND, "eth_call", params)
+    require(peer == raw, "independent state read disagrees")
     return [abi_decode(["bool"], data)[0] for _, data in results]
 
 
-def verify_states(db, read):
+def verify_states(db, read, force=False):
     # Query public issuer subjects only. No watchlists or private query addresses leave this machine.
     info = evidence(db)
     window = db.execute("SELECT * FROM windows ORDER BY hi DESC LIMIT 1").fetchone()
@@ -347,8 +342,11 @@ def verify_states(db, read):
             (e["asset"], e["address"])
             for e in info["events"]
             if e["address"] != ZERO_ADDRESS
-            and prior.get((e["asset"], e["address"]), 0)
-            < max(e["block"], lower, height - 6800)
+            and (
+                force
+                or prior.get((e["asset"], e["address"]), 0)
+                < max(e["block"], lower, height - 6800)
+            )
         }
     )
     if not pairs:
