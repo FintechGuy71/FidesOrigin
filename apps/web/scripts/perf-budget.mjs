@@ -43,12 +43,15 @@ for (const poster of posters) {
 
 let cssSize = 0, jsSize = 0, imgSize = 0, fontSize = 0, posterSize = 0;
 const missing = [];
+const metricsChunks = [];
 for (const ref of refs) {
   // HTML 中的动态路由 chunk 会 URL 编码方括号，磁盘文件名则是字面量。
   const decodedRef = decodeURIComponent(ref.replace(/^\//, ""));
   const fp = path.join(OUT, decodedRef);
   if (!existsSync(fp)) { missing.push(ref); continue; }
-  const size = gz(readFileSync(fp));
+  const content = readFileSync(fp);
+  const size = gz(content);
+  if (ref.endsWith(".js") && content.includes("evm-address-union-v1")) metricsChunks.push(ref);
   if (ref.endsWith(".css")) cssSize += size;
   else if (ref.endsWith(".js")) jsSize += size;
   else if (/\.(?:woff2?|ttf|otf)$/.test(ref)) fontSize += size;
@@ -65,6 +68,10 @@ const rows = [
 ];
 
 let fail = 0;
+if (metricsChunks.length !== 1) {
+  fail++;
+  console.error("FAIL 首页应只加载一份去重统计模块", metricsChunks);
+}
 console.log("FidesOrigin 性能预算检查（out/ 静态产物）\n");
 for (const [name, size, budget] of rows) {
   const ok = size <= budget;

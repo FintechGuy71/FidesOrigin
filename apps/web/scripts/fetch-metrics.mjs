@@ -84,8 +84,11 @@ async function fetchOnchainProfileCount() {
 }
 
 function render(metrics) {
+  // Static documents can outlive root rotation and removals. Only current
+  // observations and their short session cache should carry the issuer union.
+  const daily = { ...metrics, riskUnion: null };
   return `/* ⚠ 由 scripts/fetch-metrics.mjs 生成。Sepolia 筛查地址及链上档案快照，历史地址另列。 */
-export const siteMetrics = ${JSON.stringify(metrics, null, 2)} as const;
+export const siteMetrics = ${JSON.stringify(daily, null, 2)} as const;
 `;
 }
 
@@ -113,10 +116,10 @@ async function main() {
   } catch (error) {
     if (previous) {
       console.warn(`[fetch-metrics] ${error.message} — keeping validated snapshot from ${previous.generatedAt}`);
-      return;
+    } else {
+      console.warn(`[fetch-metrics] ${error.message} — no verified snapshot available`);
     }
-    snapshot = unavailableMetrics;
-    console.warn(`[fetch-metrics] ${error.message} — no verified snapshot available`);
+    snapshot = previous ?? unavailableMetrics;
   }
   writeFileSync(OUT, render(snapshot), "utf8");
 }
