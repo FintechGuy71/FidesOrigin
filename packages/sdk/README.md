@@ -1,13 +1,13 @@
 # @fintechguy71/fidesorigin-sdk
 
-Version 0.4.0 adds scoped HTTP screening, decision digest checks and per-item batch errors. The SDK provides read-only screening results. Every screening decision has `transaction_authorized: false`.
+Version 0.5.0 adds verified Ethereum issuer evidence to single and batch screening, including React batch flags. The SDK provides read-only screening results. Every screening decision has `transaction_authorized: false`.
 
 ## Install from GitHub Packages
 
-Use Node.js 22 and an account with read access to the package. Set `@fintechguy71:registry=https://npm.pkg.github.com` in your package manager configuration and authenticate with GitHub Packages. After this version is published, install it with your project's React 18 or 19 peer dependency.
+Use Node.js 22 and an account with read access to the package. Set `@fintechguy71:registry=https://npm.pkg.github.com` in your package manager configuration and authenticate with GitHub Packages. Install it with your project's React 18 or 19 peer dependency.
 
 ```sh
-pnpm add @fintechguy71/fidesorigin-sdk@0.4.0 react@19
+pnpm add @fintechguy71/fidesorigin-sdk@0.5.0 react@19
 ```
 
 ## Screen an address
@@ -47,9 +47,9 @@ The client checks the requested chain, asset, address and operation against the 
 - `action` is the policy recommendation. Even `allow` leaves execution to the asset contract. `isSafe(risk)` rechecks the decision and its expiry on every call. It also requires a known low-risk profile with positive confidence. Legacy profiles, level strings and unsigned data without a matching decision digest return false.
 - `verifyScreeningDigest(decision)` recomputes the backend's screening.v1 SHA-256 over canonical JSON, including nulls and additional wire fields. It returns false for absent, changed or unsupported data. An unsigned digest cannot authenticate the server, prove the underlying records or establish freshness.
 
-## Ethereum issuer restrictions in this checkout
+## Ethereum issuer restrictions
 
-The source build exposes `issuer_screening` on raw single and batch rows and `issuerScreening` on the convenience results. These typed additions are pending a package release. A screen with `chain: 'ethereum'` and no asset checks both USDC and USDT. An explicit Ethereum token contract limits coverage to that token. Native assets, other contracts and other chains receive no issuer assessment.
+Version 0.5.0 exposes `issuer_screening` on raw single and batch rows and `issuerScreening` on the convenience results. A screen with `chain: 'ethereum'` and no asset checks both USDC and USDT. An explicit Ethereum token contract limits coverage to that token. Native assets, other contracts and other chains receive no issuer assessment.
 
 On a match the gateway applies a score floor of 75 once. Keep the returned score and any stricter block. The original decision ID and digest, asset names, archive hash, root and deadlines are in `screening.issuer`. The SDK checks the scope, expiry and membership proof against the HTTP response and compares each token's latest restriction or release with the recorded contract state. Verify the root independently against the current Sepolia anchor before relying on a proof. A `no_match` means no active label in the covered snapshot. An `unavailable` result requires review. Neither grants transfer permission.
 

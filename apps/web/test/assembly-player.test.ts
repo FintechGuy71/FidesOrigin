@@ -61,11 +61,53 @@ describe('assembly playback recovery', () => {
     const { film, player, play } = stalledFilm();
     film.loop = true;
     film.currentTime = 4.8;
+    film.dispatchEvent(new Event('timeupdate'));
     await vi.advanceTimersByTimeAsync(750);
+    film.currentTime = 0;
+    film.dispatchEvent(new Event('seeking'));
     film.currentTime = 0.55;
     await vi.advanceTimersByTimeAsync(750);
     expect(fetch).not.toHaveBeenCalled();
     expect(play).toHaveBeenCalledTimes(1);
+    player.dispose();
+  });
+
+  it('finishes a loop from the last frame when WebKit seeks back halfway through', async () => {
+    const fetch = vi.fn(
+      async () => new Response('movie', { headers: { 'content-type': 'video/mp4' } })
+    );
+    vi.stubGlobal('fetch', fetch);
+    const { film, player, play } = stalledFilm();
+    film.loop = true;
+    film.currentTime = 2.45;
+    film.dispatchEvent(new Event('timeupdate'));
+    film.currentTime = 0;
+    film.dispatchEvent(new Event('seeking'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(film.src).toBe('blob:test-clip');
+    expect(film.currentTime).toBeCloseTo(2.45);
+    film.dispatchEvent(new Event('playing'));
+    film.currentTime = 0;
+    film.dispatchEvent(new Event('seeking'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(2);
+    player.dispose();
+  });
+
+  it('ignores a late loop seek after the user pauses mid-clip', () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { film, player, show } = stalledFilm();
+    film.loop = true;
+    film.currentTime = 2.45;
+    film.dispatchEvent(new Event('timeupdate'));
+    player.pause();
+    film.currentTime = 0;
+    film.dispatchEvent(new Event('seeking'));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(show).toHaveBeenLastCalledWith('paused');
     player.dispose();
   });
 

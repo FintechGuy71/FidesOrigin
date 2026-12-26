@@ -135,6 +135,7 @@ jobs:
     needs: release
     if: >-
       always() && needs.release.outputs.monitor == 'true' &&
+      (needs.release.result != 'success' || needs.release.outputs.required != 'true') &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
       (github.event_name == 'push' || github.event_name == 'schedule' ||

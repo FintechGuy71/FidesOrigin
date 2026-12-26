@@ -152,8 +152,7 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
   // WebKit can stop advancing even with the entire clip buffered. Recover
   // once per format. Healthy players stream directly, including those that
   // only accept HTTP media. Cancellation invalidates all pending callbacks.
-  async function recover() {
-    const position = film.currentTime;
+  async function recover(position = film.currentTime) {
     const url = film.src;
     stopWork();
     const controller = new AbortController();
@@ -253,6 +252,13 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
   const failed = () => {
     if (film.error && !recovery) nextFormat();
   };
+  const seeking = () => {
+    if (!active || recovery || buffered || !playing || !film.loop || film.paused) return;
+    // Linux WebKit can seek to zero halfway through a streamed loop.
+    // Finish from the last good frame using the same one-shot stall recovery.
+    if (film.currentTime < 0.1 && lastPlayingTime > 1 && lastPlayingTime < film.duration - 1)
+      void recover(lastPlayingTime);
+  };
   const interrupted = () => {
     if (!active || recovery || !film.paused || film.ended || film.error) return;
     // WebKit on Windows can emit pause just before OR after the loop seek
@@ -263,6 +269,7 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
   };
   film.addEventListener('playing', started);
   film.addEventListener('timeupdate', progressed);
+  film.addEventListener('seeking', seeking);
   film.addEventListener('pause', interrupted);
   film.addEventListener('waiting', watch);
   film.addEventListener('canplaythrough', watch);
@@ -277,6 +284,7 @@ export function assemblyPlayer(film: HTMLVideoElement, show: (state: AssemblySta
       disposed = true;
       film.removeEventListener('playing', started);
       film.removeEventListener('timeupdate', progressed);
+      film.removeEventListener('seeking', seeking);
       film.removeEventListener('pause', interrupted);
       film.removeEventListener('waiting', watch);
       film.removeEventListener('canplaythrough', watch);

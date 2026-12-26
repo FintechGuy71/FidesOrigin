@@ -268,10 +268,11 @@ for (const locale of ['en', 'cn', 'tw', 'jp']) {
   if (sepolia.diamond.diamond !== sepolia.current.ComplianceEngine || !docs.includes('ComplianceEngine (Diamond)') || !docs.includes('Diamond (EIP-2535)') || docs.includes('<td>ComplianceEngine (Proxy)</td>')) failures.push(`docs ${locale}: ComplianceEngine Diamond metadata is not aligned`);
   if ((docs.match(/className="docs-table docs-contract-table"/g) || []).length !== 1 || (docs.match(/data-label=/g) || []).length !== 18) failures.push(`docs ${locale}: responsive deployment cards need one table and eighteen localized cell labels`);
   if (!docs.includes(`v${deploymentRegistry.version}`) || docs.includes('<h3>RiskRegistryV2</h3>') || !docs.includes('<h3>RiskRegistry</h3>')) failures.push(`docs ${locale}: deployment generation or architecture label is stale`);
-  const candidate = { en: 'published', cn: '已发布', tw: '已發布', jp: '公開版' }[locale];
-  if (!sdk.includes(`REST SDK v${restPackage.version} · ${candidate}</span></h1>`)
-      || !sdk.includes(`<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v${onchainPackage.version} · ${candidate}</span></h2>`)) {
-    failures.push(`SDK ${locale}: package version or candidate label is not source-aligned`);
+  const guide = { en: 'API guide', cn: '接口指南', tw: '介面指南', jp: 'API ガイド' }[locale];
+  if (!sdk.includes('<code>issuerScreening</code>') || !sdk.includes('<code>precheckIssuerTransfer</code>')
+      || !sdk.includes(`REST SDK v${restPackage.version} · ${guide}</span></h1>`)
+      || !sdk.includes(`<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v${onchainPackage.version} · ${guide}</span></h2>`)) {
+    failures.push(`SDK ${locale}: package version or issuer guide is not source-aligned`);
   }
   if (!sdk.includes(guardTargetBoundaries[locale]) || sdk.includes('riskOracle:') || !sdk.includes('const allowedOrFlagged =') || !sdk.includes('not a transaction simulation') && !sdk.includes('这不是交易模拟') && !sdk.includes('這不是交易模擬') && !sdk.includes('トランザクションシミュレーションではありません')) failures.push(`SDK ${locale}: Guard routing, deployment, or read-only result boundary missing`);
   if (!sdk.includes('enum Decision &#123; ALLOW = 0, BLOCK = 1, FLAG = 2, HOLD = 3 &#125;') || !sdk.includes('interface TransferValidation &#123;') || sdk.includes('interface TransferValidationResult') || sdk.includes('wouldSucceed:')) failures.push(`SDK ${locale}: on-chain return types do not match the source package`);

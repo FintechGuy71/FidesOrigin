@@ -26,9 +26,17 @@ assert.equal(JSON.parse(readFileSync(`node_modules/${name}/package.json`, 'utf8'
 const onChain = name.endsWith('/on-chain-sdk');
 const entry = onChain ? 'verifyPilotEvidence' : 'verifyScreeningDigest';
 for (const sdk of [require(name), await import(name)]) assert.equal(typeof sdk[entry], 'function');
-if (!onChain) {
+if (onChain) {
+  for (const sdk of [require(name), await import(name)]) {
+    assert.equal(typeof sdk.FidesOriginSDK.prototype.getIssuerRestriction, 'function');
+    assert.equal(typeof sdk.FidesOriginSDK.prototype.precheckIssuerTransfer, 'function');
+  }
+  require.resolve('./node_modules/' + name + '/scripts/verify-issuer.mjs');
+} else {
+  assert.equal(require(name).fides.version, version);
   for (const m of [require(name + '/react'), await import(name + '/react')]) {
     assert.equal(typeof m.useRiskCheck, 'function');
+    assert.equal(typeof m.useBatchRiskCheck, 'function');
   }
 }
 console.log('Verified package from the registry:', name, version);

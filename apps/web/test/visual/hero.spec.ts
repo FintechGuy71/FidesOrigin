@@ -129,6 +129,25 @@ test("the assembly loops in view without a play prompt or losing the example lin
   await expect(hero.getByRole("button", { name: "Pause" })).toBeVisible();
 });
 
+test("the assembly server returns just the media bytes requested on a loop seek", async ({ request }) => {
+  for (const format of ["mp4", "webm"]) {
+    const url = "/studio/mechanism." + format;
+    const full = await request.get(url);
+    expect(full.status()).toBe(200);
+    expect(full.headers()["accept-ranges"]).toBe("bytes");
+    const movie = await full.body();
+    const offset = movie.length - 16;
+    const range = (bytes: string) => request.get(url, { headers: { Range: "bytes=" + bytes } });
+    const tail = await range(offset + "-");
+    expect(tail.status()).toBe(206);
+    expect(tail.headers()["content-range"]).toBe(`bytes ${offset}-${movie.length - 1}/${movie.length}`);
+    expect(await tail.body()).toEqual(movie.subarray(offset));
+    expect(await (await range("2-5")).body()).toEqual(movie.subarray(2, 6));
+    expect(await (await range("-8")).body()).toEqual(movie.subarray(-8));
+    expect((await range(movie.length + "-")).status()).toBe(416);
+  }
+});
+
 test("the callouts wait for the artwork to enter a short viewport", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 320 });
   await page.emulateMedia({ reducedMotion: "no-preference" });

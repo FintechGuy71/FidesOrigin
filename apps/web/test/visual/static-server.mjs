@@ -118,6 +118,26 @@ createServer(async (req, res) => {
     const data = await readFile(file);
     const extension = pathname === '/intelligence' ? '.html' : extname(file);
     const headers = { "content-type": MIME[extension] || "application/octet-stream" };
+    // WebKit seeks back into the movie on each loop. Match the production
+    // server's single-range response so the decoder receives the correct offset.
+    if (headers["content-type"].startsWith("video/")) {
+      headers["accept-ranges"] = "bytes";
+      const range = /^bytes=(\d*)-(\d*)$/i.exec(req.headers.range ?? "");
+      if (req.method === "GET" && range && (range[1] || range[2])) {
+        const [, start, end] = range;
+        const size = data.length;
+        const first = start ? Number(start) : Math.max(0, size - Number(end));
+        const last = start && end ? Math.min(Number(end), size - 1) : size - 1;
+        if (first > last) {
+          res.writeHead(416, { ...headers, "content-range": `bytes */${size}` });
+          return res.end();
+        }
+        headers["content-range"] = `bytes ${first}-${last}/${size}`;
+        headers["content-length"] = last - first + 1;
+        res.writeHead(206, headers);
+        return res.end(data.subarray(first, last + 1));
+      }
+    }
     if (extension === ".zip") {
       const rule = deployment.headers.find(entry => entry.source === pathname);
       const disposition = rule?.headers.find(h => h.key.toLowerCase() === "content-disposition");

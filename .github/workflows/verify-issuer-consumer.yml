@@ -1,0 +1,61 @@
+name: Verify installed issuer SDKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      inventory:
+        type: boolean
+        default: false
+        description: Only report existing registry versions before signing
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  consumer:
+    if: github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Read package metadata and install the exact releases in an empty consumer
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+          INVENTORY: ${{ inputs.inventory }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/consumer.XXXXXXXX")"
+          echo "CONSUMER=$work" >> "$GITHUB_ENV"
+          cp scripts/verify-issuer-consumer.mjs "$work/"
+          HTTP="$(jq -er '.version' packages/sdk/package.json)"
+          CHAIN="$(jq -er '.version' packages/on-chain-sdk/package.json)"
+          echo "HTTP_VERSION=$HTTP" >> "$GITHUB_ENV"
+          echo "CHAIN_VERSION=$CHAIN" >> "$GITHUB_ENV"
+          cd "$work"
+          printf '%s\n' '{"private":true}' > package.json
+          printf '%s\n' '@fintechguy71:registry=https://npm.pkg.github.com' \
+            '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > .npmrc
+          for pkg in fidesorigin-sdk on-chain-sdk; do
+            npm view "@fintechguy71/$pkg" name versions dist.unpackedSize --json
+          done
+          if [ "$INVENTORY" = true ]; then exit 0; fi
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund --prefer-online \
+            "@fintechguy71/fidesorigin-sdk@$HTTP" "@fintechguy71/on-chain-sdk@$CHAIN" react@19
+      - name: Confirm decisions, current chain proofs and website using registry code
+        if: inputs.inventory != true
+        run: |
+          cd "$CONSUMER"
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if ./node_modules/.bin/fides-verify-issuer --application | tee issuer-readback.json &&
+              node verify-issuer-consumer.mjs; then exit 0; fi
+            if [ "$attempt" != 3 ]; then sleep 30; fi
+          done
+          exit 1
