@@ -18,16 +18,22 @@ class ReceiptCache:
         )
         self.last = 0.0
 
+    def lookup(self, tx):
+        row = self.db.execute(
+            "SELECT payload FROM receipts WHERE tx=?", (tx,)
+        ).fetchone()
+        if row:
+            receipt = json.loads(row[0])
+            if all(e["at"] for e in receipt_events(receipt, tx)):
+                return receipt
+        return None
+
     def fetch(self, group):
         result = {}
         for tx in group:
-            row = self.db.execute(
-                "SELECT payload FROM receipts WHERE tx=?", (tx,)
-            ).fetchone()
-            if row:
-                receipt = json.loads(row[0])
-                if all(e["at"] for e in receipt_events(receipt, tx)):
-                    result[tx] = receipt
+            receipt = self.lookup(tx)
+            if receipt is not None:
+                result[tx] = receipt
         missing = [tx for tx in group if tx not in result]
         if missing:
             time.sleep(max(0, 1 - (time.monotonic() - self.last)))

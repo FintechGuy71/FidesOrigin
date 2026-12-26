@@ -6,6 +6,22 @@ from net import get, rpc
 
 
 class NetworkPolicy(unittest.TestCase):
+    def test_only_explicit_rpc_null_allows_archive_fallback(self):
+        from net import MissingRPCResult, _rpc
+
+        with patch("net._read") as wire:
+            for payload, error in [
+                (b'{"jsonrpc":"2.0","id":1,"result":null}', MissingRPCResult),
+                (b'{"jsonrpc":"2.0","id":1}', ValueError),
+                (b'{"jsonrpc":"2.0","id":2,"result":null}', ValueError),
+                (b'{"jsonrpc":"2.0","id":2,"error":{"code":4444}}', ValueError),
+                (b'{"jsonrpc":"2.0","id":1,"error":{"code":-1}}', ValueError),
+            ]:
+                wire.return_value = (payload, {})
+                with self.assertRaises(error) as raised:
+                    _rpc("https://rpc.flashbots.net", "eth_getLogs", [])
+                self.assertIs(type(raised.exception), error)
+
     def test_temporary_upstream_failures_retry_only_bounded_public_reads(self):
         address = "https://api.github.com"
         for status, headers, attempts in (

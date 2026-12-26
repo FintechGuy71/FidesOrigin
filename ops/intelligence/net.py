@@ -99,6 +99,10 @@ def get(url, *, method="GET", max_bytes=16777216, redirects=False):
         return _read(url, SITES, method, max_bytes, redirects=redirects)
 
 
+class MissingRPCResult(LookupError):
+    """A well-formed RPC response explicitly returned null."""
+
+
 class PrunedHistory(ValueError):
     """An archive peer could not serve the range. Preserve the previous cursor."""
 
@@ -121,16 +125,23 @@ def _rpc(url, method, params):
     ).encode()
     data, _ = _read(url, NODES, "POST", 12 * 1024 * 1024, body)
     obj = json.loads(data)
-    if method == "eth_getLogs" and (obj.get("error") or {}).get("code") == 4444:
-        raise PrunedHistory("old blocks pruned")
-    if obj.get("id") == 1 and "error" not in obj and obj.get("result") is None:
-        raise LookupError("RPC temporarily unavailable")
     if (
-        obj.get("id") != 1
+        not isinstance(obj, dict)
+        or type(obj.get("id")) is not int
+        or obj.get("id") != 1
         or obj.get("jsonrpc") != "2.0"
-        or "error" in obj
-        or obj.get("result") is None
     ):
+        raise ValueError("invalid RPC envelope for " + method)
+    if (
+        method in ("eth_getLogs", "eth_getTransactionReceipt")
+        and "result" not in obj
+        and isinstance(obj.get("error"), dict)
+        and obj["error"].get("code") == 4444
+    ):
+        raise PrunedHistory("old blocks pruned")
+    if "error" not in obj and "result" in obj and obj["result"] is None:
+        raise MissingRPCResult("RPC temporarily unavailable")
+    if "error" in obj or obj.get("result") is None:
         raise ValueError("missing or invalid RPC result for " + method)
     return obj["result"]
 
