@@ -31,6 +31,72 @@ RCPT = {
 
 
 class Ethereum(unittest.TestCase):
+    def test_archive_null_logs_and_header_use_secondary_with_verified_receipt(self):
+        from contextlib import closing
+
+        from chain import HISTORICAL, SECOND, evidence, fill_history, init_chain
+        from net import MissingRPCResult
+
+        def read(node, method, args):
+            if method == "eth_chainId":
+                return "0x1"
+            if node == HISTORICAL:
+                raise MissingRPCResult()
+            self.assertEqual(node, SECOND)
+            if method == "eth_getLogs":
+                return [LOG]
+            self.assertEqual(method, "eth_getBlockByNumber")
+            return {"hash": HASH, "number": args[0], "timestamp": LOG["blockTimestamp"]}
+
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            init_chain(db)
+            with db:
+                db.execute(
+                    "INSERT INTO windows VALUES(?,?,?,?)",
+                    (26687700, 26688000, HASH, "a"),
+                )
+            bad = dict(RCPT, logs=[dict(LOG, data="0x" + "0" * 24 + "a" * 40)])
+            with self.assertRaisesRegex(ValueError, "receipt contradicts"):
+                fill_history(db, read, 1, lambda tx: bad)
+            self.assertEqual(evidence(db)["coverage"]["start"], 26687700)
+            self.assertEqual(fill_history(db, read, 1, lambda tx: RCPT), 100)
+            self.assertEqual(evidence(db)["coverage"]["start"], 26687600)
+
+    def test_pruned_logs_need_an_independent_receipt_even_with_missing_rpc(self):
+        from contextlib import closing
+
+        from chain import HISTORICAL, PUBLIC, SECOND, evidence, fill_history, init_chain
+        from net import MissingRPCResult, PrunedHistory
+
+        def read(node, method, args):
+            if method == "eth_chainId":
+                return "0x1"
+            if method == "eth_getLogs":
+                if node == HISTORICAL:
+                    raise PrunedHistory()
+                self.assertEqual(node, SECOND)
+                return [LOG]
+            if method == "eth_getTransactionReceipt":
+                self.assertNotEqual(node, SECOND)
+                if node == PUBLIC or not available:
+                    raise MissingRPCResult()
+                return RCPT
+            return {"hash": HASH, "number": args[0], "timestamp": LOG["blockTimestamp"]}
+
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            init_chain(db)
+            with db:
+                db.execute(
+                    "INSERT INTO windows VALUES(?,?,?,?)",
+                    (26687700, 26688000, HASH, "a"),
+                )
+            available = False
+            with self.assertRaises(MissingRPCResult):
+                fill_history(db, read, 1)
+            self.assertEqual(evidence(db)["coverage"]["start"], 26687700)
+            available = True
+            self.assertEqual(fill_history(db, read, 1), 100)
+
     def test_pruned_history_keeps_verified_usdt_destruction_at_zero_address(self):
         from contextlib import closing
 
@@ -205,8 +271,9 @@ class Ethereum(unittest.TestCase):
     def test_state_read_is_atomic_when_secondary_disagrees(self):
         from contextlib import closing
 
-        from chain import evidence, init_chain, insert_event, verify_states
         from eth_abi import encode
+
+        from chain import evidence, init_chain, insert_event, verify_states
 
         with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
             init_chain(db)

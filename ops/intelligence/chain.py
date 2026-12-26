@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 from eth_abi import decode as abi_decode
 from eth_abi import encode as abi_encode
 from eth_utils import keccak
-from net import PrunedHistory
+
+from net import MissingRPCResult, PrunedHistory
 from store import encode, mark_ok, now
 
 PUBLIC = "https://ethereum-rpc.publicnode.com"
@@ -211,7 +212,24 @@ def anchored_head(read, clock):
     return h, first["hash"], iso(t)
 
 
-def read_range(read, node, start, end):
+def _independent_receipt(read, node, tx, cached_receipt):
+    # ReceiptCache comes from PUBLIC. Never pair it with that same node's logs.
+    if node != PUBLIC and cached_receipt:
+        saved = cached_receipt(tx)
+        if saved is not None:
+            return saved
+    peer = SECOND if node == PUBLIC else PUBLIC
+    try:
+        return read(peer, "eth_getTransactionReceipt", [tx])
+    except (PrunedHistory, MissingRPCResult):
+        if node == HISTORICAL:
+            return read(SECOND, "eth_getTransactionReceipt", [tx])
+        if node == SECOND:
+            return read(HISTORICAL, "eth_getTransactionReceipt", [tx])
+        raise
+
+
+def read_range(read, node, start, end, cached_receipt=None):
     logs = read(
         node,
         "eth_getLogs",
@@ -237,13 +255,7 @@ def read_range(read, node, start, end):
     checked = {}
     for tx, idx in results:
         if tx not in checked:
-            peer = SECOND if node == PUBLIC else PUBLIC
-            try:
-                receipt = read(peer, "eth_getTransactionReceipt", [tx])
-            except (ValueError, LookupError):
-                if node != HISTORICAL:
-                    raise
-                receipt = read(SECOND, "eth_getTransactionReceipt", [tx])
+            receipt = _independent_receipt(read, node, tx, cached_receipt)
             checked[tx] = receipt_events(receipt, tx)
         for verified in checked[tx]:
             key = verified["tx"], verified["idx"]
@@ -360,8 +372,19 @@ def verify_states(db, read):
 HISTORICAL = "https://rpc.flashbots.net"
 
 
-def fill_history(db, read, budget):
+def fill_history(db, read, budget, cached_receipt=None):
     """Close downtime gaps before extending contiguous history. Commit one window at a time."""
+
+    def archive(node, method, args):
+        try:
+            return read(node, method, args)
+        except MissingRPCResult:
+            if method == "eth_getLogs" and node == HISTORICAL:
+                raise PrunedHistory("archive logs unavailable") from None
+            if method == "eth_getBlockByNumber":
+                return read(SECOND if node == HISTORICAL else HISTORICAL, method, args)
+            raise
+
     spans = evidence(db)["coverage"]["segments"]
     if not spans:
         return 0
@@ -374,10 +397,10 @@ def fill_history(db, read, budget):
             break
         start = max(lower, end - 1999)
         try:
-            rows = read_range(read, HISTORICAL, start, end)
+            rows = read_range(archive, HISTORICAL, start, end, cached_receipt)
         except PrunedHistory:
             start = max(lower, end - 99)
-            rows = read_range(read, SECOND, start, end)
+            rows = read_range(archive, SECOND, start, end, cached_receipt)
         found = {(r["tx"], r["idx"]) for r in rows}
         known = set(
             map(
@@ -389,7 +412,7 @@ def fill_history(db, read, budget):
             )
         )
         require(known <= found, "range missed a previously verified receipt")
-        header = read(HISTORICAL, "eth_getBlockByNumber", [hex(end), False])
+        header = archive(HISTORICAL, "eth_getBlockByNumber", [hex(end), False])
         require(
             number(header["number"]) == end and full_hash(header["hash"]),
             "invalid archive anchor",

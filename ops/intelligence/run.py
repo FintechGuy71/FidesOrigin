@@ -203,7 +203,12 @@ def sync(db, root, force=False):
         if receipts_step["pending"] or checks["mismatch"]:
             receipts_step["ok"] = False
         steps.append(receipts_step)
-        steps.append(_stage("historical_blocks", lambda: fill_history(db, rpc, 12)))
+
+        def extend_archive():
+            with closing(ReceiptCache(root)) as cache:
+                return fill_history(db, rpc, 12, cache.lookup)
+
+        steps.append(_stage("historical_blocks", extend_archive))
         states_step = _stage("states", lambda: verify_states(db, rpc))
         steps.append(states_step)
         if not states_step["ok"]:
