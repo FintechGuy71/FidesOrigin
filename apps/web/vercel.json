@@ -17,6 +17,10 @@
   ],
   "headers": [
     {
+      "source": "/intelligence",
+      "headers": [{ "key": "Content-Type", "value": "text/html; charset=utf-8" }]
+    },
+    {
       "source": "/evidence/v3.3.5/fidesorigin-evidence-public.zip",
       "headers": [
         {

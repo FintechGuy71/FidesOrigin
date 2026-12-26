@@ -97,6 +97,10 @@ export function parsePublicStats(data) {
 const fmt = value => count(value).toLocaleString('en-US');
 
 export function formatMetrics(data, profiles) {
+  return { ...formatScreeningMetrics(data), onchainProfiles: fmt(profiles) };
+}
+
+export function formatScreeningMetrics(data) {
   const stats = parsePublicStats(data);
   return {
     methodology: stats.methodology,
@@ -126,7 +130,6 @@ export function formatMetrics(data, profiles) {
     },
     evidenceAt: stats.evidence_at,
     expiresAt: stats.expires_at,
-    onchainProfiles: fmt(profiles),
     txMonitored: fmt(stats.monitored_transactions),
     alertsToday: fmt(stats.blocked_today),
     generatedAt: stats.generated_at,

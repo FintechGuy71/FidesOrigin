@@ -3,6 +3,7 @@
 const { sendError } = require('../../_lib/utils');
 
 const handlers = {
+  intelligence: require('../../../lib/public/intelligence'),
   stats: require('../../../lib/public/stats'),
   'risk-check': require('../../../lib/public/risk-check'),
   'risk-observation': require('../../../lib/public/risk-check'),

@@ -60,6 +60,9 @@ test("studio examples connect each localized decision to its inputs and rule", a
 });
 
 test("feed counts are dated and keep phishing separate from the sanctions tree", async ({ page, request }) => {
+  // This test covers the historical fallback. The live source labels use the active release.
+  await page.clock.setFixedTime(new Date("2030-01-01T00:00:00Z"));
+  await page.route("**/api/v1/public/stats*", route => route.abort());
   const link = "/studio/feed-snapshot.json";
   const snapshot = await (await request.get(link)).json();
   const proof = await (await request.get("/studio/merkle-proof.json")).json();

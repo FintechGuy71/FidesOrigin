@@ -283,6 +283,15 @@ export default function AddressCheck({ dict, lang }: { dict: D; lang: Locale }) 
             <span>{dict.titleAccent}</span>
           </h1>
           <p className="lead">{dict.lead}</p>
+          {/* The standalone viewer has no Next client route or RSC response. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a
+            className="col-span-full mt-4 inline-block py-2 underline underline-offset-4"
+            href="/intelligence"
+            hrefLang="zh-CN"
+          >
+            {dict.intelligenceLink}
+          </a>
         </div>
       </section>
 

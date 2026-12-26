@@ -97,6 +97,7 @@ const cn: Dict = {
     tierLabel: '风险等级',
     sourceLabel: '来源',
     sourcesLabel: '部分数据源',
+    intelligenceLink: '打开链上情报台，查看证据并在本机观察地址',
     tagsLabel: '标签',
     invalidAddress: '无效地址',
     checking: '查询中...',

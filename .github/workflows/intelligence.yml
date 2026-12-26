@@ -1,0 +1,106 @@
+name: Public intelligence
+
+on:
+  schedule:
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: Recheck all five public sources
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'ops/intelligence/**'
+      - '.github/workflows/intelligence.yml'
+  pull_request:
+    paths:
+      - 'ops/intelligence/**'
+      - '.github/workflows/intelligence.yml'
+      - 'apps/api/lib/public/intelligence.js'
+      - 'apps/web/app/intelligence/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-intelligence-${{ github.event.pull_request.number || 'production' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: ops/intelligence
+
+jobs:
+  tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Restore a public checkpoint for the integration test
+        if: github.event.pull_request.head.repo.full_name == 'FintechGuy71/FidesOrigin'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/reference"
+          python -I -S distribution.py restore "$RUNNER_TEMP/reference"
+      - run: 'python -m pip install --only-binary=:all: --require-hashes -r requirements-linux.txt'
+      - run: python -B -m unittest discover -s .
+      - name: Verify a real incremental build without publishing
+        if: github.event.pull_request.head.repo.full_name == 'FintechGuy71/FidesOrigin'
+        run: python -B reference.py "$RUNNER_TEMP/reference" --refresh
+
+  release:
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/intelligence
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Restore public evidence from the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/reference"
+          python -I -S distribution.py restore "$RUNNER_TEMP/reference"
+      - name: Test and build the reference package without release credentials
+        env:
+          REFRESH: ${{ inputs.refresh || github.event_name == 'push' }}
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-linux.txt
+          python -B -m unittest discover -s .
+          args=()
+          if [[ "$REFRESH" == true ]]; then args+=(--refresh); fi
+          python -B reference.py "$RUNNER_TEMP/reference" "${args[@]}"
+      - name: Verify the previous version has reached both production domains
+        id: online
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: python -I -S verify_online.py "$RUNNER_TEMP/reference"
+      - name: Publish verified assets and rotate only the data pointers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I -S distribution.py publish "$RUNNER_TEMP/reference"
+      - name: Record coverage and surface degraded sources
+        env:
+          READBACK: ${{ steps.online.outcome }}
+        run: |
+          jq '{generated,run_id,totals,coverage,audit,steps}' "$RUNNER_TEMP/reference/new.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e 'all(.steps[]; .ok == true)' "$RUNNER_TEMP/reference/new.json"
+          test "$READBACK" != failure

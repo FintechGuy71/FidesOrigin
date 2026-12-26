@@ -8,6 +8,7 @@ import snapshot from "../../public/studio/feed-snapshot.json";
 import reserve from "../../public/studio/reserve-example.json";
 import witness from "../../public/studio/merkle-proof.json";
 import { StudioImage } from "./StudioImage";
+import { FeedCount, FeedHeading, FeedMetrics } from "./FeedMetrics";
 import { receiptUrl, rootUpdate, shortHash } from "./auditEvidence";
 
 // Coordinates belong to the 600 × 450 camera frame, independent of locale and DPR.
@@ -253,7 +254,7 @@ export type Subject = keyof typeof studies | keyof typeof groups;
 
 export { StudioImage };
 
-type NoteProps = { title: string; detail?: string; href?: string | null; kind?: string; right?: boolean; color?: string };
+type NoteProps = { title: string; detail?: string; href?: string | null; kind?: React.ReactNode; right?: boolean; color?: string };
 
 function Note({ title, detail, href, kind, right = false, color }: NoteProps) {
   const Label = href ? "a" : "div";
@@ -295,14 +296,14 @@ function GroupStudy({ subject, lang, priority }: { subject: keyof typeof groups;
   const label = (index: number) => {
     const address = subject === "about-trust" ? addresses[index] : null;
     return <Note title={titles[index]} color={colors[index]} right={index % 2 === 1}
-      kind={address ? roles[lang][index] : `${inputs[lang][index]} · ${feedCounts[index]}`}
+      kind={address ? roles[lang][index] : <>{inputs[lang][index]} · <FeedCount index={index} fallback={feedCounts[index]} /></>}
       detail={address ? abbreviateAddress(address) : undefined} href={address ? etherscanAddress(address) : undefined} />;
   };
   return (
     <div className="studio-key">
       <div className="studio-summary">
         {subject === "signals"
-          ? <a href="/studio/feed-snapshot.json">{summary[lang]} <span aria-hidden="true">↗</span></a>
+          ? <FeedHeading lang={lang} fallback={summary[lang]} />
           : summary[lang]}
       </div>
       <div className="studio-pair">{label(0)}{label(1)}</div>
@@ -350,7 +351,8 @@ export function StudioPlate({ subject, lang, priority = false, compact = false }
   }
   if (compact) return <div className="fio-plate"><StudioImage subject={subject} priority={priority} compact /></div>;
   if (subject === "signals" || subject === "about-trust") {
-    return <div className="fio-plate"><GroupStudy subject={subject} lang={lang} priority={priority} /></div>;
+    const group = <GroupStudy subject={subject} lang={lang} priority={priority} />;
+    return <div className="fio-plate">{subject === "signals" ? <FeedMetrics>{group}</FeedMetrics> : group}</div>;
   }
   const { notes, links, anchors: [first, last] }: Study = studies[subject];
   const [title, detail, result, explanation] = notes[lang];

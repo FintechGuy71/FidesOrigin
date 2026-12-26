@@ -98,6 +98,7 @@ const en = {
     tierLabel: 'Risk Tier',
     sourceLabel: 'Source',
     sourcesLabel: 'Selected feeds',
+    intelligenceLink: 'Explore on-chain evidence and watch addresses locally (Simplified Chinese)',
     tagsLabel: 'Tags',
     invalidAddress: 'Invalid Address',
     checking: 'Checking...',

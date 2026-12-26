@@ -87,7 +87,7 @@ test("visual: footer-en", async ({ page }) => {
   await expect(page).toHaveScreenshot("footer-en.png");
 });
 
-test("behavior: metrics retain an honest cached snapshot on API failure", async ({ page }) => {
+test("behavior: metrics retain cached screening counts while profiles stay live", async ({ page }) => {
   await stabilize(page);
   await page.unroute("**/api/v1/public/stats*");
   await page.route("**/api/v1/public/stats*", route => route.fulfill({
@@ -102,7 +102,13 @@ test("behavior: metrics retain an honest cached snapshot on API failure", async 
      重写 metrics.generated.ts，库每增长一条记录，硬编码的 "5,348" 就会让所有 PR 的
      visual 必挂（本 PR 遇到的就是 5348 → 5349）。 */
   await expect(page.locator("[data-risk-total]")).toHaveText(siteMetrics.riskAddresses);
-  await expect(page.getByText(siteMetrics.onchainProfiles, { exact: true })).toBeVisible();
+  await expect(page.locator('[data-profiles-status="live"]')).toHaveCount(1);
+  await expect(page.getByText("145", { exact: true }).first()).toBeVisible();
+  await page.unroute("**/api/v1/public/onchain-profiles*");
+  await page.route("**/api/v1/public/onchain-profiles*", route => route.abort());
+  await page.reload();
+  await expect(page.locator('[data-metrics-status="cached"][data-profiles-status="cached"]')).toHaveCount(1);
+  await expect(page.getByText(siteMetrics.onchainProfiles, { exact: true }).first()).toBeVisible();
 });
 
 test("behavior: contact validates and submits exactly once", async ({ page }) => {

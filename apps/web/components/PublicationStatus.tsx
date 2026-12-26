@@ -24,12 +24,19 @@ export default function PublicationStatus({ metrics, d, className }: {
       role="status"
       aria-live="polite"
       data-metrics-status={metrics.status}
+      data-profiles-status={metrics.profilesStatus}
       data-release-status={metrics.releaseStatus}
       data-generated-at={metrics.generatedAt}
     >
+      {metrics.status === "cached" && metrics.profilesStatus === "live" && (
+        <span>{d.metrics[0].label}</span>
+      )}
       <span>{label}</span>
       <EvidenceTime value={metrics.evidenceAt} />
       {metrics.releaseStatus === "expired" && <strong>{d.metricsExpired}</strong>}
+      {metrics.status === "live" && metrics.profilesStatus !== "live" && (
+        <span>{d.metrics[1].label} · {metrics.profilesStatus === "cached" ? d.metricsCached : d.metricsSnapshot}</span>
+      )}
     </div>
   );
 }

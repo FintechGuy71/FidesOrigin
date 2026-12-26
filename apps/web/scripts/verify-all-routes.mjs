@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import stats from "../test/visual/public-stats.json" with { type: "json" };
 import screeningTotals from "../test/visual/protocol-stats.json" with { type: "json" };
+import { mockIntelligence } from "../test/visual/chain-intelligence-fixture.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -27,11 +28,12 @@ function walk(directory) {
   });
 }
 
-const htmlFiles = walk(out).filter(file => file.endsWith(".html"));
+const htmlFiles = walk(out).filter(file => file.endsWith(".html") || file === path.join(out, "intelligence"));
 const requestedRoutes = new Set((process.env.ROUTE_FILTER || "").split(",").map(value => value.trim()).filter(Boolean).map(value => value.startsWith("/") ? value : `/${value}`));
 const routes = htmlFiles.map(file => {
   const relative = path.relative(out, file).replaceAll("\\", "/");
   if (relative === "index.html") return "/";
+  if (relative === "intelligence") return "/intelligence";
   if (relative.endsWith("/index.html")) return `/${relative.slice(0, -"index.html".length)}`;
   return `/${relative.slice(0, -".html".length)}`;
 }).sort().filter(route => !requestedRoutes.size || requestedRoutes.has(route));
@@ -49,6 +51,7 @@ const dashboardStats = {
 };
 
 async function mockNetwork(page) {
+  await mockIntelligence(page);
   await page.route("**/api/v1/public/stats*", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...stats, generated_at: new Date().toISOString() }) }));
   await page.route("**/api/v1/auth/me", route => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
   await page.route("**/api/v1/dashboard/stats", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ stats: dashboardStats }) }));

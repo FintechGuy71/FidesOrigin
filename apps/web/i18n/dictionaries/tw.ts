@@ -97,6 +97,7 @@ const tw: Dict = {
     tierLabel: '風險等級',
     sourceLabel: '來源',
     sourcesLabel: '部分資料來源',
+    intelligenceLink: '開啟鏈上情報台，查閱證據並在本機追蹤地址（簡體中文）',
     tagsLabel: '標籤',
     invalidAddress: '無效地址',
     checking: '查詢中...',

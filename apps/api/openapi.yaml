@@ -13,6 +13,7 @@ info:
     reshapes pagination, POST /v1/risk/batch-check combines error lists, and
     GET /v1/public/risk-check translates built-in risk factor descriptions.
     GET /v1/public/stats validates and returns only the documented aggregates.
+    GET /v1/public/intelligence reads published evidence independently of screening.
 
     Base URL note: use the dedicated API hostname for integrations. The
     serverless functions live under /api/**, and apps/api/vercel.json rewrites
@@ -39,6 +40,8 @@ tags:
     description: Risk rule CRUD, backed by PostgreSQL through the backend.
   - name: Public Statistics
     description: Keyless aggregate counters for the marketing site.
+  - name: Public Evidence
+    description: Read-only snapshots with source, coverage and audit information.
   - name: Authentication
     description: Admin session login / refresh / me / logout (httpOnly cookies).
   - name: Contact
@@ -383,6 +386,69 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/public/intelligence:
+    get:
+      summary: Read the current evidence manifest, download a snapshot or look up an address
+      description: |
+        Omit all parameters for the manifest. Supply format=gzip and its sha256 for
+        the raw gzip file, or chain and address together for a scoped JSON lookup.
+        These modes are mutually exclusive. Each IP has a shared limit of 20 requests
+        per minute across all three modes at the gateway.
+
+        The stale flag indicates that generation was more than three hours ago.
+        Always check individual sources and coverage for gaps. Only eip155:1 has
+        issuer events and states. Historical facts can include a withdrawal date.
+        No result authorizes a transaction or changes a screening decision.
+        Address queries reach the gateway in the URL and are served with no-store.
+        To keep addresses local, download the file and filter it on the client.
+      operationId: getPublicIntelligence
+      tags: [Public Evidence]
+      security: []
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [gzip] }
+        - name: sha256
+          in: query
+          schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+        - name: chain
+          in: query
+          description: Use evm only for records with no determined EVM network.
+          schema: { type: string, pattern: '^(eip155:[1-9][0-9]{0,31}|evm|bitcoin|tron)$' }
+        - name: address
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Manifest, scoped evidence or a gzip file of at most 3,950,000 bytes.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/EvidenceManifest'
+                  - $ref: '#/components/schemas/EvidenceLookup'
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+                description: Verify sha256 on the raw bytes before gzip decompression.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          description: The requested snapshot differs from the gateway manifest. Refresh the manifest.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -1660,6 +1726,46 @@ components:
         total:
           type: integer
           description: Number of events returned (at most 20).
+
+    EvidenceMetadata:
+      type: object
+      required: [generated, stale, sha256, coverage, sources, audit, transaction_authorized]
+      properties:
+        generated: { type: string, format: date-time }
+        stale: { type: boolean }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        coverage: { type: object }
+        sources: { type: array, items: { type: object } }
+        audit: { type: object }
+        transaction_authorized: { type: boolean, enum: [false] }
+
+    EvidenceManifest:
+      allOf:
+        - $ref: '#/components/schemas/EvidenceMetadata'
+        - type: object
+          required: [schema, file, size, totals, run_id]
+          properties:
+            schema: { type: integer, enum: [1] }
+            file: { type: string, pattern: '^evidence-[0-9a-f]{64}\.json\.gz$' }
+            size: { type: integer, minimum: 1, maximum: 3950000 }
+            totals: { type: object }
+            steps: { type: array, items: { type: object } }
+            run_id:
+              oneOf:
+                - { type: string, minLength: 1 }
+                - { type: integer, minimum: 1 }
+
+    EvidenceLookup:
+      allOf:
+        - $ref: '#/components/schemas/EvidenceMetadata'
+        - type: object
+          required: [chain, address, facts, events, statuses]
+          properties:
+            chain: { type: string }
+            address: { type: string }
+            facts: { type: array, items: { type: object } }
+            events: { type: array, items: { type: object } }
+            statuses: { type: array, items: { type: object } }
 
     PublicStats:
       type: object
