@@ -79,7 +79,18 @@ async def test_union_intersects_the_verified_daily_set_without_exposing_members(
     assert stats["risk_addresses_total"] == 2
     assert stats["risk_union"]["total"] == 3
     assert stats["risk_union"]["overlap"] == 2
-    assert HIT not in str(stats)
+    # The fixture's 32-byte commitment begins with the same 20 bytes as HIT.
+    # Reject full account values anywhere in the response, including nested keys.
+    import json
+
+    assert set(stats["risk_union"]) == {
+        "methodology", "total", "screening", "issuer_addresses", "issuer_labels",
+        "overlap", "issuer_root", "issuer_block", "issuer_generated_at", "expires_at",
+    }
+    assert stats["risk_union"]["issuer_root"] == index.root
+    payload = json.dumps(stats).lower()
+    for address in index.accounts:
+        assert json.dumps(address) not in payload
     empty: dict[str, str] = {}
     for opts in (empty, headers):
         fallback = (await client.get(url, headers=opts)).json()
