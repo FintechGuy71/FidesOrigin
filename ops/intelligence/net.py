@@ -20,6 +20,7 @@ NODES = {
     "ethereum-rpc.publicnode.com",
     "eth.drpc.org",
     "rpc.flashbots.net",
+    "ethereum.public.blockpi.network",
 }
 READS = {
     "eth_chainId",

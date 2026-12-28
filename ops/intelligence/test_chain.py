@@ -97,6 +97,102 @@ class Ethereum(unittest.TestCase):
             available = True
             self.assertEqual(fill_history(db, read, 1), 100)
 
+    def test_archive_backup_is_independent_and_never_discards_observed_logs(self):
+        from contextlib import closing
+
+        from chain import HISTORICAL, PUBLIC, SECOND, evidence, fill_history, init_chain
+        from net import MissingRPCResult, PrunedHistory
+
+        backup = "https://ethereum.public.blockpi.network/v1/rpc/public"
+        receipts = []
+        logs = []
+
+        def read(node, method, args):
+            if method == "eth_chainId":
+                return "0x1" if node != backup else network
+            if method == "eth_getLogs":
+                logs.append(node)
+                if node == HISTORICAL:
+                    raise PrunedHistory()
+                if node == SECOND and backup_logs:
+                    raise MissingRPCResult()
+                return [LOG]
+            if method == "eth_getTransactionReceipt":
+                receipts.append(node)
+                if node == PUBLIC and malformed:
+                    raise ValueError("malformed receipt")
+                if node == receipt_source:
+                    return RCPT
+                raise MissingRPCResult()
+            return {"hash": HASH, "number": args[0], "timestamp": LOG["blockTimestamp"]}
+
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            init_chain(db)
+            with db:
+                db.execute("INSERT INTO windows VALUES(?,?,?,?)", (26687700, 26688000, HASH, "a"))
+            backup_logs, malformed, network, receipt_source = False, False, "0x1", None
+            with self.assertRaises(MissingRPCResult):
+                fill_history(db, read, 1)
+            self.assertEqual(logs, [HISTORICAL, SECOND])
+            self.assertEqual(receipts, [PUBLIC, HISTORICAL, backup])
+            self.assertEqual(evidence(db)["coverage"]["start"], 26687700)
+            malformed, receipt_source = True, backup
+            with self.assertRaisesRegex(ValueError, "malformed receipt"):
+                fill_history(db, read, 1)
+            self.assertEqual(receipts[-1], PUBLIC)
+            malformed, network = False, "0x2"
+            with self.assertRaisesRegex(ValueError, "wrong archive network"):
+                fill_history(db, read, 1)
+            self.assertEqual(evidence(db)["coverage"]["start"], 26687700)
+            network, backup_logs = "0x1", True
+            receipts.clear()
+            with self.assertRaises(MissingRPCResult):
+                fill_history(db, read, 1)
+            self.assertNotIn(backup, receipts)
+            self.assertEqual(logs[-1], backup)
+            backup_logs = False
+            self.assertEqual(fill_history(db, read, 1), 100)
+            self.assertEqual(receipts[-1], backup)
+            self.assertEqual(evidence(db)["coverage"]["start"], 26687600)
+
+    def test_archive_backup_logs_need_an_independent_receipt_and_correct_header(self):
+        from contextlib import closing
+
+        from chain import ARCHIVE_BACKUP, PUBLIC, evidence, fill_history, init_chain
+        from net import MissingRPCResult
+
+        checks = []
+
+        def read(node, method, args):
+            if method == "eth_chainId":
+                checks.append(node)
+                return "0x1"
+            if method == "eth_getTransactionReceipt":
+                self.assertEqual(node, PUBLIC)
+                return RCPT
+            if node != ARCHIVE_BACKUP:
+                raise MissingRPCResult()
+            if method == "eth_getLogs":
+                return [LOG]
+            self.assertEqual(method, "eth_getBlockByNumber")
+            return {"hash": HASH, "number": height, "timestamp": LOG["blockTimestamp"]}
+
+        with TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db:
+            init_chain(db)
+            with db:
+                db.execute(
+                    "INSERT INTO windows VALUES(?,?,?,?)", (26687700, 26688000, HASH, "a")
+                )
+            height = hex(26687700)
+            with self.assertRaisesRegex(ValueError, "invalid archive anchor"):
+                fill_history(db, read, 1)
+            self.assertEqual(evidence(db)["coverage"]["start"], 26687700)
+            checks.clear()
+            height = hex(26687699)
+            self.assertEqual(fill_history(db, read, 1), 100)
+            self.assertEqual(checks.count(ARCHIVE_BACKUP), 1)
+            self.assertEqual(evidence(db)["coverage"]["start"], 26687600)
+
     def test_pruned_history_keeps_verified_usdt_destruction_at_zero_address(self):
         from contextlib import closing
 
