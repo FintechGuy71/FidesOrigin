@@ -217,15 +217,17 @@ def _independent_receipt(read, node, tx, cached_receipt):
         saved = cached_receipt(tx)
         if saved is not None:
             return saved
-    peer = SECOND if node == PUBLIC else PUBLIC
-    try:
-        return read(peer, "eth_getTransactionReceipt", [tx])
-    except (PrunedHistory, MissingRPCResult):
-        if node == HISTORICAL:
-            return read(SECOND, "eth_getTransactionReceipt", [tx])
-        if node == SECOND:
-            return read(HISTORICAL, "eth_getTransactionReceipt", [tx])
-        raise
+    if node == PUBLIC:
+        return read(SECOND, "eth_getTransactionReceipt", [tx])
+    # Keep the original logs even when all independent receipts are missing.
+    for peer in (PUBLIC, SECOND, HISTORICAL, ARCHIVE_BACKUP):
+        if peer == node:
+            continue
+        try:
+            return read(peer, "eth_getTransactionReceipt", [tx])
+        except (PrunedHistory, MissingRPCResult):
+            continue
+    raise MissingRPCResult("independent archive receipt unavailable")
 
 
 def read_range(read, node, start, end, cached_receipt=None):
@@ -368,19 +370,39 @@ def verify_states(db, read, force=False):
 
 
 HISTORICAL = "https://rpc.flashbots.net"
+ARCHIVE_BACKUP = "https://ethereum.public.blockpi.network/v1/rpc/public"
+
+
+class ArchiveLogsUnavailable(LookupError):
+    """Only a missing log response can cause a change of log source."""
 
 
 def fill_history(db, read, budget, cached_receipt=None):
     """Close downtime gaps before extending contiguous history. Commit one window at a time."""
 
+    checked_backup = False
+
+    def checked_read(node, method, args):
+        nonlocal checked_backup
+        if node == ARCHIVE_BACKUP and not checked_backup:
+            require(read(node, "eth_chainId", []) == "0x1", "wrong archive network")
+            checked_backup = True
+        return read(node, method, args)
+
     def archive(node, method, args):
         try:
-            return read(node, method, args)
-        except MissingRPCResult:
-            if method == "eth_getLogs" and node == HISTORICAL:
-                raise PrunedHistory("archive logs unavailable") from None
+            return checked_read(node, method, args)
+        except (MissingRPCResult, PrunedHistory):
+            if method == "eth_getLogs":
+                raise ArchiveLogsUnavailable() from None
             if method == "eth_getBlockByNumber":
-                return read(SECOND if node == HISTORICAL else HISTORICAL, method, args)
+                for alternate in (HISTORICAL, SECOND, ARCHIVE_BACKUP):
+                    if alternate == node:
+                        continue
+                    try:
+                        return checked_read(alternate, method, args)
+                    except MissingRPCResult:
+                        continue
             raise
 
     spans = evidence(db)["coverage"]["segments"]
@@ -396,9 +418,12 @@ def fill_history(db, read, budget, cached_receipt=None):
         start = max(lower, end - 1999)
         try:
             rows = read_range(archive, HISTORICAL, start, end, cached_receipt)
-        except PrunedHistory:
+        except ArchiveLogsUnavailable:
             start = max(lower, end - 99)
-            rows = read_range(archive, SECOND, start, end, cached_receipt)
+            try:
+                rows = read_range(archive, SECOND, start, end, cached_receipt)
+            except ArchiveLogsUnavailable:
+                rows = read_range(archive, ARCHIVE_BACKUP, start, end, cached_receipt)
         found = {(r["tx"], r["idx"]) for r in rows}
         known = set(
             map(
