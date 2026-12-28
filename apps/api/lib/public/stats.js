@@ -86,9 +86,13 @@ function publicStatistics(data) {
   return result;
 }
 
+function issuerDeadline(active) {
+  return active?.anchor ? Math.min(instant(active.expires_at), instant(active.anchor.valid_until)) : 0;
+}
+
 // Only relay an intersection computed by the backend from the same two
 // verified sets. Independent cached versions can briefly disagree on rotation.
-async function riskUnion(base, union) {
+function riskUnion(base, union, manifest) {
   if (!union || !base.data_version || union.methodology !== 'evm-address-union-v1') return null;
   const { methodology, screening, total, issuer_addresses, issuer_labels, overlap,
     issuer_root, issuer_block, issuer_generated_at, expires_at } = union;
@@ -96,38 +100,75 @@ async function riskUnion(base, union) {
       || screening !== base.risk_addresses_total || overlap > Math.min(screening, issuer_addresses)
       || total !== screening + issuer_addresses - overlap) return null;
   try {
-    const manifest = await require('./intelligence').readIssuerManifest();
     const active = manifest?.issuer_labels;
     if (!active?.anchor || active.root !== issuer_root || active.active !== issuer_labels
-        || active.addresses !== issuer_addresses || active.as_of_block !== issuer_block
-        || instant(issuer_generated_at) !== instant(manifest.generated)
-        || instant(base.evidence_at) > Date.now() || instant(expires_at) <= Date.now()
-        || instant(expires_at) !== Math.min(instant(active.expires_at),
-          instant(active.anchor.valid_until), instant(base.expires_at))) return null;
+        || active.addresses !== issuer_addresses || !Number.isSafeInteger(issuer_block)
+        || issuer_block <= 0) return null;
+    const issued = instant(issuer_generated_at), current = instant(manifest.generated);
+    const expiry = instant(expires_at), baseExpiry = instant(base.expires_at);
+    const deadline = Math.min(issuerDeadline(active), baseExpiry);
+    const now = Date.now();
+    // The root commits to all members. A neighbouring heartbeat can share the
+    // intersection, but never extend either release or change its provenance.
+    if (instant(base.evidence_at) > now || issued > now || current > now
+        || Math.min(expiry, deadline) <= now || expiry > Math.min(baseExpiry, issued + 3 * 3600000)
+        || Math.sign(issued - current) !== Math.sign(issuer_block - active.as_of_block)
+        || (issued === current && expiry !== deadline)) return null;
     return { methodology, screening, total, issuer_addresses, issuer_labels, overlap,
-      issuer_root, issuer_block, issuer_generated_at, expires_at };
+      issuer_root, issuer_block, issuer_generated_at,
+      expires_at: expiry > deadline ? new Date(deadline).toISOString() : expires_at };
   } catch {
     return null;
   }
 }
 
-const readStats = aggregateCache(async () => {
-  // A 28s cold start used to interrupt the first request. Keep the 51s total budget.
+async function fetchStats(expectedRoot, timeoutMs) {
+  const headers = { 'X-FidesOrigin-Risk-Union': 'evm-v1' };
+  if (expectedRoot) headers['X-FidesOrigin-Issuer-Root'] = expectedRoot;
   const response = await proxyToBackend('/api/v1/public/stats?methodology=sepolia-attributed-v2', {
-    headers: { 'X-FidesOrigin-Risk-Union': 'evm-v1' },
-    timeoutMs: 35000,
-    retries: 1,
-    retryDelayMs: 1000,
-    retryTimeoutMs: 15000,
+    headers,
+    ...(expectedRoot ? { timeoutMs, cache: 'no-store' }
+      : { timeoutMs: 35000, retries: 1, retryDelayMs: 1000, retryTimeoutMs: 15000 }),
   });
   if (!response.ok) {
     throw Object.assign(new Error('Statistics unavailable'), { status: response.status });
   }
   if (response.status !== 200) throw new Error('Unexpected statistics status');
   const upstream = await response.json().catch(() => null);
-  const stats = publicStatistics(upstream);
-  const combined = await riskUnion(stats, upstream.risk_union);
-  return combined ? { ...stats, risk_union: combined } : stats;
+  return { stats: publicStatistics(upstream), union: upstream.risk_union };
+}
+
+const readStats = aggregateCache(async () => {
+  // A 28s cold start used to interrupt the first request. Keep the 51s total budget.
+  const deadline = Date.now() + 51000;
+  const { stats, union } = await fetchStats();
+  if (!('data_version' in stats) || instant(stats.expires_at) <= Date.now()) return stats;
+  try {
+    const { readIssuerManifest } = require('./intelligence');
+    let manifest = await readIssuerManifest();
+    let combined = riskUnion(stats, union, manifest);
+    if (combined) return { ...stats, risk_union: combined };
+    if (deadline - Date.now() <= 8000) return stats;
+    if (union && union.issuer_root === manifest?.issuer_labels?.root
+        && Math.min(instant(union.expires_at), issuerDeadline(manifest?.issuer_labels)) > Date.now()) return stats;
+    manifest = await readIssuerManifest({ refresh: true });
+    combined = riskUnion(stats, union, manifest);
+    if (combined) return { ...stats, risk_union: combined };
+    const active = manifest?.issuer_labels;
+    const budget = Math.min(5000, deadline - Date.now());
+    if (budget <= 0 || issuerDeadline(active) <= Date.now()
+        || (union && instant(union.issuer_generated_at) >= instant(manifest.generated))) return stats;
+    // Recompute against the current root in the backend. Never attach a
+    // refreshed overlap to the base statistics of the previous response.
+    const fresh = await fetchStats(active.root, budget);
+    combined = riskUnion(fresh.stats, fresh.union, manifest);
+    return combined ? { ...fresh.stats, risk_union: combined } : fresh.stats;
+  } catch {
+    return stats;
+  }
+}, 60000, value => {
+  if (value.risk_union) return instant(value.risk_union.expires_at) - Date.now();
+  return value.data_version && instant(value.expires_at) > Date.now() ? 5000 : 60000;
 });
 
 async function handler(req, res) {
@@ -140,8 +181,9 @@ async function handler(req, res) {
   try {
     const result = await readStats();
     const union = result.value.risk_union;
-    if (!union) return sendAggregate(res, result);
-    const remaining = Math.min(result.expiresAt, Date.parse(union.expires_at)) - Date.now();
+    if (!result.value.data_version) return sendAggregate(res, result);
+    // Don't let a transient base-only response linger in the CDN after cutover.
+    const remaining = Math.min(result.expiresAt, instant(union?.expires_at ?? result.value.expires_at)) - Date.now();
     const ttl = Math.max(0, Math.floor(remaining / 1000));
     res.setHeader('Cache-Control', 'public, max-age=' + ttl);
     res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=' + ttl);

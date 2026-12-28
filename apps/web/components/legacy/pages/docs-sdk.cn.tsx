@@ -172,7 +172,7 @@ export default function ContentDocsSdkCN() {
       </div>
 
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.0 · 接口指南</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.1 · 接口指南</span></h2>
       <p><code>precheckIssuerTransfer</code> 通过 Sepolia 注册表核验发行方证据。只读结果不能授权转账。</p>
       <p>如需直接与合约交互，请使用 On-Chain SDK，并沿用上述 GitHub Packages 注册表配置。只读 <code>eth_call</code> 查询本身不要求支付交易手续费。若在状态变更交易中调用 view 函数，仍会在该交易内消耗 gas。</p>
 

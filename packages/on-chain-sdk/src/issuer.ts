@@ -85,8 +85,65 @@ interface Snapshot {
   height: number;
 }
 
+interface Settlement {
+  settled: Snapshot;
+  rotating?: Snapshot;
+}
+
+function unpack([root, source, until, count]: readonly unknown[], height: number): Snapshot | null {
+  const expires = Number(until) * 1000;
+  if (
+    !hash(root) ||
+    !positive(Number(source)) ||
+    !positive(Number(count)) ||
+    !positive(expires) ||
+    expires <= Date.now()
+  )
+    return null;
+  return { root, source: Number(source), until: expires, count: Number(count), height };
+}
+
+function renewal(previous: Snapshot, next: Snapshot) {
+  const generated = next.until - 35 * HOUR;
+  return (
+    previous.root === next.root &&
+    previous.count === next.count &&
+    previous.source < next.source &&
+    previous.until < next.until &&
+    generated <= Date.now() &&
+    previous.until <= generated + 12 * HOUR
+  );
+}
+
+function sameSnapshot(a: Snapshot, b: Snapshot) {
+  return a.root === b.root && a.source === b.source && a.until === b.until && a.count === b.count;
+}
+
+// Transfer parties usually share the same historical block. Limit the cache to one precheck.
+function historyReader(provider: Provider) {
+  const reads = new Map<number, Promise<Snapshot | null>>();
+  async function at(height: number) {
+    const registry = new Contract(ISSUER_REGISTRY, ABI, provider);
+    const [code, state] = await Promise.all([
+      provider.getCode(ISSUER_REGISTRY, height),
+      registry.snapshot({ blockTag: height }),
+    ]);
+    return sha256(code) === RUNTIME ? unpack(state, height) : null;
+  }
+  return async (claimed: Snapshot) => {
+    const height = claimed.height;
+    if (!reads.has(height))
+      reads.set(
+        height,
+        at(height).catch(() => null)
+      );
+    const actual = await reads.get(height);
+    return actual && sameSnapshot(claimed, actual);
+  };
+}
+
 // Only the fixed contract and block numbers leave the SDK. User addresses and paths stay local.
-async function readSnapshot(provider: Provider): Promise<Snapshot | null> {
+async function readSnapshot(provider: Provider): Promise<Settlement | null> {
   const block = await provider.getBlock('finalized');
   if (!block?.hash || !positive(block.number) || !positive(block.timestamp)) return null;
   const age = Date.now() - block.timestamp * 1000;
@@ -101,24 +158,13 @@ async function readSnapshot(provider: Provider): Promise<Snapshot | null> {
     registry.snapshot(),
     provider.getBlock(block.number),
   ]);
-  if (again?.hash !== block.hash || finalized.some((v: unknown, i: number) => v !== current[i]))
-    return null;
-  const [root, source, until, count] = finalized;
-  if (
-    !hash(root) ||
-    !positive(Number(source)) ||
-    !positive(Number(count)) ||
-    !positive(Number(until) * 1000) ||
-    Number(until) * 1000 <= Date.now()
-  )
-    return null;
-  return {
-    root,
-    source: Number(source),
-    until: Number(until) * 1000,
-    count: Number(count),
-    height: block.number,
-  };
+  const settled = unpack(finalized, block.number);
+  const latest = unpack(current, block.number);
+  if (again?.hash !== block.hash || !settled || !latest) return null;
+  if (sameSnapshot(settled, latest) || renewal(settled, latest)) return { settled };
+  if (latest.root !== settled.root && latest.source > settled.source)
+    return { settled, rotating: latest };
+  return null;
 }
 
 function validPath(label: Row, asset: Asset, address: string, snapshot: Snapshot) {
@@ -283,6 +329,82 @@ function matchesDecision(events: Row[], asset: Asset, label: Row, stateBlock: nu
   );
 }
 
+function priorSnapshot(input: Row, settled: Snapshot) {
+  const info = input.issuer_labels;
+  if (!row(info) || !row(info.anchor)) return;
+  const { block, source_block, valid_until } = info.anchor;
+  if (
+    !positive(block) ||
+    block >= settled.height ||
+    !positive(source_block) ||
+    !positive(info.active)
+  )
+    return;
+  return unpack([info.root, source_block, timestamp(valid_until) / 1000, info.active], block);
+}
+
+function rotationExpiry(
+  input: Row,
+  asset: Asset,
+  address: string,
+  previous: Snapshot,
+  next: Snapshot
+) {
+  const limit = verifiedExpiry(input, asset, address, previous);
+  const change = input.issuer_transition;
+  if (!limit || !row(change) || !row(input.coverage) || !positive(input.coverage.end)) return;
+  const generated = timestamp(change.generated);
+  const expiry = timestamp(change.expires_at);
+  if (
+    change.root !== next.root ||
+    change.active !== next.count ||
+    change.source_block !== next.source ||
+    previous.root === next.root ||
+    previous.source >= next.source ||
+    input.coverage.end > next.source ||
+    generated + 35 * HOUR !== next.until ||
+    !(timestamp(input.generated) < generated && generated <= Date.now()) ||
+    !(Date.now() < expiry && expiry <= generated + 3 * HOUR) ||
+    !rows(change.proofs) ||
+    change.proofs.length > 2 ||
+    !change.proofs.every((p) => p.asset === 'USDC' || p.asset === 'USDT') ||
+    new Set(change.proofs.map((p) => p.asset)).size !== change.proofs.length
+  )
+    return;
+  // The replacement path supplies only siblings. Its preimage must be the same old leaf.
+  const path = change.proofs.find((p) => p.asset === asset);
+  const label = rows(input.labels) && input.labels.find((r) => r.asset === asset);
+  if (!label || !path || !validPath({ ...label, proof: path.proof }, asset, address, next)) return;
+  return new Date(Math.min(Date.parse(limit), expiry, next.until)).toISOString();
+}
+
+async function currentExpiry(
+  input: unknown,
+  asset: Asset,
+  address: string,
+  { settled, rotating }: Settlement,
+  confirmed: ReturnType<typeof historyReader>
+) {
+  if (rotating) return row(input) && rotationExpiry(input, asset, address, settled, rotating);
+  const expiry = verifiedExpiry(input, asset, address, settled);
+  if (expiry || !row(input)) return expiry;
+  const prior = priorSnapshot(input, settled);
+  if (!prior) return;
+  let limit: string | undefined;
+  if (prior.root !== settled.root) {
+    limit = rotationExpiry(input, asset, address, prior, settled);
+  } else if (
+    renewal(prior, settled) &&
+    row(input.coverage) &&
+    input.coverage.end === settled.source &&
+    timestamp(input.generated) + 35 * HOUR === settled.until
+  ) {
+    // Only the exact signing round can span this boundary. Never extend its own validity.
+    limit = verifiedExpiry(input, asset, address, prior);
+  }
+  if (limit && (await confirmed(prior))) return limit;
+}
+
 export async function readIssuerRestrictions(
   provider: Provider,
   chainId: number,
@@ -302,25 +424,31 @@ export async function readIssuerRestrictions(
     const normalized = getAddress(address).toLowerCase();
     if (
       normalized === ZeroAddress ||
-      (riskScore !== undefined &&
-        (!Number.isFinite(riskScore) || riskScore < 0 || riskScore > 100))
+      (riskScore !== undefined && (!Number.isFinite(riskScore) || riskScore < 0 || riskScore > 100))
     ) {
       throw new FidesOriginError('Invalid issuer account or score', 'INVALID_ISSUER_INPUT');
     }
     return { address: normalized, evidence, riskScore: riskScore ?? null };
   });
   const snapshot = await readSnapshot(provider).catch(() => null);
-  return inputs.map(({ address, evidence, riskScore }): IssuerRestriction => {
-    const expiresAt = snapshot && verifiedExpiry(evidence, asset, address, snapshot);
+  const confirmed = historyReader(provider);
+  const expiries = await Promise.all(
+    inputs.map(
+      ({ address, evidence }) =>
+        snapshot && currentExpiry(evidence, asset, address, snapshot, confirmed)
+    )
+  );
+  return inputs.map(({ address, riskScore }, index): IssuerRestriction => {
+    const expiresAt = expiries[index];
     const shared = { chainId: 1, token, asset, address, transactionAuthorized: false } as const;
-    if (!snapshot || !expiresAt)
+    if (!snapshot || !expiresAt || Date.parse(expiresAt) <= Date.now())
       return {
         ...shared,
         riskScore,
         expiresAt: null,
         root: null,
         code: null,
-        reasonCode: snapshot ? 'unproven' : 'settlement_unavailable',
+        reasonCode: snapshot && !snapshot.rotating ? 'unproven' : 'settlement_unavailable',
         status: 'unknown',
         action: 'UNKNOWN',
       };
@@ -328,7 +456,7 @@ export async function readIssuerRestrictions(
       ...shared,
       riskScore: Math.max(75, riskScore ?? 0),
       expiresAt,
-      root: snapshot.root,
+      root: snapshot.settled.root,
       code: 'ISSUER_RESTRICTED',
       reasonCode: 'verified',
       status: 'restricted',

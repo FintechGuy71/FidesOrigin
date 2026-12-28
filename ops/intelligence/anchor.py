@@ -95,7 +95,7 @@ def confirmed():
     return height, first[1]
 
 
-def inspect_anchor(summary, now):
+def inspect_anchor(summary, now, generated=None):
     # Distinguish an empty deployment address from unavailable or conflicting readers.
     try:
         block, state = confirmed()
@@ -120,7 +120,7 @@ def inspect_anchor(summary, now):
             "valid_until": datetime.fromtimestamp(until, UTC)
             .isoformat()
             .replace("+00:00", "Z"),
-        }, remaining <= 12 * 3600 and source < head
+        }, until <= int((generated or now).timestamp()) + 12 * 3600 and source < head
     except (
         OSError,
         HTTPException,

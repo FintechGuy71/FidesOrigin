@@ -21,6 +21,9 @@ function issuerResult(snapshot, address, token) {
     evidence = {
       ...evidence, labels: evidence.labels.filter(applies),
       events: evidence.events.filter(applies), statuses: evidence.statuses.filter(applies),
+      ...(evidence.issuer_transition && {
+        issuer_transition: { ...evidence.issuer_transition, proofs: evidence.issuer_transition.proofs.filter(applies) },
+      }),
     };
   }
   const hit = evidence && evidence.labels.length > 0;

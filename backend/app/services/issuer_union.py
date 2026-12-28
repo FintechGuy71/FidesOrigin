@@ -161,6 +161,8 @@ async def download(name: str) -> bytes:
                         and url.port in (None, 443)
                     )
                     continue
+                if r.status_code == 404 and name == "current.json":
+                    raise FileNotFoundError("manifest being replaced")
                 require(r.status_code == 200)
                 data = bytearray()
                 async for chunk in r.aiter_raw():
@@ -179,14 +181,29 @@ class Reader:
         self.current_index: IssuerIndex | None = None
         self.blob: tuple[str, bytes] | None = None
         self.latest: datetime | None = None
+        self.refresh_after = 0.0
 
-    async def current(self) -> IssuerIndex | None:
+    async def current(self, expected_root: str | None = None) -> IssuerIndex | None:
         async with self.lock:
-            if time.monotonic() >= self.until:
-                self.current_index = None
+            now = time.monotonic()
+            # A caller can hint at a rotation, never select a historical file.
+            refresh = (
+                now >= self.refresh_after
+                and expected_root is not None
+                and re.fullmatch("0x[0-9a-f]{64}", expected_root) is not None
+                and (not self.current_index or self.current_index.root != expected_root)
+            )
+            if now >= self.until or refresh:
+                if refresh:
+                    self.refresh_after = now + 15
                 try:
                     async with asyncio.timeout(4):
-                        doc = json.loads(await download("current.json"))
+                        try:
+                            pointer = await download("current.json")
+                        except FileNotFoundError:
+                            await asyncio.sleep(0.75)
+                            pointer = await download("current.json")
+                        doc = json.loads(pointer)
                         name = descriptor(doc)
                         raw = (
                             self.blob[1]
@@ -200,8 +217,12 @@ class Reader:
                         self.current_index = index
                 except Exception:
                     # Independent screening statistics must remain available on upstream failure.
-                    self.current_index = None
-                self.until = time.monotonic() + 60
+                    if now >= self.until:
+                        self.current_index = None
+                    self.until = time.monotonic() + 5
+                else:
+                    remaining = (index.expires - datetime.now(UTC)).total_seconds()
+                    self.until = time.monotonic() + max(0, min(60, remaining))
             value = self.current_index
             return value if value and value.expires > datetime.now(UTC) else None
 

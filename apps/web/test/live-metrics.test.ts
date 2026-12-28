@@ -71,6 +71,77 @@ describe('evidence lifetime', () => {
     });
   });
 
+  it('keeps a verified union during a temporary cutover gap and recovers without another page load', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2030-01-01T12:00:00Z'));
+    const base = {
+      ...sample, data_version: 'aa'.repeat(32), block_number: 100, root: '0x' + '11'.repeat(32),
+      evidence_at: '2030-01-01T08:00:00Z', expires_at: '2030-01-02T08:00:00Z',
+    };
+    const union = {
+      methodology: 'evm-address-union-v1', total: 3532, screening: 144, issuer_addresses: 3422,
+      issuer_labels: 3460, overlap: 34, issuer_root: '0x' + 'dd'.repeat(32), issuer_block: 990,
+      issuer_generated_at: '2030-01-01T11:59:00Z', expires_at: '2030-01-01T12:05:00Z',
+    };
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('onchain-profiles')) return payload({ onchain_profiles_total: 147 });
+      calls++;
+      return payload({
+        ...base, generated_at: new Date().toISOString(),
+        risk_union: calls === 1 ? union : calls === 2 ? null : {
+          ...union, issuer_root: '0x' + 'cc'.repeat(32), issuer_block: 1000,
+          issuer_labels: 3472, issuer_addresses: 3428, overlap: 40,
+        },
+      });
+    }));
+    const { result } = renderHook(useLiveMetrics);
+    await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+    expect(result.current.riskUnion?.total).toBe(3532);
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(result.current).toMatchObject({ status: 'cached', riskUnion: union });
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(result.current).toMatchObject({
+      status: 'live', riskUnion: { total: 3532, issuer_block: 1000, overlap: 40 },
+    });
+    expect(calls).toBe(3);
+  });
+
+  it('never carries an intersection to another daily release or loops on a missing union', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2030-01-01T12:00:00Z'));
+    let calls = 0;
+    let profiles = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('onchain-profiles')) {
+        profiles++;
+        return payload({ onchain_profiles_total: 147 });
+      }
+      calls++;
+      return payload({
+        ...sample, data_version: (calls === 1 ? 'aa' : 'bb').repeat(32),
+        block_number: 100, root: '0x' + '11'.repeat(32), generated_at: new Date().toISOString(),
+        evidence_at: '2030-01-01T08:00:00Z', expires_at: '2030-01-02T08:00:00Z',
+        risk_union: calls !== 1 ? null : {
+          methodology: 'evm-address-union-v1', total: 3532, screening: 144, issuer_addresses: 3422,
+          issuer_labels: 3460, overlap: 34, issuer_root: '0x' + 'dd'.repeat(32), issuer_block: 990,
+          issuer_generated_at: '2030-01-01T11:59:00Z', expires_at: '2030-01-01T12:05:00Z',
+        },
+      });
+    }));
+    const { result } = renderHook(useLiveMetrics);
+    await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+    expect(result.current.riskUnion?.total).toBe(3532);
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(result.current).toMatchObject({
+      status: 'live', riskUnion: null, release: { version: 'bb'.repeat(32) },
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+    expect(calls).toBe(4);
+    expect(profiles).toBe(2);
+    expect(result.current.riskUnion).toBeNull();
+  });
+
   it('expires the address evidence on an open page even when the response is new', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(new Date('2030-01-01T12:00:00Z'));

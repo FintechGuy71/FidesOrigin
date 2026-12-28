@@ -172,7 +172,7 @@ export default function ContentDocsSdkJP() {
       </div>
 
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.0 · API ガイド</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.1 · API ガイド</span></h2>
       <p><code>precheckIssuerTransfer</code> は Sepolia のレジストリで発行者の証拠を検証します。この読み取り結果で送金を承認することはできません。</p>
       <p>コントラクトと直接連携するには、上記の GitHub Packages レジストリ設定で On-Chain SDK を使用します。読み取り専用の <code>eth_call</code> クエリ自体にトランザクション手数料は不要です。状態変更トランザクション内で view 関数を呼び出す場合は、そのトランザクション内でガスを消費します。</p>
 

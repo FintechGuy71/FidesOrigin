@@ -7,7 +7,7 @@ const gunzip = promisify(require('node:zlib').gunzip);
 const { withMiddleware, sendError, SCOPE, isValidEthereumAddress } = require('../../api/_lib/utils');
 const { checkRateLimit } = require('../../api/_middleware/rateLimit');
 const { aggregateCache } = require('./aggregate-cache');
-const { labelSummary, labelTree, lookupLabels } = require('./issuer-labels');
+const { labelSummary, labelTree, lookupLabels, transitionTree } = require('./issuer-labels');
 
 const LIMIT = { max: 20, window: 60, prefix: 'ratelimit:public-intelligence' };
 const BASE = 'https://github.com/FintechGuy71/FidesOrigin/releases/download/intelligence-data-v1/';
@@ -35,6 +35,10 @@ async function download(file, limit, timeout) {
     }
     response = await fetch(url.href, init);
   }
+  if (response.status === 404 && file === 'current.json') {
+    await response.body?.cancel();
+    throw Object.assign(new Error('Pointer being replaced'), { rotating: true });
+  }
   if (response.status !== 200 || !response.body || Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel();
     throw new Error('Release asset unavailable');
@@ -58,8 +62,7 @@ function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function parseManifest(bytes, current) {
-  const doc = JSON.parse(bytes.toString('utf8'));
+function parseManifest(doc, current) {
   const { schema, generated, file, sha256, size, totals, coverage, audit, sources, run_id, steps } = doc;
   const time = Date.parse(generated);
   if (schema !== 1 || typeof sha256 !== 'string' || !SHA256.test(sha256)
@@ -88,14 +91,33 @@ function parseManifest(bytes, current) {
 const readManifest = aggregateCache(async () => {
   for (const name of ['current.json', 'standby.json']) {
     try {
-      const manifest = parseManifest(await download(name, 128 * 1024, 4000), name === 'current.json');
-      return { manifest, ...artifactReaders(manifest) };
+      const bytes = await download(name, 128 * 1024, 4000).catch(async error => {
+        if (!error.rotating) throw error;
+        await new Promise(resolve => setTimeout(resolve, 750));
+        return download(name, 128 * 1024, 2500);
+      });
+      const doc = JSON.parse(bytes.toString('utf8'));
+      const current = name === 'current.json';
+      const manifest = parseManifest(doc, current);
+      return { manifest, ...artifactReaders(manifest, current ? doc.staged : undefined) };
     } catch {
       // A pointer may be missing briefly during replacement. Never log signed URLs.
     }
   }
   return null;
-});
+}, 60000, value => value?.manifest.issuer_labels?.anchor ? 60000 : 5000);
+
+async function readTransition(manifest, staged) {
+  const { file, size, sha256 } = staged.membership;
+  if (typeof sha256 !== 'string' || !SHA256.test(sha256) || file !== `membership-${sha256}.json.gz`
+      || !Number.isSafeInteger(size) || size < 1 || size > 1000000) throw new Error('Invalid membership');
+  const raw = await download(file, size, 5000);
+  if (raw.length !== size || createHash('sha256').update(raw).digest('hex') !== sha256) {
+    throw new Error('Membership digest mismatch');
+  }
+  const decoded = await gunzip(raw, { maxOutputLength: 4000000 });
+  return transitionTree(manifest, staged, JSON.parse(decoded.toString('utf8')));
+}
 
 // Readers share the public manifest's one-minute lifetime. Nothing is keyed by a visitor.
 function groupByAddress(items, key) {
@@ -108,7 +130,7 @@ function groupByAddress(items, key) {
   return groups;
 }
 
-function artifactReaders(manifest) {
+function artifactReaders(manifest, staged) {
   const { sha256, file, size } = manifest;
   const readBytes = aggregateCache(async () => {
     try {
@@ -124,7 +146,9 @@ function artifactReaders(manifest) {
   });
   // Only scoped reads need decompression. Cache public rows, never address queries.
   const readRows = aggregateCache(async () => {
-    const { value: bytes } = await readBytes();
+    const [{ value: bytes }, transition] = await Promise.all([
+      readBytes(), staged === undefined ? null : readTransition(manifest, staged).catch(() => false),
+    ]);
     if (!bytes) throw new Error('Evidence unavailable');
     const json = await gunzip(bytes, { maxOutputLength: MAX_JSON });
     const data = JSON.parse(json.toString('utf8'));
@@ -135,11 +159,11 @@ function artifactReaders(manifest) {
     }
     if (!data.facts.every(fact => typeof fact.chain === 'string')) throw new Error('Missing chain');
     const levels = labelTree(manifest, data);
-    if (!levels) return { data, levels };
+    if (!levels) return { data, levels, transition };
     // Group public data once per release. Neither the keys nor the size of
     // these indexes depend on which addresses visitors choose to screen.
     return {
-      data, levels,
+      data, levels, transition,
       byAccount: groupByAddress(data.labels.entries(), ([, row]) => row.address),
       events: groupByAddress(data.events, row => row.address),
       statuses: groupByAddress(data.statuses, row => row.address),
@@ -202,11 +226,16 @@ async function lookup(res, { manifest, readRows }, query) {
   const issuer_labels = rows.value.levels || !manifest.issuer_labels?.anchor ? manifest.issuer_labels : null;
   const { stale } = freshness(generated);
   const issuerRow = row => chain === 'eip155:1' && row.address === address;
+  const labels = lookupLabels(issuer_labels, rows.value, chain, address, stale);
+  const transition = chain === 'eip155:1' && rows.value.transition;
+  if (chain === 'eip155:1' && rows.value.transition === false) return unavailable(res);
+  const next = transition && transition(address, labels);
+  if (transition && !next) return unavailable(res);
   const result = {
     chain, address, generated, coverage, sources, audit, sha256,
     stale,
     ...(issuer_labels && { issuer_labels }),
-    labels: lookupLabels(issuer_labels, rows.value, chain, address, stale),
+    labels, ...(next && { issuer_transition: next }),
     transaction_authorized: false,
     facts: data.facts.filter(row => row.chain === chain && row.address === address),
     statuses: data.statuses.filter(issuerRow),
@@ -261,7 +290,8 @@ async function readIssuerSnapshot() {
     Date.parse(info.anchor.valid_until));
   if (!(Date.now() < deadline)) return null;
   const rows = await value.readRows().catch(() => null);
-  if (!rows?.value.levels || rows.value.data.generated !== generated || Date.now() >= deadline) return null;
+  if (!rows?.value.levels || rows.value.transition === false
+      || rows.value.data.generated !== generated || Date.now() >= deadline) return null;
   const { events, statuses } = rows.value;
   return {
     summary: info,
@@ -269,11 +299,14 @@ async function readIssuerSnapshot() {
       const address = normalize('eip155:1', input);
       if (!address || Date.now() >= deadline) return null;
       const labels = lookupLabels(info, rows.value, 'eip155:1', address, false);
+      const next = rows.value.transition?.(address, labels);
+      if (rows.value.transition && !next) return null;
       if (Date.now() >= deadline) return null;
       return {
         chain: 'eip155:1', address, generated, sha256,
         coverage: { end: coverage.end, latest: coverage.latest },
         stale: false, transaction_authorized: false, issuer_labels: info, labels,
+        ...(next && { issuer_transition: next }),
         events: events.get(address) || [], statuses: statuses.get(address) || [],
       };
     },
@@ -282,4 +315,4 @@ async function readIssuerSnapshot() {
 
 module.exports = withMiddleware(handler, SCOPE.PUBLIC);
 module.exports.readIssuerSnapshot = readIssuerSnapshot;
-module.exports.readIssuerManifest = async () => (await readManifest()).value?.manifest ?? null;
+module.exports.readIssuerManifest = async (options = {}) => (await readManifest(options)).value?.manifest ?? null;

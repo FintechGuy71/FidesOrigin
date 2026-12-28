@@ -197,11 +197,14 @@ async def get_public_stats(
     db: AsyncSession = Depends(get_db),
     methodology: Literal["sepolia-attributed-v2", "sepolia-tagged-v1"] = "sepolia-tagged-v1",
     union: str | None = Header(None, alias="X-FidesOrigin-Risk-Union"),
+    issuer_root: str | None = Header(None, alias="X-FidesOrigin-Issuer-Root"),
 ) -> dict[str, Any]:
     """The previous gateway can still consume its compact field set during rollout."""
     # Load only public data before opening a database transaction. A missing
     # issuer release must never change or disable the original statistics.
-    index = await issuer_reader.current() if union == "evm-v1" and methodology == SCREENING_METHODOLOGY else None
+    index = None
+    if union == "evm-v1" and methodology == SCREENING_METHODOLOGY:
+        index = await issuer_reader.current(issuer_root)
     daily = await DailyEvidence.load(db, "sepolia")
     data = await _release_stats(db, daily)
     if methodology == SCREENING_METHODOLOGY:

@@ -1,17 +1,20 @@
 // Only for public, request-independent metrics. Each HTTP request must pass its
 // own middleware and quota checks before joining an in-flight upstream read.
-function aggregateCache(load, ttlMs = 60000) {
+function aggregateCache(load, ttlMs = 60000, lifetime = (_value) => ttlMs) {
   let cached;
   let pending;
+  let refreshAfter = 0;
 
-  return async function read() {
-    if (cached && Date.now() < cached.expiresAt) return cached;
-    if (!pending) {
-      pending = Promise.resolve().then(load).then(value => {
-        cached = { value, expiresAt: Date.now() + ttlMs };
-        return cached;
-      }).finally(() => { pending = undefined; });
-    }
+  return async function read({ refresh = false } = {}) {
+    const now = Date.now();
+    if (pending) return pending;
+    if (cached && now < cached.expiresAt && (!refresh || now < refreshAfter)) return cached;
+    if (refresh) refreshAfter = now + 5000;
+    pending = Promise.resolve().then(load).then(value => {
+      const ttl = Math.max(0, Math.min(ttlMs, lifetime(value)));
+      cached = { value, expiresAt: Date.now() + ttl };
+      return cached;
+    }).finally(() => { pending = undefined; });
     return pending;
   };
 }

@@ -203,8 +203,12 @@ function labelTree(manifest, data) {
       || !validFactTotals(manifest.totals, data.facts)
       || data.events.length !== manifest.totals.issuer_events || data.statuses.length !== manifest.totals.states
       || !matchesEvidence(info, data)) return null;
-  if (!data.labels.length) return [];
-  let level = data.labels.map(leaf);
+  return levelsFor(data.labels, info.root);
+}
+
+function levelsFor(labels, root) {
+  if (!labels.length) return [];
+  let level = labels.map(leaf);
   const levels = [];
   while (level.length > 1) {
     levels.push(level);
@@ -212,7 +216,7 @@ function labelTree(manifest, data) {
     for (let i = 0; i < level.length; i += 2) next.push(parent(level[i], level[i + 1]));
     level = next;
   }
-  return '0x' + level[0].toString('hex') === info.root ? levels : null;
+  return '0x' + level[0].toString('hex') === root ? levels : null;
 }
 
 function proof(levels, index) {
@@ -237,4 +241,66 @@ function lookupLabels(info, { byAccount, levels }, chain, address, stale) {
   return matches;
 }
 
-module.exports = { labelSummary, labelTree, lookupLabels };
+function transitionSummary(manifest, candidate) {
+  const current = labelSummary(manifest);
+  const next = labelSummary(candidate);
+  const { generated, audit, steps } = candidate;
+  if (manifest.schema !== 1 || !current?.anchor || !utc(manifest.generated)
+      || candidate.schema !== 1 || candidate.anchor_due !== true || candidate.dual_state_reads !== true
+      || candidate.transaction_authorized !== false || audit.generated !== generated
+      || audit.unverified_mainnet_claims !== 0 || !Array.isArray(steps)
+      || !['follow', 'states', 'receipts'].every(name => steps.some(s => s.name === name && s.ok === true))
+      || new Set(steps.map(s => s.name)).size !== steps.length
+      || !next || next.anchor !== null || !next.active || next.root === current.root
+      || next.as_of_block < current.as_of_block || next.as_of_block <= current.anchor.source_block
+      || !utc(generated) || Date.parse(generated) > Date.now()
+      || Date.parse(generated) <= Date.parse(manifest.generated)) throw new Error('Invalid issuer transition');
+  const { root, active, as_of_block: source_block, expires_at } = next;
+  const deadline = Math.min(Date.parse(current.expires_at), Date.parse(current.anchor.valid_until),
+    Date.parse(expires_at));
+  if (Date.now() >= deadline) throw new Error('Expired issuer transition');
+  return { next, deadline, summary: { root, active, source_block, generated, expires_at } };
+}
+
+function transitionTree(manifest, candidate, entries) {
+  const { next, deadline, summary } = transitionSummary(manifest, candidate);
+  if (!Array.isArray(entries) || entries.length !== next.active) throw new Error('Incomplete candidate membership');
+  const labels = [];
+  const byAccount = new Map();
+  const receipts = new Set();
+  let previous = '', usdc = 0;
+  for (const [index, entry] of entries.entries()) {
+    if (!Array.isArray(entry) || entry.length !== 4) throw new Error('Invalid candidate tuple');
+    const [asset, address, tx, idx] = entry;
+    const row = { asset, address, tx, idx, index };
+    if ((asset !== 'USDT' && asset !== 'USDC') || typeof address !== 'string'
+        || !/^0x[a-f0-9]{40}$/.test(address) || address === ZERO_ADDRESS
+        || !hash(tx) || !count(idx) || idx > 0xffffffff || key(row) <= previous
+        || receipts.has(tx + ':' + idx)) {
+      throw new Error('Invalid candidate membership');
+    }
+    previous = key(row);
+    receipts.add(tx + ':' + idx);
+    if (asset === 'USDC') usdc++;
+    labels.push(row);
+    if (!byAccount.has(address)) byAccount.set(address, []);
+    byAccount.get(address).push(row);
+  }
+  if (byAccount.size !== next.addresses || usdc !== next.usdc) throw new Error('Incorrect candidate totals');
+  const levels = levelsFor(labels, next.root);
+  if (!levels) throw new Error('Incorrect candidate root');
+  // Compare the entire address before any asset-specific filtering. A pending
+  // release or a replacement receipt cannot be represented by the old proof.
+  return (address, oldLabels) => {
+    if (Date.now() >= deadline) return null;
+    const rows = byAccount.get(address) || [];
+    if (!Array.isArray(oldLabels) || rows.length !== oldLabels.length || rows.some((row, i) => {
+      const old = oldLabels[i];
+      return old?.address !== address || old.asset !== row.asset || old.tx !== row.tx || old.idx !== row.idx;
+    })) return null;
+    const proofs = rows.map(({ asset, index }) => ({ asset, proof: proof(levels, index) }));
+    return { ...summary, proofs };
+  };
+}
+
+module.exports = { labelSummary, labelTree, lookupLabels, transitionTree };

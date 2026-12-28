@@ -53,6 +53,21 @@ class ReadbackTests(unittest.TestCase):
         with patch("verify_online.read", side_effect=fetch) as calls:
             verify(expected, False)
             self.assertEqual(calls.call_count, 3)
+            expected["staged"] = {
+                "generated": until,
+                "issuer_labels": {"root": "0x" + _leaf(sample).hex(), "active": 1, "expires_at": until},
+                "coverage": {"end": 123},
+            }
+            result["issuer_transition"] = {
+                "root": "0x" + _leaf(sample).hex(), "active": 1, "expires_at": until,
+                "generated": until, "source_block": 123,
+                "proofs": [{"asset": sample["asset"], "proof": []}],
+            }
+            verify(expected, False)
+            result["issuer_transition"]["proofs"][0]["proof"] = label["proof"]
+            with self.assertRaisesRegex(ValueError, "transition proof"):
+                verify(expected, False)
+            del expected["staged"], result["issuer_transition"]
             label["idx"] += 1
             with self.assertRaises(ValueError):
                 verify(expected, False)

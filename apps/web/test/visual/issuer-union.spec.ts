@@ -35,3 +35,40 @@ test('homepage counts verified identifiers once and reverts to the list on expir
   await expect(first.locator('strong')).toHaveText('144');
   await expect(first).toContainText('筛查名单收录地址');
 });
+
+test('homepage retains a dated union across a short rotation gap and rechecks automatically', async ({ page }) => {
+  const now = Date.now();
+  await page.clock.install({ time: new Date(now) });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let requests = 0;
+  await page.route('**/api/v1/public/stats*', route => {
+    requests++;
+    const updated = requests >= 3;
+    return route.fulfill({ json: {
+      ...sample,
+      generated_at: new Date(now + (requests - 1) * 30000).toISOString(),
+      evidence_at: new Date(now - 30000).toISOString(),
+      expires_at: new Date(now + 3600000).toISOString(),
+      data_version: 'ab'.repeat(32), block_number: 196, root: '0x' + '19'.repeat(32),
+      risk_union: requests === 2 ? null : {
+        methodology: 'evm-address-union-v1', total: 3532, screening: 144,
+        issuer_addresses: updated ? 3428 : 3422, issuer_labels: updated ? 3472 : 3460,
+        overlap: updated ? 40 : 34, issuer_root: '0x' + (updated ? 'ee' : 'dd').repeat(32),
+        issuer_block: updated ? 1000 : 990, issuer_generated_at: new Date(now - 60000).toISOString(),
+        expires_at: new Date(now + 300000).toISOString(),
+      },
+    } });
+  });
+  await page.route('**/api/v1/public/onchain-profiles*', route => route.fulfill({ json: { onchain_profiles_total: 147 } }));
+  await page.goto('/cn');
+  const count = page.locator('.origin-metric').first().locator('strong');
+  await expect(count).toHaveText('3,532');
+  await page.clock.fastForward(65_000);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('[data-metrics-status="cached"]').first()).toBeVisible();
+  await expect(count).toHaveText('3,532');
+  await page.clock.fastForward(7000);
+  await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
+  await expect(count).toHaveText('3,532');
+  expect(requests).toBe(3);
+});

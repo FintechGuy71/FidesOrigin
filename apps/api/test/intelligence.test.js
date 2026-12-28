@@ -73,6 +73,32 @@ function labelRelease(data = labeledSnapshot()) {
 }
 
 let client = 0;
+test('an unreadable staged membership cannot silently reinstate a withdrawn label', async t => {
+  const { manifest, bytes } = labelRelease();
+  Object.assign(manifest, { staged: { membership: { file: 'invalid' } } });
+  t.mock.method(global, 'fetch', async url =>
+    url === base + 'current.json' ? Response.json(manifest) : new Response(bytes));
+  const read = gateway();
+  assert.equal((await read({ chain: 'eip155:10', address })).statusCode, 200);
+  const reply = await read({ chain: mainnet, address });
+  assert.equal(reply.statusCode, 503);
+  const { readIssuerSnapshot } = require('../lib/public/intelligence');
+  assert.equal(await readIssuerSnapshot(), null);
+});
+
+test('a manifest refresh coalesces concurrent readers and rate limits explicit retries', async t => {
+  const { manifest } = labelRelease();
+  const requests = t.mock.method(global, 'fetch', async () => Response.json(manifest));
+  gateway();
+  const { readIssuerManifest } = require('../lib/public/intelligence');
+  assert.equal((await readIssuerManifest()).run_id, '123');
+  manifest.run_id = '124';
+  const get = () => readIssuerManifest({ refresh: true });
+  assert.ok((await Promise.all([get(), get(), get()])).every(r => r.run_id === '124'));
+  await get();
+  assert.equal(requests.mock.callCount(), 2);
+});
+
 test('all risk routes share a verified index without leaking the entire package', async t => {
   const { manifest, bytes } = labelRelease();
   const requests = t.mock.method(global, 'fetch', async url =>
@@ -84,7 +110,7 @@ test('all risk routes share a verified index without leaking the entire package'
   assert.equal(s.lookup(address).labels.length, 2);
   assert.equal(other.lookup(otherAddress).labels.length, 1);
   assert.equal(s.lookup(address).events.length, 2);
-  assert.equal(s.lookup(address).facts, undefined);
+  assert.ok(!Object.hasOwn(s.lookup(address), 'facts'));
   assert.equal(s.lookup(address).coverage.latest, generated);
   assert.equal(s.lookup(address).sha256, manifest.sha256);
   assert.equal(requests.mock.callCount(), 2);
@@ -361,7 +387,9 @@ test('fallback reports the original generation time and never disguises a stale 
   const result = await gateway()();
   assert.equal(result.statusCode, 200);
   assert.deepEqual(result.body, { ...old, stale: true });
-  assert.equal(requests.mock.callCount(), 2);
+  assert.deepEqual(requests.mock.calls.map(c => c.arguments[0]), [
+    base + 'current.json', base + 'current.json', base + 'standby.json',
+  ]);
 });
 
 test('only a named release digest downloads raw gzip, shared across concurrent readers', async t => {

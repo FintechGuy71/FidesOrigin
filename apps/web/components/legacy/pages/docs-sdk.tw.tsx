@@ -172,7 +172,7 @@ export default function ContentDocsSdkTW() {
       </div>
 
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.0 · 介面指南</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.1 · 介面指南</span></h2>
       <p><code>precheckIssuerTransfer</code> 透過 Sepolia 登錄合約核驗發行方證據。唯讀結果不能授權轉帳。</p>
       <p>如需直接與合約互動，請使用 On-Chain SDK，並沿用上述 GitHub Packages 註冊表設定。唯讀 <code>eth_call</code> 查詢本身不要求支付交易手續費。若在狀態變更交易中呼叫 view 函式，仍會在該交易內消耗 gas。</p>
 

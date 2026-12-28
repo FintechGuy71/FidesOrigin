@@ -211,7 +211,7 @@ export default function ContentDocsSdkEN() {
         </table>
       </div>
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.0 · API guide</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.1 · API guide</span></h2>
       <p><code>precheckIssuerTransfer</code> checks issuer evidence against the Sepolia registry. Its read-only result never authorizes a transfer.</p>
       <p>For direct contract interaction, use the On-Chain SDK with the GitHub Packages registry described above. Read-only <code>eth_call</code> queries do not themselves require a transaction fee. A view invoked inside a state-changing transaction still consumes gas within that transaction.</p>
 
