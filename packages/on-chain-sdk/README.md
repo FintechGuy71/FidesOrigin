@@ -9,7 +9,7 @@ FidesOrigin On-Chain SDK —— 直接智能合约交互、Guard 交易前校验
 使用有读取权限的 GitHub Packages 账号，配置 `@fintechguy71:registry=https://npm.pkg.github.com`。安装固定版本。
 
 ```bash
-pnpm add @fintechguy71/on-chain-sdk@0.3.0 ethers@6
+pnpm add @fintechguy71/on-chain-sdk@0.3.1 ethers@6
 ```
 
 ## 快速开始
@@ -109,7 +109,9 @@ const tags = await sdk.getTags('0x...');
 
 ## 以太坊主网 USDC 和 USDT 发行方限制
 
-0.3.0 提供发行方限制查询和转账预检。传入以太坊主网代币地址和对应账户的公开证据。调用方可从 `GET /v1/public/intelligence?chain=eip155%3A1&address=...` 获取，直接查询会把地址发送给 FidesOrigin。SDK 对这两个入口只向 Sepolia 节点发送合约和区块读取请求，在本地验证成员证明。
+0.3.1 提供发行方限制查询和转账预检。传入以太坊主网代币地址和对应账户的公开证据。调用方可从 `GET /v1/public/intelligence?chain=eip155%3A1&address=...` 获取，直接查询会把地址发送给 FidesOrigin。SDK 对这两个入口只向 Sepolia 节点发送合约和区块读取请求，在本地验证成员证明。
+从 0.3.0 升级时，建议在每次预检前重新获取证据。同根续签可沿用仍有效的旧证明，期限不会延长。换根期间，仅当同一限制可在两版中独立验证时才继续复核。变动、缺失或过期的证据返回 `UNKNOWN`，不能据此授权交易。
+
 
 ```ts
 import { ISSUER_TOKENS } from '@fintechguy71/on-chain-sdk';

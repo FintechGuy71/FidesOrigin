@@ -129,13 +129,50 @@ jobs:
           jq '{generated,run_id,totals,coverage,audit,steps,issuer_labels,anchor_due}' "$RUNNER_TEMP/reference/new.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -e 'all(.steps[]; .ok == true)' "$RUNNER_TEMP/reference/new.json"
           test "$READBACK" != failure
+      - name: Require the signing round to reach the application before writing
+        if: steps.publish.outputs.required == 'true' && github.event_name != 'workflow_dispatch'
+        run: python -I -S verify_online.py "$RUNNER_TEMP/reference" --ready
+
+  # Wait outside the signer job and its shared nonce lock. No wallet or
+  # redis credentials here. Only the last step can rotate the release.
+  issuer-settlement:
+    needs: [release, issuer-anchor]
+    if: >-
+      needs.release.result == 'success' && needs.issuer-anchor.result == 'success' &&
+      needs.release.outputs.required == 'true' && github.run_attempt == '1' &&
+      github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    env:
+      ISSUER_PROPOSAL: ${{ needs.release.outputs.proposal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/intelligence
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Confirm exact root, count, source and deadline on two finalized nodes
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-linux.txt
+          python -B settlement.py "$RUNNER_TEMP"
+      - name: Activate only the unchanged proposal of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I -S distribution.py activate "$RUNNER_TEMP"
 
   # Independent post-publication readback. No token, signer, visitor or write route.
   issuer-readback:
-    needs: release
+    needs: [release, issuer-settlement]
     if: >-
-      always() && needs.release.outputs.monitor == 'true' &&
-      (needs.release.result != 'success' || needs.release.outputs.required != 'true') &&
+      always() && !cancelled() &&
+      (needs.issuer-settlement.result == 'success' ||
+       (needs.release.outputs.monitor == 'true' &&
+        (needs.release.result != 'success' || needs.release.outputs.required != 'true'))) &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
       (github.event_name == 'push' || github.event_name == 'schedule' ||

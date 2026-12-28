@@ -21,6 +21,8 @@ def due(event: str, generated: str, now: datetime) -> bool:
 if __name__ == "__main__":
     previous = json.loads(Path(sys.argv[1]).read_bytes())
     build = due(
-        os.environ["GITHUB_EVENT_NAME"], previous["generated"], datetime.now(UTC)
+        os.environ["GITHUB_EVENT_NAME"],
+        previous.get("staged", previous)["generated"],
+        datetime.now(UTC),
     )
     print("due=true" if build else "due=false")

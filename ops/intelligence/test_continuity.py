@@ -1,0 +1,138 @@
+import gzip
+import json
+import os
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from distribution import activate, approval, canonical, common_probe, public_pointer, settled_anchor, sha
+from settlement import observe
+from test_distribution import Memory
+
+
+class ContinuityTests(unittest.TestCase):
+    def setUp(self):
+        self.active = {
+            "generated": "2026-12-28T05:58:42Z", "membership": {"file": "membership"},
+            "issuer_labels": {"anchor": {"source_block": 100}, "root": "old"},
+            "checkpoint": {"file": "a"},
+        }
+        self.candidate = {
+            "generated": "2026-12-28T06:52:10Z", "membership": {"file": "pending"},
+            "issuer_labels": {"anchor": None, "root": "new", "active": 1},
+            "checkpoint": {"file": "b"}, "anchor_due": True,
+            "steps": [dict(name=k, ok=True) for k in ("follow", "receipts", "states")],
+        }
+
+    def test_pending_rotation_does_not_replace_verified_evidence_or_membership(self):
+        current = public_pointer(self.active, self.candidate)
+        for key in ("issuer_labels", "generated", "membership"):
+            self.assertEqual(current[key], self.active[key])
+        self.assertEqual(current["staged"], self.candidate)
+        repeated = public_pointer(current, dict(self.candidate, run_id="next"))
+        self.assertNotIn("staged", repeated["staged"])
+        self.assertEqual(repeated["staged"]["run_id"], "next")
+        self.assertEqual(public_pointer(repeated, self.active), self.active)
+
+    def test_unknown_chain_state_cannot_retire_a_working_release_or_enable_signing(self):
+        failed = dict(self.candidate, anchor_due=False)
+        failed.pop("membership")
+        self.assertEqual(public_pointer(self.active, failed), dict(self.active, checkpoint=failed["checkpoint"]))
+
+    def test_partial_receipts_only_advance_resume_checkpoint(self):
+        empty = dict(self.candidate, issuer_labels=dict(self.candidate["issuer_labels"], active=0))
+        self.assertNotIn("staged", public_pointer(self.active, empty))
+        running = public_pointer(self.active, self.candidate)
+        partial = dict(self.candidate, checkpoint={"file": "c"},
+                       steps=[dict(name="receipts", ok=False, pending=12)])
+        self.assertEqual(public_pointer(self.active, partial), dict(self.active, checkpoint=partial["checkpoint"]))
+        self.assertEqual(public_pointer(running, partial),
+                         dict(running, staged=dict(self.candidate, checkpoint=partial["checkpoint"])))
+
+    def test_settlement_requires_exact_root_source_count_expiry_and_fresh_evidence(self):
+        p = dict(root="r", block=200, count=34, generated=1000, expires=2000)
+        until = 1000 + 35 * 3600
+        for state in (None, ("other", 200, until, 34), ("r", 199, until, 34),
+                      ("r", 200, until+1, 34), ("r", 200, until, 33)):
+            self.assertIsNone(settled_anchor(p, 500, state, 1200))
+        exact = ("r", 200, until, 34)
+        self.assertIsNone(settled_anchor(p, 500, exact, 2000))
+        a = settled_anchor(p, 500, exact, 1200)
+        self.assertEqual((a["block"], a["source_block"]), (500, 200))
+        self.assertEqual(datetime.fromisoformat(a["valid_until"]).timestamp(), until)
+        self.assertEqual(a["chain"], "eip155:11155111")
+
+    def test_common_probe_skips_addresses_with_one_changed_asset(self):
+        a = ["USDC", "a", "tx1", 1]
+        b = ["USDT", "b", "tx2", 2]
+        old = gzip.compress(canonical([a, b]))
+        new = gzip.compress(canonical([a, ["USDT", "a", "tx3", 3], b]))
+        self.assertEqual(common_probe(old, new)["address"], "b")
+        self.assertIsNone(common_probe(old, gzip.compress(b"[]")))
+
+    def test_finality_must_converge_and_cannot_skip_past_another_writer(self):
+        p = dict(root="r", block=200, count=34, generated=1000, expires=2000)
+        exact = ("r", 200, 127000, 34)
+        with (patch("settlement.time.time", return_value=1200),
+              patch("settlement.time.sleep"),
+              patch("settlement.confirmed", side_effect=[
+                  ValueError("unsettled"), (500, ("r", 199, 9900, 34)),
+                  (520, exact), (521, ("other", 201, 127010, 34)),
+              ])):
+            self.assertEqual(observe(p), {"height": 520, "state": exact})
+            with self.assertRaisesRegex(ValueError, "unexpected commitment"):
+                observe(p)
+
+    def test_rebind_only_the_current_proposal_after_finality(self):
+        class Store(Memory):
+            assets = {"current.json": {"state": "uploaded"}}
+
+            def refresh(self):
+                return self
+
+        store = Store()
+
+        def save(prefix, body):
+            name = f"{prefix}-{sha(body)}.json.gz"
+            store.put(name, body)
+            return dict(file=name, size=len(body), sha256=sha(body))
+
+        generated = self.candidate["generated"]
+        doc = dict(self.candidate, schema=1, run_id="12", coverage={"end": 200},
+                   transaction_authorized=False, dual_state_reads=True,
+                   sources=[dict(name=k, count=1) for k in
+                            ("ofac", "uksl", "aave", "erc7730", "trust", "ethereum")],
+                   steps=[dict(name=k, ok=True) for k in ("follow", "receipts", "states")],
+                   totals=dict(facts=1, states=1, issuer_events=1),
+                   audit=dict(generated=generated, verified_facts=1, state_differences=0,
+                              missing_state_reads=0, unverified_mainnet_claims=0,
+                              receipts={}, state_reads=1, events=1))
+        doc["issuer_labels"].update(
+            root="0x" + "ab" * 32, chain="eip155:1", active=1, as_of_block=200,
+            expires_at="2026-12-28T09:30:00Z", anchor={"source_block": 100},
+        )
+        data = {k: doc[k] for k in ("coverage", "sources", "generated", "issuer_labels")}
+        data["labels"] = [{"asset": "USDC", "address": "a", "tx": "tx", "idx": 1}]
+        doc.update(save("evidence", gzip.compress(canonical(data))))
+        doc["checkpoint"] = save("checkpoint", b"resume")
+        doc["membership"] = save("membership", gzip.compress(canonical([["USDC","a","tx",1]])))
+        store.put("current.json", canonical(doc))
+        proposal = approval(doc, "12")
+        now = proposal["generated"] + 1000
+        observed = {"height": 500, "state": [
+            proposal["root"], 200, proposal["generated"] + 35 * 3600, 1,
+        ]}
+        with (TemporaryDirectory() as temp, patch("distribution.time.time", return_value=now),
+              patch.dict(os.environ, GITHUB_RUN_ID="12", ISSUER_PROPOSAL=json.dumps(proposal))):
+            (Path(temp)/"settled.json").write_bytes(canonical(observed))
+            activate(store, Path(temp))
+            updated = json.loads(store.get("current.json"))
+            self.assertFalse(updated["anchor_due"])
+            self.assertEqual(updated["issuer_labels"]["anchor"]["source_block"], 200)
+            self.assertEqual(updated["membership"], doc["membership"])
+            self.assertEqual(updated["checkpoint"], doc["checkpoint"])
+            self.assertEqual(json.loads(store.get("standby.json")), doc)
+            with self.assertRaisesRegex(ValueError, "superseded"):
+                activate(store, Path(temp))

@@ -58,6 +58,21 @@ def fixture() -> tuple[dict[str, Any], bytes]:
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
+    async def test_pointer_replacement_retries_once_inside_the_existing_budget(self) -> None:
+        doc, raw = fixture()
+        with (
+            patch("app.services.issuer_union.download",
+                  new=AsyncMock(side_effect=[FileNotFoundError, json.dumps(doc).encode(), raw])) as fetch,
+            patch("app.services.issuer_union.asyncio.sleep", new=AsyncMock()) as wait,
+        ):
+            self.assertIsNotNone(await Reader().current())
+            self.assertEqual(fetch.call_count, 3)
+            wait.assert_awaited_once()
+        with patch("app.services.issuer_union.download",
+                   new=AsyncMock(side_effect=FileNotFoundError)) as missing:
+            self.assertIsNone(await Reader().current())
+            self.assertEqual(missing.call_count, 2)
+
     def test_exact_overlap_and_expiry(self) -> None:
         doc, raw = fixture()
         index = verify(doc, raw)
@@ -89,6 +104,22 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         doc, raw = fixture()
         with self.assertRaises(ValueError):
             verify(doc, raw + b"bad")
+
+    async def test_refresh_hint_cannot_choose_an_asset_or_force_unbounded_downloads(self) -> None:
+        doc, raw = fixture()
+        reader = Reader()
+        encoded = json.dumps(doc).encode()
+        with patch("app.services.issuer_union.download",
+                   new=AsyncMock(side_effect=[encoded, raw, encoded])) as fetch:
+            first = await reader.current()
+            assert first is not None
+            self.assertEqual(await reader.current(first.root), first)
+            self.assertEqual(await reader.current("arbitrary"), first)
+            self.assertEqual(fetch.call_count, 2)
+            for i in range(3):
+                self.assertEqual(await reader.current("0x" + str(i) * 64), first)
+            self.assertEqual(fetch.call_count, 3)
+            fetch.assert_called_with("current.json")
 
     async def test_immutable_cache_and_degradation(self) -> None:
         doc, raw = fixture()

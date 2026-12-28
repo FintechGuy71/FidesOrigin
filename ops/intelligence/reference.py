@@ -110,7 +110,9 @@ def package(directory, root, run_id):
             {"name": "issuer_labels", "ok": False, "error": "ineligible evidence"}
         )
     else:
-        summary["anchor"], due = inspect_anchor(summary, datetime.now(UTC))
+        summary["anchor"], due = inspect_anchor(
+            summary, datetime.now(UTC), datetime.fromisoformat(report["generated"])
+        )
         data.update(issuer_labels=summary, labels=labels)
         if not summary["anchor"] and not due:
             report["steps"].append(
@@ -136,7 +138,7 @@ def package(directory, root, run_id):
         (doc, "evidence", compressed(data)),
         (doc["checkpoint"], "checkpoint", freeze(root)),
     ]
-    if summary and summary["anchor"]:
+    if summary and (summary["anchor"] or due):
         doc["membership"] = {}
         assets.append((doc["membership"], "membership", membership(labels)))
     for target, prefix, raw in assets:
@@ -144,7 +146,7 @@ def package(directory, root, run_id):
         name = f"{prefix}-{digest}.json.gz"
         (directory / name).write_bytes(raw)
         target.update(file=name, sha256=digest, size=len(raw))
-    validate(doc)
+    validate(doc, candidate=True)
     (directory / "new.json").write_text(encode(doc), encoding="utf-8")
     print(
         encode(
@@ -162,7 +164,9 @@ def package(directory, root, run_id):
 
 
 def build(directory, refresh=False):
-    prior = json.loads((directory / "previous.json").read_bytes())
+    pointer = json.loads((directory / "previous.json").read_bytes())
+    # Match the checkpoint selected by restore, even before a rotation settles.
+    prior = pointer.get("staged", pointer)
     raw = (directory / "restore.gz").read_bytes()
     verify_bytes(prior["checkpoint"], raw)
     root = directory / "workspace"

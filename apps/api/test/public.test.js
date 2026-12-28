@@ -103,6 +103,116 @@ test('the public union is bound to both current releases and never mutates the o
   }
 });
 
+function unionReader(t) {
+  const file = require.resolve('../lib/public/stats');
+  delete require.cache[file];
+  const stats = require(file);
+  const now = Date.now();
+  const at = ms => new Date(now + ms).toISOString();
+  const root = '0x' + '1a'.repeat(32);
+  const manifest = { generated: at(-60000), issuer_labels: {
+    root, active: 5, addresses: 3, as_of_block: 500, expires_at: at(3600000),
+    anchor: { valid_until: at(86400000) },
+  } };
+  const payload = {
+    ...statsExample, data_version: 'ac'.repeat(32), block_number: 600,
+    root: '0x' + 'ab'.repeat(32), generated_at: at(-1000), expires_at: at(7200000),
+    risk_union: {
+      methodology: 'evm-address-union-v1', total: 6, screening: 4, issuer_addresses: 3, issuer_labels: 5,
+      overlap: 1, issuer_root: root, issuer_block: 500, issuer_generated_at: at(-60000), expires_at: at(3600000),
+    },
+  };
+  const current = t.mock.method(require('../lib/public/intelligence'), 'readIssuerManifest', async () => manifest);
+  const backend = t.mock.method(global, 'fetch', async () => Response.json(payload));
+  async function read() {
+    const res = response(), req = request('GET');
+    req.socket.remoteAddress = '192.0.2.81';
+    await stats(req, res);
+    assert.equal(res.statusCode, 200);
+    return res;
+  }
+  return { read, at, now, manifest, payload, backend, current };
+}
+
+test('statistics retain a verified intersection across adjacent snapshots of identical members', async t => {
+  const { read, at, payload, backend } = unionReader(t);
+  Object.assign(payload.risk_union, {
+    issuer_block: 275, issuer_generated_at: at(-2760000), expires_at: at(900000),
+  });
+  const res = await read();
+  assert.deepEqual(res.body.risk_union, payload.risk_union);
+  assert.equal(backend.mock.callCount(), 1);
+});
+
+test('statistics revalidate an older gateway manifest once on rotation', async t => {
+  const { read, at, manifest, payload, current, backend } = unionReader(t);
+  const old = { generated: at(-2760000), issuer_labels: { ...manifest.issuer_labels,
+    root: '0x' + '31'.repeat(32), as_of_block: 275 } };
+  current.mock.mockImplementation(options => options?.refresh ? manifest : old);
+  const results = await Promise.all([read(), read()]);
+  for (const res of results) assert.deepEqual(res.body.risk_union, payload.risk_union);
+  assert.equal(current.mock.callCount(), 2);
+  assert.equal(backend.mock.callCount(), 1);
+});
+
+test('statistics revalidate expired issuer evidence even when the root stays unchanged', async t => {
+  const { read, at, manifest, payload, current, backend } = unionReader(t);
+  const old = { generated: at(-2760000), issuer_labels: { ...manifest.issuer_labels,
+    as_of_block: 275, expires_at: at(-1) } };
+  current.mock.mockImplementation(options => options?.refresh ? manifest : old);
+  assert.deepEqual((await read()).body.risk_union, payload.risk_union);
+  assert.equal(backend.mock.callCount(), 1);
+});
+
+test('statistics retry a rotated backend once and return both releases from that response', async t => {
+  const { read, at, manifest, payload, backend } = unionReader(t);
+  const old = { ...payload, risk_union: { ...payload.risk_union, issuer_block: 275,
+    issuer_generated_at: at(-2760000), issuer_root: '0x' + '31'.repeat(32) } };
+  const fresh = { ...payload, data_version: 'dc'.repeat(32), block_number: 601,
+    root: '0x' + 'cd'.repeat(32), risk_union: { ...payload.risk_union, overlap: 2, total: 5 } };
+  backend.mock.mockImplementation((_url, options) => Response.json(
+    options.headers['X-FidesOrigin-Issuer-Root'] === manifest.issuer_labels.root ? fresh : old));
+  const results = await Promise.all([read(), read()]);
+  for (const res of results) assert.deepEqual(res.body, fresh);
+  assert.equal(backend.mock.callCount(), 2);
+});
+
+test('statistics never extend an adjacent union past the earlier proof deadline', async t => {
+  const { read, at, manifest, payload, now, backend } = unionReader(t);
+  let clock = now;
+  t.mock.method(Date, 'now', () => clock);
+  Object.assign(manifest.issuer_labels, { as_of_block: 501, expires_at: at(5000) });
+  manifest.generated = at(-1000);
+  const first = await read();
+  assert.deepEqual(first.body.risk_union, { ...payload.risk_union, expires_at: at(5000) });
+  assert.equal(first.headers['vercel-cdn-cache-control'], 'public, s-maxage=5');
+  clock += 5001;
+  manifest.generated = at(4000);
+  Object.assign(manifest.issuer_labels, { as_of_block: 502, expires_at: at(7200000) });
+  Object.assign(payload.risk_union, { issuer_block: 502, issuer_generated_at: at(4000), expires_at: at(7200000) });
+  assert.deepEqual((await read()).body.risk_union, payload.risk_union);
+  assert.equal(backend.mock.callCount(), 2);
+});
+
+test('statistics withhold a mismatched root, throttle retries and recover without stale CDN fallback', async t => {
+  const { read, at, now, payload, backend } = unionReader(t);
+  let clock = now;
+  t.mock.method(Date, 'now', () => clock);
+  const current = payload.risk_union;
+  payload.risk_union = { ...current, issuer_generated_at: at(-2760000),
+    issuer_block: 275, issuer_root: '0x' + '31'.repeat(32) };
+  const first = await read();
+  assert.equal(first.body.risk_union, undefined);
+  assert.equal(first.headers['vercel-cdn-cache-control'], 'public, s-maxage=5');
+  clock += 4000;
+  assert.equal((await read()).body.risk_union, undefined);
+  assert.equal(backend.mock.callCount(), 2);
+  clock += 1001;
+  payload.risk_union = current;
+  assert.deepEqual((await read()).body.risk_union, current);
+  assert.equal(backend.mock.callCount(), 3);
+});
+
 test('statistics relay a consistent official/review partition and proof of the same release', async t => {
   const file = require.resolve('../lib/public/stats');
   delete require.cache[file];

@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -23,6 +24,18 @@ def read(url, limit=131072):
         return raw
 
 
+def proof_root(leaf, proof):
+    if not isinstance(proof, list):
+        raise ValueError("invalid proof")
+    digest = leaf
+    for sibling in proof:
+        if not re.fullmatch("0x[0-9a-f]{64}", sibling):
+            raise ValueError("invalid proof node")
+        lo, hi = sorted((digest, bytes.fromhex(sibling[2:])))
+        digest = hashlib.sha256(b"\x01" + lo + hi).digest()
+    return "0x" + digest.hex()
+
+
 def verify_issuer(expected):
     summary = expected.get("issuer_labels")
     if not summary or not summary["anchor"] or not summary["active"]:
@@ -35,6 +48,8 @@ def verify_issuer(expected):
         return
     # The only input is a previously published issuer event, never a visitor query.
     probe = expected["issuer_probe"]
+    if probe is None and expected.get("staged"):
+        return  # There is no unchanged address suitable for a public canary.
     address = probe["address"]
     if not re.fullmatch("0x[0-9a-f]{40}", address):
         raise ValueError("invalid public sample")
@@ -59,12 +74,21 @@ def verify_issuer(expected):
             + bytes.fromhex(row["tx"][2:])
             + row["idx"].to_bytes(4, "big")
         ).digest()
-        for sibling in row["proof"]:
-            if not re.fullmatch("0x[0-9a-f]{64}", sibling):
-                raise ValueError("invalid proof node")
-            lo, hi = sorted((digest, bytes.fromhex(sibling[2:])))
-            digest = hashlib.sha256(b"\x01" + lo + hi).digest()
-        if "0x" + digest.hex() == summary["root"]:
+        if proof_root(digest, row["proof"]) == summary["root"]:
+            if "staged" in expected:
+                candidate = expected["staged"]
+                change = result.get("issuer_transition") or {}
+                paths = [p for p in change.get("proofs", []) if p["asset"] == probe["asset"]]
+                if (
+                    change.get("generated") != candidate["generated"]
+                    or change.get("root") != candidate["issuer_labels"]["root"]
+                    or change.get("active") != candidate["issuer_labels"]["active"]
+                    or change.get("expires_at") != candidate["issuer_labels"]["expires_at"]
+                    or change.get("source_block") != candidate["coverage"]["end"]
+                    or len(paths) != 1
+                    or proof_root(digest, paths[0]["proof"]) != change["root"]
+                ):
+                    raise ValueError("transition proof not visible yet")
             return
     raise ValueError("missing verified issuer label")
 
@@ -104,6 +128,19 @@ def verify(expected, full):
 
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
+    if "--ready" in sys.argv:
+        pointer = json.loads((directory / "pointer.json").read_bytes())
+        # Let one-minute caches turn over before the writer changes the registry.
+        time.sleep(65)
+        for attempt in range(4):
+            try:
+                verify(pointer, False)
+                break
+            except (OSError, ValueError, KeyError):
+                if attempt == 3:
+                    raise
+                time.sleep(20)
+        sys.exit(0)
     new = json.loads((directory / "new.json").read_bytes())
     daily = any(s["name"] == "ofac" and not s.get("skipped") for s in new["steps"])
     verify(json.loads((directory / "previous.json").read_bytes()), daily)

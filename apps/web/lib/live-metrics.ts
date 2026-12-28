@@ -58,6 +58,13 @@ let latestUnion = snapshot.riskUnion;
 let latestProfiles: string | undefined;
 const VERIFIED_CACHE_KEY = `fidesorigin:verified-metrics:${METHODOLOGY}`;
 
+class MissingUnion extends Error {}
+
+function needsUnion(value: Screening) {
+  return value.release && releaseStatus(value) === 'current' &&
+    (!value.riskUnion || Date.parse(value.riskUnion.expires_at) <= Date.now());
+}
+
 function requireCurrentObservation<T extends Screening>(value: T): T {
   if (
     Date.parse(value.generatedAt) < Date.parse(snapshot.generatedAt) ||
@@ -73,13 +80,23 @@ function requireCurrentObservation<T extends Screening>(value: T): T {
     throw new Error('Statistics predate the last verified observation');
   }
   const union = value.riskUnion;
-  if (union) {
+  if (union && Date.parse(union.expires_at) > Date.now()) {
     if (latestUnion && (union.issuer_block < latestUnion.issuer_block ||
         Date.parse(union.issuer_generated_at) < Date.parse(latestUnion.issuer_generated_at))) {
       value = { ...value, riskUnion: null };
     } else {
       latestUnion = union;
     }
+  }
+  // Retain the entire earlier observation under the cached label. Never mix a
+  // previous intersection with another base release or renew its deadline.
+  const prior = latestScreening;
+  if (needsUnion(value) && value.release && prior?.riskUnion && prior.release &&
+      releaseStatus(prior) === 'current' && Date.parse(prior.riskUnion.expires_at) > Date.now() &&
+      prior.release.version === value.release.version && prior.release.root === value.release.root &&
+      prior.release.blockNumber === value.release.blockNumber && prior.riskAddresses === value.riskAddresses &&
+      prior.evidenceAt === value.evidenceAt && prior.expiresAt === value.expiresAt) {
+    throw new MissingUnion();
   }
   latestScreening = value;
   return value;
@@ -88,7 +105,7 @@ function requireCurrentObservation<T extends Screening>(value: T): T {
 function readVerifiedCache(): VerifiedMetrics | null {
   if (verifiedCache) {
     const age = Date.now() - verifiedCache.createdAt;
-    if (age >= 0 && age < VERIFIED_CACHE_MS) return verifiedCache.value;
+    if (age >= 0 && age < VERIFIED_CACHE_MS && !needsUnion(verifiedCache.value)) return verifiedCache.value;
   }
   if (typeof window === 'undefined') return null;
   try {
@@ -101,6 +118,7 @@ function readVerifiedCache(): VerifiedMetrics | null {
       Date.now() - createdAt < VERIFIED_CACHE_MS;
     if (!validTime) return null;
     const value = requireCurrentObservation(parseMetricsSnapshot(saved.value));
+    if (needsUnion(value)) return null;
     verifiedCache = { createdAt, value };
     return value;
   } catch {
@@ -117,6 +135,22 @@ function writeVerifiedCache(value: VerifiedMetrics) {
   }
 }
 
+let screeningInFlight: Promise<Screening> | null = null;
+
+function readScreening() {
+  if (screeningInFlight) return screeningInFlight;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  screeningInFlight = fetchJson(STATS_URL, controller.signal)
+    .then(formatScreeningMetrics)
+    .then(requireCurrentObservation)
+    .finally(() => {
+      clearTimeout(timeout);
+      screeningInFlight = null;
+    });
+  return screeningInFlight;
+}
+
 function getVerifiedMetrics(): Observations {
   const cached = readVerifiedCache();
   if (cached) {
@@ -129,9 +163,7 @@ function getVerifiedMetrics(): Observations {
   const controller = new AbortController();
   // 网关统计请求的两次尝试及等待合计最多 51 秒。
   const timeout = setTimeout(() => controller.abort(), 60000);
-  const screening = fetchJson(STATS_URL, controller.signal)
-    .then(formatScreeningMetrics)
-    .then(requireCurrentObservation);
+  const screening = readScreening();
   const profiles = fetchOnchainProfileCount(controller.signal).then((count) => {
     latestProfiles = count.toLocaleString('en-US');
     return latestProfiles;
@@ -141,7 +173,7 @@ function getVerifiedMetrics(): Observations {
   void Promise.allSettled([screening, profiles]).then(([stats, chain]) => {
     clearTimeout(timeout);
     metricsInFlight = null;
-    if (stats.status === 'fulfilled' && chain.status === 'fulfilled') {
+    if (stats.status === 'fulfilled' && chain.status === 'fulfilled' && !needsUnion(stats.value)) {
       writeVerifiedCache({ ...stats.value, onchainProfiles: chain.value });
     }
   });
@@ -172,10 +204,18 @@ export function useLiveMetrics(): RuntimeMetricState {
       releaseStatus: releaseStatus(current),
     }));
 
-    const refresh = () => {
-      const { screening, profiles } = getVerifiedMetrics();
+    let retry: number | undefined;
+    const showScreening = (screening: Promise<Screening>, attempts: number) => {
+      const retryUnion = () => {
+        if (!active || !attempts) return;
+        window.clearTimeout(retry);
+        retry = window.setTimeout(() => {
+          if (document.visibilityState === 'visible') showScreening(readScreening(), attempts - 1);
+        }, 6000);
+      };
       void screening.then(
         (value) => {
+          if (needsUnion(value)) retryUnion();
           if (active)
             setState((current) => ({
               ...current,
@@ -184,7 +224,8 @@ export function useLiveMetrics(): RuntimeMetricState {
               releaseStatus: releaseStatus(value),
             }));
         },
-        () => {
+        (error) => {
+          if (error instanceof MissingUnion) retryUnion();
           const fallback = latestScreening ?? snapshot;
           if (active)
             setState((current) => ({
@@ -196,6 +237,11 @@ export function useLiveMetrics(): RuntimeMetricState {
             }));
         }
       );
+    };
+    const refresh = () => {
+      window.clearTimeout(retry);
+      const { screening, profiles } = getVerifiedMetrics();
+      showScreening(screening, 2);
       void profiles.then(
         (onchainProfiles) => {
           if (active)
@@ -222,6 +268,7 @@ export function useLiveMetrics(): RuntimeMetricState {
 
     return () => {
       active = false;
+      window.clearTimeout(retry);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshIfVisible);
       window.removeEventListener('online', refreshIfVisible);

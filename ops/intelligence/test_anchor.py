@@ -16,6 +16,12 @@ STATE = (SUMMARY["root"], 26999990, int(T.timestamp()) + 18 * 3600, 10)
 
 
 class AnchorTests(unittest.TestCase):
+    def test_crossing_the_window_during_packaging_must_match_the_writer(self):
+        state = (*STATE[:2], int(T.timestamp()) + 12 * 3600, STATE[3])
+        with patch("anchor.confirmed", return_value=(500, state)):
+            self.assertFalse(inspect_anchor(SUMMARY, T, T.replace(hour=10, minute=59))[1])
+            self.assertTrue(inspect_anchor(SUMMARY, T, T)[1])
+
     def test_disagreement_or_pending_deployment_is_not_an_empty_contract(self):
         def reply(node, method, params):
             if method == "eth_chainId":

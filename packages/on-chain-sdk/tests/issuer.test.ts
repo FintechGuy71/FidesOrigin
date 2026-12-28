@@ -51,10 +51,21 @@ function sample() {
   };
 }
 
-function setup(options: { latest?: string; until?: number; code?: string; chain?: bigint } = {}) {
+type Snapshot = [string, number, number, number];
+
+function setup(
+  options: {
+    latest?: string;
+    until?: number;
+    code?: string;
+    chain?: bigint;
+    at?: (blockTag: string) => Snapshot;
+  } = {}
+) {
   const provider = new MockProvider(options.chain ?? 11155111n, ({ to, data, blockTag }) => {
     if (to.toLowerCase() !== contract || data !== abi.encodeFunctionData('snapshot'))
       throw Error('unexpected RPC');
+    if (options.at) return abi.encodeFunctionResult('snapshot', options.at(blockTag));
     return abi.encodeFunctionResult('snapshot', [
       blockTag === 'latest' ? (options.latest ?? root) : root,
       64,
@@ -106,6 +117,187 @@ describe('Ethereum issuer restrictions over the Sepolia commitment', () => {
       transactionAuthorized: false,
     });
     expect(provider.calls.length).toBe(2);
+  });
+
+  const old: Snapshot = [root, 64, now + 43000, 2];
+  const next: Snapshot = [root, 78, now - 20 + 35 * 3600, 2];
+  function signingRound() {
+    const evidence = sample();
+    evidence.issuer_labels.anchor.valid_until = time(43000);
+    return evidence;
+  }
+
+  it('keeps the finalized proof during a pending same-root renewal', async () => {
+    const { sdk } = setup({ at: (tag) => (tag === 'latest' ? next : old) });
+    const from = { address, evidence: signingRound(), riskScore: 93 };
+    const to = { address, evidence: signingRound() };
+    await expect(
+      sdk.precheckIssuerTransfer({ chainId: 1, token, from, to })
+    ).resolves.toMatchObject({
+      action: 'REVIEW',
+      riskScore: 93,
+      transactionAuthorized: false,
+      from: { root, status: 'restricted', riskScore: 93, expiresAt: time(6000) },
+      to: { root, status: 'restricted', riskScore: 75, expiresAt: time(6000) },
+    });
+  });
+
+  it('checks the signing round against the previous commitment after finalization', async () => {
+    const { provider, sdk } = setup({ at: (tag) => (tag === '0x7b' ? old : next) });
+    const evidence = signingRound();
+    const party = { address, evidence };
+    await expect(
+      sdk.precheckIssuerTransfer({ chainId: 1, token, from: party, to: party })
+    ).resolves.toMatchObject({
+      from: { status: 'restricted', riskScore: 75, root },
+      to: { status: 'restricted', riskScore: 75, root },
+      transactionAuthorized: false,
+    });
+    expect(provider.calls.map((call) => call.blockTag)).toEqual(['0x7d', 'latest', '0x7b']);
+  });
+
+  const rotated: Snapshot = [
+    '0xd01b18c887d378d96dfc0b4b61c1f4054dcd0c0842c2f0361462fbb423d4c72c',
+    78,
+    now - 20 + 35 * 3600,
+    2,
+  ];
+  function rotation() {
+    return {
+      ...signingRound(),
+      generated: time(-90),
+      issuer_transition: {
+        root: rotated[0],
+        active: 2,
+        source_block: 78,
+        generated: time(-20),
+        expires_at: time(4800),
+        proofs: [{ asset: 'USDC', proof: ['0x' + '77'.repeat(32)] }],
+      },
+    };
+  }
+  it('uses both paths for an unchanged leaf while a replacement is pending', async () => {
+    const { sdk } = setup({ at: (tag) => (tag === 'latest' ? rotated : old) });
+    const query = { chainId: 1 as const, address, token, evidence: rotation() };
+    await expect(sdk.getIssuerRestriction(query)).resolves.toMatchObject({
+      root,
+      expiresAt: time(4800),
+      action: 'REVIEW',
+      riskScore: 75,
+      transactionAuthorized: false,
+    });
+  });
+
+  it('binds both paths to their actual snapshots after the new root finalizes', async () => {
+    const { sdk, provider } = setup({ at: (tag) => (tag === '0x7b' ? old : rotated) });
+    const query = { chainId: 1 as const, address, token, evidence: rotation(), riskScore: 96 };
+    await expect(sdk.getIssuerRestriction(query)).resolves.toMatchObject({
+      root: rotated[0],
+      expiresAt: time(4800),
+      action: 'REVIEW',
+      riskScore: 96,
+      transactionAuthorized: false,
+    });
+    expect(provider.calls.map((call) => call.blockTag)).toEqual(['0x7d', 'latest', '0x7b']);
+  });
+
+  it.each([
+    ['unchanged source', [root, 64, next[2], 2]],
+    ['source rollback', [root, 63, next[2], 2]],
+    ['different count', [root, 78, next[2], 3]],
+    ['premature renewal', [root, 78, now + 34 * 3600, 2]],
+    ['future generation', [root, 78, now + 36 * 3600, 2]],
+    ['shorter validity', [root, 78, now + 42000, 2]],
+  ] satisfies [string, Snapshot][])('rejects a pending update with %s', async (_, invalid) => {
+    const { sdk } = setup({ at: (tag) => (tag === 'latest' ? invalid : old) });
+    await expect(
+      sdk.getIssuerRestriction({ chainId: 1, address, token, evidence: signingRound() })
+    ).resolves.toMatchObject({ status: 'unknown', riskScore: null, transactionAuthorized: false });
+  });
+
+  const invalidTransitions: [string, (r: ReturnType<typeof rotation>) => void][] = [
+    ['old proof removed', (r) => (r.labels = [])],
+    ['old receipt released', (r) => (r.events[0].kind = 'released')],
+    ['old validity expired', (r) => (r.issuer_labels.anchor.valid_until = time(-1))],
+    ['old proof altered', (r) => (r.labels[0].proof = [tx])],
+    ['old source altered', (r) => (r.issuer_labels.anchor.source_block = 65)],
+    ['old validity altered', (r) => (r.issuer_labels.anchor.valid_until = time(42000))],
+    ['replacement lacks the leaf', (r) => (r.issuer_transition.proofs = [])],
+    ['replacement proof altered', (r) => (r.issuer_transition.proofs[0].proof = [sibling])],
+    ['wrong asset', (r) => (r.issuer_transition.proofs[0].asset = 'USDT')],
+    ['ambiguous paths', (r) => r.issuer_transition.proofs.push(r.issuer_transition.proofs[0])],
+    ['different count', (r) => (r.issuer_transition.active = 3)],
+    ['different source', (r) => (r.issuer_transition.source_block = 79)],
+    ['different root', (r) => (r.issuer_transition.root = sibling)],
+    ['different deadline', (r) => (r.issuer_transition.generated = time(-19))],
+    ['reversed generation', (r) => (r.generated = time(-15))],
+    ['expired replacement', (r) => (r.issuer_transition.expires_at = time(-1))],
+    ['overlong validity', (r) => (r.issuer_transition.expires_at = time(10800))],
+  ];
+  it.each(invalidTransitions)(
+    'rejects rotation with %s before and after finality',
+    async (_, mutate) => {
+      const evidence = rotation();
+      mutate(evidence);
+      for (const at of [
+        (tag: string) => (tag === 'latest' ? rotated : old),
+        (tag: string) => (tag === '0x7b' ? old : rotated),
+      ]) {
+        await expect(
+          setup({ at }).sdk.getIssuerRestriction({ chainId: 1, address, token, evidence })
+        ).resolves.toMatchObject({
+          status: 'unknown',
+          riskScore: null,
+          transactionAuthorized: false,
+        });
+      }
+    }
+  );
+
+  it('does not reuse a different round or an unverifiable previous snapshot', async () => {
+    const earlier = signingRound();
+    earlier.generated = time(-21);
+    const stale = signingRound();
+    stale.issuer_labels.as_of_block = stale.coverage.end = 77;
+    const unsigned = signingRound();
+    unsigned.issuer_labels.anchor.source_block = 65;
+    const { sdk } = setup({ at: (tag) => (tag === '0x7b' ? old : next) });
+    for (const evidence of [earlier, stale, unsigned]) {
+      await expect(
+        sdk.getIssuerRestriction({ chainId: 1, address, token, evidence })
+      ).resolves.toMatchObject({
+        status: 'unknown',
+        riskScore: null,
+        transactionAuthorized: false,
+      });
+    }
+    const missing = setup({
+      at: (tag) => {
+        if (tag === '0x7b') throw Error('history unavailable');
+        return next;
+      },
+    });
+    await expect(
+      missing.sdk.getIssuerRestriction({ chainId: 1, address, token, evidence: signingRound() })
+    ).resolves.toMatchObject({ status: 'unknown', riskScore: null, transactionAuthorized: false });
+  });
+
+  it('never borrows the renewed deadline to extend an older proof', async () => {
+    const evidence = signingRound();
+    evidence.issuer_labels.anchor.valid_until = time(1800);
+    const original: Snapshot = [root, 64, now + 1800, 2];
+    const { sdk } = setup({ at: (tag) => (tag === '0x7b' ? original : next) });
+    await expect(
+      sdk.getIssuerRestriction({ chainId: 1, address, token, evidence })
+    ).resolves.toMatchObject({
+      status: 'restricted',
+      expiresAt: time(1800),
+      transactionAuthorized: false,
+    });
+    evidence.issuer_labels.anchor.valid_until = time(-1);
+    await expect(
+      sdk.getIssuerRestriction({ chainId: 1, address, token, evidence })
+    ).resolves.toMatchObject({ status: 'unknown', expiresAt: null, transactionAuthorized: false });
   });
 
   it('rejects a superseded same-root receipt and accepts the renewed snapshot', async () => {

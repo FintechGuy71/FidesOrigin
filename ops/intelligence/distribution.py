@@ -1,12 +1,14 @@
 """Publish only validated FidesOrigin reference builds. No cloud SDK required."""
 
+import gzip
 import hashlib
+import io
 import json
 import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -28,11 +30,15 @@ def check(condition, message):
         raise ValueError(message)
 
 
-def validate(doc):
+def validate(doc, *, candidate=False):
     check(doc["schema"] == 1 and doc["generated"].endswith("Z"), "bad metadata")
     blobs = [("evidence", doc), ("checkpoint", doc["checkpoint"])]
     if "membership" in doc:
-        check(doc["issuer_labels"]["anchor"] is not None, "unconfirmed membership")
+        check(
+            doc["issuer_labels"]["anchor"] is not None
+            or (candidate and doc.get("anchor_due") is True),
+            "unconfirmed membership",
+        )
         blobs.append(("membership", doc["membership"]))
     for prefix, blob in blobs:
         name = blob["file"]
@@ -66,6 +72,18 @@ def validate(doc):
         == {"ofac", "uksl", "aave", "erc7730", "trust", "ethereum"},
         "missing source",
     )
+    if "staged" in doc:
+        stage = doc["staged"]
+        check(not candidate and "staged" not in stage, "nested transition")
+        validate(stage, candidate=True)
+        check(
+            doc["issuer_labels"]["anchor"] and doc.get("membership")
+            and stage["issuer_labels"]["anchor"] is None
+            and stage.get("membership") and stage["anchor_due"] is True
+            and stage["generated"] > doc["generated"]
+            and stage["coverage"]["end"] >= doc["coverage"]["end"],
+            "invalid transition",
+        )
 
 
 def switch(store, prior, new):
@@ -75,8 +93,15 @@ def switch(store, prior, new):
         store.put("standby.json", prior)
         check(store.get("standby.json") == prior, "backup readback failed")
     store.remove("current.json")
-    store.put("current.json", new)
-    check(store.get("current.json") == new, "manifest readback failed")
+    try:
+        store.put("current.json", new)
+        check(store.get("current.json") == new, "manifest readback failed")
+    except Exception:
+        # A timed out upload may actually have succeeded. Never delete an
+        # uncertain pointer. Restore only if the current slot is absent.
+        if prior and store.get("current.json") is None:
+            store.put("current.json", prior)
+        raise
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -133,6 +158,9 @@ def _read(url, method, data, binary):
 
 class Release:
     def __init__(self):
+        self.refresh()
+
+    def refresh(self):
         info = request(f"{BASE}/tags/{TAG}")
         check(
             info["tag_name"] == TAG and info["prerelease"] and not info["immutable"],
@@ -140,6 +168,8 @@ class Release:
         )
         self.release_id = int(info["id"])
         self.assets = {a["name"]: a for a in info["assets"]}
+
+        return self
 
     def get(self, name):
         asset = self.assets.get(name)
@@ -193,24 +223,30 @@ def restore(store, directory):
     raw = prior_version(store)
     check(raw, "no checkpoint")
     doc = json.loads(raw)
-    meta = doc["checkpoint"]
+    meta = doc.get("staged", doc)["checkpoint"]
     body = store.get(meta["file"])
     verify_bytes(meta, body)
     (directory / "previous.json").write_bytes(raw)
     (directory / "restore.gz").write_bytes(body)
 
 
+def complete_steps(doc):
+    steps = {s["name"]: s["ok"] for s in doc["steps"]}
+    return len(steps) == len(doc["steps"]) and all(
+        steps.get(k) is True for k in ("follow", "receipts", "states")
+    )
+
+
 def approval(doc, run_id):
     """Pass only the audited fixed fields of this job's published root to the isolated writer."""
     summary = doc.get("issuer_labels")
-    checks = {s["name"]: s["ok"] for s in doc["steps"]}
     if not (
         summary
         and doc.get("anchor_due") is True
         and run_id == doc["run_id"]
         and doc.get("dual_state_reads") is True
         and doc["transaction_authorized"] is False
-        and all(checks.get(k) is True for k in ("follow", "receipts", "states"))
+        and complete_steps(doc)
         and all(
             doc["audit"][k] == 0
             for k in (
@@ -235,17 +271,127 @@ def approval(doc, run_id):
     }
 
 
+def public_pointer(active, candidate):
+    """A pending tree cannot displace an independently verifiable active tree."""
+    info = candidate.get("issuer_labels")
+    if info and info.get("anchor"):
+        return candidate
+    if active and (active.get("issuer_labels") or {}).get("anchor"):
+        if (
+            info and info["active"] > 0 and candidate.get("anchor_due")
+            and candidate.get("membership") and complete_steps(candidate)
+        ):
+            return {**active, "staged": candidate}
+        # Keep partial backfill progress without changing either public proof.
+        resume = {**active.get("staged", active), "checkpoint": candidate["checkpoint"]}
+        return {**active, "staged": resume} if "staged" in active else resume
+    # No previous confirmed deployment. Expose facts only, never a pending index.
+    return {k: v for k, v in candidate.items() if k != "membership"}
+
+
+def settled_anchor(proposal, height, state, now):
+    expected = (
+        proposal["root"], proposal["block"],
+        proposal["generated"] + 35 * 3600, proposal["count"],
+    )
+    if (state != expected or type(height) is not int or height <= 0
+            or not proposal["generated"] <= now < min(proposal["expires"], expected[2])):
+        return None
+    return {
+        "chain": "eip155:11155111",
+        "contract": "0x5ad0a4ebfb918a06e9ae2eeb6761aa6872c467a7",
+        "block": height,
+        "source_block": expected[1],
+        "valid_until": datetime.fromtimestamp(expected[2], UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def canonical(value):
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode()
+
+
+def activate(store, directory):
+    """After settlement only rebind the audited bundle to its confirmed anchor."""
+    proposal = json.loads(os.environ["ISSUER_PROPOSAL"])
+    observed = json.loads((directory / "settled.json").read_bytes())
+    anchor = settled_anchor(proposal, observed["height"], tuple(observed["state"]), time.time())
+    check(anchor is not None, "expired or inconsistent settlement")
+    prior = prior_version(store)
+    current = json.loads(prior)
+    doc = current.get("staged", current)
+    check(approval(doc, os.environ["GITHUB_RUN_ID"]) == proposal, "superseded proposal")
+    validate(doc, candidate=True)
+    body = store.get(doc["file"])
+    verify_bytes(doc, body)
+    with gzip.GzipFile(fileobj=io.BytesIO(body)) as stream:
+        plain = stream.read(32 * 1024 * 1024 + 1)
+    check(len(plain) <= 32 * 1024 * 1024, "oversize evidence")
+    data = json.loads(plain)
+    check(
+        all(data[k] == doc[k] for k in ("issuer_labels", "coverage", "sources", "generated"))
+        and len(data["labels"]) == proposal["count"] and "membership" in doc,
+        "candidate evidence mismatch",
+    )
+    verify_bytes(doc["membership"], store.get(doc["membership"]["file"]))
+    data["issuer_labels"]["anchor"] = anchor
+    raw = gzip.compress(canonical(data), compresslevel=6, mtime=0)
+    digest = sha(raw)
+    final = {
+        **doc, "issuer_labels": data["issuer_labels"], "anchor_due": False,
+        "file": f"evidence-{digest}.json.gz", "sha256": digest, "size": len(raw),
+    }
+    validate(final)
+    store.put(final["file"], raw)
+    verify_bytes(final, store.get(final["file"]))
+    # Check against a fresh listing. A later release must always win.
+    check(prior_version(store.refresh()) == prior, "release changed during settlement")
+    check(time.time() < proposal["expires"], "expired evidence")
+    switch(store, prior, canonical(final))
+    print("Activated finalized issuer snapshot", proposal["run"], anchor["block"], digest)
+
+
+def published_files(doc):
+    for version in (doc, doc.get("staged")):
+        if version:
+            for item in (version, version["checkpoint"], version.get("membership")):
+                if item:
+                    yield item["file"]
+
+
+def common_probe(previous, candidate):
+    """Select a public canary unaffected by any asset change at its address."""
+    def group(body):
+        with gzip.GzipFile(fileobj=io.BytesIO(body)) as stream:
+            raw = stream.read(4000001)
+        check(len(raw) <= 4000000, "oversize membership")
+        groups = {}
+        for asset, address, tx, idx in json.loads(raw):
+            groups.setdefault(address, []).append((asset, tx, idx))
+        return groups
+
+    next_rows = group(candidate)
+    for address, rows in group(previous).items():
+        if rows == next_rows.get(address):
+            asset, tx, idx = rows[0]
+            return {"address": address, "asset": asset, "tx": tx, "idx": idx}
+    return None
+
+
 def publish(store, directory):
     raw = (directory / "new.json").read_bytes()
     doc = json.loads(raw)
-    validate(doc)
+    validate(doc, candidate=True)
+    old = None
     prior = prior_version(store)
     if prior:
         check((directory / "previous.json").read_bytes() == prior, "concurrent update")
         old = json.loads(prior)
+        latest = old.get("staged", old)
         check(
-            doc["generated"] > old["generated"]
-            and doc["coverage"]["end"] >= old["coverage"]["end"],
+            doc["generated"] > latest["generated"]
+            and doc["coverage"]["end"] >= latest["coverage"]["end"],
             "release rollback",
         )
     for item in (doc, doc["checkpoint"], doc.get("membership")):
@@ -257,14 +403,20 @@ def publish(store, directory):
         store.put(name, body)
         if prior is None:
             check(store.get(name) == body, "initial readback failed")
-    switch(store, prior, raw)
-    # Keep both pointers and several older generations for in-flight readers.
-    protected = {
-        v["file"]
-        for d in (doc, json.loads(prior) if prior else doc)
-        for v in (d, d["checkpoint"], d.get("membership"))
-        if v is not None
-    }
+    pointer = public_pointer(old, doc)
+    if pointer.get("staged") is doc:
+        previous = store.get(old["membership"]["file"])
+        verify_bytes(old["membership"], previous)
+        pointer["issuer_probe"] = common_probe(
+            previous, (directory / doc["membership"]["file"]).read_bytes()
+        )
+    validate(pointer)
+    if pointer != old:
+        switch(store, prior, canonical(pointer))
+    # A staged tree and its active base must survive repeated fee deferrals.
+    protected = set(published_files(pointer))
+    if old:
+        protected.update(published_files(old))
     for prefix in ("checkpoint-", "evidence-", "membership-"):
         assets = [
             a
@@ -274,13 +426,14 @@ def publish(store, directory):
         for item in sorted(assets, key=lambda a: a["id"], reverse=True)[6:]:
             if item["name"] not in protected:
                 store.remove(item["name"])
-    print("Verified release", doc["generated"], doc["sha256"], doc["totals"])
+    print("Verified release", pointer["generated"], pointer["sha256"], pointer["totals"])
     if os.getenv("GITHUB_OUTPUT"):
         candidate = approval(doc, os.environ["GITHUB_RUN_ID"])
-        if doc.get("membership") and doc.get("issuer_probe"):
+        if pointer is doc and doc.get("membership") and doc.get("issuer_probe"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print("monitor=true", file=output)
         if candidate:
+            (directory / "pointer.json").write_bytes(canonical(pointer))
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print(
                     "proposal=" + json.dumps(candidate, separators=(",", ":")),
@@ -290,4 +443,5 @@ def publish(store, directory):
 
 
 if __name__ == "__main__":
-    {"restore": restore, "publish": publish}[sys.argv[1]](Release(), Path(sys.argv[2]))
+    command = {"restore": restore, "publish": publish, "activate": activate}[sys.argv[1]]
+    command(Release(), Path(sys.argv[2]))
