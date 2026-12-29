@@ -96,6 +96,7 @@ if __name__ == "__main__":
     mined = json.loads(os.environ["ISSUER_MINED"] or "null")
     print("Original commitment", json.dumps({"proposal": proposal, "mined": mined}), flush=True)
     result = settle(proposal, mined)
+    result["confirmedAt"] = int(time.time())
     directory = Path(sys.argv[1])
     (directory / "settled.json").write_text(json.dumps(result), encoding="utf-8")
     print("Canonical Published event", json.dumps(result))
