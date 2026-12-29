@@ -1,0 +1,50 @@
+name: Observe issuer applications
+description: Verify the public canary without sending a transaction or persisting a screening
+inputs:
+  strict:
+    description: Require the exact renewal round and output the comparison fields
+    default: 'false'
+  phase:
+    description: Use shorter retry intervals before signing
+    default: after
+outputs:
+  sample:
+    description: Validated public observation
+    value: ${{ steps.observe.outputs.sample }}
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      with:
+        version: 11.6.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '24'
+        package-manager-cache: false
+    - shell: bash
+      run: |
+        pnpm install --ignore-scripts --frozen-lockfile --config.block-exotic-subdeps=false --filter @fintechguy71/on-chain-sdk...
+        pnpm --dir packages/on-chain-sdk build
+    - id: observe
+      shell: bash
+      env:
+        STRICT: ${{ inputs.strict }}
+        PHASE: ${{ inputs.phase }}
+      run: |
+        args=(--application)
+        if [[ "$STRICT" == true ]]; then
+          args+=(--renewal)
+          if [[ "$PHASE" != rehearsal ]]; then export RENEWAL_RUN="$GITHUB_RUN_ID"; fi
+        fi
+        attempts=5 delay=60
+        if [[ "$PHASE" == before ]]; then attempts=3 delay=15; fi
+        for ((i=1; i<=attempts; i++)); do
+          if sample=$(node packages/on-chain-sdk/scripts/verify-issuer.mjs "${args[@]}"); then
+            sample=$(jq -ce -s 'select(length == 1) | .[0] | select(.transactionAuthorized == false and .readers == 2)' <<< "$sample")
+            printf '%s\n' "$sample"
+            echo "sample=$sample" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ((i < attempts)); then sleep "$delay"; fi
+        done
+        exit 1

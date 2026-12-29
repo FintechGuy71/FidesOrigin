@@ -26,6 +26,9 @@ def rpc(node, method, params):
         "eth_getBlockByNumber",
         "eth_getCode",
         "eth_call",
+        "eth_getLogs",
+        "eth_getTransactionByHash",
+        "eth_getTransactionReceipt",
     ):
         raise ValueError("unexpected public read")
     body = json.dumps(

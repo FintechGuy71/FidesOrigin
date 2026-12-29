@@ -19,6 +19,20 @@ TAG = "intelligence-data-v1"
 BASE = f"https://api.github.com/repos/{REPO}/releases"
 ASSET = re.compile(r"(?:evidence|checkpoint|membership)-[0-9a-f]{64}\.json\.gz")
 SLOTS = ("current.json", "standby.json")
+FIRST_RENEWAL = "issuer-renewal-first.json"
+AUDIT = re.compile(r"renewal-[1-9][0-9]{0,15}-(?:before|activation)\.json")
+
+
+def renewal_mode(assets, doc, signing):
+    if assets.get(FIRST_RENEWAL, {}).get("state") == "uploaded":
+        return ""
+    anchor = (doc.get("issuer_labels") or {}).get("anchor")
+    if not anchor or "staged" in doc:
+        return ""
+    if signing:
+        return "before"
+    name = f"renewal-{anchor['source_block']}-before.json"
+    return "recover" if assets.get(name, {}).get("state") == "uploaded" else ""
 
 
 def sha(raw):
@@ -180,7 +194,8 @@ class Release:
         return raw
 
     def put(self, name, body):
-        check(name in SLOTS or ASSET.fullmatch(name), "not a data object")
+        check(name in SLOTS or ASSET.fullmatch(name) or name == FIRST_RENEWAL
+              or AUDIT.fullmatch(name), "not a data object")
         if name in self.assets:
             if self.assets[name]["state"] == "starter":
                 self.remove(name)
@@ -198,7 +213,9 @@ class Release:
         self.assets[name] = asset
 
     def remove(self, name):
-        check(name in SLOTS or ASSET.fullmatch(name), "refusing unrelated asset")
+        check(name in SLOTS or ASSET.fullmatch(name) or
+              ((name == FIRST_RENEWAL or AUDIT.fullmatch(name))
+               and self.assets.get(name, {}).get("state") == "starter"), "refusing unrelated asset")
         if name in self.assets:
             request(f"{BASE}/assets/{int(self.assets[name]['id'])}", "DELETE")
             del self.assets[name]
@@ -349,6 +366,11 @@ def activate(store, directory):
     check(prior_version(store.refresh()) == prior, "release changed during settlement")
     check(time.time() < proposal["expires"], "expired evidence")
     switch(store, prior, canonical(final))
+    if "confirmedAt" in observed:
+        (directory / "activation.json").write_bytes(canonical({
+            "confirmedAt": observed["confirmedAt"], "activatedAt": int(time.time()),
+            "height": anchor["block"], "release": digest,
+        }))
     print("Activated finalized issuer snapshot", proposal["run"], anchor["block"], digest)
 
 
@@ -432,6 +454,7 @@ def publish(store, directory):
         if pointer is doc and doc.get("membership") and doc.get("issuer_probe"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print("monitor=true", file=output)
+                print("renewal=" + renewal_mode(store.assets, pointer, bool(candidate)), file=output)
         if candidate:
             (directory / "pointer.json").write_bytes(canonical(pointer))
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

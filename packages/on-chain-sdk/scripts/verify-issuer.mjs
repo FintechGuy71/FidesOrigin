@@ -2,6 +2,7 @@
 // Read-only canary for a published release. This CLI accepts a public release manifest,
 // never a visitor address or a key. Raw transaction submission is unavailable.
 import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { BrowserProvider, Contract } from 'ethers';
 import {
   FidesOriginSDK,
@@ -9,6 +10,7 @@ import {
   ISSUER_TOKENS,
   SEPOLIA_ADDRESSES,
 } from '../dist/index.mjs';
+import { renewalIdentity, checkSnapshot, renewalAssessment } from './issuer-renewal.mjs';
 
 const pointer =
   'https://github.com/FintechGuy71/FidesOrigin/releases/download/intelligence-data-v1/current.json';
@@ -17,7 +19,10 @@ const nodes = [
   'https://ethereum-sepolia-rpc.publicnode.com',
   'https://sepolia.gateway.tenderly.co',
 ];
-const abi = ['function verify(address,address,bytes32,uint32,bytes32[]) view returns (bool)'];
+const abi = [
+  'function verify(address,address,bytes32,uint32,bytes32[]) view returns (bool)',
+  'function snapshot() view returns (bytes32,uint64,uint64,uint32)',
+];
 const allowed = new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call']);
 
 async function json(url, options = {}, readOnly = false) {
@@ -39,7 +44,7 @@ async function json(url, options = {}, readOnly = false) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
 
-async function verify(node, query, label) {
+async function verify(node, query, label, renewal) {
   const provider = new BrowserProvider({
     async request({ method, params }) {
       if (!allowed.has(method)) throw Error('Read-only provider');
@@ -66,6 +71,9 @@ async function verify(node, query, label) {
       throw Error('Issuer review not verified');
     // Only the public release sample, already a locally verified member, is sent here.
     const registry = new Contract(ISSUER_REGISTRY, abi, provider);
+    if (renewal) {
+      checkSnapshot(await registry.snapshot({ blockTag: 'finalized' }), query.evidence.issuer_labels);
+    }
     if (
       !(await registry.verify(query.token, query.address, label.tx, label.idx, label.proof, {
         blockTag: 'finalized',
@@ -78,7 +86,7 @@ async function verify(node, query, label) {
   }
 }
 
-async function application(query, summary) {
+async function application(query, summary, renewal, label) {
   const path = 'https://api.fidesorigin.com/v1/public/risk-observation?';
   const params = new URLSearchParams({
     chain: 'ethereum',
@@ -114,12 +122,14 @@ async function application(query, summary) {
     union.total !== union.screening + union.issuer_addresses - union.overlap ||
     !(Date.parse(union.expires_at) > Date.now())
   ) throw Error('Unverified union');
-  return { total: union.total, overlap: union.overlap, observedScore: observed.risk_score };
+  const result = { total: union.total, overlap: union.overlap, observedScore: observed.risk_score };
+  return renewal ? { ...result, ...renewalAssessment(query, label, observed, stats) } : result;
 }
 
 async function main() {
-  if (process.argv.length > 3) throw Error('Expected at most one manifest path');
   const monitor = process.argv[2] === '--application';
+  const renewal = monitor && process.argv.length === 4 && process.argv[3] === '--renewal';
+  if (process.argv.length > 3 && !renewal) throw Error('Expected at most one manifest path');
   const manifest = process.argv[2] && !monitor
     ? JSON.parse(await readFile(process.argv[2], 'utf8'))
     : await json(pointer, { redirect: 'follow' });
@@ -140,12 +150,13 @@ async function main() {
     !Object.hasOwn(ISSUER_TOKENS, probe.asset)
   )
     throw Error('Missing public sample');
+  const identity = renewal ? renewalIdentity(manifest) : {};
   const evidence = await json(endpoint + '?chain=eip155:1&address=' + probe.address);
   const label = evidence.labels?.find(
     (l) => l.asset === probe.asset && l.tx === probe.tx && l.idx === probe.idx
   );
   if (
-    !label ||
+    !label || (renewal && !isDeepStrictEqual(evidence.issuer_labels, summary)) ||
     evidence.sha256 !== manifest.sha256 ||
     evidence.issuer_labels?.root !== summary.root ||
     evidence.issuer_labels?.anchor?.source_block !== summary.anchor.source_block ||
@@ -153,8 +164,8 @@ async function main() {
   )
     throw Error('Unexpected live release');
   const query = { chainId: 1, token: ISSUER_TOKENS[probe.asset], address: probe.address, evidence };
-  const [result] = await Promise.all(nodes.map((node) => verify(node, query, label)));
-  const assessment = monitor ? await application(query, summary) : {};
+  const [result] = await Promise.all(nodes.map((node) => verify(node, query, label, renewal)));
+  const assessment = monitor ? await application(query, summary, renewal, label) : {};
   console.log(
     JSON.stringify({
       release: manifest.sha256,
@@ -166,6 +177,7 @@ async function main() {
       riskScore: result.riskScore,
       transactionAuthorized: result.transactionAuthorized,
       readers: nodes.length,
+      ...identity,
       ...assessment,
     })
   );
