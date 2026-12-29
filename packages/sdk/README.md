@@ -53,7 +53,7 @@ for (const error of batchResult.errors ?? []) {
 console.log(batchResult.summary, batchResult.failed);
 ```
 
-Both batch methods calculate `summary` from the final rows in input order. `highRisk` combines HIGH and CRITICAL. `unknownRisk` includes failed assessments. `failed` retains repeated addresses, one per failed input. Use the row index and error code to identify local validation failures.
+Both batch methods calculate `summary` from the final rows in input order. `highRisk` combines HIGH and CRITICAL. `unknownRisk` counts UNKNOWN rows. `failed` tracks errors separately and retains repeated addresses, one per failed input. A high-score block with expired list evidence can appear in both `highRisk` and `failed`. Use the row index and error code to identify local validation failures.
 
 ## Query administrative data
 
@@ -65,7 +65,7 @@ Use a separate server-side client with an authorized administrator session in `h
 
 - `list_status` records `match`, `no_match` or `unknown`. The risk score, `known_address`, `registry_flag` and `community_listed` are separate signals.
 - `sources` lists matching sources. For a covered `no_match` it is empty. Check `covered_sources`, snapshot root and block, `data_version`, `policy_version`, `evidence_at`, `evaluated_at`, `read_at` and `expires_at`. Times are ISO 8601 or null.
-- `quality` records valid, stale, conflicting or unavailable evidence. The SDK downgrades mismatched, incomplete or expired negative evidence to unknown. Re-screen before reusing a cached decision.
+- `quality` records valid, stale, conflicting or unavailable evidence. Mismatched, incomplete or expired negative evidence cannot justify an allow. An independently verified high-score block survives list expiry with `error_code: 'evidence_outside_window'`. Re-screen before reusing a cached decision.
 - The SDK accepts `allow` only for a current `screen` decision bound by digest to the returned address, chain and score. It requires coverage of `ofac`, `hmt` and `openSanctions`, a versioned policy and snapshot, a score below 80, no errors or triggered rules, and explicit false values for `registry_flag`, `degraded` and `community_listed`. A `community_unavailable` review can coexist with a covered list no-match.
 - `action` is the policy recommendation. Even `allow` leaves execution to the asset contract. `isSafe(risk)` rechecks the decision and its expiry on every call. It also requires a known low-risk profile with positive confidence. Legacy profiles, level strings and unsigned data without a matching decision digest return false.
 - `verifyScreeningDigest(decision)` recomputes the backend's screening.v1 SHA-256 over canonical JSON, including nulls and additional wire fields. It returns false for absent, changed or unsupported data. An unsigned digest cannot authenticate the server, prove the underlying records or establish freshness.
