@@ -2,7 +2,19 @@ import { expect, test } from '@playwright/test';
 import sample from './public-stats.json';
 import { siteMetrics } from '../../i18n/metrics.generated';
 
-test('homepage counts verified identifiers once and reverts to the list on expiry', async ({ page }) => {
+test('static homepage never paints a daily count as the risk headline', async ({ browser }) => {
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  try {
+    for (const path of ['/', '/cn', '/tw', '/jp']) {
+      await page.goto(path);
+      await expect(page.locator('.origin-metric').first().locator('strong')).toHaveText('—');
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test('homepage counts verified identifiers once and withholds expired totals', async ({ page }) => {
   expect('riskUnion' in siteMetrics && siteMetrics.riskUnion != null).toBe(false);
   const now = Date.now();
   await page.clock.install({ time: new Date(now) });
@@ -19,10 +31,19 @@ test('homepage counts verified identifiers once and reverts to the list on expir
       expires_at: new Date(now + 5*60000).toISOString(),
     },
   };
-  await page.route('**/api/v1/public/stats*', route => route.fulfill({ json: stats }));
+  let firstRead = true;
+  await page.route('**/api/v1/public/stats*', route => {
+    const json = firstRead ? { ...stats, risk_union: null } : stats;
+    firstRead = false;
+    return route.fulfill({ json });
+  });
   await page.route('**/api/v1/public/onchain-profiles*', route => route.fulfill({ json: { onchain_profiles_total: 147 } }));
   await page.goto('/cn');
   const first = page.locator('.origin-metric').first();
+  await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
+  await expect(first.locator('strong')).toHaveText('—');
+  await expect(first.locator('strong')).toHaveAccessibleDescription('去重数据待核验');
+  await page.clock.fastForward(7000);
   await expect(first).toContainText('风险地址 · 去重');
   await expect(first.locator('strong')).toHaveText('3,457');
   await first.getByRole('link').click();
@@ -32,8 +53,8 @@ test('homepage counts verified identifiers once and reverts to the list on expir
   await expect(first.locator('strong')).toHaveText('3,457');
   await page.clock.setSystemTime(now + 6*60000);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})));
-  await expect(first.locator('strong')).toHaveText('144');
-  await expect(first).toContainText('筛查名单收录地址');
+  await expect(first.locator('strong')).toHaveText('—');
+  await expect(first).toContainText('风险地址 · 去重');
 });
 
 test('homepage retains a dated union across a short rotation gap and rechecks automatically', async ({ page }) => {

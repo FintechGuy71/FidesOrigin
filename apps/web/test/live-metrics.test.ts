@@ -96,6 +96,7 @@ describe('evidence lifetime', () => {
       });
     }));
     const { result } = renderHook(useLiveMetrics);
+    const feed = renderHook(useLiveMetrics);
     await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
     expect(result.current.riskUnion?.total).toBe(3532);
     await act(async () => { window.dispatchEvent(new Event('online')); });
@@ -104,7 +105,38 @@ describe('evidence lifetime', () => {
     expect(result.current).toMatchObject({
       status: 'live', riskUnion: { total: 3532, issuer_block: 1000, overlap: 40 },
     });
+    expect(feed.result.current.riskUnion).toEqual(result.current.riskUnion);
     expect(calls).toBe(3);
+  });
+
+  it('does not replay a missing union on reconnect while profiles are still loading', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2030-01-01T12:00:00Z'));
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('onchain-profiles')) {
+        await new Promise((resolve) => setTimeout(resolve, 15000));
+        return payload({ onchain_profiles_total: 147 });
+      }
+      return payload({
+        ...sample, data_version: 'aa'.repeat(32), block_number: 100, root: '0x' + '11'.repeat(32),
+        evidence_at: '2030-01-01T08:00:00Z', expires_at: '2030-01-02T08:00:00Z',
+        generated_at: new Date().toISOString(),
+        risk_union: ++calls === 1 ? null : {
+          methodology: 'evm-address-union-v1', total: 3532, screening: 144, issuer_addresses: 3440,
+          issuer_labels: 3500, overlap: 52, issuer_root: '0x' + 'dd'.repeat(32), issuer_block: 990,
+          issuer_generated_at: '2030-01-01T11:59:00Z', expires_at: '2030-01-01T12:05:00Z',
+        },
+      });
+    }));
+    const { result } = renderHook(useLiveMetrics);
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(result.current.riskUnion?.total).toBe(3532);
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(result.current.riskUnion?.total).toBe(3532);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(result.current.profilesStatus).toBe('live');
+    expect(calls).toBe(2);
   });
 
   it('never carries an intersection to another daily release or loops on a missing union', async () => {
