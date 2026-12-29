@@ -7,7 +7,7 @@
 # Both stages use the same multi-platform index for Python 3.13.
 # https://github.com/docker-library/repo-info/blob/master/repos/python/remote/3.13-slim.md
 # ⚠️ A pinned digest does not receive security updates automatically — bump it deliberately.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS builder
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS builder
 
 WORKDIR /app
 
@@ -26,7 +26,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # ---------------- Stage 2: Production ----------------
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS production
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS production
 
 LABEL maintainer="FidesOrigin DevOps"
 LABEL description="FidesOrigin Backend - Blockchain Risk Detection API"
