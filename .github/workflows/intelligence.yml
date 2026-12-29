@@ -288,15 +288,18 @@ jobs:
         id: observe
         uses: ./.github/actions/issuer-observation
         with:
-          strict: ${{ needs.release.outputs.renewal != '' && needs.release.outputs.renewal != 'resume' }}
+          # A concurrent renewal can make the proposal unnecessary. Read the
+          # application normally without claiming a transaction for this run.
+          strict: ${{ needs.release.outputs.renewal != '' && needs.release.outputs.renewal != 'resume' && (needs.release.outputs.renewal != 'before' || needs.issuer-settlement.result == 'success') }}
           phase: ${{ needs.release.outputs.renewal == 'reserve' && 'reserve' || 'after' }}
 
   # No wallet. Retry the read-only verification independently of the signing job.
   issuer-audit:
-    needs: [release, issuer-readback]
+    needs: [release, issuer-settlement, issuer-readback]
     if: >-
       !cancelled() && needs.issuer-readback.result == 'success' &&
-      needs.release.result == 'success' && needs.release.outputs.renewal != ''
+      needs.release.result == 'success' && needs.release.outputs.renewal != '' &&
+      (needs.release.outputs.renewal != 'before' || needs.issuer-settlement.result == 'success')
     permissions:
       contents: write
     runs-on: ubuntu-latest
