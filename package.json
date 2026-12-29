@@ -9,6 +9,7 @@
     "dev": "node scripts/turbo-run.cjs dev",
     "lint": "node scripts/turbo-run.cjs lint",
     "test": "node scripts/turbo-run.cjs test",
+    "test:hooks": "node --test scripts/pre-commit.test.cjs",
     "typecheck": "node scripts/turbo-run.cjs typecheck",
     "clean": "node scripts/turbo-run.cjs clean",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,sol,py}\"",
@@ -51,14 +52,14 @@
   },
   "lint-staged": {
     "apps/web/**/*.{ts,tsx,js,jsx}": [
-      "cd apps/web && eslint --fix",
-      "prettier --write"
+      "node scripts/lint-staged-web.cjs --fix",
+      "node node_modules/prettier/bin/prettier.cjs --write"
     ],
     "apps/contracts/**/*.sol": [
-      "prettier --write"
+      "node node_modules/prettier/bin/prettier.cjs --plugin prettier-plugin-solidity --write"
     ],
     "*.{json,md,yaml,yml}": [
-      "prettier --write"
+      "node node_modules/prettier/bin/prettier.cjs --write"
     ]
   },
   "dependencies": {

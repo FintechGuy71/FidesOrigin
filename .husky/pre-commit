@@ -15,13 +15,26 @@ if [ ! -f "scripts/pre-commit" ]; then
   exit 1
 fi
 
-# scripts/pre-commit 依赖 bash 扩展（read -r -d "" 与进程替换 < <(...)）
+# The guard needs Bash for read -d and pipefail.
 bash scripts/pre-commit
 
-if [ ! -x "node_modules/.bin/lint-staged" ]; then
-  echo "❌ node_modules/.bin/lint-staged 未安装 —— 请先运行 pnpm install"
-  echo "   （旧实现此时 exit 0 静默放行；现在 fail-closed）"
+# Use this worktree's CLI directly. Windows .cmd shims can resolve from the parent directory.
+lint_staged="node_modules/lint-staged/bin/lint-staged.js"
+if [ ! -f "$lint_staged" ]; then
+  echo "❌ $lint_staged 未安装 —— 请先运行 pnpm install"
   exit 1
 fi
 
-node_modules/.bin/lint-staged
+# Some Windows GUI clients start Git without the developer's Node PATH.
+# A repository-local fallback also reaches the children started by lint-staged.
+if ! command -v node >/dev/null 2>&1; then
+  node_dir="$(git config --local --path --get fidesorigin.nodeDir || true)"
+  if [ -z "$node_dir" ] || [ ! -d "$node_dir" ]; then
+    echo "Node.js unavailable. Add Node to PATH or set git config --local fidesorigin.nodeDir <directory>." >&2
+    exit 1
+  fi
+  node_dir="$(cd "$node_dir" && pwd -P)"
+  export PATH="$node_dir:$PATH"
+fi
+
+exec node "$lint_staged"
