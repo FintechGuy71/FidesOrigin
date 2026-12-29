@@ -160,6 +160,8 @@ function retryScreening(previous: Promise<Screening>) {
   if (shared) return shared;
   const next = readScreening();
   unionRetries.set(previous, next);
+  // Reconnects must reuse the retry while the independent profile request is pending.
+  if (metricsInFlight?.screening === previous) metricsInFlight.screening = next;
   return next;
 }
 
