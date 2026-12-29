@@ -1,0 +1,48 @@
+name: Husky worktrees
+
+on:
+  pull_request:
+    branches: [main]
+    paths: &hook-files
+      - '.github/workflows/husky.yml'
+      - '.gitattributes'
+      - '.husky/**'
+      - '.prettier*'
+      - 'apps/web/eslint.config.mjs'
+      - 'apps/web/package.json'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'scripts/lint-staged-web.cjs'
+      - 'scripts/pre-commit'
+      - 'scripts/pre-commit.test.cjs'
+  push:
+    branches: [main]
+    paths: *hook-files
+
+permissions:
+  contents: read
+
+jobs:
+  worktrees:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 11.6.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm --filter fidesorigin --filter "@fidesorigin/web..." install --frozen-lockfile --ignore-scripts --config.block-exotic-subdeps=false
+      - run: pnpm run prepare
+      - run: git hook run pre-commit
+      - run: pnpm run test:hooks

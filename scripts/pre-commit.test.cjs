@@ -13,9 +13,12 @@ const root = path.resolve(__dirname, '..');
 function run(cwd, command, args, { fails = false, minimalPath = false } = {}) {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (/^GIT_/i.test(name)) delete env[name];
+    if (/^(GIT_|HUSKY$)/i.test(name)) delete env[name];
     if (minimalPath && /^path$/i.test(name)) delete env[name];
   }
+  // User startup files may disable hooks or add Node back to a GUI's PATH.
+  env.XDG_CONFIG_HOME = path.join(cwd, '.test-config');
+  env.GIT_CONFIG_GLOBAL = path.join(env.XDG_CONFIG_HOME, 'gitconfig');
   if (minimalPath) env.PATH = path.join(process.env.SystemRoot, 'System32');
   const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: 60000 });
   if (result.error) throw result.error;
@@ -45,7 +48,8 @@ test('real Husky commits format staged paths in a Windows-compatible worktree', 
   git('config', 'user.email', 'hooks@example.invalid');
   git('config', 'commit.gpgSign', 'false');
   git('config', 'core.autocrlf', 'false');
-  fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n');
+  // POSIX symlinks don't match directory-only ignore patterns.
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n');
   for (const file of [
     '.gitattributes',
     '.husky/pre-commit',
@@ -61,6 +65,7 @@ test('real Husky commits format staged paths in a Windows-compatible worktree', 
   }
   install(repo);
   git('add', '.');
+  assert.equal(git('ls-files', '--', 'node_modules', 'apps/web/node_modules'), '');
   assert.match(git('commit', '-m', 'initial configuration'), /Pre-commit security checks passed/);
 
   git('config', 'core.autocrlf', 'true');
