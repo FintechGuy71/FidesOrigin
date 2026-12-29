@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FidesOriginClient, isValidChainId } from './client';
+import { RulesManager } from './rules';
 import { isSafe } from './risk';
 import { toAddressRisk } from './risk-mapper';
 import { FidesOriginError } from './error';
@@ -208,12 +209,14 @@ describe('FidesOriginClient endpoint contracts', () => {
     vi.unstubAllGlobals();
   });
 
-  // [P1-2] getDashboardStats() called the WebSocket connection metrics endpoint
-  // while claiming to return the risk dashboard summary.
-  it('reads the real dashboard summary endpoint and maps its payload', async () => {
+  it('uses the gateway dashboard route and separates review candidates from high risk', async () => {
+    client = new FidesOriginClient({
+      baseUrl: 'https://api.fidesorigin.com',
+      headers: { Authorization: 'Bearer dashboard-test', Cookie: 'access_token=dashboard-test' },
+    });
     mockFetch.mockResolvedValueOnce(jsonResponse({
       today_blocked: { value: 3, change: -1 },
-      risk_addresses: { value: 7, change: null },
+      risk_addresses: { value: 7, high: 4, change: null, release_status: 'current', expires_at: '2099-01-01T00:00:00Z' },
       compliance_rate: { value: 92.5, change: null },
       monitored_transactions: { value: 120, change: 4 },
       generated_at: '2026-12-07T10:00:00Z',
@@ -221,13 +224,14 @@ describe('FidesOriginClient endpoint contracts', () => {
 
     const stats = await client.getDashboardStats();
 
-    const [url] = mockFetch.mock.calls[0];
-    expect(url).toContain('/api/v1/dashboard/summary');
-    expect(url).not.toContain('/api/v1/monitor/stats');
+    const [url, request] = mockFetch.mock.calls[0];
+    expect(url).toBe('https://api.fidesorigin.com/api/v1/dashboard/stats');
+    expect(request.headers.get('Authorization')).toBe('Bearer dashboard-test');
+    expect(JSON.stringify(client.config)).not.toContain('dashboard-test');
     expect(stats.todayBlocked).toBe(3);
     expect(stats.todayBlockedChange).toBe(-1);
     expect(stats.riskAddresses).toBe(7);
-    expect(stats.highRiskCount).toBe(7);
+    expect(stats.highRiskCount).toBe(4);
     expect(stats.complianceRate).toBe(92.5);
     expect(stats.complianceRateChange).toBeNull();
     expect(stats.monitoredTransactions).toBe(120);
@@ -235,8 +239,88 @@ describe('FidesOriginClient endpoint contracts', () => {
     expect(stats.lastUpdated).toBe('2026-12-07T10:00:00Z');
   });
 
-  // [P1-3] The backend only accepts active_only / category / rule_type / page /
-  // page_size; FastAPI silently ignored the previous limit/offset/status params.
+  it('supports the original self-hosted endpoint without deriving high risk from totals', async () => {
+    client = new FidesOriginClient({ baseUrl: 'https://backend.example' });
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      risk_addresses: { value: 7, release_status: 'current', expires_at: '2099-01-01T00:00:00Z' },
+      monitored_transactions: { value: 0 },
+    }));
+    expect(await client.getDashboardStats('summary')).toMatchObject({
+      riskAddresses: 7, highRiskCount: null, monitoredTransactions: 0, todayBlocked: null, lastUpdated: null,
+    });
+    expect(mockFetch.mock.calls[0][0]).toBe('https://backend.example/api/v1/dashboard/summary');
+  });
+
+  it.each([
+    undefined,
+    { value: null, high: null, release_status: 'expired' },
+    { value: 7, high: 4, release_status: 'unverified' },
+    { value: 7, high: 4, release_status: 'current', expires_at: '2020-01-01T00:00:00Z' },
+  ])('keeps unavailable dashboard counts null for %j', async risk_addresses => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ risk_addresses, today_blocked: { value: null } }));
+    expect(await client.getDashboardStats()).toMatchObject({
+      riskAddresses: null, highRiskCount: null, todayBlocked: null,
+      monitoredTransactions: null, complianceRate: null, lastUpdated: null,
+    });
+  });
+
+  it('does not retry an admin rejection through another route', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ error: 'Unauthorized' }, 401));
+    await expect(client.getDashboardStats()).rejects.toMatchObject({ status: 401 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['gateway', 'self-hosted'])('finds all 41 active rules across %s pages', async backend => {
+    const rules = Array.from({ length: 41 }, (_, index) => ({
+      id: index + 1, priority: index + 1, is_active: true,
+    }));
+    mockFetch.mockImplementation(async (url: string) => {
+      const query = new URL(url).searchParams;
+      const page = Number(query.get('page'));
+      const size = Number(query.get('page_size'));
+      const items = rules.slice((page - 1) * size, page * size);
+      return jsonResponse(backend === 'gateway'
+        ? { page, total: 41, limit: size, rules: items }
+        : { page, total: 41, page_size: size, items });
+    });
+    const manager = new RulesManager(client);
+    expect((await client.listRules({ page: 3 })).rules.map(row => row.id)).toEqual(['41']);
+    expect((await manager.get('41')).id).toBe('41');
+    expect(await client.getRules()).toHaveLength(41);
+    expect(await manager.list()).toHaveLength(41);
+    expect(await manager.getActive()).toHaveLength(41);
+    expect((await manager.getByPriority(41)).at(-1)?.id).toBe('41');
+  });
+
+  it.each([
+    { page: 1, total: 3, limit: 2, rules: [{ id: 3 }] },
+    { page: 2, total: 3, limit: 2, rules: [{ id: 1 }] },
+    { page: 2, total: 3, limit: 2, rules: [] },
+    { page: 2, total: 4, limit: 2, rules: [{ id: 3 }, { id: 4 }] },
+  ])('stops when a rule page repeats, stalls or changes the collection %j', async second => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 1, total: 3, limit: 2, rules: [{ id: 1 }, { id: 2 }] }));
+    mockFetch.mockResolvedValueOnce(jsonResponse(second));
+    await expect(client.getRules()).rejects.toMatchObject({ code: 'API_ERROR' });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('forwards manager filters across pages and honors explicit pagination', async () => {
+    const manager = new RulesManager(client);
+    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 1, total: 2, limit: 1, rules: [{ id: 1 }] }));
+    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 2, total: 2, limit: 1, rules: [{ id: 2 }] }));
+    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 2, total: 3, limit: 1, rules: [{ id: 2 }] }));
+    const filters = { category: 'compliance', ruleType: 'PATTERN', activeOnly: false };
+    expect((await manager.list(filters)).map(item => item.id)).toEqual(['1', '2']);
+    expect((await manager.list({ ...filters, limit: 1, offset: 1 })).map(item => item.id)).toEqual(['2']);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    for (const [url] of mockFetch.mock.calls) {
+      expect(Object.fromEntries(new URL(url).searchParams)).toMatchObject({
+        category: 'compliance', rule_type: 'PATTERN', active_only: 'false',
+      });
+    }
+    expect(mockFetch.mock.calls[2][0]).toContain('page=2');
+  });
+
   it('translates rule list options to the backend contract', async () => {
     mockFetch.mockResolvedValueOnce(jsonResponse({ items: [], total: 0, page: 2, page_size: 50 }));
 
@@ -259,12 +343,42 @@ describe('FidesOriginClient endpoint contracts', () => {
     expect(url).not.toContain('status=');
   });
 
-  it('maps the legacy status filter onto active_only', async () => {
-    mockFetch.mockResolvedValueOnce(jsonResponse({ items: [], total: 0 }));
+  it('keeps inactive-only distinct from including inactive rules', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ items: [], total: 0, applied_status: 'inactive' }));
 
     await client.listRules({ status: 'inactive' });
 
-    expect(mockFetch.mock.calls[0][0]).toContain('active_only=false');
+    expect(mockFetch.mock.calls[0][0]).toContain('status=inactive');
+    expect(mockFetch.mock.calls[0][0]).not.toContain('active_only=');
+  });
+
+  it.each([
+    { items: [], total: 20, page: 2, page_size: 20 },
+    { rules: [], total: 20, page: 2, limit: 20 },
+    { rules: [], total: 20, page: 2, limit: 20, applied_status: 'active' },
+    { rules: [{ id: 21, is_active: false }], total: 41, page: 2, limit: 20, applied_status: 'all' },
+  ])('rejects an unconfirmed inactive filter %j', async data => {
+    mockFetch.mockResolvedValueOnce(jsonResponse(data));
+    await expect(client.listRules({ status: 'inactive', page: 2, pageSize: 20 }))
+      .rejects.toMatchObject({ code: 'API_ERROR' });
+  });
+
+  it('rejects active rows even if the server confirms the inactive filter', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      items: [{ id: 1, is_active: true }], total: 1, page: 1, page_size: 20, applied_status: 'inactive',
+    }));
+    await expect(client.listRules({ status: 'inactive' })).rejects.toMatchObject({ code: 'API_ERROR' });
+  });
+
+  it('rejects ambiguous filters and invalid pages instead of changing the request', async () => {
+    for (const options of [
+      { offset: -20 }, { offset: 1 }, { offset: 0.5 }, { offset: NaN }, { limit: 0 },
+      { page: 10001 }, { page: 1.5 }, { pageSize: 101 }, { page: 2, offset: 0 },
+      { limit: 20, pageSize: 10 }, { activeOnly: true, status: 'inactive' as const },
+    ]) {
+      await expect(client.listRules(options)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it('converts a legacy offset into the backend page parameter', async () => {

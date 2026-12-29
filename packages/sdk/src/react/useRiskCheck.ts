@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   AddressRisk,
+  BatchRiskCheckResponse,
   RiskCheckOptions,
   ApiError,
   UseRiskCheckOptions,
@@ -298,7 +299,7 @@ export function useBatchRiskCheck(
 ): {
   loading: boolean;
   error: ApiError | null;
-  data: { results: AddressRisk[]; failed: string[] } | null;
+  data: (BatchRiskCheckResponse & { failed: string[] }) | null;
   refetch: () => Promise<void>;
 } {
   const { client, options: clientOptions, chain, asset, operation, detailed, signal, enabled = true } = options;
@@ -316,7 +317,7 @@ export function useBatchRiskCheck(
   const [state, setState] = useState<{
     loading: boolean;
     error: ApiError | null;
-    data: { results: AddressRisk[]; failed: string[] } | null;
+    data: (BatchRiskCheckResponse & { failed: string[] }) | null;
   }>({
     loading: false,
     error: null,
@@ -383,7 +384,7 @@ export function useBatchRiskCheck(
         loading: false,
         error: null,
         data: {
-          results: result.results,
+          ...result,
           failed: result.failed || []
         }
       });

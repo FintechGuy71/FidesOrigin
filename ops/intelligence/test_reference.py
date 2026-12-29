@@ -1,4 +1,5 @@
 import gzip
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -15,6 +16,47 @@ from test_distribution import Memory
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_failed_batches_rotate_across_restores_and_stop_retrying_matched_receipts(self):
+        from backfill import claims, reconcile
+        from store import publish
+        from test_chain import RCPT, TX, WHO
+        from test_store import release
+
+        hit = dict(chain="eip155:1", address=WHO, asset="USDT", ref=TX,
+                   label="reported_restricted", entity="Tether",
+                   details=dict(block=26687699, at="2026-12-22T18:21:11Z"))
+        missing = [dict(hit, ref=f"0x{i:064x}", details=dict(block=26687700+i))
+                   for i in range(1, 151)]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "initial"
+            with closing(connect(root)) as db:
+                publish(db, "trust", release("v1", hit, *missing))
+                reconcile(db, lambda group: {}, 26688000, limit=150)
+            for turn in range(4):
+                raw = freeze(root)
+                self.assertEqual(set(json.loads(gzip.decompress(raw))), {
+                    "sources", "versions", "facts", "windows", "events",
+                    "states", "matches", "receipts",
+                })
+                root = Path(tmp) / str(turn)
+                thaw(root, raw)
+                attempted = []
+
+                def fetch(group):
+                    attempted.extend(group)
+                    return {TX: RCPT} if turn == 2 and TX in group else {}
+
+                with closing(connect(root)) as db:
+                    reconcile(db, fetch, 26688000, limit=150)
+                    if turn == 0:
+                        self.assertEqual(attempted[0], TX)
+                    if turn == 1:
+                        self.assertEqual(attempted[0], missing[0]["ref"])
+                    if turn >= 2:
+                        self.assertEqual(list(claims(db).values()), ["matched"])
+                    if turn == 3:
+                        self.assertNotIn(TX, attempted)
+
     def test_interrupted_rotation_resumes_the_staged_checkpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -67,6 +109,9 @@ class ReferenceTests(unittest.TestCase):
             root = Path(tmp)
             db = connect(root)
             init_chain(db)
+            # Checkpoints and local databases predating the first reconcile
+            # have no retry_queue. They must still be exportable.
+            db.execute("DROP TABLE IF EXISTS retry_queue")
             db.execute("CREATE TABLE private_notes(text)")
             db.execute("INSERT INTO private_notes VALUES ('private')")
             db.execute("INSERT INTO windows VALUES(1,2,'anchor','time')")

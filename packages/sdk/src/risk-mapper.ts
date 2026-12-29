@@ -25,6 +25,15 @@ export function riskFlags(result: RiskCheckResult): AddressRisk['flags'] {
   return [...flags];
 }
 
+function evaluationFields(result: Pick<RiskCheckResult, 'index' | 'record_scope' | 'evaluation_status' | 'error_code'>) {
+  return {
+    ...(result.index !== undefined ? { index: result.index } : {}),
+    ...(result.record_scope !== undefined ? { recordScope: result.record_scope } : {}),
+    ...(result.evaluation_status !== undefined ? { evaluationStatus: result.evaluation_status } : {}),
+    ...(result.error_code ? { errorCode: result.error_code } : {}),
+  };
+}
+
 export function toAddressRisk(result: RiskCheckResult): AddressRisk {
   // [P2-2] 空响应体（204 / 空 body）不得被解引用 —— 抛结构化的 SDK 错误
   if (!result || typeof result !== 'object') {
@@ -46,8 +55,7 @@ export function toAddressRisk(result: RiskCheckResult): AddressRisk {
     assessedAt: result.screening?.evaluated_at ?? result.timestamp ?? null,
     ...(result.screening ? { screening: result.screening } : {}),
     ...(result.issuer_screening ? { issuerScreening: result.issuer_screening } : {}),
-    ...(result.index !== undefined ? { index: result.index } : {}),
-    ...(result.error_code ? { errorCode: result.error_code } : {}),
+    ...evaluationFields(result),
   };
 }
 
@@ -57,6 +65,10 @@ export function toBatchRiskCheckResponse(result: BatchRiskCheckResult): BatchRis
   }
   return {
     results: result.results.map(toAddressRisk),
+    summary: result.summary,
+    ...(result.errors ? { errors: result.errors.map(row => ({
+      address: row.address, error: row.error, ...evaluationFields(row),
+    })) } : {}),
     ...(result.failed ? { failed: result.failed } : {}),
   };
 }

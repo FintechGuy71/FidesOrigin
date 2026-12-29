@@ -30,6 +30,8 @@ TABLES = {
     "receipts": "tx,payload",
 }
 
+RETRY_PREFIX = b"retry-v1="
+
 
 def compressed(value):
     return gzip.compress(encode(value).encode(), compresslevel=6, mtime=0)
@@ -45,13 +47,32 @@ def membership(labels):
 def freeze(root):
     records = {}
     with closing(connect(root)) as db, closing(ReceiptCache(root)) as receipts:
+        init_chain(db)
         for table, columns in TABLES.items():
             src = receipts.db if table == "receipts" else db
             records[table] = [
                 tuple(r)
                 for r in src.execute(f"SELECT {columns} FROM {table} ORDER BY rowid")
             ]
-    return compressed(records)
+        retries = [
+            row[0] for row in db.execute(
+                """SELECT min(f.id) FROM facts f
+                   JOIN retry_queue q ON q.tx=json_extract(f.evidence,'$.ref')
+                   WHERE f.source='trust' AND f.until IS NULL
+                   AND json_extract(f.evidence,'$.chain')='eip155:1'
+                   AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.fingerprint=f.fingerprint)
+                   GROUP BY q.tx ORDER BY q.attempt, q.rowid"""
+            )
+        ]
+    raw = compressed(records)
+    if not retries:
+        return raw
+    # Legacy readers require exactly eight tables. An optional gzip comment
+    # carries only public fact IDs in retry order, covered by the asset digest.
+    # gzip.compress emits the fixed ten-byte header with no optional fields.
+    check(raw[3] == 0, "unexpected checkpoint header")
+    comment = RETRY_PREFIX + encode(retries).encode("ascii") + b"\0"
+    return raw[:3] + b"\x10" + raw[4:10] + comment + raw[10:]
 
 
 def thaw(root, raw):
@@ -70,6 +91,20 @@ def thaw(root, raw):
                     f"INSERT INTO {table} ({columns}) VALUES ({placeholders})",
                     body[table],
                 )
+            if raw[3] == 0x10 and raw.startswith(RETRY_PREFIX, 10):
+                start = 10 + len(RETRY_PREFIX)
+                ids = json.loads(raw[start:raw.index(b"\0", start)])
+                check(isinstance(ids, list) and len(ids) <= len(body["facts"])
+                      and all(type(i) is int and i > 0 for i in ids), "bad retry order")
+                db.executemany(
+                    """INSERT INTO retry_queue(tx,attempt)
+                       SELECT json_extract(evidence,'$.ref'), ? FROM facts
+                       WHERE id=? AND source='trust' AND until IS NULL
+                       AND json_extract(evidence,'$.chain')='eip155:1'""",
+                    enumerate(ids, 1),
+                )
+                check(db.execute("SELECT count(*) FROM retry_queue").fetchone()[0] == len(ids),
+                      "unknown retry reference")
 
 
 def check_issuer_steps(steps):

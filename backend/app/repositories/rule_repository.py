@@ -257,11 +257,11 @@ class RuleRepository:
 
     async def list(
         self,
-        active_only: bool = True,
+        is_active: bool | None = True,
         category: str | None = None,
         rule_type: str | None = None,
         page: int = 1,
-        page_size: int = 20
+        page_size: int = 20,
     ) -> tuple[int, list[RiskRule]]:
         """
         获取规则列表
@@ -271,8 +271,8 @@ class RuleRepository:
         """
         query = select(RiskRule)
 
-        if active_only:
-            query = query.where(RiskRule.is_active.is_(True))
+        if is_active is not None:
+            query = query.where(RiskRule.is_active.is_(is_active))
 
         if category:
             query = query.where(RiskRule.category == category)

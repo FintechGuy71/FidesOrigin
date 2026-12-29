@@ -6,10 +6,10 @@ name: Visual Regression
 
 on:
   pull_request:
-    paths: ['apps/web/**', '.github/workflows/visual-regression.yml']
+    paths: ['apps/web/**', 'ops/intelligence/viewer.html', '.github/workflows/visual-regression.yml']
   push:
     branches: [main]
-    paths: ['apps/web/**', '.github/workflows/visual-regression.yml']
+    paths: ['apps/web/**', 'ops/intelligence/viewer.html', '.github/workflows/visual-regression.yml']
   # [v5] 有意视觉变更后手动刷新基线（避免有意变更被旧基线误判为回归）
   workflow_dispatch:
     inputs:

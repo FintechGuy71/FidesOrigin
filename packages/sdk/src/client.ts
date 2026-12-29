@@ -517,12 +517,6 @@ export function validateAmount(amount: string): string {
   return amount;
 }
 
-/** Backend `page_size` range is 1-100 (backend/app/controllers/rules.py). */
-function clampPageSize(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value)) return 20;
-  return Math.min(100, Math.max(1, Math.floor(value)));
-}
-
 // ─── Response Body Guard ───────────────────────────────────────────────────
 
 /**
@@ -536,7 +530,7 @@ function requireBody<T>(value: T | undefined | null, context: string): T {
   return value;
 }
 
-// ─── Dashboard Response Shapes (GET /api/v1/dashboard/summary) ───────────────
+// ─── Dashboard Response Shapes ──────────────────────────────────────────────
 
 interface DashboardMetricResponse {
   value: number | null;
@@ -545,10 +539,18 @@ interface DashboardMetricResponse {
 
 interface DashboardSummaryResponse {
   today_blocked?: DashboardMetricResponse;
-  risk_addresses?: DashboardMetricResponse;
+  risk_addresses?: DashboardMetricResponse & {
+    high?: number | null;
+    release_status?: string;
+    expires_at?: string | null;
+  };
   compliance_rate?: DashboardMetricResponse;
   monitored_transactions?: DashboardMetricResponse;
   generated_at?: string;
+}
+
+function dashboardCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 // ─── FidesOriginClient ───────────────────────────────────────────────────────
@@ -571,6 +573,9 @@ export class FidesOriginClient {
    * and the HMAC secret is reduced to a boolean flag.
    */
   get config(): FidesOriginClientConfig {
+    const headers = Object.fromEntries(Object.entries(this.extraHeaders).filter(
+      ([key]) => !/^(authorization|proxy-authorization|cookie|x-api-key)$/i.test(key.trim())
+    ));
     return {
       baseUrl: this.baseUrl,
       apiKey: this.apiKey ? sanitizeApiKey(this.apiKey) : undefined,
@@ -579,7 +584,7 @@ export class FidesOriginClient {
       debug: this.debug,
       replayProtection: this.replayProtection,
       retryConfig: this.retryConfig,
-      headers: Object.keys(this.extraHeaders).length > 0 ? { ...this.extraHeaders } : undefined,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
     };
   }
 
@@ -735,18 +740,16 @@ export class FidesOriginClient {
   // ─── Dashboard / Stats ───────────────────────────────────────────────────
 
   /**
-   * Dashboard statistics.
-   *
-   * [P1-2] 调用真正的风险看板端点 `/api/v1/dashboard/summary`（此前错误地调用了
-   * `/api/v1/monitor/stats`，后者返回的是 WebSocket 连接统计）。
+   * Requires an admin session. Older self-hosted deployments can select 'summary'.
    */
-  async getDashboardStats(): Promise<DashboardStats> {
+  async getDashboardStats(endpoint: 'stats' | 'summary' = 'stats'): Promise<DashboardStats> {
+    const path = endpoint === 'summary' ? '/api/v1/dashboard/summary' : '/api/v1/dashboard/stats';
     const raw = requireBody(
       await fetchWithRetry<DashboardSummaryResponse>(
-        buildUrl(this.baseUrl, '/api/v1/dashboard/summary'),
+        buildUrl(this.baseUrl, path),
         { method: 'GET' },
         this.retryConfig,
-        this.apiKey,
+        undefined,
         this.timeoutMs,
         undefined,
         this.extraHeaders,
@@ -756,56 +759,95 @@ export class FidesOriginClient {
       'dashboard summary'
     );
 
-    const riskAddresses = raw.risk_addresses?.value ?? 0;
+    const release = raw.risk_addresses;
+    const current = release?.release_status === 'current'
+      && typeof release.expires_at === 'string' && Date.parse(release.expires_at) > Date.now();
+    const riskAddresses = current ? dashboardCount(release.value) : null;
+    const high = dashboardCount(release?.high);
     return {
-      todayBlocked: raw.today_blocked?.value ?? 0,
+      todayBlocked: dashboardCount(raw.today_blocked?.value),
       todayBlockedChange: raw.today_blocked?.change ?? null,
       riskAddresses,
-      riskAddressesChange: raw.risk_addresses?.change ?? null,
+      riskAddressesChange: riskAddresses === null ? null : release?.change ?? null,
       complianceRate: raw.compliance_rate?.value ?? null,
       complianceRateChange: raw.compliance_rate?.change ?? null,
-      monitoredTransactions: raw.monitored_transactions?.value ?? 0,
+      monitoredTransactions: dashboardCount(raw.monitored_transactions?.value),
       monitoredTransactionsChange: raw.monitored_transactions?.change ?? null,
-      highRiskCount: riskAddresses,
-      lastUpdated: raw.generated_at ?? new Date().toISOString(),
+      highRiskCount: riskAddresses !== null && high !== null && high <= riskAddresses ? high : null,
+      lastUpdated: raw.generated_at ?? null,
     };
   }
 
   // ─── Compliance Rules ────────────────────────────────────────────────────
 
-  async getRules(): Promise<Rule[]> {
-    const response = await this.listRules();
-    return response.rules;
+  /** Collect all matching rules unless a page, offset or page size was requested. */
+  async getRules(options: RuleListOptions = {}): Promise<Rule[]> {
+    const filters = { ...options };
+    const first = await this.listRules(filters);
+    if (filters.page !== undefined || filters.offset !== undefined ||
+        filters.pageSize !== undefined || filters.limit !== undefined) return first.rules;
+    const { total, limit } = first;
+    if (!Number.isSafeInteger(total) || total < 0 || total > limit * 10000 ||
+        !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new FidesOriginError('Invalid rule pagination metadata', 'API_ERROR');
+    }
+    const rules: Rule[] = [];
+    const seen = new Set<string>();
+    const pages = Math.max(1, Math.ceil(total / limit));
+    for (let page = 1; page <= pages; page++) {
+      const result = page === 1 ? first : await this.listRules({ ...filters, page, pageSize: limit });
+      if (result.page !== page || result.total !== total || result.limit !== limit ||
+          result.rules.length !== Math.min(limit, total - rules.length)) {
+        throw new FidesOriginError('Inconsistent rule pagination', 'API_ERROR');
+      }
+      for (const rule of result.rules) {
+        if (seen.has(rule.id)) throw new FidesOriginError('Duplicate rule across pages', 'API_ERROR');
+        seen.add(rule.id);
+        rules.push(rule);
+      }
+    }
+    return rules;
   }
 
-  /**
-   * List compliance rules.
-   *
-   * [P1-3] 后端只接受 active_only / category / rule_type / page / page_size
-   * （backend/app/controllers/rules.py）；FastAPI 会静默忽略未知参数，因此此前
-   * 发送 limit/offset/status 导致分页不生效、status:'inactive' 反而返回启用规则。
-   */
+  /** List compliance rules. Both the gateway and FastAPI accept these parameters. */
   async listRules(options: RuleListOptions = {}): Promise<RuleListResponse> {
     const params: Record<string, string> = {};
 
-    if (options.status === 'draft') {
+    if (options.status !== undefined && !['active', 'inactive'].includes(options.status)) {
       throw new FidesOriginError(
         "The backend only supports active/inactive rule filtering; 'draft' cannot be requested.",
         'BAD_REQUEST'
       );
     }
 
-    const activeOnly = options.activeOnly
-      ?? (options.status ? options.status === 'active' : undefined);
-    if (activeOnly !== undefined) params.active_only = String(activeOnly);
+    if (options.activeOnly !== undefined) {
+      if (typeof options.activeOnly !== 'boolean' || options.status !== undefined) {
+        throw new FidesOriginError('Use either status or a boolean activeOnly', 'BAD_REQUEST');
+      }
+      params.active_only = String(options.activeOnly);
+    }
+    if (options.status) params.status = options.status;
     if (options.category) params.category = options.category;
     if (options.ruleType) params.rule_type = options.ruleType;
 
-    const pageSize = clampPageSize(options.pageSize ?? options.limit);
+    if ((options.pageSize !== undefined && options.limit !== undefined)
+        || (options.offset !== undefined && options.page !== undefined)) {
+      throw new FidesOriginError('Use pageSize or limit and page or offset', 'BAD_REQUEST');
+    }
+    const pageSize = options.pageSize ?? options.limit ?? 20;
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+      throw new FidesOriginError('Page size must be an integer between 1 and 100', 'BAD_REQUEST');
+    }
+    const offset = options.offset ?? 0;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset % pageSize !== 0) {
+      throw new FidesOriginError('Offset must be a non-negative multiple of page size', 'BAD_REQUEST');
+    }
+    const page = options.page ?? (offset / pageSize + 1);
+    if (!Number.isInteger(page) || page < 1 || page > 10000) {
+      throw new FidesOriginError('Page must be an integer between 1 and 10000', 'BAD_REQUEST');
+    }
     params.page_size = String(pageSize);
-    const page = options.page
-      ?? (options.offset !== undefined ? Math.floor(options.offset / pageSize) + 1 : 1);
-    params.page = String(Math.max(1, page));
+    params.page = String(page);
 
     const query = new URLSearchParams(params).toString();
     const path = '/api/v1/rules/' + (query ? `?${query}` : '');
@@ -822,7 +864,17 @@ export class FidesOriginClient {
     );
     // [R3] 空 body 此前被 normalizeRuleList 静默映射成 { rules: [], total: 0 }，
     // 调用方会把「后端没给数据」当成「没有规则」。
-    return normalizeRuleList(requireBody(response, 'rule list'));
+    const body = requireBody(response, 'rule list');
+    // Older servers may silently return a different population, even for an empty page.
+    const expected = options.status ?? (options.activeOnly === false ? 'all' : 'active');
+    if ((body.applied_status !== undefined || expected === 'inactive') && body.applied_status !== expected) {
+      throw new FidesOriginError('Server did not confirm the requested rule status', 'API_ERROR');
+    }
+    const result = normalizeRuleList(body);
+    if (options.status && result.rules.some(rule => rule.status !== options.status)) {
+      throw new FidesOriginError('Server did not honor the requested rule status', 'API_ERROR');
+    }
+    return result;
   }
 
   async createRule(req: CreateRuleRequest): Promise<Rule> {

@@ -76,9 +76,6 @@ def _same(fact, event):
 
 def reconcile(db, fetch, finalized, limit=10000):
     init_chain(db)
-    db.execute(
-        "CREATE TABLE IF NOT EXISTS retry_queue (tx TEXT PRIMARY KEY, attempt INTEGER NOT NULL)"
-    )
     todo = defaultdict(list)
     for fingerprint, body in db.execute(
         """SELECT fingerprint,evidence FROM facts

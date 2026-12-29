@@ -24,6 +24,7 @@ def rpc(node, method, params):
     if node not in NODES or method not in (
         "eth_chainId",
         "eth_getBlockByNumber",
+        "eth_getTransactionReceipt",
         "eth_getCode",
         "eth_call",
     ):

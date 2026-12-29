@@ -40,6 +40,14 @@ def validate(doc, *, candidate=False):
             "unconfirmed membership",
         )
         blobs.append(("membership", doc["membership"]))
+    if "pending_membership" in doc:
+        check(
+            not candidate and "staged" not in doc and "membership" not in doc
+            and doc["issuer_labels"]["anchor"] is None
+            and approval(doc, doc["run_id"]),
+            "invalid bootstrap candidate",
+        )
+        blobs.append(("membership", doc["pending_membership"]))
     for prefix, blob in blobs:
         name = blob["file"]
         check(
@@ -243,7 +251,8 @@ def approval(doc, run_id):
     if not (
         summary
         and doc.get("anchor_due") is True
-        and run_id == doc["run_id"]
+        and run_id
+        and run_id == doc.get("run_id")
         and doc.get("dual_state_reads") is True
         and doc["transaction_authorized"] is False
         and complete_steps(doc)
@@ -271,22 +280,36 @@ def approval(doc, run_id):
     }
 
 
-def public_pointer(active, candidate):
+def public_pointer(active, candidate, run_id=None):
     """A pending tree cannot displace an independently verifiable active tree."""
     info = candidate.get("issuer_labels")
-    if info and info.get("anchor"):
+    unverified = candidate.get("audit", {}).get("unverified_mainnet_claims")
+    if info and info.get("anchor") and not unverified:
         return candidate
+    if run_id is None:
+        run_id = candidate.get("run_id")
+    eligible = candidate.get("membership") and approval(candidate, run_id)
     if active and (active.get("issuer_labels") or {}).get("anchor"):
-        if (
-            info and info["active"] > 0 and candidate.get("anchor_due")
-            and candidate.get("membership") and complete_steps(candidate)
-        ):
+        if eligible:
             return {**active, "staged": candidate}
         # Keep partial backfill progress without changing either public proof.
         resume = {**active.get("staged", active), "checkpoint": candidate["checkpoint"]}
         return {**active, "staged": resume} if "staged" in active else resume
-    # No previous confirmed deployment. Expose facts only, never a pending index.
-    return {k: v for k, v in candidate.items() if k != "membership"}
+    # Bootstrap or rollback. Keep the candidate asset available to the signer
+    # and settlement checks without advertising it as a confirmed index.
+    pointer = {k: v for k, v in candidate.items() if k != "membership"}
+    if eligible:
+        pointer["pending_membership"] = candidate["membership"]
+    return pointer
+
+
+def signing_version(pointer):
+    """Resolve the exact proposal without changing the public pointer."""
+    doc = pointer.get("staged", pointer)
+    if "pending_membership" in doc:
+        doc = dict(doc)
+        doc["membership"] = doc.pop("pending_membership")
+    return doc
 
 
 def settled_anchor(proposal, height, state, now):
@@ -316,11 +339,21 @@ def activate(store, directory):
     """After settlement only rebind the audited bundle to its confirmed anchor."""
     proposal = json.loads(os.environ["ISSUER_PROPOSAL"])
     observed = json.loads((directory / "settled.json").read_bytes())
+    mined = json.loads(os.environ["ISSUER_MINED"])
+    check(
+        observed.get("proposal") == proposal and isinstance(mined, dict)
+        and observed.get("mined") == mined and set(mined) == {"tx", "block", "hash"}
+        and type(mined["block"]) is int and 0 < mined["block"] <= observed["height"]
+        and all(re.fullmatch("0x[0-9a-f]{64}", mined[k]) for k in ("tx", "hash"))
+        and all(type(observed.get(k)) is int and observed[k] >= 0
+                for k in ("transaction_index", "event_index")),
+        "missing or inconsistent settlement evidence",
+    )
     anchor = settled_anchor(proposal, observed["height"], tuple(observed["state"]), time.time())
     check(anchor is not None, "expired or inconsistent settlement")
     prior = prior_version(store)
     current = json.loads(prior)
-    doc = current.get("staged", current)
+    doc = signing_version(current)
     check(approval(doc, os.environ["GITHUB_RUN_ID"]) == proposal, "superseded proposal")
     validate(doc, candidate=True)
     body = store.get(doc["file"])
@@ -355,7 +388,7 @@ def activate(store, directory):
 def published_files(doc):
     for version in (doc, doc.get("staged")):
         if version:
-            for item in (version, version["checkpoint"], version.get("membership")):
+            for item in (version, version["checkpoint"], version.get("membership"), version.get("pending_membership")):
                 if item:
                     yield item["file"]
 
@@ -394,8 +427,11 @@ def publish(store, directory):
             and doc["coverage"]["end"] >= latest["coverage"]["end"],
             "release rollback",
         )
+    run_id = os.getenv("GITHUB_RUN_ID", doc.get("run_id"))
+    pointer = public_pointer(old, doc, run_id)
+    referenced = set(published_files(pointer))
     for item in (doc, doc["checkpoint"], doc.get("membership")):
-        if item is None:
+        if item is None or item["file"] not in referenced:
             continue
         name = item["file"]
         body = (directory / name).read_bytes()
@@ -403,7 +439,6 @@ def publish(store, directory):
         store.put(name, body)
         if prior is None:
             check(store.get(name) == body, "initial readback failed")
-    pointer = public_pointer(old, doc)
     if pointer.get("staged") is doc:
         previous = store.get(old["membership"]["file"])
         verify_bytes(old["membership"], previous)
@@ -426,13 +461,17 @@ def publish(store, directory):
         for item in sorted(assets, key=lambda a: a["id"], reverse=True)[6:]:
             if item["name"] not in protected:
                 store.remove(item["name"])
-    print("Verified release", pointer["generated"], pointer["sha256"], pointer["totals"])
+    if old and (old.get("issuer_labels") or {}).get("anchor") and pointer.get("staged", pointer) is not doc:
+        print("Retained confirmed release. Checkpoint only. Unverified mainnet claims:",
+              doc["audit"]["unverified_mainnet_claims"])
+    else:
+        print("Verified release", pointer["generated"], pointer["sha256"], pointer["totals"])
     if os.getenv("GITHUB_OUTPUT"):
         candidate = approval(doc, os.environ["GITHUB_RUN_ID"])
         if pointer is doc and doc.get("membership") and doc.get("issuer_probe"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print("monitor=true", file=output)
-        if candidate:
+        if candidate and doc.get("membership") and signing_version(pointer) == doc:
             (directory / "pointer.json").write_bytes(canonical(pointer))
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print(

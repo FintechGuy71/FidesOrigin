@@ -2,13 +2,63 @@
 
 import json
 import os
+import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 from pathlib import Path
 
-from anchor import confirmed
+from eth_utils import keccak
+
+from anchor import CONTRACT, NODES, confirmed, rpc
 from distribution import check, settled_anchor
+
+PUBLISHER = "0x5f6ae278e7a62e64f9f467a91b693f372b84a374"
+PUBLISHED = "0x" + keccak(text="Published(bytes32,uint64,uint64,uint32)").hex()
+
+
+def read_original(node, method, params):
+    # A temporarily unavailable RPC must never send the workflow back to the signer.
+    for attempt in range(3):
+        try:
+            return rpc(node, method, params)
+        except (OSError, HTTPException, ValueError):
+            if attempt == 2:
+                raise
+            time.sleep(5)
+
+
+def verify_mined(node, mined, state):
+    """Bind the original transaction to its canonical block and exact event."""
+    tx, number, block_hash = mined["tx"], hex(mined["block"]), mined["hash"]
+    receipt = read_original(node, "eth_getTransactionReceipt", [tx])
+    header = read_original(node, "eth_getBlockByNumber", [number, False])
+    index = int(receipt["transactionIndex"], 16)
+    check(
+        header["number"] == number and header["hash"] == block_hash
+        and 0 <= index < len(header["transactions"]) and header["transactions"][index] == tx,
+        "commitment not in the original canonical block",
+    )
+    link = dict(transactionHash=tx, blockHash=block_hash, blockNumber=number, transactionIndex=hex(index))
+    check(
+        all(receipt.get(k) == v for k, v in link.items())
+        and receipt["status"] == "0x1" and receipt["from"].lower() == PUBLISHER
+        and (receipt.get("to") or receipt.get("contractAddress") or "").lower() == CONTRACT,
+        "incorrect commitment receipt",
+    )
+    root, source, expiry, count = state
+    topics = [PUBLISHED, root, f"0x{source:064x}"]
+    logs = receipt["logs"]
+    check(len(logs) == 1, "expected one issuer publication")
+    event = logs[0]
+    check(
+        all(event.get(k) == v for k, v in link.items()) and event.get("removed") is False
+        and event["address"].lower() == CONTRACT and event["topics"] == topics
+        and event["data"] == f"0x{expiry:064x}{count:064x}",
+        "unexpected issuer publication",
+    )
+    return index, int(event["logIndex"], 16)
 
 
 def observe(proposal, *, wait_seconds=1500):
@@ -31,8 +81,28 @@ def observe(proposal, *, wait_seconds=1500):
         time.sleep(min(remaining, 90 if now - proposal["generated"] < 480 else 30))
 
 
+def settle(proposal, mined):
+    check(
+        isinstance(mined, dict) and set(mined) == {"tx", "block", "hash"}
+        and type(mined["block"]) is int and mined["block"] > 0
+        and all(re.fullmatch("0x[0-9a-f]{64}", mined[k]) for k in ("tx", "hash")),
+        "missing original commitment",
+    )
+    result = observe(proposal)
+    check(mined["block"] <= result["height"], "original block not finalized")
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(lambda node: verify_mined(node, mined, result["state"]), NODES)
+    check(first == second, "commitment receipt disagreement")
+    return {**result, "proposal": proposal, "mined": mined,
+            "transaction_index": first[0], "event_index": first[1]}
+
+
 if __name__ == "__main__":
-    result = observe(json.loads(os.environ["ISSUER_PROPOSAL"]))
+    proposal = json.loads(os.environ["ISSUER_PROPOSAL"])
+    mined = json.loads(os.environ["ISSUER_MINED"] or "null")
+    print("Original commitment", json.dumps({"proposal": proposal, "mined": mined}), flush=True)
+    result = settle(proposal, mined)
     directory = Path(sys.argv[1])
     (directory / "settled.json").write_text(json.dumps(result), encoding="utf-8")
+    print("Canonical Published event", json.dumps(result))
     print("Two independent readers confirmed the commitment", result["height"])

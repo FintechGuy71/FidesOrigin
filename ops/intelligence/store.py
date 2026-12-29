@@ -98,8 +98,21 @@ def publish(db, name, release):
     ):
         raise ValueError("future publication")
     if prior:
-        old_modified = json.loads(prior["meta"]).get("modified_at")
+        old_meta = json.loads(prior["meta"])
+        old_modified = old_meta.get("modified_at")
         new_modified = release["meta"].get("modified_at")
+        if name == "trust" and old_meta.get("generated_at"):
+            generated = release["meta"].get("generated_at")
+            if not generated:
+                raise ValueError("missing source generation time")
+            before = datetime.fromisoformat(old_meta["generated_at"])
+            after = datetime.fromisoformat(generated)
+            prior_digest = old_meta.get("manifest_sha256")
+            if after < before or (after == before and (
+                prior["version"] != version
+                or (prior_digest and prior_digest != release["meta"].get("manifest_sha256"))
+            )):
+                raise ValueError("source generation time rollback or conflict")
         if old_modified and (
             not new_modified
             or datetime.fromisoformat(new_modified)
@@ -137,7 +150,14 @@ def publish(db, name, release):
                 checksum,
             ),
         )
-        if prior and prior["version"] == version and new_modified and not old_modified:
+        if prior and prior["version"] == version and name == "trust":
+            # The event file can be unchanged under a newer publisher manifest.
+            # Preserve first observation, advance the source time and its digest together.
+            db.execute(
+                "UPDATE versions SET published=?,meta=? WHERE source=? AND version=?",
+                (release["published"], encode(release["meta"]), name, version),
+            )
+        elif prior and prior["version"] == version and new_modified and not old_modified:
             # Enrich a version first seen before the publisher supplied modification time.
             meta = json.loads(prior["meta"])
             meta["modified_at"] = new_modified

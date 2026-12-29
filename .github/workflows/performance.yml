@@ -2,7 +2,7 @@ name: Performance and Field Quality
 
 on:
   pull_request:
-    paths: ["apps/web/**", "pnpm-lock.yaml", ".github/workflows/performance.yml"]
+    paths: ["apps/web/**", "ops/intelligence/viewer.html", "pnpm-lock.yaml", ".github/workflows/performance.yml"]
   workflow_dispatch:
   schedule:
     - cron: '43 18 * * *'

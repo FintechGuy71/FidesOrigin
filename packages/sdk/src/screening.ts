@@ -2,6 +2,7 @@ import type { AddressRisk, BatchRiskCheckResult, Chain, RiskCheckResult, Screeni
 import { FidesOriginError } from './error';
 import { sha256, toUtf8Bytes } from 'ethers';
 import { consistentIssuer } from './issuer-screening';
+import { normalizeRiskLevel } from './risk-mapper';
 
 // Mirrors backend/app/services/screening.py. The schema encodes decimal scores as strings.
 function canonical(value: unknown): string {
@@ -42,6 +43,8 @@ function unavailable(address: string, scope: Scope, code: string): RiskCheckResu
     confidence: null,
     known_address: false,
     error_code: code,
+    record_scope: 'unavailable',
+    evaluation_status: code === 'invalid_address' ? 'invalid' : 'unavailable',
     screening: {
       address,
       covered_sources: [],
@@ -148,9 +151,22 @@ function decisionIssue(
   return null;
 }
 
+/** Accept absent status for older servers. Archive evidence cannot justify an allow. */
+function evaluationIssue(
+  record: RiskCheckResult['record_scope'],
+  status: RiskCheckResult['evaluation_status'],
+  action?: Screening['action'],
+): string | null {
+  if (status === 'invalid') return 'invalid_address';
+  if (status !== undefined && status !== 'completed') return 'evaluation_failed';
+  if (record === undefined || record === 'live' || (record === 'historical_only' && action !== 'allow')) return null;
+  return 'evaluation_failed';
+}
+
 export function hasCurrentAllow(profile: AddressRisk): boolean {
   const value = profile.screening;
   return value?.action === 'allow' && value.known_address === true &&
+    evaluationIssue(profile.recordScope, profile.evaluationStatus, value.action) === null &&
     decisionIssue(value, profile.address, profile.chain, profile.risk.score, profile.errorCode) === null &&
     consistentIssuer(value, profile.issuerScreening);
 }
@@ -168,7 +184,9 @@ export function scopedResult(
   ) return unavailable(address, scope, 'scope_mismatch');
 
   const screening = result.screening;
+  const error = result.error_code || evaluationIssue(result.record_scope, result.evaluation_status, screening?.action);
   if (screening === undefined) {
+    if (error) return unavailable(result.address, scope, error);
     // Only unscoped callers can use a pre-screening API response.
     return scope.asset === undefined && scope.operation === undefined && result.issuer_screening === undefined
       ? result
@@ -182,6 +200,14 @@ export function scopedResult(
   ) return unavailable(address, scope, 'scope_mismatch');
   const issue = decisionIssue(screening, address, scope.chain, result.risk_score, result.error_code);
   if (!issue) {
+    // Gateway rows that failed evaluation are never sent for issuer screening.
+    if (error && screening.action !== 'block') {
+      const failure = unavailable(result.address, scope, error);
+      if (screening.action === 'review' && screening.list_status === 'unknown' &&
+          screening.quality === 'unavailable' && screening.reason_codes.includes(error) &&
+          result.issuer_screening === undefined && !screening.issuer) failure.screening = screening;
+      return failure;
+    }
     if (consistentIssuer(screening, result.issuer_screening)) return result;
     if (screening.action === 'block') {
       return { ...result, issuer_screening: undefined, error_code: 'invalid_issuer_evidence' };
@@ -197,13 +223,29 @@ export function scopedResult(
   return failure;
 }
 
+/** Use the gateway's level buckets after local validation and index recovery. */
+function summarize(results: RiskCheckResult[]): BatchRiskCheckResult['summary'] {
+  const summary = { total: results.length, highRisk: 0, mediumRisk: 0, lowRisk: 0 };
+  let unknownRisk = 0;
+  for (const row of results) {
+    const level = normalizeRiskLevel(row.risk_level ?? row.overallLevel);
+    if (level === 'high' || level === 'critical') summary.highRisk++;
+    else if (level === 'medium') summary.mediumRisk++;
+    else if (level === 'low') summary.lowRisk++;
+    else unknownRisk++;
+  }
+  return unknownRisk ? { ...summary, unknownRisk } : summary;
+}
+
 /** Indexed responses can be partial or out of order. Never shift a decision to another row. */
 export function scopedBatch(
   batch: BatchRiskCheckResult,
   addresses: string[],
   scope: Scope
 ): BatchRiskCheckResult {
-  if (!Array.isArray(batch.results)) throw new FidesOriginError('Invalid batch response', 'API_ERROR');
+  if (!Array.isArray(batch.results) || (batch.errors != null && !Array.isArray(batch.errors))) {
+    throw new FidesOriginError('Invalid batch response', 'API_ERROR');
+  }
   const indexed = batch.results.some((row) => row?.index !== undefined);
   const rows = new Map<number, RiskCheckResult | null>();
   batch.results.forEach((row, position) => {
@@ -212,6 +254,30 @@ export function scopedBatch(
         index < 0 || index >= addresses.length) return;
     rows.set(index, rows.has(index) ? null : row);
   });
+  // The gateway returns invalid inputs separately. Never move their error to another slot.
+  const errors: NonNullable<BatchRiskCheckResult['errors']> = [];
+  const inputs = addresses.map(address => address.toLowerCase());
+  for (const error of batch.errors ?? []) {
+    if (typeof error?.address !== 'string' || typeof error.error !== 'string' ||
+        (error.error_code != null && typeof error.error_code !== 'string')) {
+      throw new FidesOriginError('Invalid batch error', 'API_ERROR');
+    }
+    const address = error.address.toLowerCase();
+    // Older responses omit the index. An address repeated in the request cannot identify a single slot.
+    const index = error.index === undefined ? inputs.indexOf(address) : error.index;
+    if (!Number.isSafeInteger(index) || inputs[index] !== address || rows.has(index) ||
+        (error.index === undefined && inputs.lastIndexOf(address) !== index)) {
+      throw new FidesOriginError('Unmatched or duplicate batch error', 'API_ERROR');
+    }
+    const failure = unavailable(error.address, scope, error.error_code || 'invalid_address');
+    const { error_code, record_scope, evaluation_status } = failure;
+    if ((error.record_scope !== undefined && error.record_scope !== record_scope) ||
+        (error.evaluation_status !== undefined && error.evaluation_status !== evaluation_status)) {
+      throw new FidesOriginError('Inconsistent batch error status', 'API_ERROR');
+    }
+    rows.set(index, failure);
+    errors.push({ index, address: error.address, error: error.error, error_code, record_scope, evaluation_status });
+  }
   const results = addresses.map((address, index) => {
     const row = rows.get(index);
     const result = row
@@ -219,6 +285,10 @@ export function scopedBatch(
       : unavailable(address, scope, row === null ? 'duplicate_index' : 'missing_result');
     return { ...result, index };
   });
-  const failed = new Set([...(batch.failed ?? []), ...results.filter(r => r.error_code).map(r => r.address)]);
-  return { ...batch, results, ...(failed.size ? { failed: [...failed] } : {}) };
+  const failed = results.filter(row => row.error_code).map(row => row.address);
+  return {
+    results, summary: summarize(results),
+    ...(failed.length ? { failed } : {}),
+    ...(errors.length ? { errors } : {}),
+  };
 }

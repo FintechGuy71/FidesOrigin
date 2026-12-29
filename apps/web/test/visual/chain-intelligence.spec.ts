@@ -46,10 +46,14 @@ test('download once per visit, then search and acknowledge evidence locally', as
 test('verified asset labels and their event traces stay local and expire independently', async ({
   page,
 }) => {
+  const generated = new Date().toISOString();
+  const expiry = Date.parse(generated) + 10 * 60000;
+  const at = new Date(expiry - 27 * 3600000).toISOString();
   const current = snapshot(
     'restricted',
-    [{ asset: 'USDT', address, block: 140, restricted: true, at: new Date().toISOString() }],
-    true
+    [{ asset: 'USDT', address, block: 140, restricted: true, at }],
+    true,
+    { generated, eventAt: at }
   );
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));
@@ -66,14 +70,36 @@ test('verified asset labels and their event traces stay local and expire indepen
   await expect(result).toContainText('ISSUER_RESTRICTED');
   await expect(result).toContainText(tx);
   await expect(result).toContainText('Sepolia 注册表');
-  await page.clock.setSystemTime(Date.parse(current.manifest.generated) + 11 * 60000);
+  await page.clock.setSystemTime(expiry);
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
   );
   await expect(page.locator('#issuerStatus')).toContainText('暂不可用');
   await expect(category).toHaveCount(0);
   await expect(result).not.toContainText('正式限制标签');
+  await expect(result).toContainText('USDT · 未知');
+  await expect(result).toContainText('历史回读 #140');
   expect(requests).toHaveLength(3);
+});
+
+test('a fresh download cannot extend a state read beyond 27 hours', async ({ page }) => {
+  const generated = new Date().toISOString();
+  const at = new Date(Date.parse(generated) - 28 * 3600000).toISOString();
+  const current = snapshot(
+    'restricted',
+    [{ asset: 'USDT', address, block: 140, restricted: true, at }],
+    true,
+    { generated, eventAt: at }
+  );
+  await mockIntelligence(page, current);
+  await page.goto('/intelligence');
+  await expect(page.locator('#issuerStatus')).toContainText('暂不可用');
+  const result = page.locator('#results article');
+  await expect(result).toContainText('USDT · 未知');
+  await expect(result).toContainText('历史回读 #140');
+  await expect(result).not.toContainText('正式限制标签');
+  await result.locator('summary').click();
+  await expect(result).toContainText(tx);
 });
 
 test('watch detects promotion, ignores renewal and uses the verified label deadline', async ({

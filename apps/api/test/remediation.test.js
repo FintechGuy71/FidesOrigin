@@ -75,6 +75,72 @@ test('unsupported chain is rejected before backend call', async () => {
   assert.equal(called, false);
 });
 
+// Keep these requests in their own rate-limit bucket.
+function listRequest(query) {
+  return { ...req('GET', undefined, query), socket: { remoteAddress: '192.0.2.41' } };
+}
+
+test('SDK rule filters and pagination reach the backend unchanged', async t => {
+  const query = { active_only: 'false', page_size: '20', page: '3', category: 'compliance', rule_type: 'PATTERN' };
+  const items = [{ id: 41, is_active: false }];
+  const call = t.mock.method(global, 'fetch', async () => Response.json({
+    items, total: 41, page_size: 20, page: 3, pages: 3,
+  }));
+  const response = res();
+  await rulesHandler(listRequest(query), response);
+  assert.equal(response.statusCode, 200);
+  const upstream = new URL(String(call.mock.calls[0].arguments[0]));
+  assert.equal(upstream.pathname, '/api/v1/rules/');
+  assert.deepEqual(Object.fromEntries(upstream.searchParams), query);
+  assert.deepEqual(response.body, { rules: items, total: 41, page: 3, limit: 20 });
+});
+
+test('inactive is an exact filter and legacy offsets must identify a whole page', async t => {
+  const call = t.mock.method(global, 'fetch', async () => Response.json({
+    items: [], total: 21, page_size: 20, page: 3, applied_status: 'inactive',
+  }));
+  const response = res();
+  await rulesHandler(listRequest({ status: 'inactive', limit: '20', offset: '40' }), response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.applied_status, 'inactive');
+  assert.deepEqual(Object.fromEntries(new URL(String(call.mock.calls[0].arguments[0])).searchParams), {
+    page_size: '20', page: '3', status: 'inactive',
+  });
+  for (const query of [
+    { offset: '-50' }, { offset: '1' }, { offset: '50xyz' }, { page: '0' }, { page: '10001' },
+    { page_size: '101' }, { limit: '2.5' }, { active_only: 'nope' }, { page: ['1', '2'] },
+    { status: 'draft' }, { active_only: 'true', status: 'inactive' },
+    { page_size: '10', limit: '20' }, { page: '2', offset: '0' },
+  ]) {
+    const invalid = res();
+    await rulesHandler(listRequest(query), invalid);
+    assert.equal(invalid.statusCode, 400, JSON.stringify(query));
+  }
+  assert.equal(call.mock.callCount(), 1);
+});
+
+test('an empty inactive page needs confirmation of the upstream filter', async t => {
+  const oldPage = { items: [], total: 20, page_size: 20, page: 2 };
+  const call = t.mock.method(global, 'fetch', async () => Response.json(oldPage));
+  for (const data of [oldPage, { ...oldPage, applied_status: 'active' }]) {
+    call.mock.mockImplementationOnce(async () => Response.json(data));
+    const response = res();
+    await rulesHandler(listRequest({ status: 'inactive', page: '2', page_size: '20' }), response);
+    assert.equal(response.statusCode, 502);
+    assert.equal(response.body.code, 'RULE_FILTER_MISMATCH');
+  }
+});
+
+test('a confirmed inactive filter cannot return active rules as disabled', async t => {
+  t.mock.method(global, 'fetch', async () => Response.json({
+    items: [{ id: 1, is_active: true }], total: 1, page_size: 20, page: 1, applied_status: 'inactive',
+  }));
+  const response = res();
+  await rulesHandler(listRequest({ status: 'inactive', page_size: '20' }), response);
+  assert.equal(response.statusCode, 502);
+  assert.equal(response.body.code, 'RULE_FILTER_MISMATCH');
+});
+
 test('legacy non-executable rules are rejected without a backend write', async () => {
   let called = false;
   global.fetch = async () => { called = true; throw new Error('unexpected'); };

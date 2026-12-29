@@ -11,6 +11,16 @@ import {
 import { SEPOLIA_CHAIN_ID } from './abi';
 import { ChainMismatchError, FidesOriginError } from './types';
 
+/** Check the transport contract for a public risk observation, before parsing its evidence. */
+export function hasReadOnlyObservationHeaders(headers: { get(name: string): string | null }): boolean {
+  if (headers.get('x-fidesorigin-read-only') !== 'true') return false;
+  const directives = headers.get('cache-control') ?? '';
+  // Commas inside a quoted field list do not delimit directives.
+  const fields = directives.replace(/"(?:[^"\\]|\\.)*"/g, 'quoted');
+  if (fields.includes('"')) return false;
+  return fields.split(',').some((part) => part.trim().toLowerCase() === 'no-store');
+}
+
 export const ISSUER_REGISTRY = '0x5ad0a4ebfb918a06e9ae2eeb6761aa6872c467a7';
 export const ISSUER_TOKENS = Object.freeze({
   USDC: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',

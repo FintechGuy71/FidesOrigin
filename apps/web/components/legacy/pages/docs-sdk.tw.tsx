@@ -28,8 +28,8 @@ export default function ContentDocsSdkTW() {
 
 
     <div className="docs-content">
-<h1>SDK <span className="docs-version">REST SDK v0.5.0 · 介面指南</span></h1>
-<p className="docs-note">接入前請核實套件的版本和來源。<code>issuerScreening</code> 命中經驗證的發行方限制時，風險評分至少為 75，需複核。舊版布林查詢不能用來放行交易。</p>
+<h1>SDK <span className="docs-version">REST SDK v0.6.0 · 介面指南</span></h1>
+<p className="docs-note">接入前請核實套件的版本和來源。<code>issuerScreening</code> 命中經驗證的發行方限制時，風險評分至少為 75，需複核。舊版布林查詢不能用來放行交易。在以太坊主網查詢 USDC、USDT 或不指定資產時，發行方證據缺失需複核。使用批次統計前，請按索引逐項檢查評估狀態。</p>
       <p className="docs-lead">用於 REST API 整合、唯讀鏈上查詢和明確設定合約控制的 JavaScript SDK。</p>
 
       <h2>Packages</h2>
@@ -126,7 +126,16 @@ export default function ContentDocsSdkTW() {
 {"\n  "}chainId: 11155111
 {"\n"}&#125;);
 {"\n"}
-{"\n"}console.log(batch.summary, batch.failed);</code></pre>
+{"\n"}for (const row of batch.results) &#123;
+{"\n  "}console.log(row.index, row.evaluation_status, row.record_scope, row.error_code);
+{"\n"}&#125;
+{"\n"}console.log(batch.summary, batch.failed);
+{"\n"}
+{"\n"}const eth = await fides.checkRisk(&#123;
+{"\n  "}address: '0x0000000000000000000000000000000000000001',
+{"\n  "}chainId: 1, operation: 'screen'
+{"\n"}&#125;);
+{"\n"}console.log(eth.issuer_screening?.status, eth.screening?.action);</code></pre>
       </div>
 
       <h3>WebSocket 串流</h3>
@@ -172,7 +181,7 @@ export default function ContentDocsSdkTW() {
       </div>
 
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.1 · 介面指南</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.2 · 介面指南</span></h2>
       <p><code>precheckIssuerTransfer</code> 透過 Sepolia 登錄合約核驗發行方證據。唯讀結果不能授權轉帳。</p>
       <p>如需直接與合約互動，請使用 On-Chain SDK，並沿用上述 GitHub Packages 註冊表設定。唯讀 <code>eth_call</code> 查詢本身不要求支付交易手續費。若在狀態變更交易中呼叫 view 函式，仍會在該交易內消耗 gas。</p>
 

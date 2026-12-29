@@ -6,6 +6,7 @@ import { webcrypto } from 'node:crypto';
 import AddressCheck from '@/components/legacy/AddressCheck';
 import { getDictionary } from '@/i18n/dictionaries';
 import { verifiedSnapshotLabels } from '@/lib/issuer-proofs.mjs';
+import { verifyIssuerEvidence } from '@/lib/issuer-labels';
 
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
@@ -90,8 +91,7 @@ const lookup = {
   ],
   statuses: [{ asset: 'USDT', address, block: 180, at: manifest.generated, restricted: true }],
 };
-it('checks the local snapshot tree and only trusts the matching anchored manifest', async () => {
-  vi.stubGlobal('crypto', webcrypto);
+function singleLabelSnapshot() {
   const one = {
     ...summary,
     active: 1,
@@ -102,6 +102,43 @@ it('checks the local snapshot tree and only trusts the matching anchored manifes
   };
   const doc = { ...manifest, issuer_labels: one };
   const snapshot = { ...lookup, issuer_labels: one };
+  return { doc, snapshot };
+}
+it.each([
+  ['one second inside', 1, true],
+  ['exactly at', 0, true],
+  ['one second outside', -1, false],
+  ['one hour outside', -3600, false],
+] as const)(
+  'checks snapshot and address evidence %s the 27-hour limit at release expiry',
+  async (_, offset, valid) => {
+    vi.stubGlobal('crypto', webcrypto);
+    const { doc, snapshot } = singleLabelSnapshot();
+    const at = new Date(Date.parse(expiry) - 27 * 3600000 + offset * 1000).toISOString();
+    const evidence = {
+      ...snapshot,
+      events: [{ ...lookup.events[0], at }],
+      statuses: [{ ...lookup.statuses[0], at }],
+    };
+    const verified = await verifiedSnapshotLabels(doc, evidence);
+    const scoped = verifyIssuerEvidence(address, {
+      ...lookup,
+      events: evidence.events,
+      statuses: evidence.statuses,
+    });
+    if (valid) {
+      expect(verified?.expiresAt).toBe(Date.parse(expiry));
+      await expect(scoped).resolves.toMatchObject({ labels: [record] });
+    } else {
+      expect(verified).toBeNull();
+      await expect(scoped).rejects.toThrow('Inconsistent issuer evidence');
+    }
+  }
+);
+it('checks the local snapshot tree and only trusts the matching anchored manifest', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const { doc, snapshot } = singleLabelSnapshot();
+  const one = doc.issuer_labels;
   expect((await verifiedSnapshotLabels(doc, snapshot))?.rows).toHaveLength(1);
   expect(
     await verifiedSnapshotLabels(doc, { ...snapshot, labels: [{ ...record, idx: 3 }] })
@@ -113,6 +150,60 @@ it('checks the local snapshot tree and only trusts the matching anchored manifes
   expect(
     await verifiedSnapshotLabels(doc, { ...snapshot, issuer_labels: { ...one, anchor: null } })
   ).toBeNull();
+});
+it('reconciles the last decision for assets outside the supplied label set', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const { doc, snapshot } = singleLabelSnapshot();
+  const event = { ...lookup.events[0], asset: 'USDC', block: 145, idx: 261 };
+  const state = { ...lookup.statuses[0], asset: 'USDC', block: 150 };
+  const verify = (kind: string, restricted: boolean, block = 150) =>
+    verifiedSnapshotLabels(doc, {
+      ...snapshot,
+      events: [...snapshot.events, { ...event, kind }],
+      statuses: [...snapshot.statuses, { ...state, restricted, block }],
+    });
+  expect(await verify('restricted', true)).toBeNull();
+  expect(await verify('restricted', false)).toBeNull();
+  expect(await verify('released', false, 140)).toBeNull();
+  expect(await verify('released', false, 201)).toBeNull();
+  expect(await verify('released', false)).toMatchObject({ rows: [record] });
+});
+it('rejects missing or contradictory timestamps even for an otherwise valid tree', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const { doc, snapshot } = singleLabelSnapshot();
+  const before = new Date(Date.parse(generated) - 1000).toISOString();
+  const after = new Date(Date.parse(generated) + 1000).toISOString();
+  const event = lookup.events[0];
+  const state = lookup.statuses[0];
+  const stale = new Date(Date.parse(generated) - 28 * 3600000).toISOString();
+  for (const bad of [
+    {
+      events: [{ ...event, at: before }],
+      statuses: [{ ...state, block: 200, at: before }],
+      labels: [{ ...record, state_block: 200 }],
+    },
+    { coverage: { end: 200 } },
+    { coverage: { end: 200, latest: after } },
+    { statuses: [{ ...state, at: undefined }] },
+    { statuses: [{ ...state, at: before }] },
+    { statuses: [{ ...state, at: after }] },
+    { events: [{ ...event, at: undefined }] },
+    { events: [{ ...event, at: 'not UTC' }] },
+    { events: [{ ...event, at: after }] },
+    {
+      statuses: [state, { ...state, asset: 'USDC', at: stale, restricted: false }],
+      events: [event, { ...event, asset: 'USDC', at: stale, kind: 'released', idx: 259 }],
+    },
+  ]) {
+    expect(
+      await verifiedSnapshotLabels(doc, { ...snapshot, ...bad }),
+      JSON.stringify(bad)
+    ).toBeNull();
+  }
+  // A historical restriction still counts when the state was freshly confirmed.
+  expect(
+    await verifiedSnapshotLabels(doc, { ...snapshot, events: [{ ...event, at: stale }] })
+  ).toMatchObject({ rows: [record] });
 });
 async function check(payload: unknown) {
   vi.stubGlobal('crypto', webcrypto);
@@ -164,12 +255,77 @@ it('separates anchored Ethereum labels and unique addresses from the multichain 
     'https://sepolia.etherscan.io/address/' + contract
   );
 });
+it('revokes issuer counts on snapshot expiry even after a tab is restored', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(manifest))
+  );
+  const ui = render(<Panel />);
+  await ui.findByText(summary.root);
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expiry));
+  fireEvent(window, new Event('pageshow'));
+  expect(ui.queryByText(summary.root)).toBeNull();
+  expect(ui.getByText(/暂时无法确认有效的链上版本/)).toBeTruthy();
+  expect(ui.container.querySelector('#issuer-labels dl')?.textContent).toContain('正式限制标签—');
+});
+it('does not promote unanchored candidates when public counts remain available', async () => {
+  const candidate = { ...summary, anchor: null };
+  const response = {
+    ...manifest,
+    issuer_labels: candidate,
+    steps: [{ name: 'states', ok: false }],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(response))
+  );
+  const ui = render(<Panel />);
+  await ui.findByText(/部分来源待复核/);
+  await ui.findByText(/暂时无法确认有效的链上版本/);
+  expect(ui.queryByText(candidate.root)).toBeNull();
+  expect(ui.getByText('23')).toBeTruthy();
+});
+it.each([
+  ['missing source list', { ...manifest, sources: undefined }],
+  ['inconsistent totals', { ...manifest, audit: { ...manifest.audit, events: 0 } }],
+  ['missing authorization field', { ...manifest, transaction_authorized: undefined }],
+])('fails closed on %s in public evidence', async (_, response) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(response))
+  );
+  const ui = render(<Panel />);
+  await ui.findByText(/暂时无法核验/);
+  expect(ui.queryByText(summary.root)).toBeNull();
+  expect(ui.queryByText('23')).toBeNull();
+});
+it('withdraws a previous address match at expiry and keeps malformed queries local', async () => {
+  const ui = await check(lookup);
+  await ui.findByText(root);
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expiry));
+  fireEvent.focus(window);
+  expect(ui.queryByText(root)).toBeNull();
+  expect(ui.getByText(/暂时无法确认有效的链上版本/)).toBeTruthy();
+  const field = ui.getByRole('searchbox');
+  fireEvent.change(field, { target: { value: '0x123' } });
+  fireEvent.submit(field.closest('form')!);
+  expect(ui.getByText(/请填写完整的 Ethereum 地址/)).toBeTruthy();
+  expect(
+    vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('intelligence'))
+  ).toHaveLength(1);
+});
 it('does not treat a missing match as permission to transfer', async () => {
   const ui = await check({ ...lookup, labels: [], events: [], statuses: [] });
   await ui.findByText(/未命中正式标签，不代表地址安全/);
 });
 it.each([
   ['stale', { ...lookup, stale: true }],
+  ['malformed proof', { ...lookup, labels: [{ ...record, proof: ['0xbad'] }] }],
+  ['missing issuer summary', { ...lookup, issuer_labels: undefined }],
+  ['missing event index', { ...lookup, events: [{ ...lookup.events[0], idx: undefined }] }],
+  ['unknown event kind', { ...lookup, events: [{ ...lookup.events[0], kind: 'pending' }] }],
+  ['duplicate event', { ...lookup, events: [...lookup.events, ...lookup.events] }],
+  ['wrong issuer code', { ...lookup, labels: [{ ...record, code: 'APPROVED' }] }],
   ['wrong address', { ...lookup, address: '0x' + 'cc'.repeat(20) }],
   ['wrong scope', { ...lookup, chain: 'eip155:11155111' }],
   ['unconfirmed', { ...lookup, issuer_labels: { ...summary, anchor: null } }],

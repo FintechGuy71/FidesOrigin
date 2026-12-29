@@ -32,8 +32,8 @@ export default function ContentDocsSdkEN() {
 
     
     <div className="docs-content">
-<h1>SDK <span className="docs-version">REST SDK v0.5.0 · API guide</span></h1>
-<p className="docs-note">Check the installed version and registry before integration. A verified issuer restriction in <code>issuerScreening</code> sets a risk score floor of 75 for review. A legacy boolean cannot authorize transfers.</p>
+<h1>SDK <span className="docs-version">REST SDK v0.6.0 · API guide</span></h1>
+<p className="docs-note">Check the installed version and registry before integration. A verified issuer restriction in <code>issuerScreening</code> sets a risk score floor of 75 for review. A legacy boolean cannot authorize transfers. For Ethereum USDC, USDT or an unspecified asset, missing issuer evidence requires review. Read each index and its evaluation status before using batch totals.</p>
       <p className="docs-lead">JavaScript SDKs for REST API integration, read-only on-chain queries, and explicitly configured contract controls.</p>
 
       <h2>Packages</h2>
@@ -130,7 +130,16 @@ export default function ContentDocsSdkEN() {
 {"\n  "}chainId: 11155111
 {"\n"}&#125;);
 {"\n"}
-{"\n"}console.log(batch.summary, batch.failed);</code></pre>
+{"\n"}for (const row of batch.results) &#123;
+{"\n  "}console.log(row.index, row.evaluation_status, row.record_scope, row.error_code);
+{"\n"}&#125;
+{"\n"}console.log(batch.summary, batch.failed);
+{"\n"}
+{"\n"}const eth = await fides.checkRisk(&#123;
+{"\n  "}address: '0x0000000000000000000000000000000000000001',
+{"\n  "}chainId: 1, operation: 'screen'
+{"\n"}&#125;);
+{"\n"}console.log(eth.issuer_screening?.status, eth.screening?.action);</code></pre>
       </div>
 
       <h3>WebSocket Streaming</h3>
@@ -211,7 +220,7 @@ export default function ContentDocsSdkEN() {
         </table>
       </div>
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.1 · API guide</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.2 · API guide</span></h2>
       <p><code>precheckIssuerTransfer</code> checks issuer evidence against the Sepolia registry. Its read-only result never authorizes a transfer.</p>
       <p>For direct contract interaction, use the On-Chain SDK with the GitHub Packages registry described above. Read-only <code>eth_call</code> queries do not themselves require a transaction fee. A view invoked inside a state-changing transaction still consumes gas within that transaction.</p>
 

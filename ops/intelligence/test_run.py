@@ -3,6 +3,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from run import exclusive, export, lookup, refresh
 from store import connect, publish
@@ -10,6 +11,32 @@ from test_store import SAMPLE, release
 
 
 class Integration(unittest.TestCase):
+    def test_unfinalized_trust_report_is_pending_without_fetching_its_receipt(self):
+        import time
+
+        from run import SOURCES, sync
+        from test_chain import HASH, TX
+
+        def read(node, method, args):
+            if method == "eth_chainId":
+                return "0x1"
+            if method == "eth_getLogs":
+                return []
+            self.assertEqual(method, "eth_getBlockByNumber")
+            return {"number": hex(26687699) if args[0] == "finalized" else args[0],
+                    "timestamp": hex(int(time.time()) - 300), "hash": HASH}
+
+        with (TemporaryDirectory() as tmp, closing(connect(Path(tmp))) as db,
+              patch.dict(SOURCES, {}, clear=True), patch("run.rpc", side_effect=read),
+              patch("backfill.receipts") as fetch):
+            claim = dict(SAMPLE, chain="eip155:1", ref=TX, details={"block": 26687700})
+            publish(db, "trust", release("v1", claim))
+            report = sync(db, Path(tmp))
+            step = next(s for s in report["steps"] if s["name"] == "receipts")
+            fetch.assert_not_called()
+            self.assertEqual((step["ok"], step["pending"], step["updated"]), (False, 1, 0))
+            self.assertEqual(step["awaiting_finality"], 1)
+
     def test_failure_preserves_prior_version_and_does_not_publish_html_injection(self):
         def broken(get, previous_version=None):
             raise OSError("example-secret")

@@ -193,13 +193,16 @@ def sync(db, root, force=False, *, recheck_all_states=False):
         receipts_step = _stage("receipts", load_history)
         checks = Counter(claims(db).values())
         receipts_step["results"] = dict(checks)
-        total = db.execute(
-            """SELECT count(*) FROM facts WHERE source='trust' AND until IS NULL
-                          AND json_extract(evidence,'$.chain')='eip155:1'
-                          AND json_extract(evidence,'$.details.block')<=?""",
+        # Count the same active claims as the audit, including hints above the
+        # finalized head. Only reconcile() is restricted to finalized receipts.
+        pending, waiting = db.execute(
+            """SELECT count(*), count(*) FILTER (WHERE json_extract(evidence,'$.details.block')>?)
+               FROM facts WHERE source='trust' AND until IS NULL
+               AND json_extract(evidence,'$.chain')='eip155:1'
+               AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.fingerprint=facts.fingerprint)""",
             (head,),
-        ).fetchone()[0]
-        receipts_step["pending"] = max(0, total - sum(checks.values()))
+        ).fetchone()
+        receipts_step.update(pending=pending, awaiting_finality=waiting)
         if receipts_step["pending"] or checks["mismatch"]:
             receipts_step["ok"] = False
         steps.append(receipts_step)

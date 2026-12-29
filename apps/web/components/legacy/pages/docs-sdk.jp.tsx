@@ -28,8 +28,8 @@ export default function ContentDocsSdkJP() {
 
 
     <div className="docs-content">
-<h1>SDK <span className="docs-version">REST SDK v0.5.0 · API ガイド</span></h1>
-<p className="docs-note">導入前にパッケージのバージョンと提供元を確認してください。<code>issuerScreening</code> で検証済みの発行者制限に該当すると、リスクスコアは最低 75 となり、審査が必要です。旧版の真偽値だけで送金を承認しないでください。</p>
+<h1>SDK <span className="docs-version">REST SDK v0.6.0 · API ガイド</span></h1>
+<p className="docs-note">導入前にパッケージのバージョンと提供元を確認してください。<code>issuerScreening</code> で検証済みの発行者制限に該当すると、リスクスコアは最低 75 となり、審査が必要です。旧版の真偽値だけで送金を承認しないでください。Ethereum メインネットで USDC、USDT または資産未指定の照会を行い、発行者の証拠が不足している場合は審査が必要です。集計を使う前に各インデックスの評価状態を確認してください。</p>
       <p className="docs-lead">REST API 統合、読み取り専用オンチェーンクエリ、明示的に設定するコントラクト制御のための JavaScript SDK。</p>
 
       <h2>Packages</h2>
@@ -126,7 +126,16 @@ export default function ContentDocsSdkJP() {
 {"\n  "}chainId: 11155111
 {"\n"}&#125;);
 {"\n"}
-{"\n"}console.log(batch.summary, batch.failed);</code></pre>
+{"\n"}for (const row of batch.results) &#123;
+{"\n  "}console.log(row.index, row.evaluation_status, row.record_scope, row.error_code);
+{"\n"}&#125;
+{"\n"}console.log(batch.summary, batch.failed);
+{"\n"}
+{"\n"}const eth = await fides.checkRisk(&#123;
+{"\n  "}address: '0x0000000000000000000000000000000000000001',
+{"\n  "}chainId: 1, operation: 'screen'
+{"\n"}&#125;);
+{"\n"}console.log(eth.issuer_screening?.status, eth.screening?.action);</code></pre>
       </div>
 
       <h3>WebSocket ストリーミング</h3>
@@ -172,7 +181,7 @@ export default function ContentDocsSdkJP() {
       </div>
 
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.1 · API ガイド</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.2 · API ガイド</span></h2>
       <p><code>precheckIssuerTransfer</code> は Sepolia のレジストリで発行者の証拠を検証します。この読み取り結果で送金を承認することはできません。</p>
       <p>コントラクトと直接連携するには、上記の GitHub Packages レジストリ設定で On-Chain SDK を使用します。読み取り専用の <code>eth_call</code> クエリ自体にトランザクション手数料は不要です。状態変更トランザクション内で view 関数を呼び出す場合は、そのトランザクション内でガスを消費します。</p>
 

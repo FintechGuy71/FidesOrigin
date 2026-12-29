@@ -46,28 +46,38 @@ function validateExecutableRule(body, requireName = true) {
   return null;
 }
 
+function unsignedInteger(value) {
+  return typeof value === 'string' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
 async function handler(req, res) {
   if (req.method === 'POST' && !checkApiKey(req, res, SCOPE.WRITE)) return;
 
   if (req.method === 'GET') {
-    const { status, limit = '50', offset = '0', category, rule_type } = req.query || {};
-    const count = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
-    const start = Math.max(0, parseInt(offset, 10) || 0);
-    /* [AUDIT FIX 2026-12-09 P2] offset 必须整除 limit。后端只支持 page/page_size，
-       网关用 page = floor(offset / limit) + 1 换算：offset=30、limit=50 会得到
-       page=1 → 返回第 0..49 行，而调用方要的是第 30..79 行 —— 静默返回错误数据。
-       改为 fail-loud：非整数倍直接 400，不再返回错误页。 */
-    if (start % count !== 0) {
-      return sendError(
-        res,
-        400,
-        'BAD_REQUEST',
-        `offset must be a multiple of limit (offset=${start}, limit=${count})`
-      );
+    const { status, active_only, page_size, page: requestedPage, limit, offset, category, rule_type } = req.query || {};
+    if ((status !== undefined && !['active', 'inactive'].includes(status)) ||
+        (active_only !== undefined && !['true', 'false'].includes(active_only)) ||
+        (status !== undefined && active_only !== undefined)) {
+      return sendError(res, 400, 'BAD_REQUEST', 'Use status=active|inactive or active_only=true|false');
     }
-    const page = Math.floor(start / count) + 1;
+    if ((limit !== undefined && page_size !== undefined) ||
+        (offset !== undefined && requestedPage !== undefined) ||
+        [limit, page_size, offset, requestedPage].some(v => v !== undefined && !unsignedInteger(v))) {
+      return sendError(res, 400, 'BAD_REQUEST', 'Use one integer per pagination parameter');
+    }
+    // The original limit/offset gateway defaults to 50. Canonical requests follow FastAPI.
+    const legacy = offset !== undefined || (requestedPage === undefined && active_only === undefined);
+    const count = Number(page_size ?? limit ?? (legacy ? 50 : 20));
+    const start = Number(offset ?? 0);
+    if (count < 1 || count > 100 || start % count !== 0) {
+      return sendError(res, 400, 'BAD_REQUEST', 'Page size must be 1-100 and offset must be a multiple of it');
+    }
+    const page = requestedPage === undefined ? start / count + 1 : Number(requestedPage);
+    if (page < 1 || page > 10000) {
+      return sendError(res, 400, 'BAD_REQUEST', 'Page must be between 1 and 10000');
+    }
     const params = new URLSearchParams({
-      active_only: status === 'inactive' ? 'false' : 'true',
+      ...(status ? { status } : { active_only: active_only ?? 'true' }),
       page: String(page),
       page_size: String(count),
       ...(category ? { category } : {}),
@@ -78,7 +88,18 @@ async function handler(req, res) {
     const data = await response.json().catch(() => null);
     // [P2-5 FIX] 上游错误统一归一化为 {code, message, details?}
     if (!response.ok) return sendUpstreamError(res, response, data, 'RULES_REQUEST_FAILED', 'Rules request failed');
+    // Legacy backends ignore status and may return an empty active page with the wrong total.
+    const expected = status ?? (active_only === 'false' ? 'all' : 'active');
+    const applied = data?.applied_status;
+    if ((applied !== undefined || expected === 'inactive') && applied !== expected) {
+      return sendError(res, 502, 'RULE_FILTER_MISMATCH', 'Backend did not confirm the requested rule status');
+    }
+    if (status && (!Array.isArray(data?.items) ||
+        data.items.some(item => item?.is_active !== (status === 'active')))) {
+      return sendError(res, 502, 'RULE_FILTER_MISMATCH', 'Backend did not honor the requested rule status');
+    }
     return res.status(200).json({
+      ...(applied === undefined ? {} : { applied_status: applied }),
       rules: data && Array.isArray(data.items) ? data.items : [],
       total: data ? data.total : 0,
       page: data ? data.page : page,

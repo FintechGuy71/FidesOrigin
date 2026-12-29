@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { FidesOriginClient, fides, isSafe, verifyScreeningDigest } from '@fintechguy71/fidesorigin-sdk';
-import { FidesOriginSDK, ISSUER_TOKENS } from '@fintechguy71/on-chain-sdk';
+import { FidesOriginSDK, ISSUER_TOKENS, hasReadOnlyObservationHeaders } from '@fintechguy71/on-chain-sdk';
 
 const installed = (pkg) =>
   JSON.parse(readFileSync('node_modules/@fintechguy71/' + pkg + '/package.json', 'utf8')).version;
@@ -33,7 +33,7 @@ for (const [address, asset, expected] of scopes) {
     redirect: 'error',
   });
   assert.equal(response.status, 200);
-  assert.equal(response.headers.get('x-fidesorigin-read-only'), 'true');
+  assert.ok(hasReadOnlyObservationHeaders(response.headers), 'Unconfirmed or cacheable observation');
   const row = await response.json();
   // Exercise the public SDK mapper against exactly that observation, with no write-capable request.
   globalThis.fetch = async () => Response.json(row);

@@ -1,6 +1,6 @@
 {
   "name": "@fintechguy71/on-chain-sdk",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "FidesOrigin On-Chain SDK — direct smart contract interaction, Guard integration, gas-free risk reads (Sepolia)",
   "main": "dist/index.js",
   "module": "dist/index.mjs",

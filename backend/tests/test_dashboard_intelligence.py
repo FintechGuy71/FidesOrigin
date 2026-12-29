@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import update
 
-from app.core.security import get_current_admin_user
+from app.core.security import create_access_token, get_current_admin_user
 from app.main import app
 from app.models import AddressRisk, DailySyncRelease, Transaction
 from tests.test_public_intelligence import archived_release
@@ -20,6 +20,17 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 SUMMARY = "/api/v1/dashboard/summary"
+STATS = "/api/v1/dashboard/stats"
+
+
+@pytest.mark.parametrize("path", [SUMMARY, STATS])
+async def test_dashboard_requires_admin_bearer(path: str, client: AsyncClient) -> None:
+    viewer = create_access_token("viewer", role="viewer")
+    admin = create_access_token("admin", role="admin")
+    rejected: list[dict[str, str]] = [{}, {"X-API-Key": "read-key"}, {"Authorization": f"Bearer {viewer}"}]
+    for headers in rejected:
+        assert (await client.get(path, headers=headers)).status_code == 401
+    assert (await client.get(path, headers={"Authorization": f"Bearer {admin}"})).status_code == 200
 
 
 @pytest.fixture
@@ -61,6 +72,8 @@ async def test_dashboard_does_not_turn_rows_into_decisions(
     summary = response.json()
     public = (await client.get("/api/v1/public/stats?methodology=sepolia-attributed-v2")).json()
     assert summary["risk_addresses"]["value"] == public["risk_addresses_total"] == 2
+    assert summary["risk_addresses"]["high"] == public["risk_addresses_high"] == 1
+    assert (await client.get(STATS)).json()["risk_addresses"] == summary["risk_addresses"]
     assert summary["risk_addresses"]["methodology"] == public["methodology"]
     assert summary["risk_addresses"]["evidence_at"] == public["evidence_at"]
     assert summary["risk_addresses"]["expires_at"] == public["expires_at"]
@@ -91,6 +104,7 @@ async def test_dashboard_never_presents_unverified_counts_as_current(
     assert response.status_code == 200
     body = response.json()
     assert body["risk_addresses"]["value"] is None
+    assert body["risk_addresses"]["high"] is None
     assert body["risk_addresses"]["release_status"] == ("expired" if state == "expired" else "unverified")
     assert body["compliance_rate"]["value"] is None
     assert body["monitored_transactions"]["value"] == 0

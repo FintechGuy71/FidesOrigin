@@ -4,7 +4,7 @@
 // This process handles only the independent Sepolia issuer commitment.
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
-const { readFileSync } = require('node:fs');
+const { appendFileSync, readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { setTimeout: pause } = require('node:timers/promises');
 const { Wallet, Transaction, Interface, getCreateAddress, ZeroHash } = require('ethers');
@@ -129,7 +129,21 @@ function plan(input, node) {
     maxPriorityFeePerGas,
   };
 }
-module.exports = { OWNER, CONTRACT, admit, plan, checkPair, deployment, preflight };
+function minedReference(tx, receipt) {
+  const block = Number(receipt.blockNumber);
+  guard(
+    receipt.transactionHash === tx &&
+      /^0x[0-9a-f]{64}$/.test(tx) &&
+      /^0x[0-9a-f]{64}$/.test(receipt.blockHash) &&
+      Number.isSafeInteger(block) && block > 0 &&
+      receipt.blockNumber === '0x' + block.toString(16) &&
+      receipt.status === '0x1' &&
+      (receipt.contractAddress || receipt.to)?.toLowerCase() === CONTRACT,
+    'receipt mismatch'
+  );
+  return { tx, block, hash: receipt.blockHash };
+}
+module.exports = { OWNER, CONTRACT, admit, plan, checkPair, deployment, preflight, minedReference };
 
 async function observe(url) {
   const read = (method, ...args) => readOnly(url, method, args);
@@ -222,6 +236,7 @@ async function execute(input) {
   await lock.runExclusive(async () => {
     const request = await preflight(input);
     if (!request) {
+      appendFileSync(env.GITHUB_OUTPUT, 'already_current=true\n');
       console.log('Current commitment is still valid');
       return;
     }
@@ -261,12 +276,8 @@ async function execute(input) {
         pendingReceipt: true,
       });
       if (!receipt) continue;
-      guard(
-        receipt.transactionHash === tx.hash &&
-          receipt.status === '0x1' &&
-          (receipt.contractAddress || receipt.to)?.toLowerCase() === CONTRACT,
-        'receipt mismatch'
-      );
+      const mined = minedReference(tx.hash, receipt);
+      appendFileSync(env.GITHUB_OUTPUT, 'mined=' + JSON.stringify(mined) + '\n');
       console.log(
         'Mined, two finalized readers still required',
         Number(receipt.blockNumber),

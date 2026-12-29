@@ -139,6 +139,7 @@ jobs:
     needs: [release, issuer-anchor]
     if: >-
       needs.release.result == 'success' && needs.issuer-anchor.result == 'success' &&
+      needs.issuer-anchor.outputs.already_current != 'true' &&
       needs.release.outputs.required == 'true' && github.run_attempt == '1' &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
       github.ref == 'refs/heads/main'
@@ -148,6 +149,7 @@ jobs:
     timeout-minutes: 32
     env:
       ISSUER_PROPOSAL: ${{ needs.release.outputs.proposal }}
+      ISSUER_MINED: ${{ needs.issuer-anchor.outputs.mined }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -160,6 +162,8 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r requirements-linux.txt
           python -B settlement.py "$RUNNER_TEMP"
+          echo '### Confirmed issuer publication' >> "$GITHUB_STEP_SUMMARY"
+          jq -c '{proposal,mined,height,state,transaction_index,event_index}' "$RUNNER_TEMP/settled.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Activate only the unchanged proposal of this run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -167,10 +171,11 @@ jobs:
 
   # Independent post-publication readback. No token, signer, visitor or write route.
   issuer-readback:
-    needs: [release, issuer-settlement]
+    needs: [release, issuer-anchor, issuer-settlement]
     if: >-
       always() && !cancelled() &&
       (needs.issuer-settlement.result == 'success' ||
+       needs.issuer-anchor.outputs.already_current == 'true' ||
        (needs.release.outputs.monitor == 'true' &&
         (needs.release.result != 'success' || needs.release.outputs.required != 'true'))) &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
@@ -200,6 +205,7 @@ jobs:
       - name: Verify screening, website statistics and finalized proofs
         run: |
           for attempt in 1 2 3 4 5; do
+            echo "Issuer SDK readback attempt $attempt of 5"
             if node packages/on-chain-sdk/scripts/verify-issuer.mjs --application; then exit 0; fi
             if [ "$attempt" != 5 ]; then sleep 60; fi
           done
@@ -209,6 +215,9 @@ jobs:
   # Keep the signing key out of checkout, setup, builds and all data parsers.
   issuer-anchor:
     needs: release
+    outputs:
+      mined: ${{ steps.commitment.outputs.mined }}
+      already_current: ${{ steps.commitment.outputs.already_current }}
     if: >-
       needs.release.result == 'success' && needs.release.outputs.required == 'true' &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
@@ -258,6 +267,7 @@ jobs:
           node --test data-sync/test/issuer-anchor.test.js
           node data-sync/scripts/issuer-anchor.cjs --check
       - name: Commit only this verified root on Sepolia
+        id: commitment
         if: github.run_attempt == '1' && github.ref == 'refs/heads/main'
         timeout-minutes: 4
         env:

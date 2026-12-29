@@ -1,4 +1,4 @@
-import { render, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { act, render, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import HeroScreen from '@/components/HeroScreen';
@@ -145,6 +145,110 @@ beforeEach(() => vi.stubGlobal('crypto', webcrypto));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const totals = {
+  totalComplianceChecks: '12',
+  totalAllowed: '6',
+  totalBlocked: '1',
+  totalFlagged: '2',
+  totalHeld: '3',
+};
+const profile = { id: address, riskScore: '0', tier: 'LOW', isSanctioned: false, tags: [] };
+
+function checkerWithIndex(
+  riskProfile: unknown,
+  protocolStats: unknown = totals,
+  gateway = async (_signal: AbortSignal) => new Response(null, { status: 503 })
+) {
+  const index = vi.fn(async () => Response.json({ data: { riskProfile } }));
+  const api = vi.fn(gateway);
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url.includes('risk-check')) return api(options.signal!);
+    const { variables } = JSON.parse(String(options.body));
+    return variables ? index() : Response.json({ data: { protocolStats } });
+  });
+  const ui = render(<AddressCheck lang="en" dict={getDictionary('en').addressCheck} />, {
+    container: document.createElement('div'),
+  });
+  const input = ui.getByRole('textbox');
+  const submit = (value = address) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  };
+  return { ui, api, index, submit };
+}
+
+it.each([
+  ['LOW', '0', 'Not rated'],
+  ['MEDIUM', '55', 'Medium Risk'],
+  ['HIGH', '85', 'High Risk'],
+  ['CRITICAL', '95', 'Critical Risk'],
+] as const)(
+  'shows unconfirmed %s index data for review without granting clearance',
+  async (tier, riskScore, badge) => {
+    const { ui, submit } = checkerWithIndex({ ...profile, tier, riskScore });
+    await ui.findByText('Sepolia screening activity');
+    expect(
+      Array.from(ui.container.querySelectorAll('.ac-stats .num'), (el) => el.textContent)
+    ).toEqual(['12', '6', '1', '5']);
+    submit();
+    await ui.findByText('Index freshness unverified. Review required.');
+    expect(ui.getByText(badge)).toBeTruthy();
+    expect(ui.queryByText(/Low Risk|Screening passed/)).toBeNull();
+  }
+);
+
+it.each([
+  ['missing profile', null],
+  ['foreign address', { ...profile, id: '0x' + '2'.repeat(40) }],
+  ['out of range score', { ...profile, riskScore: '101' }],
+  ['missing tier', { ...profile, tier: undefined }],
+  ['missing restriction flag', { ...profile, isSanctioned: undefined }],
+  ['malformed tags', { ...profile, tags: [null] }],
+])('reports unavailable for %s and incomplete aggregate counts', async (_, invalid) => {
+  const { ui, submit } = checkerWithIndex(invalid, { ...totals, totalHeld: undefined });
+  await ui.findByText('Sepolia screening totals are temporarily unavailable.');
+  submit();
+  await ui.findByText(/No risk result was verified/);
+  expect(ui.queryByText(/Low Risk|Screening passed/)).toBeNull();
+});
+
+it('keeps invalid input local and never resolves a release conflict using index data', async () => {
+  const { ui, submit, index, api } = checkerWithIndex(
+    profile,
+    null,
+    async () => new Response(null, { status: 409 })
+  );
+  submit('invalid');
+  expect(ui.getByText('Invalid Address')).toBeTruthy();
+  expect(api).not.toHaveBeenCalled();
+  submit();
+  await ui.findByText(/The records or release changed/);
+  expect(index).not.toHaveBeenCalled();
+});
+
+it('cancels delayed lookups and times out retries without consulting the index', async () => {
+  const { ui, submit, index, api } = checkerWithIndex(
+    profile,
+    null,
+    (signal) =>
+      new Promise<Response>((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason))
+      )
+  );
+  await ui.findByText('Sepolia screening totals are temporarily unavailable.');
+  vi.useFakeTimers();
+  submit();
+  await act(() => vi.advanceTimersByTimeAsync(8000));
+  fireEvent.click(ui.getByRole('button', { name: 'Cancel' }));
+  expect(api.mock.calls[0][0].aborted).toBe(true);
+  submit();
+  await act(() => vi.advanceTimersByTimeAsync(60000));
+  expect(ui.getByText(/The check timed out/)).toBeTruthy();
+  expect(api.mock.calls[1][0].aborted).toBe(true);
+  expect(index).not.toHaveBeenCalled();
 });
 
 it('opts into one address check and keeps the original Sepolia score beside verified Ethereum evidence', async () => {
@@ -343,7 +447,12 @@ it.each([
 
 it('removes the issuer floor after release and retains the independent base score', async () => {
   const statuses = evidence.statuses.map((s) => ({ ...s, restricted: false }));
-  const releases = evidence.events.map((r) => ({ ...r, kind: 'released', block: 140 }));
+  const releases = evidence.events.map((r) => ({
+    ...r,
+    kind: 'released',
+    block: 140,
+    tx: '0x' + '57'.repeat(32),
+  }));
   const { result } = hero({
     ...reply,
     issuer_screening: {
