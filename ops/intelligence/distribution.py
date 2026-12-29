@@ -20,19 +20,35 @@ BASE = f"https://api.github.com/repos/{REPO}/releases"
 ASSET = re.compile(r"(?:evidence|checkpoint|membership)-[0-9a-f]{64}\.json\.gz")
 SLOTS = ("current.json", "standby.json")
 FIRST_RENEWAL = "issuer-renewal-first.json"
-AUDIT = re.compile(r"renewal-[1-9][0-9]{0,15}-(?:before|activation)\.json")
+AUDIT = re.compile(r"renewal-[1-9][0-9]{0,15}-(?:reserve|before|activation|after)\.json")
+
+
+def pending_sample(assets):
+    return min((name for name, meta in assets.items()
+                if AUDIT.fullmatch(name) and name.endswith("-after.json")
+                and meta["state"] == "uploaded"), default=None, key=lambda n: int(n.split("-")[1]))
 
 
 def renewal_mode(assets, doc, signing):
     if assets.get(FIRST_RENEWAL, {}).get("state") == "uploaded":
         return ""
+    if pending_sample(assets):
+        return "resume"
     anchor = (doc.get("issuer_labels") or {}).get("anchor")
     if not anchor or "staged" in doc:
         return ""
     if signing:
         return "before"
-    name = f"renewal-{anchor['source_block']}-before.json"
-    return "recover" if assets.get(name, {}).get("state") == "uploaded" else ""
+    prefix = f"renewal-{anchor['source_block']}-"
+    if assets.get(prefix + "before.json", {}).get("state") == "uploaded":
+        return "recover"
+    # Save one ordinary readback close to eligibility, in case a provider is
+    # unavailable during the exact pre-signing sample. Never change eligibility.
+    if doc.get("generated") and assets.get(prefix + "reserve.json", {}).get("state") != "uploaded":
+        remaining = datetime.fromisoformat(anchor["valid_until"]) - datetime.fromisoformat(doc["generated"])
+        if 43200 < remaining.total_seconds() <= 50400:
+            return "reserve"
+    return ""
 
 
 def sha(raw):

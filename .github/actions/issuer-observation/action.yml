@@ -34,6 +34,7 @@ runs:
         args=(--application)
         if [[ "$STRICT" == true ]]; then
           args+=(--renewal)
+          if [[ "$PHASE" == after || "$PHASE" == rehearsal ]]; then export RENEWAL_EXACT=true; fi
           if [[ "$PHASE" != rehearsal ]]; then export RENEWAL_RUN="$GITHUB_RUN_ID"; fi
         fi
         attempts=5 delay=60

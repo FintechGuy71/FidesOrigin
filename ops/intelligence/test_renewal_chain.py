@@ -97,3 +97,17 @@ class RenewalChainTests(unittest.TestCase):
             with (self.subTest(target=target), patch("renewal_chain.rpc", side_effect=changed),
                   self.assertRaises(ValueError)):
                 verify_renewal(PROPOSAL, BEFORE, HEIGHT)
+
+    def test_a_transient_archive_read_retries_only_the_missed_call(self):
+        calls = []
+        def intermittent(node, method, params):
+            if node == NODES[0]:
+                calls.append(method)
+                if method == "eth_getCode" and calls.count(method) == 1:
+                    raise ValueError("missing Sepolia response")
+            return response(node, method, params)
+
+        with patch("renewal_chain.rpc", side_effect=intermittent), patch("time.sleep"):
+            self.assertEqual(verify_renewal(PROPOSAL, BEFORE, HEIGHT)["txHash"], TX)
+        self.assertEqual(calls.count("eth_getCode"), 2)
+        self.assertEqual(calls.count("eth_getLogs"), 1)

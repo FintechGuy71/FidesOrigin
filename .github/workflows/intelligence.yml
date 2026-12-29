@@ -39,7 +39,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: public-intelligence-${{ github.event.pull_request.number || 'production' }}
+  group: public-intelligence-${{ github.event.pull_request.number || (inputs.renewal_check && 'rehearsal') || 'production' }}
   cancel-in-progress: false
 
 defaults:
@@ -177,12 +177,14 @@ jobs:
 
   # A rotation or a recovery must never enter the signing-round audit.
   issuer-before:
+    outputs:
+      sample: ${{ steps.before.outputs.sample }}
     needs: release
     if: >-
       needs.release.outputs.renewal == 'before' &&
       github.event_name != 'workflow_dispatch' && github.run_attempt == '1'
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -194,17 +196,11 @@ jobs:
         with:
           strict: 'true'
           phase: before
-      - name: Bind the pre-signature sample to this audited proposal
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUER_PROPOSAL: ${{ needs.release.outputs.proposal }}
-          SAMPLE: ${{ steps.before.outputs.sample }}
-        run: python3 -I -S renewal_audit.py before "$RUNNER_TEMP"
 
   # Wait outside the signer job and its shared nonce lock. No wallet or
   # Redis credentials here. Only the activation step rotates the release.
   issuer-settlement:
-    needs: [release, issuer-anchor]
+    needs: [release, issuer-anchor, issuer-before]
     if: >-
       !cancelled() && needs.release.result == 'success' && needs.issuer-anchor.result == 'success' &&
       needs.release.outputs.required == 'true' && github.run_attempt == '1' &&
@@ -224,6 +220,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
+      - name: Retain the earlier observation without making it a signing condition
+        if: needs.release.outputs.renewal == 'before'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAMPLE: ${{ needs.issuer-before.outputs.sample }}
+        run: |
+          for delay in 0 3 10; do
+            sleep "$delay"
+            if python -I -S renewal_audit.py before "$RUNNER_TEMP"; then exit 0; fi
+          done
+          exit 1
       - name: Confirm exact root, count, source and deadline on two finalized nodes
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r requirements-linux.txt
@@ -238,7 +246,12 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python -I -S renewal_audit.py activation "$RUNNER_TEMP"
+        run: |
+          for delay in 0 3 10; do
+            sleep "$delay"
+            if python -I -S renewal_audit.py activation "$RUNNER_TEMP"; then exit 0; fi
+          done
+          exit 1
 
   # Independent post-publication readback. No token, signer, visitor or write route.
   issuer-readback:
@@ -269,7 +282,8 @@ jobs:
         id: observe
         uses: ./.github/actions/issuer-observation
         with:
-          strict: ${{ needs.release.outputs.renewal != '' || (github.event_name == 'push' && needs.release.result == 'success') }}
+          strict: ${{ needs.release.outputs.renewal != '' && needs.release.outputs.renewal != 'resume' }}
+          phase: ${{ needs.release.outputs.renewal == 'reserve' && 'reserve' || 'after' }}
 
   # No wallet. Retry the read-only verification independently of the signing job.
   issuer-audit:
@@ -289,12 +303,20 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
+      - name: Keep one fallback observation approaching eligibility
+        if: needs.release.outputs.renewal == 'reserve'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAMPLE: ${{ needs.issuer-readback.outputs.sample }}
+        run: python -I -S renewal_audit.py reserve "$RUNNER_TEMP"
       - name: Read back the original audit inputs
+        if: needs.release.outputs.renewal != 'reserve'
         env:
           GH_TOKEN: ${{ github.token }}
           SAMPLE: ${{ needs.issuer-readback.outputs.sample }}
         run: python -I -S renewal_audit.py fetch "$RUNNER_TEMP"
       - name: Verify both Sepolia receipts, states and application continuity
+        if: needs.release.outputs.renewal != 'reserve'
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r requirements-linux.txt
           for delay in 0 15 45; do
@@ -303,6 +325,7 @@ jobs:
           done
           exit 1
       - name: Retain the first verified report
+        if: needs.release.outputs.renewal != 'reserve'
         env:
           GH_TOKEN: ${{ github.token }}
           SAMPLE: ${{ needs.issuer-readback.outputs.sample }}
@@ -314,7 +337,6 @@ jobs:
     needs: [release, issuer-before]
     if: >-
       !cancelled() &&
-      (needs.release.outputs.renewal != 'before' || needs.issuer-before.result == 'success') &&
       needs.release.result == 'success' && needs.release.outputs.required == 'true' &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1' &&

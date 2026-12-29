@@ -44,16 +44,48 @@ function validDigest({ decision_digest, ...fields }) {
   return decision_digest === createHash('sha256').update(data).digest('hex');
 }
 
-export function renewalAssessment(query, label, observed, stats) {
+// Ethereum issuer checks currently run outside the base list's Sepolia scope.
+// An explicit absence of coverage is distinct from stale or conflicting data.
+function validQuality(decision) {
+  if (decision.quality === 'valid') {
+    return decision.degraded === false && Date.parse(decision.expires_at) > Date.now();
+  }
+  return decision.quality === 'unavailable' && decision.degraded === true &&
+    decision.list_status === 'unknown' && decision.reason_codes.includes('chain_not_covered') &&
+    decision.root === null && decision.block_number === null &&
+    decision.data_version === null && decision.expires_at === null;
+}
+
+export function renewalAssessment(query, label, observed, stats, website) {
   const { screening: decision, issuer_screening: finding } = observed;
   const { issuer_labels: summary } = query.evidence;
   const union = stats.risk_union;
+  const { issuer_block: issuerBlock, issuer_generated_at: issuerGenerated } = union;
+  const issued = Date.parse(issuerGenerated);
+  const current = Date.parse(query.evidence.generated);
+  if (
+    union.issuer_root !== summary.root || !positive(issuerBlock) ||
+    !(issued <= current && current <= Date.now()) ||
+    Math.sign(issued - current) !== Math.sign(issuerBlock - summary.as_of_block) ||
+    !(Date.parse(union.expires_at) > Date.now() &&
+      Date.parse(union.expires_at) <= issued + 3 * 3600_000)
+  ) throw Error('Inconsistent website issuer release');
+  if (website !== undefined && (
+    website?.stale !== false || website.transaction_authorized !== false ||
+    website.sha256 !== query.evidence.sha256 ||
+    !isDeepStrictEqual(website.issuer_labels, summary) ||
+    issuerBlock !== summary.as_of_block || issued !== current
+  )) throw Error('Website has not activated this exact release');
   const { issuer, action: observedAction } = decision;
+  const { policy_version: policyVersion, reason_codes: reasonCodes, quality, degraded } = decision;
   const { base_action: baseAction, base_risk_score: score } = issuer;
   const baseScore = Number(score);
   if (
     observed.chain !== 'ethereum' || observed.address !== query.address ||
     decision.schema_version !== 'screening.v1' || !validDigest(decision) ||
+    !digest(policyVersion) || !Array.isArray(reasonCodes) ||
+    !reasonCodes.every((code) => typeof code === 'string' && /^[a-z0-9_]+$/.test(code)) ||
+    !validQuality(decision) ||
     decision.address !== query.address || decision.asset !== query.token ||
     decision.operation !== 'screen' || decision.chain !== 'ethereum' ||
     typeof score !== 'string' || !/^\d+(?:\.\d+)?$/.test(score) || baseScore > 100 ||
@@ -73,6 +105,7 @@ export function renewalAssessment(query, label, observed, stats) {
   ) throw Error('Inconsistent renewal assessment');
   return {
     screening: union.screening, baseVersion: stats.data_version, baseScore,
+    issuerBlock, issuerGenerated, quality, degraded, policyVersion, reasonCodes,
     baseAction, observedAction, observedAt: Math.floor(Date.now() / 1000),
   };
 }

@@ -22,6 +22,8 @@ class Tests(unittest.TestCase):
             "observedAction": "review", "observedScore": 75, "baseScore": 0, "baseAction": "allow",
             "probe": {"asset": "USDC", "address": "0x" + "ab" * 20, "tx": "0x" + "ef" * 32, "idx": 1},
             "observedAt": self.start + 60,
+            "quality": "unavailable", "degraded": True, "policyVersion": "f" * 64,
+            "reasonCodes": ["chain_not_covered", "issuer_restricted"],
         }
         self.after = dict(self.before, release="a" * 64, source=20,
                           until=iso(self.start + 126000), anchorBlock=200,
@@ -53,6 +55,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(renewal_mode({}, doc, False), "")
         assets = {"renewal-10-before.json": {"state": "uploaded"}}
         self.assertEqual(renewal_mode(assets, doc, False), "recover")
+        assets["renewal-10-after.json"] = {"state": "uploaded"}
+        self.assertEqual(renewal_mode(assets, {"issuer_labels":{"anchor":{"source_block":15}}}, False), "resume")
+        del assets["renewal-10-after.json"]
+        nearby = {"generated":iso(self.start), "issuer_labels":{"anchor":{
+            "source_block":20, "valid_until":iso(self.start+46000)}}}
+        self.assertEqual(renewal_mode(assets, nearby, False), "reserve")
         assets[FIRST_RENEWAL] = {"state": "starter"}
         self.assertEqual(renewal_mode(assets, doc, False), "recover")
         assets[FIRST_RENEWAL] = {"state": "uploaded"}
@@ -84,6 +92,13 @@ class Tests(unittest.TestCase):
         from unittest.mock import patch
         with patch("renewal_audit.approval", return_value=self.pre["proposal"]):
             record = prepare(doc, b, self.pre["proposal"])
+            backup = {**b, "run":"101", "observedAt":self.start - 3600}
+            spare = prepare(doc, backup, self.pre["proposal"], reserve=True)
+            self.assertTrue(compare(spare, self.event, self.timing, self.after)["usedReserve"])
+            with self.assertRaises(ValueError):
+                prepare(doc, {**backup, "source":1}, self.pre["proposal"], reserve=True)
+            with self.assertRaises(ValueError):
+                prepare(doc, {**backup, "observedAt":self.start-12000}, self.pre["proposal"], reserve=True)
         store = Memory()
         save(store, "renewal-20-before.json", record)
         save(store, "renewal-20-before.json", record)
@@ -104,6 +119,7 @@ class Tests(unittest.TestCase):
         store = Memory()
 
         def current(row):
+            store.assets = {name: {"state": "uploaded"} for name in store.files}
             anchor = {"block": row["anchorBlock"], "source_block": row["source"], "valid_until": row["until"]}
             store.files["current.json"] = json.dumps({
                 "run_id": row["run"], "sha256": row["release"], "issuer_probe": row["probe"],
@@ -134,6 +150,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(verify.call_args.args[-1], 200)
             main("publish", directory)
             result = json.loads(store.get(FIRST_RENEWAL))
-            self.assertTrue(result["recovered"])
+            self.assertEqual(result["after"], self.after)
+            self.assertEqual(result["seconds"]["minedToReadback"], 1080)
             self.assertEqual(result["transaction"], self.event)
             self.assertEqual(result["seconds"]["minedToActivation"], 990)

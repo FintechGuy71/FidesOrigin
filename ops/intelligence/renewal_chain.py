@@ -3,18 +3,31 @@
 import hashlib
 import json
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from eth_utils import keccak
-
 from anchor import CONTRACT, NODES, QUERY, rpc
 from distribution import check
+from eth_utils import keccak
 
 PUBLISHER = "0x5f6ae278e7a62e64f9f467a91b693f372b84a374"
 EVENT = "0x" + keccak(text="Published(bytes32,uint64,uint64,uint32)").hex()
 PUBLISH = "0x" + keccak(text="publish(bytes32,uint64,uint64,uint32)")[:4].hex()
+
+
+def read(node, method, params):
+    # Cloud runners may be throttled on individual archive calls. Keep both
+    # independent readers and never retry an actual disagreement as a miss.
+    for delay in (0, 2, 8):
+        if delay:
+            time.sleep(delay)
+        try:
+            return rpc(node, method, params)
+        except (OSError, ValueError):
+            if delay == 8:
+                raise ValueError(f"reader {NODES.index(node)} missing {method}") from None
 
 
 def verify_renewal(proposal, before, height):
@@ -37,10 +50,10 @@ def verify_renewal(proposal, before, height):
     runtime = json.loads(Path(__file__).with_name("registry.json").read_bytes())["runtime_sha256"]
 
     def inspect(node):
-        check(rpc(node, "eth_chainId", []) == "0xaa36a7", "wrong settlement network")
-        tip = rpc(node, "eth_getBlockByNumber", ["finalized", False])
+        check(read(node, "eth_chainId", []) == "0xaa36a7", "wrong settlement network")
+        tip = read(node, "eth_getBlockByNumber", ["finalized", False])
         check(int(tip["number"], 16) >= height, "renewal not yet finalized")
-        logs = rpc(node, "eth_getLogs", [{
+        logs = read(node, "eth_getLogs", [{
             "address": CONTRACT, "fromBlock": hex(start + 1), "toBlock": hex(height),
             "topics": topics,
         }])
@@ -54,15 +67,15 @@ def verify_renewal(proposal, before, height):
             and event["data"] == "0x" + new[130:] and event.get("removed", False) is False,
             "unexpected publication",
         )
-        block = rpc(node, "eth_getBlockByNumber", [hex(mined), False])
+        block = read(node, "eth_getBlockByNumber", [hex(mined), False])
         at = int(block["timestamp"], 16)
         check(
             generated <= at < min(prior, proposal["expires"])
             and block["number"] == hex(mined) and re.fullmatch("0x[a-f0-9]{64}", block["hash"]),
             "invalid renewal block or expired prior commitment",
         )
-        tx = rpc(node, "eth_getTransactionByHash", [txid])
-        receipt = rpc(node, "eth_getTransactionReceipt", [txid])
+        tx = read(node, "eth_getTransactionByHash", [txid])
+        receipt = read(node, "eth_getTransactionReceipt", [txid])
         check(
             receipt["status"] == "0x1" and receipt["transactionHash"] == txid == tx["hash"]
             and tx["chainId"] == "0xaa36a7" and tx["value"] == "0x0"
@@ -82,10 +95,10 @@ def verify_renewal(proposal, before, height):
             log.get("removed", False) is False and all(log[k] == event[k] for k in fields),
             "renewal receipt disagrees with log",
         )
-        code = rpc(node, "eth_getCode", [CONTRACT, hex(mined)])
+        code = read(node, "eth_getCode", [CONTRACT, hex(mined)])
         check(hashlib.sha256(bytes.fromhex(code[2:])).hexdigest() == runtime, "wrong registry")
         for h, expected in ((start, old), (mined - 1, old), (mined, new), (height, new)):
-            check(rpc(node, "eth_call", [QUERY, hex(h)]) == expected, "renewal state mismatch")
+            check(read(node, "eth_call", [QUERY, hex(h)]) == expected, "renewal state mismatch")
         return {"txHash": txid, "block": mined, "minedAt": at, "blockHash": block["hash"]}
 
     with ThreadPoolExecutor(2) as pool:

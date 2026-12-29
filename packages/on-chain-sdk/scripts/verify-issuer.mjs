@@ -123,7 +123,11 @@ async function application(query, summary, renewal, label) {
     !(Date.parse(union.expires_at) > Date.now())
   ) throw Error('Unverified union');
   const result = { total: union.total, overlap: union.overlap, observedScore: observed.risk_score };
-  return renewal ? { ...result, ...renewalAssessment(query, label, observed, stats) } : result;
+  if (!renewal) return result;
+  const website = process.env.RENEWAL_EXACT === 'true'
+    ? await json('https://fidesorigin.com/api/v1/public/intelligence')
+    : undefined;
+  return { ...result, ...renewalAssessment(query, label, observed, stats, website) };
 }
 
 async function main() {
