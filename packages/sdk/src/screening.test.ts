@@ -162,6 +162,24 @@ describe('screening evidence', () => {
     }
   });
 
+  it('keeps an independent high-score block when negative list evidence expires', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T01:00:00Z'));
+    const chain = 'ethereum';
+    const screening = decision({ chain, action: 'block', risk_score: '95', reason_codes: ['high_risk_score'] });
+    const row = { ...result, chain, screening, risk_score: 95, risk_level: 'CRITICAL' };
+    fetch.mockResolvedValueOnce(Response.json({ results: [row] }));
+    const batch = await client.checkBatchAddresses({ addresses: [address], chain });
+    expect(batch.results[0].screening?.action).toBe('block');
+    expect(batch.results[0].errorCode).toBe('evidence_outside_window');
+    expect(batch.summary).toMatchObject({ total: 1, highRisk: 1, lowRisk: 0 });
+    expect(isSafe(batch.results[0])).toBe(false);
+    fetch.mockResolvedValueOnce(Response.json({ ...row, risk_score: 1 }));
+    const mismatch = await client.checkAddress(address, { chain });
+    expect(mismatch.errorCode).toBe('score_mismatch');
+    expect(mismatch.screening?.action).toBe('review');
+  });
+
   it('retains a valid Ethereum block and keeps old profile-only responses readable', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));

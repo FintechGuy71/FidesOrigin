@@ -104,7 +104,7 @@ export async function membership(label, root) {
 // Reconcile each (asset, address) with the last decision and a subsequent state
 // read. A burn alone never establishes a restriction.
 const issuerKey = (item) => item.asset + ':' + item.address;
-export function matchesEvidence(labels, events, statuses, summary, head) {
+export function matchesEvidence(labels, events, statuses, summary, head, fullSnapshot = false) {
   // A release must stay valid through its declared expiry, including states
   // for released assets that have no active label in the tree.
   const expires = Date.parse(summary.expiry);
@@ -173,6 +173,10 @@ export function matchesEvidence(labels, events, statuses, summary, head) {
   if (seen.size !== states.size) return false;
   const members = new Set(labels.map(issuerKey));
   for (const [key, state] of states) {
+    if (typeof state.restricted !== 'boolean') return false;
+    // The publisher keeps burn-only history without adding it to the decision
+    // tree. A restricted state alone must never clear an individual lookup.
+    if (fullSnapshot && !decisions.has(key) && !members.has(key)) continue;
     if (
       state.restricted !== members.has(key) ||
       state.restricted !== (decisions.get(key)?.kind === 'restricted')
@@ -219,7 +223,7 @@ export async function verifiedSnapshotLabels(manifest, snapshot) {
     new Set(rows.map((row) => row.address)).size !== summary.addresses ||
     rows.filter((row) => row.asset === 'USDC').length !== summary.usdc ||
     !rows.every((row, i) => !i || issuerKey(rows[i - 1]) < issuerKey(row)) ||
-    !matchesEvidence(rows, snapshot.events, snapshot.statuses, summary, head)
+    !matchesEvidence(rows, snapshot.events, snapshot.statuses, summary, head, true)
   )
     return null;
   let level = await Promise.all(rows.map(leaf));

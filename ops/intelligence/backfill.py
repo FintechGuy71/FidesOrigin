@@ -4,9 +4,10 @@ import json
 import sqlite3
 import time
 from collections import defaultdict
+from urllib.error import HTTPError, URLError
 
 from chain import PUBLIC, init_chain, insert_event, receipt_events
-from net import receipts
+from net import ReceiptFetchError, TemporaryHTTPError, receipts
 from store import encode
 
 
@@ -38,7 +39,16 @@ class ReceiptCache:
         if missing:
             time.sleep(max(0, 1 - (time.monotonic() - self.last)))
             self.last = time.monotonic()
-            fetched = receipts(PUBLIC, missing)
+            incomplete = False
+            try:
+                fetched = receipts(PUBLIC, missing)
+            except ReceiptFetchError as exc:
+                fetched = exc.partial
+                incomplete = True
+            except HTTPError:
+                raise
+            except (TemporaryHTTPError, TimeoutError, ConnectionError, URLError) as exc:
+                raise ReceiptFetchError("receipt transport unavailable") from exc
             with self.db:
                 for tx, receipt in fetched.items():
                     if not all(e["at"] for e in receipt_events(receipt, tx)):
@@ -48,6 +58,8 @@ class ReceiptCache:
                         (tx, encode(receipt)),
                     )
             result.update(fetched)
+            if incomplete:
+                raise ReceiptFetchError("incomplete receipt batch", result)
         return result
 
     def close(self):
@@ -98,7 +110,12 @@ def reconcile(db, fetch, finalized, limit=10000):
                 "INSERT OR REPLACE INTO retry_queue VALUES(?,?)",
                 ((tx, time.time_ns()) for tx in group),
             )
-        results = fetch(group)
+        failure = None
+        try:
+            results = fetch(group)
+        except ReceiptFetchError as exc:
+            results = exc.partial
+            failure = exc
         with db:
             for tx in group:
                 if tx not in results:
@@ -119,4 +136,8 @@ def reconcile(db, fetch, finalized, limit=10000):
                         "INSERT INTO matches VALUES (?,?,?)", (tx, fingerprint, status)
                     )
                     count += 1
+        # Save independently verified siblings first. Keep the failed group
+        # visible to the scheduler and stop this round without signing.
+        if failure is not None:
+            raise failure
     return count

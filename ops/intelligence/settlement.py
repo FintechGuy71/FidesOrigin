@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +11,7 @@ from pathlib import Path
 from eth_utils import keccak
 
 from anchor import CONTRACT, NODES, confirmed, rpc
-from distribution import check, settled_anchor
+from distribution import check, settled_anchor, valid_mined
 
 PUBLISHER = "0x5f6ae278e7a62e64f9f467a91b693f372b84a374"
 PUBLISHED = "0x" + keccak(text="Published(bytes32,uint64,uint64,uint32)").hex()
@@ -82,12 +81,7 @@ def observe(proposal, *, wait_seconds=1500):
 
 
 def settle(proposal, mined):
-    check(
-        isinstance(mined, dict) and set(mined) == {"tx", "block", "hash"}
-        and type(mined["block"]) is int and mined["block"] > 0
-        and all(re.fullmatch("0x[0-9a-f]{64}", mined[k]) for k in ("tx", "hash")),
-        "missing original commitment",
-    )
+    check(valid_mined(mined), "missing original commitment")
     result = observe(proposal)
     check(mined["block"] <= result["height"], "original block not finalized")
     with ThreadPoolExecutor(2) as pool:

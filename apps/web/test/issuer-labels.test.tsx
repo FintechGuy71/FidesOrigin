@@ -168,6 +168,29 @@ it('reconciles the last decision for assets outside the supplied label set', asy
   expect(await verify('released', false, 201)).toBeNull();
   expect(await verify('released', false)).toMatchObject({ rows: [record] });
 });
+it('retains burn-only history without creating a label or clearing a restricted account', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const { doc, snapshot } = singleLabelSnapshot();
+  const other = '0x' + '34'.repeat(20);
+  const burn = { ...lookup.events[0], address: other, kind: 'destroyed', idx: 300 };
+  const state = { ...lookup.statuses[0], address: other };
+  expect(
+    await verifiedSnapshotLabels(doc, {
+      ...snapshot,
+      events: [...snapshot.events, burn],
+      statuses: [...snapshot.statuses, state],
+    })
+  ).toMatchObject({ rows: [record] });
+  await expect(
+    verifyIssuerEvidence(other, {
+      ...snapshot,
+      address: other,
+      events: [burn],
+      statuses: [state],
+      labels: [],
+    })
+  ).rejects.toThrow('Inconsistent issuer evidence');
+});
 it('rejects missing or contradictory timestamps even for an otherwise valid tree', async () => {
   vi.stubGlobal('crypto', webcrypto);
   const { doc, snapshot } = singleLabelSnapshot();

@@ -239,9 +239,11 @@ def restore(store, directory):
 
 
 def complete_steps(doc):
-    steps = {s["name"]: s["ok"] for s in doc["steps"]}
-    return len(steps) == len(doc["steps"]) and all(
-        steps.get(k) is True for k in ("follow", "receipts", "states")
+    steps = {s["name"]: s.get("ok") for s in doc["steps"]}
+    return (
+        len(steps) == len(doc["steps"])
+        and {"follow", "receipts", "states"} <= steps.keys()
+        and all(ok is True for ok in steps.values())
     )
 
 
@@ -289,7 +291,7 @@ def public_pointer(active, candidate, run_id=None):
     if run_id is None:
         run_id = candidate.get("run_id")
     eligible = candidate.get("membership") and approval(candidate, run_id)
-    if active and (active.get("issuer_labels") or {}).get("anchor"):
+    if active and (unverified or (active.get("issuer_labels") or {}).get("anchor")):
         if eligible:
             return {**active, "staged": candidate}
         # Keep partial backfill progress without changing either public proof.
@@ -310,6 +312,15 @@ def signing_version(pointer):
         doc = dict(doc)
         doc["membership"] = doc.pop("pending_membership")
     return doc
+
+
+def valid_mined(mined):
+    return (
+        isinstance(mined, dict) and set(mined) == {"tx", "block", "hash"}
+        and type(mined["block"]) is int and mined["block"] > 0
+        and all(isinstance(mined[k], str) and re.fullmatch("0x[0-9a-f]{64}", mined[k])
+                for k in ("tx", "hash"))
+    )
 
 
 def settled_anchor(proposal, height, state, now):
@@ -341,10 +352,8 @@ def activate(store, directory):
     observed = json.loads((directory / "settled.json").read_bytes())
     mined = json.loads(os.environ["ISSUER_MINED"])
     check(
-        observed.get("proposal") == proposal and isinstance(mined, dict)
-        and observed.get("mined") == mined and set(mined) == {"tx", "block", "hash"}
-        and type(mined["block"]) is int and 0 < mined["block"] <= observed["height"]
-        and all(re.fullmatch("0x[0-9a-f]{64}", mined[k]) for k in ("tx", "hash"))
+        observed.get("proposal") == proposal and valid_mined(mined)
+        and observed.get("mined") == mined and mined["block"] <= observed["height"]
         and all(type(observed.get(k)) is int and observed[k] >= 0
                 for k in ("transaction_index", "event_index")),
         "missing or inconsistent settlement evidence",
@@ -418,6 +427,7 @@ def publish(store, directory):
     validate(doc, candidate=True)
     old = None
     prior = prior_version(store)
+    check(prior or not doc["audit"]["unverified_mainnet_claims"], "cannot bootstrap unverified evidence")
     if prior:
         check((directory / "previous.json").read_bytes() == prior, "concurrent update")
         old = json.loads(prior)
@@ -427,7 +437,8 @@ def publish(store, directory):
             and doc["coverage"]["end"] >= latest["coverage"]["end"],
             "release rollback",
         )
-    run_id = os.getenv("GITHUB_RUN_ID", doc.get("run_id"))
+    # An ineligible invocation can advance collection, never stage a new transition.
+    run_id = os.environ["GITHUB_RUN_ID"] if os.getenv("ISSUER_STAGE_ALLOWED") == "true" else ""
     pointer = public_pointer(old, doc, run_id)
     referenced = set(published_files(pointer))
     for item in (doc, doc["checkpoint"], doc.get("membership")):
@@ -467,7 +478,7 @@ def publish(store, directory):
     else:
         print("Verified release", pointer["generated"], pointer["sha256"], pointer["totals"])
     if os.getenv("GITHUB_OUTPUT"):
-        candidate = approval(doc, os.environ["GITHUB_RUN_ID"])
+        candidate = approval(doc, run_id)
         if pointer is doc and doc.get("membership") and doc.get("issuer_probe"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print("monitor=true", file=output)

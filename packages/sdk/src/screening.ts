@@ -214,6 +214,13 @@ export function scopedResult(
     }
     return unavailable(address, scope, 'invalid_issuer_evidence');
   }
+  // Expiry invalidates the negative list evidence, not a separately bound
+  // high-score block. Preserve the original digest and flag the stale input.
+  if (issue === 'evidence_outside_window' && screening.action === 'block' &&
+      result.risk_score >= 80 && screening.reason_codes.includes('high_risk_score') &&
+      screening.decision_digest && screening.expires_at && Date.parse(screening.expires_at) <= Date.now()) {
+    return { ...result, issuer_screening: undefined, error_code: issue, evaluation_status: 'unavailable' };
+  }
   const failure = unavailable(address, scope, issue);
   if (issue === 'evidence_outside_window' && failure.screening) {
     failure.screening.quality = 'stale';

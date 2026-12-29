@@ -15,6 +15,7 @@ from backfill import ReceiptCache
 from chain import init_chain
 from distribution import check, sha, validate, verify_bytes
 from issuer import project
+from net import ReceiptFetchError
 from run import _assemble, exclusive, sync
 from store import connect, encode
 
@@ -114,8 +115,10 @@ def check_issuer_steps(steps):
     receipts = by_name.get("receipts", {})
     incomplete_batch = (
         receipts.get("pending", 0) > 0
-        and "updated" in receipts
-        and "error" not in receipts
+        and (
+            ("updated" in receipts and "error" not in receipts)
+            or (receipts.get("ok") is False and receipts.get("error") == ReceiptFetchError.__name__)
+        )
         and not receipts.get("results", {}).get("mismatch")
     )
     check(
@@ -145,11 +148,14 @@ def package(directory, root, run_id):
             {"name": "issuer_labels", "ok": False, "error": "ineligible evidence"}
         )
     else:
-        summary["anchor"], due = inspect_anchor(
-            summary, datetime.now(UTC), datetime.fromisoformat(report["generated"])
-        )
+        if checks["unverified_mainnet_claims"]:
+            summary["anchor"], due = None, False
+        else:
+            summary["anchor"], due = inspect_anchor(
+                summary, datetime.now(UTC), datetime.fromisoformat(report["generated"])
+            )
         data.update(issuer_labels=summary, labels=labels)
-        if not summary["anchor"] and not due:
+        if not checks["unverified_mainnet_claims"] and not summary["anchor"] and not due:
             report["steps"].append(
                 {"name": "issuer_labels", "ok": False, "error": "settlement unverified"}
             )

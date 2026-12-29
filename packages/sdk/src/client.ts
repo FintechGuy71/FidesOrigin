@@ -867,8 +867,14 @@ export class FidesOriginClient {
     const body = requireBody(response, 'rule list');
     // Older servers may silently return a different population, even for an empty page.
     const expected = options.status ?? (options.activeOnly === false ? 'all' : 'active');
-    if ((body.applied_status !== undefined || expected === 'inactive') && body.applied_status !== expected) {
+    const needsEcho = expected === 'inactive' || (expected === 'all' && Array.isArray(body.rules));
+    if ((body.applied_status !== undefined || needsEcho) && body.applied_status !== expected) {
       throw new FidesOriginError('Server did not confirm the requested rule status', 'API_ERROR');
+    }
+    if ((body.page !== undefined && body.page !== page) ||
+        ((options.pageSize !== undefined || options.limit !== undefined) &&
+          (body.limit ?? body.page_size) !== undefined && (body.limit ?? body.page_size) !== pageSize)) {
+      throw new FidesOriginError('Server did not honor the requested rule page', 'API_ERROR');
     }
     const result = normalizeRuleList(body);
     if (options.status && result.rules.some(rule => rule.status !== options.status)) {

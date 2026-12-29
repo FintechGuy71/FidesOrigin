@@ -306,9 +306,9 @@ describe('FidesOriginClient endpoint contracts', () => {
 
   it('forwards manager filters across pages and honors explicit pagination', async () => {
     const manager = new RulesManager(client);
-    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 1, total: 2, limit: 1, rules: [{ id: 1 }] }));
-    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 2, total: 2, limit: 1, rules: [{ id: 2 }] }));
-    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 2, total: 3, limit: 1, rules: [{ id: 2 }] }));
+    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 1, total: 2, limit: 1, rules: [{ id: 1 }], applied_status: 'all' }));
+    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 2, total: 2, limit: 1, rules: [{ id: 2 }], applied_status: 'all' }));
+    mockFetch.mockResolvedValueOnce(jsonResponse({ page: 2, total: 3, limit: 1, rules: [{ id: 2 }], applied_status: 'all' }));
     const filters = { category: 'compliance', ruleType: 'PATTERN', activeOnly: false };
     expect((await manager.list(filters)).map(item => item.id)).toEqual(['1', '2']);
     expect((await manager.list({ ...filters, limit: 1, offset: 1 })).map(item => item.id)).toEqual(['2']);
@@ -379,6 +379,17 @@ describe('FidesOriginClient endpoint contracts', () => {
       await expect(client.listRules(options)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     }
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { page: 1, limit: 50, rules: [], total: 0 },
+    { page: 3, limit: 20, rules: [], total: 0 },
+    { page: 1, page_size: 20, items: [], total: 0 },
+    { page: 3, page_size: 50, items: [], total: 0 },
+  ])('rejects silently ignored pagination or inclusion of inactive rules %j', async body => {
+    mockFetch.mockResolvedValueOnce(jsonResponse(body));
+    await expect(client.listRules({ activeOnly: false, page: 3, pageSize: 20 }))
+      .rejects.toMatchObject({ code: 'API_ERROR' });
   });
 
   it('converts a legacy offset into the backend page parameter', async () => {

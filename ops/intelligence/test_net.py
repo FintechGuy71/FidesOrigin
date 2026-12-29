@@ -6,6 +6,29 @@ from net import get, rpc
 
 
 class NetworkPolicy(unittest.TestCase):
+    def test_receipt_transport_timeout_is_retryable_but_corrupt_and_forbidden_replies_are_not(self):
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from backfill import ReceiptCache
+        from net import ReceiptFetchError, UpstreamHTTPError
+
+        with (TemporaryDirectory() as tmp, closing(ReceiptCache(Path(tmp))) as cache,
+              patch("net._read") as wire, patch("backfill.time.sleep")):
+            wire.side_effect = TimeoutError()
+            with self.assertRaises(ReceiptFetchError):
+                cache.fetch(["tx"])
+            wire.side_effect = UpstreamHTTPError("HTTP 403 from peer")
+            with self.assertRaises(UpstreamHTTPError):
+                cache.fetch(["tx"])
+            wire.side_effect = None
+            for payload in (b"[]", b'[{"id":0,"jsonrpc":"2.0","error":null}]',
+                            b'[{"id":0,"jsonrpc":"2.0","result":{"transactionHash":"other"}}]'):
+                wire.return_value = (payload, {})
+                with self.assertRaises(ValueError):
+                    cache.fetch(["tx"])
+
     def test_only_explicit_rpc_null_allows_archive_fallback(self):
         from net import MissingRPCResult, _rpc
 

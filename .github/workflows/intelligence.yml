@@ -120,6 +120,7 @@ jobs:
         if: steps.cadence.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          ISSUER_STAGE_ALLOWED: ${{ github.event_name != 'workflow_dispatch' && github.run_attempt == '1' && (github.event_name == 'push' || steps.online.outcome == 'success') }}
         run: python -I -S distribution.py publish "$RUNNER_TEMP/reference"
       - name: Record coverage and surface degraded sources
         if: steps.cadence.outputs.due == 'true'

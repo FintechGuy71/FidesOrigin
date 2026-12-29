@@ -59,7 +59,7 @@ Both batch methods calculate `summary` from the final rows in input order. `high
 
 Use a separate server-side client with an authorized administrator session in `headers.Authorization` (Bearer JWT). The public screening API key alone cannot authorize dashboard access. `getDashboardStats()` requests `/api/v1/dashboard/stats`. Select `getDashboardStats('summary')` explicitly for an older self-hosted backend. Render missing or expired counts as unavailable (`null`). Only the independent high-risk count from the current release populates `highRiskCount`.
 
-`listRules({ activeOnly: false, page: 3, pageSize: 20 })` includes both active and inactive rules. Use `status: 'inactive'` alone to request disabled rules. Pages start at one. The alternative `limit` and `offset` use a zero-based offset aligned to a complete page.
+`listRules({ activeOnly: false, page: 3, pageSize: 20 })` includes both active and inactive rules. Use `status: 'inactive'` alone to request disabled rules. Pages start at one. The alternative `limit` and `offset` use a zero-based offset aligned to a complete page. Without paging options, `getRules()` and `RulesManager.list()` collect every matching page. Upgrade the gateway and backend first. Unconfirmed inactive filters and inconsistent pages raise an error.
 
 ## Interpret the result
 

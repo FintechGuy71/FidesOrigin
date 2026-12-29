@@ -97,7 +97,13 @@ class ContinuityTests(unittest.TestCase):
                     store.put("current.json", canonical(prior))
                     (folder / "previous.json").write_bytes(canonical(prior))
                 output = folder / "output"
-                with patch.dict(os.environ, GITHUB_RUN_ID="12", GITHUB_OUTPUT=str(output)):
+                blocked = Store()
+                blocked.files = store.files.copy()
+                with patch.dict(os.environ, GITHUB_RUN_ID="12", GITHUB_OUTPUT=str(output), ISSUER_STAGE_ALLOWED="false"):
+                    publish(blocked, folder)
+                    self.assertNotIn("pending_membership", json.loads(blocked.get("current.json")))
+                    self.assertFalse(output.exists())
+                with patch.dict(os.environ, GITHUB_RUN_ID="12", GITHUB_OUTPUT=str(output), ISSUER_STAGE_ALLOWED="true"):
                     publish(store, folder)
                     pending = json.loads(store.get("current.json"))
                     self.assertIsNone(pending["issuer_labels"]["anchor"])
@@ -144,6 +150,11 @@ class ContinuityTests(unittest.TestCase):
         self.assertNotIn("staged", repeated["staged"])
         self.assertEqual(repeated["staged"]["run_id"], "next")
         self.assertEqual(public_pointer(repeated, self.active), self.active)
+
+    def test_failed_source_cannot_stage_a_tree_when_the_signing_job_will_be_blocked(self):
+        self.candidate["steps"].append(dict(name="ofac", ok=False, error="HTTP 503"))
+        self.assertIsNone(approval(self.candidate, "12"))
+        self.assertNotIn("staged", public_pointer(self.active, self.candidate))
 
     def test_unknown_chain_state_cannot_retire_a_working_release_or_enable_signing(self):
         failed = dict(self.candidate, anchor_due=False)
