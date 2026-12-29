@@ -9,13 +9,14 @@
     "dev": "node scripts/turbo-run.cjs dev",
     "lint": "node scripts/turbo-run.cjs lint",
     "test": "node scripts/turbo-run.cjs test",
+    "test:hooks": "node --test scripts/pre-commit.test.cjs",
     "typecheck": "node scripts/turbo-run.cjs typecheck",
     "clean": "node scripts/turbo-run.cjs clean",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,sol,py}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md,sol,py}\"",
     "lint:py": "cd backend && ruff check . && ruff format --check . && mypy .",
     "postinstall": "node -e \"if(!process.env.VERCEL&&!process.env.CI){try{require('child_process').execSync('node scripts/turbo-run.cjs build --filter=@fidesorigin/shared --filter=@fidesorigin/config',{stdio:'inherit'})}catch(e){console.warn('[postinstall] turbo build skipped:',e.message)}}else{console.log('[postinstall] skipped on Vercel/CI')}\"",
-    "prepare": "husky"
+    "prepare": "node node_modules/husky/bin.js"
   },
   "devDependencies": {
     "@chainlink/contracts": "1.5.0",
@@ -51,14 +52,14 @@
   },
   "lint-staged": {
     "apps/web/**/*.{ts,tsx,js,jsx}": [
-      "cd apps/web && eslint --fix",
-      "prettier --write"
+      "node scripts/lint-staged-web.cjs --fix",
+      "node node_modules/prettier/bin/prettier.cjs --write"
     ],
     "apps/contracts/**/*.sol": [
-      "prettier --write"
+      "node node_modules/prettier/bin/prettier.cjs --plugin prettier-plugin-solidity --write"
     ],
     "*.{json,md,yaml,yml}": [
-      "prettier --write"
+      "node node_modules/prettier/bin/prettier.cjs --write"
     ]
   },
   "dependencies": {
