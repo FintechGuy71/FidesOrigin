@@ -1,6 +1,6 @@
 # FidesOrigin SDK API Documentation
 
-Complete API reference for the FidesOrigin JavaScript/TypeScript SDK.
+Use `@fintechguy71/fidesorigin-sdk` for HTTP screening, rules and monitoring. Use the [on-chain SDK](../on-chain-sdk/README.md) for contract reads. Neither SDK authorizes transfers.
 
 ## Table of Contents
 
@@ -12,206 +12,115 @@ Complete API reference for the FidesOrigin JavaScript/TypeScript SDK.
 - [Error Handling](#error-handling)
 - [Types](#types)
 
----
-
 ## FidesOriginClient
 
-Main client class for interacting with the FidesOrigin API.
+Use Node.js 22 and TypeScript ESM. [Configure GitHub Packages](./INSTALL.md) with read access first. React 18 and 19 are supported.
+
+```sh
+pnpm add @fintechguy71/fidesorigin-sdk@0.6.1 --save-exact
+```
 
 ### Constructor
 
-```typescript
-new FidesOriginClient(config: FidesOriginConfig)
-```
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `config.baseUrl` | `string` | ✅ | API base URL |
-| `config.apiKey` | `string` | | API key for authentication |
-| `config.timeout` | `number` | | Request timeout in ms (default: 30000) |
-| `config.debug` | `boolean` | | Enable debug logging (default: false) |
-| `config.headers` | `Record<string, string>` | | Custom headers |
-
-**Example:**
+The server examples below reuse this client and address. Set `FIDESORIGIN_API_URL` to the server origin. The SDK appends paths under `/api/v1/`. Keep API keys and HMAC secrets on the server.
 
 ```typescript
+import { FidesOriginClient } from '@fintechguy71/fidesorigin-sdk';
+
+const baseUrl = process.env.FIDESORIGIN_API_URL;
+if (!baseUrl) throw new Error('Set FIDESORIGIN_API_URL');
 const client = new FidesOriginClient({
-  baseUrl: 'https://fidesorigin.com',
-  apiKey: 'your-api-key',
-  timeout: 60000,
-  debug: true
+  baseUrl,
+  apiKey: process.env.FIDESORIGIN_API_KEY,
+  hmacSecret: process.env.FIDESORIGIN_HMAC_SECRET,
 });
+const address = '0x1111111111111111111111111111111111111111';
 ```
 
----
+| Option | Usage |
+|--------|-------|
+| `baseUrl` | Required server origin or browser proxy URL |
+| `apiKey` | Server credential for endpoints that require API authentication |
+| `hmacSecret` | Server secret for signed requests, including batch screening and all rule requests |
+| `timeout` | Request timeout in milliseconds, default 30000 |
+| `retryConfig` | Retry limit, delay bounds and retryable HTTP statuses |
+| `headers` | Additional request headers |
+| `replayProtection` | Opt in to signed nonces only on a compatible backend |
+| `debug` | Enable diagnostic logging, off by default |
 
 ### Methods
 
-#### `checkAddress(address, options?)` and `checkBatchAddresses(request)`
+| Method | Resolves to | Use |
+|--------|-------------|-----|
+| `checkAddress(address, options?)` or `getAddressRisk(address, options?)` | `AddressRisk` | Read a single profile with the `chain` option |
+| `checkBatchAddresses({ addresses, chain, asset, operation })` | `BatchRiskCheckResponse` | Inspect each row and the recalculated summary |
+| `checkRisk({ address, chainId, asset, operation })` | `RiskCheckResult` | Read a single result with wire field names |
+| `batchCheckRisk({ addresses, chainId, asset, operation })` | `BatchRiskCheckResult` | Read batch results with wire field names |
+| `getDashboardStats()` | Dashboard statistics | Use a separate server client with an authorized administrator session in `headers.Authorization` (Bearer JWT). Missing or expired counts can be `null`. |
+| `listRules(options?)`, `getRules(options?)` | `RuleListResponse`, `Rule[]` | Read one page or collect results as described in [Rules Management](#rules-management) |
+| `createRule(request)`, `updateRule(id, request)`, `deleteRule(id)` | `Rule`, `Rule`, `void` | Submit authorized rule changes |
 
-```typescript
-const address = '0x1111111111111111111111111111111111111111';
-const scope = { chain: 'sepolia', asset: 'native', operation: 'screen' } as const;
-const risk = await client.checkAddress(address, scope);
-const { results } = await client.checkBatchAddresses({ addresses: [address], ...scope });
-```
-
-The first method returns an `AddressRisk`. The second returns a `BatchRiskCheckResponse` containing one `AddressRisk` per input index. An unscoped convenience lookup defaults to Ethereum. Specify the chain with every scope. Transfer screens require an asset address or `native` and an explicit chain.
-
-The lower-level methods `checkRisk({ address, chainId, asset, operation })` and `batchCheckRisk({ addresses, chainId, asset, operation })` preserve snake_case fields. For both interfaces inspect `screening` and per-row errors. Read the [0.4 migration notes and digest verification example](./README.md) before consuming a result. A screening recommendation grants no transaction authority.
-
----
-
-#### `listRules(options?)`
-
-List all compliance rules.
-
-```typescript
-listRules(options?: RuleListOptions): Promise<RuleListResponse>
-```
-
-**Parameters:**
-
-| Name | Type | Description |
-|------|------|-------------|
-| `options.status` | `RuleStatus` | Filter by status |
-| `options.page` | `number` | Page number (1-based) |
-| `options.limit` | `number` | Items per page |
-
-**Returns:** `Promise<RuleListResponse>`
-
----
-
-#### `getRule(ruleId)`
-
-Get a specific rule by ID.
-
-```typescript
-getRule(ruleId: string): Promise<Rule>
-```
-
----
-
-#### `createRule(request)`
-
-Create a new compliance rule.
-
-```typescript
-createRule(request: CreateRuleRequest): Promise<Rule>
-```
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `request.name` | `string` | ✅ | Rule name |
-| `request.description` | `string` | | Rule description |
-| `request.conditions` | `RuleCondition[]` | ✅ | Rule conditions |
-| `request.actions` | `RuleAction[]` | ✅ | Rule actions |
-| `request.priority` | `number` | | Rule priority (default: 0) |
-
----
-
-#### `updateRule(ruleId, request)`
-
-Update an existing rule.
-
-```typescript
-updateRule(
-  ruleId: string, 
-  request: UpdateRuleRequest
-): Promise<Rule>
-```
-
----
-
-#### `deleteRule(ruleId)`
-
-Delete a rule.
-
-```typescript
-deleteRule(ruleId: string): Promise<void>
-```
-
----
-
-#### `createWebSocket(options?)`
-
-Create a WebSocket connection for real-time updates.
-
-```typescript
-createWebSocket(options?: WebSocketOptions): FidesOriginWebSocket
-```
-
----
+`createWebSocket(config)` returns a disconnected [FidesOriginWebSocket](#websocket) immediately.
 
 ## Risk Assessment
 
+### Single and batch screening
+
+Use one scope per batch. The convenience methods default to Ethereum only when no scope is supplied. Include the chain whenever you specify an asset or operation. A transfer screen requires `operation: 'transfer'` and an EVM asset address or `'native'`.
+
+```typescript
+import { isSafe, verifyScreeningDigest } from '@fintechguy71/fidesorigin-sdk';
+
+const scope = { chain: 'sepolia', asset: 'native', operation: 'screen' } as const;
+const risk = await client.checkAddress(address, scope);
+console.log(risk.recordScope, risk.screening?.action, risk.errorCode);
+if (risk.errorCode || !verifyScreeningDigest(risk.screening) || !isSafe(risk)) {
+  console.warn('Keep existing blocks and review the evidence');
+}
+
+const batch = await client.checkBatchAddresses({ addresses: [address, address], ...scope });
+for (const row of batch.results) {
+  console.log(row.index, row.recordScope, row.evaluationStatus, row.errorCode, row.screening?.action);
+}
+console.log(batch.summary, batch.failed, batch.errors);
+```
+
+- Match responses by `index`. Repeated addresses keep separate rows. Both batch methods recalculate `summary` after validation. `highRisk` combines high and critical rows. A failed row can also count as high risk.
+- A `historical_only` record provides archive evidence. A `completed` evaluation can still require review. For `invalid` or `unavailable` rows, zero is a placeholder. Older servers can omit status fields. A single result typically has no batch evaluation status.
+- The raw methods use `record_scope`, `evaluation_status`, `error_code` and `issuer_screening`. The nested `screening` object retains wire names in both interfaces. Its `transaction_authorized` field is always `false`, even for `action: 'allow'`.
+- `verifyScreeningDigest` checks consistency with the decision digest. Independently check the source, scope, freshness and snapshot. A missing or expired decision requires review. Keep any existing block.
+
+### Issuer restrictions
+
+An Ethereum screen without an asset checks issuer evidence for both USDC and USDT. Specify one of their mainnet contract addresses to limit the check to that token. Native assets, other contracts and other chains have no automatic issuer assessment.
+
+```typescript
+const mainnet = await client.checkAddress(address, { chain: 'ethereum', operation: 'screen' });
+console.log(mainnet.issuerScreening?.status, mainnet.screening?.action, mainnet.errorCode);
+```
+
+A match sets a score floor of 75. Use the returned score and retain stricter actions. Missing evidence in scope requires review. See [issuer evidence and verification](./README.md#ethereum-issuer-restrictions).
+
 ### Helper Functions
 
-#### `checkAddress(address, apiKey, options?)`
-
-Quick one-line risk check helper.
+The standalone helpers take the API key as their second argument. Supply the server origin explicitly. Pass the HMAC secret for batch requests.
 
 ```typescript
-import { checkAddress } from '@fintechguy71/fidesorigin-sdk';
+import { checkAddress, checkBatchAddresses, getRiskLabel, isRisky } from '@fintechguy71/fidesorigin-sdk';
 
-const risk = await checkAddress('0x742d...', 'YOUR_API_KEY');
+const apiKey = process.env.FIDESORIGIN_API_KEY;
+const hmacSecret = process.env.FIDESORIGIN_HMAC_SECRET;
+if (!apiKey || !hmacSecret) throw new Error('Configure server credentials');
+const single = await checkAddress(address, apiKey, { baseUrl, ...scope });
+const rows = await checkBatchAddresses([address], apiKey, { baseUrl, hmacSecret, ...scope });
+console.log(getRiskLabel(single.risk.level), isRisky(single.risk.level), rows.summary);
 ```
 
----
-
-#### `isRisky(riskLevel, threshold?)`
-
-Check if risk level meets or exceeds threshold.
-
-```typescript
-isRisky(riskLevel: RiskLevel, threshold?: RiskLevel): boolean
-```
-
-**Example:**
-
-```typescript
-if (isRisky(risk.risk.level, 'medium')) {
-  // Handle risky address
-}
-```
-
----
-
-#### `isSafe(riskLevel)`
-
-Use an AddressRisk from a recent query. Passing a level string alone returns false.
-
-```typescript
-isSafe(risk: AddressRisk | RiskLevel): boolean
-```
-
----
-
-#### `getRiskColor(riskLevel)`
-
-Get CSS color for risk level.
-
-```typescript
-getRiskColor(riskLevel: RiskLevel): string
-// Returns: '#10B981' (low), '#F59E0B' (medium), '#EF4444' (high), '#7C2D12' (critical)
-```
-
----
-
-#### `getRiskLabel(riskLevel)`
-
-Get human-readable label for risk level.
-
-```typescript
-getRiskLabel(riskLevel: RiskLevel): string
-// Returns: 'Low Risk', 'Medium Risk', 'High Risk', 'Critical Risk'
-```
-
----
+| Helper | Behavior |
+|--------|----------|
+| `isRisky(level, threshold?)` | Defaults to `medium` and returns true for an unknown level or threshold |
+| `isSafe(risk)` | Requires a known low-risk profile, positive confidence and a current validated allow decision. A level string alone returns false. |
+| `getRiskColor(level)`, `getRiskLabel(level)` | Return display values for a risk level |
 
 ### RiskAssessor Class
 
@@ -219,23 +128,18 @@ getRiskLabel(riskLevel: RiskLevel): string
 import { RiskAssessor } from '@fintechguy71/fidesorigin-sdk';
 
 const assessor = new RiskAssessor(client);
-
-// Check single address
-const risk = await assessor.check('0x742d...');
-
-// Check multiple
-const batch = await assessor.checkBatch(['0x123...', '0x456...']);
-
-// Find high-risk addresses
-const highRisk = await assessor.findHighRisk(addresses, 'high');
-
-// Validate all addresses are safe
-const { safe, riskyAddresses } = await assessor.validateAllSafe(addresses);
+const profile = await assessor.check(address, scope);
+const assessed = await assessor.checkBatch([address], {
+  chainId: 11155111, asset: 'native', operation: 'screen',
+});
+console.log(profile.errorCode, assessed.results[0]?.evaluationStatus);
 ```
 
----
+`findHighRisk(addresses, threshold?)` and `validateAllSafe(addresses)` use the default Ethereum batch scope. The latter returns `safe`, `riskyAddresses` and `unknownAddresses`.
 
 ## Rules Management
+
+Use a server client with rule access and HMAC signing. `listRules` returns one page. With no paging options, `getRules` and `RulesManager.list` collect all matching pages. Active rules are the default. Use `activeOnly: false` to include both states, or `status: 'inactive'` for disabled rules only. Combining `activeOnly` with `status` or requesting `draft` raises `BAD_REQUEST`.
 
 ### RulesManager Class
 
@@ -243,347 +147,131 @@ const { safe, riskyAddresses } = await assessor.validateAllSafe(addresses);
 import { RulesManager } from '@fintechguy71/fidesorigin-sdk';
 
 const rules = new RulesManager(client);
-
-// List rules
-const list = await rules.list({ status: 'active' });
-
-// Get active rules
-const active = await rules.getActive();
-
-// Get by priority
-const highPriority = await rules.getByPriority(50);
-
-// Enable default rules
-await rules.enableDefaults();
+const page = await client.listRules({ activeOnly: false, page: 1, pageSize: 20 });
+const inactive = await rules.list({ status: 'inactive' });
+console.log(page.total, inactive.length);
 ```
 
----
-
-### RuleBuilder Class
-
-Fluent API for creating rules.
-
-```typescript
-import { createRuleBuilder } from '@fintechguy71/fidesorigin-sdk';
-
-const rule = await createRuleBuilder(client)
-  .name('High Risk Sanctioned Address')
-  .description('Flag addresses on sanctions list')
-  .condition('risk.level', 'equals', 'critical')
-  .condition('flags.category', 'contains', 'sanctions')
-  .action('flag', { reason: 'Sanctioned entity' })
-  .priority(100)
-  .build();
-```
-
----
+`page` starts at 1, and `pageSize` accepts 1–100. `rules.get(id)` searches the default active list. `rules.getByPriority(50)` selects active rules with priority at most 50. Lower numbers take precedence.
 
 ### Rule Templates
 
-Pre-defined rule templates:
+Templates produce `CreateRuleRequest` objects locally. Rule writes require a separate server client with an administrator Bearer JWT in `headers.Authorization` and HMAC signing. Use `admin.createRule(request)` only when you intend to persist a rule.
 
 ```typescript
 import { RuleTemplates } from '@fintechguy71/fidesorigin-sdk';
 
-// Block high risk addresses
-const blockHighRisk = RuleTemplates.blockHighRisk(100);
-
-// Flag sanctioned addresses
-const flagSanctioned = RuleTemplates.flagSanctioned(90);
-
-// Review mixer usage
-const reviewMixer = RuleTemplates.reviewMixerUsage(50);
-
-// Review large volume (>$100k)
-const reviewVolume = RuleTemplates.reviewLargeVolume(100000, 30);
-
-// Custom risk score threshold
-const threshold = RuleTemplates.riskScoreThreshold(75, 'review', 50);
+const templates = [
+  RuleTemplates.flagSanctioned(100),
+  RuleTemplates.reviewScam(90),
+  RuleTemplates.reviewLargeVolume(100, 50), // ETH threshold, priority
+  RuleTemplates.reviewHighFrequency(10, 40), // Transactions per hour, priority
+];
 ```
 
----
+### RuleBuilder Class
+
+Creation requires `name`, `rule_type`, `category` and a single `condition` object. The client rejects legacy `conditions` and `actions` arrays in create and update requests. Calling `build()` sends a write request. This example defines a function and leaves the write to its caller.
+
+```typescript
+import { createRuleBuilder } from '@fintechguy71/fidesorigin-sdk';
+
+export function createLargeTransferRule(admin: FidesOriginClient) {
+  return createRuleBuilder(admin)
+    .name('large_amount_transfer')
+    .ruleType('THRESHOLD')
+    .category('amount')
+    .condition({ threshold_eth: 100 })
+    .impact(30)
+    .priority(50)
+    .build();
+}
+```
+
+Use `admin.updateRule(id, { is_active: false })` to deactivate a rule and `admin.deleteRule(id)` to remove it.
 
 ## WebSocket
 
-### FidesOriginWebSocket
+Supply 1–100 EVM addresses and a server client with a valid API key. Use a backend with a secure monitor stream. Supported data events are `transaction`, `risk_alert` and `compliance_alert`. Callbacks receive the event payload directly.
 
 ```typescript
-const ws = client.createWebSocket({
-  autoReconnect: true,
-  reconnectInterval: 5000,
-  maxReconnectAttempts: 10,
-  subscriptions: ['risk.update', 'alert.new']
-});
-
-// Register handlers
-ws.on('risk.update', (message) => {
-  console.log('Risk update:', message.data);
-});
-
-ws.on('alert.new', (message) => {
-  console.log('New alert:', message.data);
-});
-
-ws.on('connection.established', () => {
-  console.log('Connected');
-});
-
-ws.on('connection.closed', () => {
-  console.log('Disconnected');
-});
-
-// Connect
-ws.connect();
-
-// Disconnect
-ws.disconnect();
-
-// Check connection status
-console.log(ws.isConnected);
-
-// Subscribe/unsubscribe
-ws.subscribe(['rule.match']);
-ws.unsubscribe(['alert.new']);
+export async function startMonitor() {
+  const ws = client.createWebSocket({
+    addresses: [address],
+    subscriptions: ['transaction', 'risk_alert'],
+    autoReconnect: true,
+  });
+  ws.on('connect', () => console.log('Connected'));
+  ws.on('risk_alert', (event) => console.log(event.type));
+  ws.on('error', (error) => console.warn(error.code));
+  ws.on('disconnect', () => console.log('Disconnected'));
+  try {
+    await ws.connect();
+    return ws;
+  } catch (error) {
+    ws.disconnect();
+    throw error;
+  }
+}
 ```
 
----
+After `const ws = await startMonitor()`, call `ws.isConnected()` to check the connection, `ws.subscribe(['compliance_alert'])` to add an event or `ws.unsubscribe(['transaction'])` to remove one. Call `ws.disconnect()` on shutdown.
 
 ## React Hooks
 
-### `useRiskCheck(address, options)`
-
-Hook for checking risk of a single address.
+Import hooks from the React entry point. Pass a stable client configured with a same-origin proxy URL and no credentials. The proxy authenticates and signs requests on the server. Use these hooks inside client components.
 
 ```typescript
-const { 
-  data,      // AddressRisk | null
-  loading,   // boolean
-  error,     // ApiError | null
-  refetch,   // () => Promise<void>
-  clear      // () => void
-} = useRiskCheck(address, {
-  client,           // FidesOriginClient (required)
-  pollInterval: 0,  // Polling interval in ms (0 to disable)
-  enabled: true,    // Enable on mount
-  chain: 'ethereum' // Chain option
-});
+import type { FidesOriginClient as ProxyClient } from '@fintechguy71/fidesorigin-sdk';
+import { useRiskCheck, useBatchRiskCheck, useRiskDisplay } from '@fintechguy71/fidesorigin-sdk/react';
+
+export function useAddressScreen(proxy: ProxyClient, account: string) {
+  const result = useRiskCheck(account, { client: proxy, chain: 'ethereum', operation: 'screen' });
+  const { getLabel } = useRiskDisplay();
+  return { ...result, label: getLabel(result.data?.risk.level ?? 'unknown') };
+}
+
+export function useAddressBatch(proxy: ProxyClient, accounts: string[]) {
+  return useBatchRiskCheck(accounts, {
+    client: proxy, chain: 'ethereum', operation: 'screen', enabled: accounts.length > 0,
+  });
+}
 ```
 
----
-
-### `useBatchRiskCheck(addresses, options)`
-
-Hook for batch risk checking.
-
-```typescript
-const { 
-  data,      // { results: AddressRisk[], failed: string[] } | null
-  loading,   // boolean
-  error,     // ApiError | null
-  refetch    // () => Promise<void>
-} = useBatchRiskCheck(addresses, {
-  client,
-  chain: 'ethereum',
-  detailed: true
-});
-```
-
----
-
-### `useRiskDisplay()`
-
-Hook for risk display helpers.
-
-```typescript
-const { getColor, getLabel, getIcon } = useRiskDisplay();
-
-const color = getColor('high');  // '#EF4444'
-const label = getLabel('high');  // 'High Risk'
-const icon = getIcon('high');    // '⚠'
-```
-
----
+Both hooks return `data`, `loading`, `error` and `refetch`. `useRiskCheck` also returns `clear` and supports `pollInterval` in milliseconds. Check batch row errors even when the hook's `error` is null. `useRiskDisplay` also provides `getColor` and `getIcon`.
 
 ## Error Handling
-
-### FidesOriginError
 
 ```typescript
 import { FidesOriginError } from '@fintechguy71/fidesorigin-sdk';
 
 try {
-  await client.checkAddress('0xinvalid');
+  await client.checkAddress('invalid');
 } catch (error) {
-  if (error instanceof FidesOriginError) {
-    console.log({
-      name: error.name,        // 'FidesOriginError'
-      code: error.code,        // 'VALIDATION_ERROR'
-      message: error.message,  // 'Invalid address format'
-      details: error.details,  // { address: '0xinvalid' }
-      status: error.status     // 400
-    });
-  }
+  if (!(error instanceof FidesOriginError)) throw error;
+  console.log(error.code, error.status, error.requestId); // INVALID_ADDRESS, 400, undefined
 }
 ```
 
-### Error Codes
-
-| Code | Description |
-|------|-------------|
-| `CONFIG_ERROR` | Invalid client configuration |
-| `VALIDATION_ERROR` | Invalid input parameters |
-| `AUTH_ERROR` | Authentication failed |
-| `RATE_LIMIT_ERROR` | Rate limit exceeded |
-| `NETWORK_ERROR` | Network connection error |
-| `TIMEOUT_ERROR` | Request timeout |
-| `HTTP_400` | Bad request |
-| `HTTP_401` | Unauthorized |
-| `HTTP_403` | Forbidden |
-| `HTTP_404` | Not found |
-| `HTTP_429` | Too many requests |
-| `HTTP_500` | Server error |
-| `UNKNOWN_ERROR` | Unexpected error |
-
----
+| Code | Meaning |
+|------|---------|
+| `CONFIG_ERROR` | Missing or invalid client configuration |
+| `INVALID_ADDRESS`, `INVALID_CHAIN_ID`, `INVALID_AMOUNT`, `BAD_REQUEST` | Input or request validation failed |
+| `NON_EXECUTABLE_RULE` | Rule request cannot be executed |
+| `UNAUTHORIZED`, `FORBIDDEN` | Check credentials, permissions and required signatures |
+| `NOT_FOUND` | Resource missing |
+| `RATE_LIMITED`, `NETWORK_ERROR`, `TIMEOUT`, `SERVER_ERROR` | Potentially retryable. Check `error.isRetryable()` and whether the operation is safe to repeat. |
+| `API_ERROR`, `UNKNOWN` | Other API or unexpected failures |
 
 ## Types
 
-### Core Types
+Import public types from the package to keep your application aligned with the installed release.
 
 ```typescript
-type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
-
-type AddressType = 'wallet' | 'contract' | 'exchange' | 'mixer' | 'unknown';
-
-type Chain = 'ethereum' | 'bitcoin' | 'polygon' | 'bsc' | 'arbitrum' | 'optimism' | 'base' | 'solana';
-
-type RuleStatus = 'active' | 'inactive' | 'draft';
-
-type RuleOperator = 
-  | 'equals' 
-  | 'not_equals' 
-  | 'greater_than' 
-  | 'less_than' 
-  | 'contains' 
-  | 'not_contains'
-  | 'in'
-  | 'not_in';
-```
-
-### Risk Types
-
-```typescript
-interface AddressRisk {
-  address: string;
-  chain: Chain;
-  type: AddressType;
-  risk: {
-    score: number;      // 0-100
-    level: RiskLevel;
-    confidence: number | null;
-  };
-  flags: RiskFlag[];
-  entities?: Entity[];
-  stats?: TransactionStats;
-  assessedAt: string | null;
-  screening?: Screening;
-  index?: number;
-  errorCode?: string;
-  knownAddress?: boolean;
-}
-
-interface RiskFlag {
-  id: string;
-  name: string;
-  category: string;
-  severity: RiskLevel;
-  description: string;
-  metadata?: Record<string, unknown>;
-}
-```
-
-### Rule Types
-
-```typescript
-interface Rule {
-  id: string;
-  name: string;
-  description?: string;
-  status: RuleStatus;
-  priority: number;
-  conditions: RuleCondition[];
-  actions: RuleAction[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface RuleCondition {
-  field: string;
-  operator: RuleOperator;
-  value: unknown;
-}
-
-interface RuleAction {
-  type: 'flag' | 'block' | 'review' | 'allow';
-  params?: Record<string, unknown>;
-}
-```
-
-### WebSocket Types
-
-```typescript
-type WebSocketEventType = 
-  | 'risk.update'
-  | 'alert.new'
-  | 'rule.match'
-  | 'connection.established'
-  | 'connection.closed'
-  | 'error';
-
-interface WebSocketMessage {
-  event: WebSocketEventType;
-  data: unknown;
-  timestamp: string;
-}
-
-interface RiskUpdateEvent {
-  address: string;
-  chain: Chain;
-  risk: RiskScore;
-  previousRisk?: RiskScore;
-  reason: string;
-}
-
-interface AlertEvent {
-  id: string;
-  type: string;
-  severity: RiskLevel;
-  title: string;
-  description: string;
-  addresses?: string[];
-  createdAt: string;
-}
-```
-
----
-
-## Type Guards
-
-```typescript
-import { 
-  isRiskUpdateEvent, 
-  isAlertEvent, 
-  isRuleMatchEvent 
+import type {
+  AddressRisk, BatchRiskCheckResponse, Chain, CreateRuleRequest, IssuerScreening,
+  RiskCheckOptions, RiskLevel, Rule, RuleListOptions, Screening, UpdateRuleRequest,
 } from '@fintechguy71/fidesorigin-sdk';
-
-ws.on('risk.update', (message) => {
-  if (isRiskUpdateEvent(message.data)) {
-    console.log('Address:', message.data.address);
-    console.log('New score:', message.data.risk.score);
-  }
-});
 ```
 
----
-
-*For more examples, see the [examples](./examples) directory.*
+`RiskLevel` includes `'unknown'` alongside `'low'`, `'medium'`, `'high'` and `'critical'`. `AddressRisk.assessedAt` and `risk.confidence` can be null. The optional `screening` and `issuerScreening` fields carry separate decisions. See the [examples](./examples) for complete integrations.

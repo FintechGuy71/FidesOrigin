@@ -1,143 +1,145 @@
 # @fintechguy71/on-chain-sdk
 
-FidesOrigin On-Chain SDK —— 直接智能合约交互、Guard 交易前校验（零 Gas）、风险画像只读查询。
+FidesOrigin On-Chain SDK 提供 Guard 转账预检、风险画像查询、事件订阅和离线证据校验。SDK 不签名或广播交易。
 
-> 当前面向 Sepolia 测试网。合约地址见仓库 `DEPLOYED.md`；生产集成请通过构造参数传入你自己的地址集。
+> 示例使用 Sepolia 测试网。合约地址见仓库 `DEPLOYED.md`。其他部署请通过构造参数传入自己的地址集。
 
 ## 安装
 
 使用有读取权限的 GitHub Packages 账号，配置 `@fintechguy71:registry=https://npm.pkg.github.com`。安装固定版本。
 
 ```bash
-pnpm add @fintechguy71/on-chain-sdk@0.3.2 ethers@6
+pnpm add @fintechguy71/on-chain-sdk@0.3.3 ethers@6 --save-exact
 ```
 
 ## 快速开始
 
+以下 TypeScript 示例可依次放入同一个 `.mts` 文件（`module: NodeNext`、`target: ES2022`）。示例共用一个 ethers v6 Provider 和 SDK 实例。请使用可信的 Sepolia RPC，节点能看到查询参数。
+
 ```ts
-import { FidesOriginSDK, Decision, SEPOLIA_ADDRESSES } from '@fintechguy71/on-chain-sdk';
+import {
+  Decision,
+  FidesOriginSDK,
+  SEPOLIA_ADDRESSES,
+  SEPOLIA_CHAIN_ID,
+} from '@fintechguy71/on-chain-sdk';
 import { JsonRpcProvider } from 'ethers';
 
 const provider = new JsonRpcProvider('https://ethereum-sepolia-rpc.publicnode.com');
-
-const sdk = new FidesOriginSDK(
-  {
-    complianceEngine: SEPOLIA_ADDRESSES.complianceEngine,
-    riskRegistry: SEPOLIA_ADDRESSES.riskRegistry,
-    // 可选的混合风险 Merkle 根注册表
-    merkleRiskRegistry: SEPOLIA_ADDRESSES.merkleRiskRegistry,
-  },
-  provider
-);
+const sdk = new FidesOriginSDK(SEPOLIA_ADDRESSES, provider, { chainId: SEPOLIA_CHAIN_ID });
+const token = SEPOLIA_ADDRESSES.compliantStableCoin;
+const amount = 1_000_000n; // 1 fUSD，演示合约使用 6 位小数
 ```
 
-## 安全姿态（重要）
+普通 RPC 调用方可先使用下文的 `precheckTransfer`。传入完整的发送方和接收方地址，金额用代币最小单位的 `bigint` 表示。
 
-| 主题     | 行为                                                                                                                                              |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| chainId  | **所有读路径**都会先校验 provider 的 chainId；与期望链不符直接抛 `ChainMismatchError`。主网 provider 指向测试网地址不会静默返回「未制裁」。       |
-| 制裁判定 | **fail-closed**：无法确认时状态是 `unknown`，`isSanctioned()` 会抛 `SanctionStatusUnknownError`，**绝不**静默返回 `false`。                       |
-| 转账模拟 | 合约的 `simulateTransfer` 是 fail-open 的（HOLD 也返回 `wouldSucceed=true`）。SDK 按 decision 自行推导，HOLD / 引擎不可达一律报告为**不可执行**。 |
-| 地址校验 | 构造时校验零地址与 EIP-55 checksum，非法地址在构造期就报错。                                                                                      |
-| 未知地址 | 默认按 fail-closed 处理（`options.strictUnknown` 可调）。                                                                                         |
+## 网络和判定规则
 
-### chainId 必须显式可知
+| 主题     | 行为                                                                                                            |
+| -------- | --------------------------------------------------------------------------------------------------------------- |
+| chainId  | SDK 在链上查询前校验 Provider 的链 ID。不匹配时抛出 `ChainMismatchError`。订阅事件前需自行核对网络。            |
+| 制裁判定 | 无法确认时状态为 `unknown`，`isSanctioned()` 会抛出 `SanctionStatusUnknownError`。                              |
+| 转账模拟 | SDK 根据 `decision` 和 `reason` 推导结果。遇到 HOLD 或识别出旧版合约跳过引擎检查时，`wouldSucceed` 为 `false`。 |
+| 地址校验 | 构造时检查 `complianceEngine`、`riskRegistry` 和传入的 `merkleRiskRegistry`，拒绝零地址和错误的 EIP-55 校验和。 |
+| 未知地址 | `precheckTransfer` 默认阻断缺少档案的地址，可用 `options.strictUnknown` 调整。                                  |
 
-`options.chainId` 缺省时按已知部署地址（`KNOWN_DEPLOYMENT_CHAIN_IDS`）自动推断；
-**推断不出就直接抛错**，要求调用方显式声明：
+### 自定义部署的 chainId
 
-```ts
-new FidesOriginSDK(customAddresses, provider, { chainId: 11155111 });
-```
-
-## Guard：交易前校验（零 Gas）
-
-### 直连引擎路径（需要 OPERATOR_ROLE）
+自定义部署至少提供 `complianceEngine` 和 `riskRegistry`。省略 `options.chainId` 时，SDK 尝试从已知部署地址推断网络。推断失败会在构造时抛出 `CHAIN_ID_UNKNOWN`。下面的示例适用于 Sepolia 上的自定义部署。
 
 ```ts
-const validation = await sdk.validateTransfer(
-  '0xSender...',
-  '0xRecipient...',
-  1000000000000000000n,
-  '0xTokenAddress...'
-);
+import type { ContractAddresses } from '@fintechguy71/on-chain-sdk';
 
-if (validation.decision === Decision.BLOCK) {
-  console.warn('Transfer blocked:', validation.reason);
-} else if (validation.decision === Decision.FLAG) {
-  console.warn('Transfer flagged for review:', validation.reason);
+export function connectSepolia(customAddresses: ContractAddresses) {
+  return new FidesOriginSDK(customAddresses, provider, { chainId: SEPOLIA_CHAIN_ID });
 }
-
-const canSend = await sdk.wouldTransferSucceed(
-  '0xSender...',
-  '0xRecipient...',
-  1000000000000000000n,
-  '0xTokenAddress...'
-);
 ```
 
-> 引擎的 `validateTransfer` 受调用方限制（`msg.sender == from` 或持有 `OPERATOR_ROLE`，
-> 否则 revert `UnauthorizedCaller(address)`）。SDK 会把它转成 `UnauthorizedCallerError`，
-> 并提示改用下面的免鉴权路径。
+## Guard 交易前校验
 
 ### 免鉴权预检（第三方可用）
 
 ```ts
-const precheck = await sdk.precheckTransfer(from, to, amount, token);
-if (!precheck.wouldSucceed) {
-  console.warn('blocked:', precheck.reason); // BLOCK / HOLD
+export async function precheck(from: string, to: string) {
+  const result = await sdk.precheckTransfer(from, to, amount, token);
+  if (!result.wouldSucceed) {
+    console.warn(Decision[result.decision], result.reason); // BLOCK 或 HOLD
+  }
+  return result;
 }
 ```
 
-`precheckTransfer` 复刻链上引擎的判定逻辑（风险档案 → 制裁/高分 → 收款方黑名单 →
-单笔限额 → 日限额 → 冷却期 HOLD），不评估 PolicyEngine 规则钩子（SDK 无权限调用策略引擎）。
+SDK 根据链上读数检查双方档案、制裁和高分、收款方黑名单、单笔和每日限额及冷却期。它不评估 PolicyEngine 规则钩子（`policyHooksEvaluated` 为 `false`），也无法读取引擎的未知档案开关。预检结果可能与引擎判定不同，`wouldSucceed` 为 `true` 也不能保证实际转账成功。
 
-## 风险画像（gas-free 只读）
+### 直连引擎（调用方受限）
+
+合约要求 `msg.sender == from` 或调用方持有 `OPERATOR_ROLE`。SDK 将第一个参数 `from` 作为合约入参传入，普通 `JsonRpcProvider` 不会据此设置 `eth_call` 的调用方。SDK 将合约的 `UnauthorizedCaller(address)` 错误转为 `UnauthorizedCallerError`。
 
 ```ts
-const profile = await sdk.getRiskProfile('0x...');
-console.log(profile.riskScore, profile.tier, profile.isSanctioned, profile.lastUpdated);
-
-const engineProfile = await sdk.getAddressRisk('0x...'); // 引擎视角（RiskProfile struct）
-const policy = await sdk.getIssuerPolicy('0xToken...'); // 8 字段 IssuerPolicy struct
-const tier = await sdk.getRiskTier('0x...');
-const tags = await sdk.getTags('0x...');
+export async function validateWithEngine(from: string, to: string) {
+  const result = await sdk.validateTransfer(from, to, amount, token);
+  if (result.decision !== Decision.ALLOW) {
+    console.warn(Decision[result.decision], result.reason);
+  }
+  return result;
+}
 ```
 
-> `getRiskProfile` 的字段顺序严格按合约 `RiskRegistry.getRiskProfile`：
-> `(riskScore, tier, tags, lastUpdated, sanctioned)`。
+只需布尔值时可调用 `await sdk.wouldTransferSucceed(from, to, amount, token)`。该方法同样受调用方限制，ALLOW 和 FLAG 返回 `true`，BLOCK 和 HOLD 返回 `false`。
+
+## 风险画像查询
+
+```ts
+export async function readRisk(address: string) {
+  const profile = await sdk.getRiskProfile(address);
+  console.log(profile.riskScore, profile.tier, profile.isSanctioned, profile.lastUpdated);
+  const engineProfile = await sdk.getAddressRisk(address);
+  const policy = await sdk.getIssuerPolicy(token); // 8 字段 IssuerPolicy
+  const tier = await sdk.getRiskTier(address);
+  const tags = await sdk.getTags(address);
+  return { profile, engineProfile, policy, tier, tags };
+}
+```
+
+合约 `RiskRegistry.getRiskProfile` 依次返回 `(riskScore, tier, tags, lastUpdated, sanctioned)`。SDK 将最后一项映射为 `profile.isSanctioned`。该字段仅反映注册表标记，完整的名单判断见下文。
 
 ## 以太坊主网 USDC 和 USDT 发行方限制
 
-0.3.2 的在线验收要求公开风险观测同时返回 `X-FidesOrigin-Read-Only: true` 和 `Cache-Control: no-store`。
+从 0.3.2 起，在线验收要求公开风险观测接口 `/v1/public/risk-observation` 同时返回 `X-FidesOrigin-Read-Only: true` 和包含 `no-store` 的 `Cache-Control`。
 
-SDK 提供发行方限制查询和转账预检。传入以太坊主网代币地址和对应账户的公开证据。调用方可从 `GET /v1/public/intelligence?chain=eip155%3A1&address=...` 获取，直接查询会把地址发送给 FidesOrigin。SDK 对这两个入口只向 Sepolia 节点发送合约和区块读取请求，在本地验证成员证明。
-从 0.3.0 升级时，建议在每次预检前重新获取证据。同根续签可沿用仍有效的旧证明，期限不会延长。换根期间，仅当同一限制可在两版中独立验证时才继续复核。变动、缺失或过期的证据返回 `UNKNOWN`，不能据此授权交易。
+查询参数 `chainId: 1` 和 `token` 指定以太坊主网资产。SDK 的 Provider 仍连接 Sepolia，以读取发行方限制注册表和相关区块。SDK 在本地验证成员证明。
 
+每方传入一个 `IssuerAccount`，包含 `address` 和 `evidence`。可将 `GET https://api.fidesorigin.com/v1/public/intelligence?chain=eip155%3A1&address=<账户地址>` 的完整 JSON 响应用作 `evidence`。此请求会将账户地址发送给 FidesOrigin。已有主网评分时另传 `riskScore`（0–100）。查询 USDT 时将示例中的 `ISSUER_TOKENS.USDC` 换为 `ISSUER_TOKENS.USDT`。
 
 ```ts
-import { ISSUER_TOKENS } from '@fintechguy71/on-chain-sdk';
+import { ISSUER_TOKENS, type IssuerAccount } from '@fintechguy71/on-chain-sdk';
 
-const scope = { chainId: 1, token: ISSUER_TOKENS.USDC } as const;
-const from = { address: sender, evidence: senderEvidence, riskScore: existingMainnetScore };
-const to = { address: recipient, evidence: recipientEvidence };
-const account = await sdk.getIssuerRestriction({ ...scope, ...from });
-const transfer = await sdk.precheckIssuerTransfer({ ...scope, from, to });
+export async function reviewUSDC(from: IssuerAccount, to: IssuerAccount) {
+  const scope = { chainId: 1, token: ISSUER_TOKENS.USDC } as const;
+  const account = await sdk.getIssuerRestriction({ ...from, ...scope });
+  const transfer = await sdk.precheckIssuerTransfer({ ...scope, from, to });
+  return { account, transfer };
+}
 ```
 
 SDK 校验 [Sepolia 注册表](https://sepolia.etherscan.io/address/0x5ad0a4ebfb918a06e9ae2eeb6761aa6872c467a7) 的代码、终局和最新快照，以及证据时效、最后一次限制或解除记录、合约状态和资产证明。同一笔预检的双方使用同一份链上快照。
 
+从 0.3.0 升级时，建议在每次预检前重新获取证据。同根续签可沿用仍有效的旧证明，期限不会延长。换根期间，仅当同一限制可在两版中独立验证时才继续复核。
+
 - 有效命中返回 `ISSUER_RESTRICTED` 和 `REVIEW`，该资产分数下限为 75，保留更高的主网评分。转账预检取双方已知分数的最大值。调用方已有的阻断及隔离决定仍优先。
-- 无法证明命中时返回 `UNKNOWN`，保留输入分值，缺少分值时为 `null`。缺证、解除、换根和过期均不能证明安全。网络或输入不匹配时拒绝请求。
+- 无法证明命中时，账户的 `status` 为 `unknown`，`action` 为 `UNKNOWN`，保留输入分值，缺少分值时为 `null`。缺证、解除、换根和过期均不能证明安全。网络或输入不匹配时拒绝请求。
 - `transactionAuthorized` 恒为 `false`，该复核不改变制裁判定、Sepolia 画像和原有引擎预检。证明根承诺资产、地址和限制事件。证据更新时间及状态明细由公开数据包提供。
 
-安装后执行 `pnpm exec fides-verify-issuer --application`，可使用当前发布的公开事件样本，分别核验两个公共节点上的 SDK 结果和合约 `verify` 返回值。脚本也接受一个已发布的公开清单文件路径，供自动回读指定版本。该脚本只读，无需签名或私钥。
+安装后执行 `pnpm exec fides-verify-issuer --application`，脚本会联网获取公开事件样本，将样本发往两个公共节点，分别核验 SDK 结果和合约 `verify` 返回值，并检查公开风险观测和统计数据。也可用已发布的公开清单文件路径替代 `--application`，仅对指定版本执行样本和链上校验。两种模式都无需签名或私钥。
 
 ## 名单判定与 0.2 迁移
 
 ```ts
-const check = await sdk.getSanctionStatus(address, { proof, expectedRoot });
-console.log(check.status, check.scope, check.reasonCode, check.blockHash);
+export async function checkSanctions(address: string, proof: string[], expectedRoot: string) {
+  const check = await sdk.getSanctionStatus(address, { proof, expectedRoot });
+  console.log(check.status, check.scope, check.reasonCode, check.blockHash);
+  return check;
+}
 ```
 
 | 证据                                                   | 结果                                 |
@@ -163,83 +165,91 @@ console.log(check.status, check.scope, check.reasonCode, check.blockHash);
 - `assessTransferEffect(evidence)` 可检查单笔稳定币转账。回执成功仍需核对返回值、事件及余额变化。HOLD 未移动资金时需复核，只有对应 Transfer、FundsQuarantined 和金库余额变化一致才报告 `escrowed`。
 
 ```ts
-import { checkPilotCall } from '@fintechguy71/on-chain-sdk';
+import {
+  checkPilotCall,
+  type PilotCall,
+  type PilotCallLimits,
+  type PilotInteger,
+} from '@fintechguy71/on-chain-sdk';
 
-const check = checkPilotCall(
-  walletRequest,
-  {
-    chainId: 11155111,
-    verifyingContract: asset,
-    payer,
-    executor,
-    recipient,
-    maxAmount: '100',
-    issuer,
-    issuerEpoch,
-    dataVersion,
-    policyVersion,
-    validAfter,
-    validUntil,
-  },
-  trustedTime
-);
-if (!check.matches) console.warn(check.reasonCode);
+export function reviewPilot(
+  walletRequest: PilotCall,
+  limits: PilotCallLimits,
+  trustedTime: PilotInteger
+) {
+  const check = checkPilotCall(walletRequest, limits, trustedTime);
+  if (!check.matches) console.warn(check.reasonCode);
+  return check;
+}
 ```
 
-已安装后可用 `fides-verify-pilot evidence.json` 复核本地预演 JSON。第二个可选参数为独立快照文件。返回码 0 表示内部一致，1 表示校验失败，2 表示输入或读取错误。
+`limits` 来自钱包独立配置，包含 `chainId`、`verifyingContract`、`payer`、`executor`、`recipient`、`maxAmount`（如 `'100'`）、`issuer`、`issuerEpoch`、`dataVersion`、`policyVersion`、`validAfter` 和 `validUntil`。不要从待检查的请求生成这些限制。
+
+安装后可用 `pnpm exec fides-verify-pilot evidence.json` 复核本地预演 JSON。第二个可选参数为独立快照文件。返回码 0 表示内部一致，1 表示校验失败，2 表示输入或读取错误。
 
 在仓库设置 `FIDES_PILOT_VECTOR` 为合约预演脚本 `apps/contracts/scripts/rehearse-pilot.js` 已生成的 JSON 绝对路径，运行 `pnpm --filter @fintechguy71/on-chain-sdk run test --maxWorkers=2` 和 `pnpm --filter @fintechguy71/on-chain-sdk run check:package`。后者隔离安装压缩包，编译严格类型示例，校验两种模块入口并执行离线 CLI。无需联网查询合约。
 
 ## 隔离（hold）
 
-仓库里真实存在的隔离读取接口（不存在 `getHeldFunds` / `getHoldRecord` / `releaseHold`）：
+用记录 ID 读取 Diamond 引擎的隔离记录。下面获取第一页及首条记录，空列表返回 `record: null`。
 
 ```ts
-const record = await sdk.getQuarantineRecord(quarantineId);
-const total = await sdk.getQuarantineListLength();
-const ids = await sdk.getQuarantineListPaginated(0, 50);
+export async function readQuarantine() {
+  const total = await sdk.getQuarantineListLength();
+  const ids = await sdk.getQuarantineListPaginated(0, 50);
+  const [firstId] = ids;
+  const record = firstId ? await sdk.getQuarantineRecord(firstId) : null;
+  return { total, ids, record };
+}
 ```
 
-> 本包是只读包（不含任何写方法）。释放隔离资金是写操作：
-> 引擎侧 `releaseQuarantine(bytes32)` 需 `OPERATOR_ROLE`，
-> 金库侧 `QuarantineVault.releaseFunds(bytes32)` 需 `RELEASE_ROLE`。
+SDK 不提供释放方法。引擎的 `releaseQuarantine(bytes32)` 需要 `OPERATOR_ROLE`，只更新记录并发出事件。金库放款需另行调用 `QuarantineVault.releaseFunds(bytes32)`，调用方须有 `RELEASE_ROLE`。
 
 ## 转账模拟
 
+从 0.3.2 升级到 0.3.3 后，同一个 SDK 实例可依次模拟多个币种。每次调用都使用本次指定的 `coinAddress`，省略时回到构造参数中的 `compliantStableCoin`。快速开始的地址集已配置 fUSD。自定义部署缺少默认地址时，必须显式传入合规稳定币合约地址。
+
 ```ts
-const sim = await sdk.simulateStableCoinTransfer(from, to, amount);
-console.log(sim.wouldSucceed, sim.outcome, sim.reason);
-// outcome: 'allowed' | 'blocked' | 'held' | 'engine-unavailable'
-// 只有 'allowed' 时 wouldSucceed 才为 true
-console.log(sim.contractWouldSucceed); // 合约原始布尔值（仅供审计对照）
+export async function simulate(from: string, to: string, units: bigint, coinAddress?: string) {
+  const sim = await sdk.simulateStableCoinTransfer(from, to, units, coinAddress);
+  console.log(sim.wouldSucceed, sim.outcome, sim.reason);
+  console.log(sim.contractWouldSucceed); // 合约原始布尔值，供审计对照
+  return sim;
+}
 ```
+
+`outcome` 可为 `allowed`、`blocked`、`held` 或 `engine-unavailable`。只有 `allowed` 对应 `wouldSucceed: true`。旧版合约可能在 HOLD 或跳过引擎检查时返回 `true`，请使用 SDK 推导的结果。模拟无法证明资金已转移。
 
 ## 事件监听
 
+当前 Diamond 的 `postTransferHook` 发出 `TransferRecorded`，没有发出接口声明的 `TransferValidated`。请用 `onTransferRecorded` 监听。回调中的 `success` 来自钩子调用方，不能据此推断合规决策或资金到账。
+
 ```ts
-// Guard 校验结果
-const unsub = sdk.onTransferValidated((asset, from, to, amount, decision, reason) => {
-  console.log(`Transfer ${decision === Decision.ALLOW ? 'allowed' : 'blocked'}: ${reason}`);
-});
+export async function watchEvents() {
+  const network = await provider.getNetwork();
+  if (network.chainId !== BigInt(sdk.chainId)) throw new Error('Unexpected network');
 
-// 风险档案更新（已部署 RiskRegistry 唯一存在的档案事件）
-const unsub2 = sdk.onRiskProfileUpdated((account, riskScore, tier, isSanctioned) => {
-  /* ... */
-});
+  const stopTransfers = sdk.onTransferRecorded((asset, from, to, value, success) => {
+    console.log({ asset, from, to, value, success });
+  });
+  const stopProfiles = sdk.onRiskProfileUpdated((account, riskScore, tier, isSanctioned) => {
+    console.log({ account, riskScore, tier, isSanctioned });
+  });
+  const stopSanctions = sdk.onSanctionAdded((account, reason) => {
+    console.log(account, reason);
+  });
 
-// 新增制裁地址 —— 由 RiskProfileUpdated 派生（已部署注册表没有 SanctionAdded 事件）
-const unsub3 = sdk.onSanctionAdded((account, reason) => {
-  console.log('Sanctioned:', account, reason);
-});
-
-unsub();
-unsub2();
-unsub3();
-// 或全部移除
-sdk.removeAllListeners();
+  return () => {
+    stopTransfers();
+    stopProfiles();
+    stopSanctions();
+  };
+}
 ```
+
+调用 `const stop = await watchEvents()` 开始监听，结束时调用 `stop()`，也可用 `sdk.removeAllListeners()` 清除本实例的全部监听。当前 RiskRegistry 没有独立的 `SanctionAdded` 事件。`onSanctionAdded` 在每次 `RiskProfileUpdated` 标记 `isSanctioned: true` 时触发，同一地址可能重复通知。
 
 ## 注意
 
-- 地址会经 ethers `getAddress` 校验（EIP-55 checksum）。传入地址请用合法大小写或全小写。
-- 所有查询均为 `view` 调用，不消耗 Gas、不产生链上状态变更。
+- 请使用符合 EIP-55 校验和或全小写的完整地址。
+- 通过 RPC 查询、模拟或订阅事件无需支付链上 Gas。节点服务商可能限制请求频率或收取服务费用。用完示例的 Provider 后可调用 `provider.destroy()` 释放资源。

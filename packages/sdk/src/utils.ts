@@ -16,7 +16,8 @@ import { FidesOriginError } from './error';
  *
  * @example
  * ```ts
- * isAddress('0x742d35Cc6634C0532925a3b8D4C9db96590f6C7E', 'ethereum'); // true
+ * import { isAddress } from '@fintechguy71/fidesorigin-sdk';
+ * isAddress('0x1111111111111111111111111111111111111111', 'ethereum'); // true
  * isAddress('invalid', 'ethereum'); // false
  * ```
  */
@@ -111,11 +112,12 @@ export function validateAddress(address: string, chain: Chain): void {
  *
  * @example
  * ```ts
+ * import { formatAddress } from '@fintechguy71/fidesorigin-sdk';
  * formatAddress('0x742d35Cc6634C0532925a3b8D4C9db96590f6C7E');
  * // '0x742d...6C7E'
  *
  * formatAddress('0x742d35Cc6634C0532925a3b8D4C9db96590f6C7E', { prefix: 8, suffix: 8 });
- * // '0x742d35Cc...b96590f6C7E'
+ * // '0x742d35...590f6C7E'
  * ```
  */
 export function formatAddress(

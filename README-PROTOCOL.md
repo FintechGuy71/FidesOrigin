@@ -102,25 +102,21 @@ function execute(Operation calldata op) external onlyOwner {
 ### JavaScript SDK
 
 ```javascript
-const { FidesOriginSDK } = require('./sdk/fides-origin-sdk');
+// 按 packages/on-chain-sdk/README.md 配置 GitHub Packages，使用 Node.js CommonJS。
+// npm install @fintechguy71/on-chain-sdk@0.3.3 ethers@6 --save-exact
+const { FidesOriginSDK, SEPOLIA_ADDRESSES, Decision } = require('@fintechguy71/on-chain-sdk');
+const { JsonRpcProvider } = require('ethers');
 
-const sdk = new FidesOriginSDK(provider, {
-    complianceEngine: '0x...',
-    riskRegistry: '0x...',
-    policyEngine: '0x...'
-}).connect(signer);
-
-// 检查转账合规性
-const result = await sdk.validateTransfer(from, to, amount, asset);
-if (!result.allowed) {
-    console.log('Blocked:', result.reason);
+async function inspectTransfer(rpcUrl, from, to, amount) {
+  const sdk = new FidesOriginSDK(SEPOLIA_ADDRESSES, new JsonRpcProvider(rpcUrl), { chainId: 11155111 });
+  const result = await sdk.precheckTransfer(from, to, amount, SEPOLIA_ADDRESSES.compliantStableCoin);
+  console.log(Decision[result.decision], result.reason, result.policyHooksEvaluated);
+  const risk = await sdk.getRiskProfile(from);
+  console.log(risk.riskScore, risk.tier, risk.isSanctioned);
 }
-
-// 获取地址风险信息
-const risk = await sdk.getAddressRisk(address);
-console.log('Risk Score:', risk.riskScore);
-console.log('Tier:', risk.tier);
 ```
+
+在 Sepolia 上使用只读预检时，金额使用代币最小单位的 `bigint`。预检跳过策略钩子，不能据此授权交易。详见[链上 SDK 安装和迁移指南](./packages/on-chain-sdk/README.md)。
 
 ## 核心合约
 

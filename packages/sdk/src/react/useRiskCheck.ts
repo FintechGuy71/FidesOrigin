@@ -75,16 +75,17 @@ function isSameClientOptions(a: ClientOptions | undefined, b: ClientOptions | un
  *
  * @example
  * ```tsx
- * import { useRiskCheck } from '@fidesorigin/sdk/react';
+ * import type { FidesOriginClient } from '@fintechguy71/fidesorigin-sdk';
+ * import { useRiskCheck } from '@fintechguy71/fidesorigin-sdk/react';
  *
- * function RiskIndicator({ address }: { address: string }) {
+ * function RiskIndicator({ address, client }: { address: string; client: FidesOriginClient }) {
  *   const { data, loading, error, refetch } = useRiskCheck(address, {
- *     client,
+ *     client, chain: 'sepolia', operation: 'screen',
  *     pollInterval: 30000 // Refresh every 30 seconds
  *   });
  *
- *   if (loading) return <Spinner />;
- *   if (error) return <Error message={error.message} />;
+ *   if (loading) return <span>Checking</span>;
+ *   if (error) return <span>{error.message}</span>;
  *   if (!data) return null;
  *
  *   return (
@@ -273,19 +274,22 @@ export function useRiskCheck(
  *
  * @example
  * ```tsx
- * import { useBatchRiskCheck } from '@fidesorigin/sdk/react';
+ * import type { FidesOriginClient } from '@fintechguy71/fidesorigin-sdk';
+ * import { useBatchRiskCheck } from '@fintechguy71/fidesorigin-sdk/react';
  *
- * function RiskList({ addresses }: { addresses: string[] }) {
- *   const { data, loading, error } = useBatchRiskCheck(addresses, { client });
+ * function RiskList({ addresses, client }: { addresses: string[]; client: FidesOriginClient }) {
+ *   const { data, loading, error } = useBatchRiskCheck(addresses, {
+ *     client, chain: 'sepolia', operation: 'screen',
+ *   });
  *
- *   if (loading) return <Spinner />;
- *   if (error) return <Error message={error.message} />;
+ *   if (loading) return <span>Checking</span>;
+ *   if (error) return <span>{error.message}</span>;
  *
  *   return (
  *     <ul>
- *       {data?.results.map(risk => (
- *         <li key={risk.address}>
- *           {risk.address}: {risk.risk.level}
+ *       {data?.results.map((risk, position) => (
+ *         <li key={risk.index ?? position}>
+ *           {risk.address}: {risk.errorCode ?? risk.risk.level}
  *         </li>
  *       ))}
  *     </ul>

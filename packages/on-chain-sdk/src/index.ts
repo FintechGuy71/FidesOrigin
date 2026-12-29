@@ -177,7 +177,6 @@ export class FidesOriginSDK {
   private readonly strictUnknown: boolean;
   private readonly merkleProofProvider?: MerkleProofProvider;
   private engineRegistry?: Contract;
-  private coin?: Contract;
 
   /**
    * @param addresses 合约地址集（至少需 complianceEngine 与 riskRegistry）
@@ -654,7 +653,8 @@ export class FidesOriginSDK {
         'STABLE_COIN_ADDRESS_MISSING'
       );
     }
-    const coin = this.getCoinContract(target);
+    // An override is local to this call, including when simulations run concurrently.
+    const coin = new Contract(requireAddress(target, 'coinAddress'), STABLE_COIN_ABI, this.provider);
     const [contractWouldSucceed, rawDecision, reason]: [boolean, bigint, string] =
       await coin.simulateTransfer(from, to, amount);
     const decision = Number(rawDecision) as Decision;
@@ -770,7 +770,6 @@ export class FidesOriginSDK {
     void this.engine.removeAllListeners();
     void this.registry.removeAllListeners();
     void this.merkleRegistry?.removeAllListeners();
-    void this.coin?.removeAllListeners();
   }
 
   /* ── 内部辅助 ──────────────────────────────────────────────────────────── */
@@ -790,12 +789,6 @@ export class FidesOriginSDK {
     return this.engineRegistry;
   }
 
-  private getCoinContract(address: string): Contract {
-    if (!this.coin) {
-      this.coin = new Contract(address, STABLE_COIN_ABI, this.provider);
-    }
-    return this.coin;
-  }
 }
 
 /* 文档默认地址集（Sepolia）。生产集成应传入自己的地址集。 */

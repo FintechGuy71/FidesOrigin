@@ -34,24 +34,52 @@
 
 ### SDK 认证
 
-```typescript
-import { FidesOriginClient } from '@fidesorigin/sdk';
+按需从 GitHub Packages 安装。使用有读取权限的账号登录，在项目的 `.npmrc` 中设置 `@fintechguy71:registry=https://npm.pkg.github.com`。以下示例使用 Node.js 22 和 TypeScript ESM。REST SDK 需要项目已有 React 18 或 19。
 
-// 只读模式（无需签名器）
-const client = new FidesOriginClient({
-  addresses: contractAddresses,
-  provider: jsonRpcProvider
-});
-
-// 写操作模式（需要签名器）
-const client = new FidesOriginClient({
-  addresses: contractAddresses,
-  provider: jsonRpcProvider,
-  signer: walletSigner  // 必须持有相应角色
-});
+```sh
+pnpm add @fintechguy71/fidesorigin-sdk@0.6.1 --save-exact
+pnpm add @fintechguy71/on-chain-sdk@0.3.3 ethers@6 --save-exact
 ```
 
-> ⚠️ **安全警告**：生产环境中签名器私钥应使用硬件钱包或 KMS 管理，禁止将私钥硬编码在代码中。
+**REST 筛查**使用 `FidesOriginClient`。在服务端设置 `FIDESORIGIN_API_URL` 为服务源地址，客户端会追加 `/api/v1/...`。批量筛查和规则请求需要服务端 HMAC 签名。浏览器通过同源后端代理访问，API 密钥和 HMAC 密钥仅保留在服务端。
+
+```typescript
+import { FidesOriginClient, verifyScreeningDigest } from '@fintechguy71/fidesorigin-sdk';
+
+const client = new FidesOriginClient({
+  baseUrl: process.env.FIDESORIGIN_API_URL,
+  apiKey: process.env.FIDESORIGIN_API_KEY,
+  hmacSecret: process.env.FIDESORIGIN_HMAC_SECRET,
+});
+const address = '0x1111111111111111111111111111111111111111';
+const row = await client.checkAddress(address, { chain: 'ethereum' });
+console.log(row.recordScope, row.issuerScreening?.status, row.screening?.action);
+if (row.errorCode || !row.screening || !verifyScreeningDigest(row.screening)) {
+  console.warn('需要复核', row.errorCode);
+}
+```
+
+以太坊主网未指定资产时检查 USDC 和 USDT 的发行方限制。摘要复算仅检查数据一致性，仍须核对来源、证据时效和策略。保留已有的阻断决定。`transaction_authorized` 始终为 `false`。
+
+**链上只读查询**使用 `FidesOriginSDK` 和 ethers 6 的 provider。在服务端设置 `SEPOLIA_RPC_URL`，指向 Sepolia 节点。自定义部署可通过第三个参数显式指定 `{ chainId }`。
+
+```typescript
+import { FidesOriginSDK, SEPOLIA_ADDRESSES } from '@fintechguy71/on-chain-sdk';
+import { JsonRpcProvider } from 'ethers';
+
+const rpc = process.env.SEPOLIA_RPC_URL;
+if (!rpc) throw new Error('请设置 SEPOLIA_RPC_URL');
+const provider = new JsonRpcProvider(rpc);
+try {
+  const sdk = new FidesOriginSDK(SEPOLIA_ADDRESSES, provider);
+  const status = await sdk.getSanctionStatus('0x1111111111111111111111111111111111111111');
+  console.log(status.status, status.scope, status.reasonCode);
+} finally {
+  provider.destroy();
+}
+```
+
+链上 SDK 只读，不接收签名器。合约写入需另行通过获授权的签名器发起。生产环境中签名器私钥应使用硬件钱包或 KMS 管理，禁止将私钥硬编码在代码中。
 
 ---
 
@@ -71,9 +99,10 @@ const client = new FidesOriginClient({
 
 | 场景 | 建议速率 | 说明 |
 |------|----------|------|
-| `validateTransfer` (模拟查询) | 无限制 | 纯 view 调用，零 Gas，可直接调用 |
-| `getRiskProfile` | 无限制 | 纯 view 调用 |
-| `checkAddress` (SDK API) | 100 次/分钟 | 如对接后端 API，需遵循服务端限流 |
+| `precheckTransfer` | 遵循 RPC 配额 | 第三方只读预检，不执行 PolicyEngine 钩子 |
+| `validateTransfer` | 遵循 RPC 配额 | 引擎要求调用方是付款人或持有 `OPERATOR_ROLE` |
+| `getRiskProfile` | 遵循 RPC 配额 | 只读查询 |
+| `checkAddress` | 遵循 API 配额 | 遇到限流时降低请求频率 |
 | WebSocket 连接 | 1 连接/客户端 | 每个客户端保持单一长连接 |
 
 ### 错误码说明
@@ -101,14 +130,16 @@ const client = new FidesOriginClient({
 
 #### SDK 错误码
 
-| 错误码 | HTTP 状态 | 说明 | 处理建议 |
-|--------|----------|------|----------|
-| `FidesOriginError.NetworkError` | — | RPC 连接失败 | 检查网络配置，切换备用 RPC |
-| `FidesOriginError.ContractNotFound` | — | 合约地址未部署或错误 | 核对 `addresses` 配置与网络 |
-| `FidesOriginError.InsufficientRole` | — | 签名器缺少所需角色 | 确认签名地址已被授权 |
-| `FidesOriginError.RateLimited` | 429 | 后端 API 限流 | 降低请求频率，实现指数退避重试 |
-| `FidesOriginError.InvalidParameter` | 400 | 参数格式错误 | 检查地址格式、金额是否为 BigNumber |
-| `FidesOriginError.WebSocketDisconnected` | — | WebSocket 连接断开 | 实现自动重连机制 |
+REST 客户端抛出的 `FidesOriginError` 提供 `code`、`status` 和可选的 `requestId`。批量请求成功时，每行依然可能包含错误。
+
+| SDK | 错误码或异常类 | 处理建议 |
+|-----|---------------|----------|
+| REST | `NETWORK_ERROR`、`TIMEOUT`、`RATE_LIMITED` | 核对网络、超时与请求配额 |
+| REST | `INVALID_ADDRESS`、`INVALID_CHAIN_ID`、`BAD_REQUEST` | 检查地址、链和筛查范围 |
+| REST | `UNAUTHORIZED`、`FORBIDDEN` | 核对服务端认证、签名和权限 |
+| 链上 | `ChainMismatchError` | 核对部署地址、预期链与 RPC 网络 |
+| 链上 | `UnauthorizedCallerError` | 无权限直连引擎时可用 `precheckTransfer` 做有限预检 |
+| 链上 | `SanctionStatusUnknownError` | 证据不足，改用 `getSanctionStatus` 查看原因并复核 |
 
 #### 决策码 (Decision Enum)
 
@@ -117,7 +148,7 @@ const client = new FidesOriginClient({
 | 0 | `ALLOW` | 允许 | 交易正常执行 |
 | 1 | `BLOCK` | 拦截 | 交易 revert，资金不转移 |
 | 2 | `FLAG` | 标记 | 交易允许执行，但记录标记事件 |
-| 3 | `HOLD` | 冻结 | 资金转入合约冻结，等待人工审核 |
+| 3 | `HOLD` | 暂缓 | 等待复核，资金是否已隔离需另核对事件和余额 |
 
 #### 风险等级 (RiskTier Enum)
 
@@ -127,6 +158,7 @@ const client = new FidesOriginClient({
 | 1 | `LOW` | 低风险 |
 | 2 | `MEDIUM` | 中风险 |
 | 3 | `HIGH` | 高风险 |
+| 4 | `CRITICAL` | 极高风险 |
 
 ---
 
@@ -154,7 +186,7 @@ const client = new FidesOriginClient({
 获取地址完整风险档案。
 
 #### `getRiskTier(address account) → RiskTier`
-获取地址风险等级 (0=UNKNOWN, 1=LOW, 2=MEDIUM, 3=HIGH)。
+获取地址风险等级 (0=UNKNOWN, 1=LOW, 2=MEDIUM, 3=HIGH, 4=CRITICAL)。
 
 #### `isSanctioned(address account) → bool`
 快速检查地址是否在制裁名单。
@@ -272,52 +304,48 @@ struct IssuerPolicy {
 
 ## SDK API
 
-### `FidesOriginClient`
+### REST 客户端 `FidesOriginClient`
 
-#### Constructor
-```typescript
-new FidesOriginClient({
-  addresses: ContractAddresses,
-  provider: Provider,
-  signer?: Signer
-})
-```
+| 方法 | 返回值 | 说明 |
+|------|--------|------|
+| `checkAddress(address, options)` | `Promise<AddressRisk>` | 用 `chain` 指定链，读取 `risk`、`screening`、`issuerScreening` 和 `errorCode` |
+| `checkBatchAddresses({ addresses, chain })` | `Promise<BatchRiskCheckResponse>` | 按 `index` 逐行检查 `recordScope`、`evaluationStatus` 和错误，重复地址按输入次数保留 |
+| `checkRisk({ address, chainId })` | `Promise<RiskCheckResult>` | 保留 `record_scope`、`issuer_screening` 等原始字段名 |
+| `batchCheckRisk({ addresses, chainId })` | `Promise<BatchRiskCheckResult>` | 使用 `evaluation_status`、`error_code` 和校验后重算的 `summary` |
 
-#### Methods
+转账筛查指定链、`operation: 'transfer'` 和 `asset`（合约地址或 `'native'`）。批量中 `invalid`、`unavailable` 行的零分为占位值。详见 [REST SDK API](../../../packages/sdk/API.md)。
 
-| 方法 | 签名 | 说明 |
-|------|------|------|
-| `getRiskProfile` | `(address) => Promise<RiskProfile>` | 获取风险档案 |
-| `isSanctioned` | `(address) => Promise<boolean>` | 是否制裁 |
-| `getRiskTier` | `(address) => Promise<RiskTier>` | 风险等级 |
-| `getRiskScore` | `(address) => Promise<number>` | 风险评分 |
-| `hasTag` | `(address, tag) => Promise<boolean>` | 是否有标签 |
-| `validateTransfer` | `(from, to, amount, asset) => Promise<TransferValidationResult>` | 模拟转账 |
-| `wouldTransferSucceed` | `(from, to, amount, asset) => Promise<boolean>` | 快速判断 |
-| `simulateOperation` | `(owner, op, wallet) => Promise<OperationSimulationResult>` | 模拟操作 |
-| `getIssuerPolicy` | `(issuer) => Promise<IssuerPolicy>` | 获取策略 |
-| `getDailySpent` | `(account, asset) => Promise<bigint>` | 日累计金额 |
-| `getContractRisk` | `(addr) => Promise<{verified, riskScore, contractType}>` | 合约风险 |
-| `getStableCoinContract` | `(address) => Contract` | 获取稳定币实例 |
-| `simulateStableCoinTransfer` | `(coin, from, to, amount) => Promise<...>` | 模拟稳定币转账 |
-| `getWalletContract` | `(address) => Contract` | 获取钱包实例 |
+### 链上客户端 `FidesOriginSDK`
+
+| 方法 | 返回值 | 说明 |
+|------|--------|------|
+| `getRiskProfile(address)` | `Promise<RiskProfile>` | 读取 `riskScore`、`tier`、`tags`、`lastUpdated` 和 `isSanctioned` |
+| `getRiskTier(address)`、`getTags(address)` | `Promise<RiskTier>`、`Promise<string[]>` | 查询风险等级或标签 |
+| `getSanctionStatus(address, options?)` | `Promise<SanctionCheck>` | 区分 `sanctioned`、`clear` 和 `unknown`，检查证据覆盖范围 |
+| `isSanctioned(address, options?)` | `Promise<boolean>` | 状态为 `unknown` 时抛出异常 |
+| `precheckTransfer(from, to, amount, token)` | `Promise<TransferPrecheck>` | 第三方预检，默认阻断未知档案 |
+| `validateTransfer(from, to, amount, token)` | `Promise<TransferValidation>` | 受权限限制，返回 `decision` 和 `reason` |
+| `wouldTransferSucceed(from, to, amount, token)` | `Promise<boolean>` | 使用 `validateTransfer`，仅 ALLOW 和 FLAG 返回真 |
+| `getIssuerPolicy(issuer)` | `Promise<IssuerPolicy>` | 读取发行方策略 |
+| `simulateStableCoinTransfer(from, to, amount, coinAddress?)` | `Promise<TransferSimulation>` | 使用最小单位 `bigint`，检查 `outcome` 和 `wouldSucceed` |
+| `getIssuerRestriction(query)`、`precheckIssuerTransfer(query)` | `Promise<IssuerRestriction>`、`Promise<IssuerTransferPrecheck>` | 以太坊主网 USDC/USDT 发行方限制复核，`transactionAuthorized` 恒为 `false` |
+
+更多示例见[链上 SDK 指南](../../../packages/on-chain-sdk/README.md)。
 
 ---
 
 ## 事件参考
 
 ### ComplianceEngine
-- `TransferValidated(asset, from, to, amount, decision, reason)`
-- `TransferRecorded(asset, from, to, amount, success)`
-- `FundsHeld(account, asset, amount, reason)`
-- `FundsReleased(account, asset, amount)`
+- `TransferRecorded(asset, from, to, amount, success)` 可通过 SDK 的 `onTransferRecorded` 监听。`success` 描述底层转账结果。当前 Sepolia 部署未发出 `TransferValidated`。
+- `QuarantineReleased(quarantineId, operator, timestamp)`
 
 ### RiskRegistry
 - `RiskProfileUpdated(account, riskScore, tier, isSanctioned)`
-- `SanctionAdded(account, reason)`
-- `SanctionRemoved(account)`
+- SDK 的 `onSanctionAdded` 从 `RiskProfileUpdated` 中筛选制裁标志为真的记录。当前 Sepolia 注册表未发出独立的 `SanctionAdded` 事件。
+- `RiskProfileRemoved(account, riskScore, tier, wasSanctioned, timestamp)`
 - `AddressTagged(account, tag)`
-- `ContractRegistered(contractAddr, contractType, verified)`
+- `AddressUntagged(account, tag)`
 
 ### PolicyEngine
 - `PolicyEvaluated(operator, from, to, amount, decision, reason)`

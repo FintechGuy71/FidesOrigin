@@ -83,7 +83,7 @@ export default function ContentDocsTW() {
           <span>Shell</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk@0.6.1 --save-exact</code></pre>
       </div>
 
       <h3>3. Solidity 整合</h3>

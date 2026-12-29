@@ -27,8 +27,11 @@
       "@/*": [
         "./*"
       ],
-      "@fidesorigin/sdk": [
+      "@fintechguy71/fidesorigin-sdk": [
         "./packages/sdk/src/index.ts"
+      ],
+      "@fintechguy71/fidesorigin-sdk/react": [
+        "./packages/sdk/src/react/index.ts"
       ]
     }
   },

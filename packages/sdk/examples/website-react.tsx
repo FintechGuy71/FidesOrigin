@@ -1,4 +1,4 @@
-import { useRiskCheck } from '../src/react/index';
+import { useRiskCheck } from '@fintechguy71/fidesorigin-sdk/react';
 
 type RiskBadgeLabels = {
   checking: string;

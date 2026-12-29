@@ -70,10 +70,12 @@ export function getClientCacheSize(): number {
  * 
  * @example
  * ```typescript
- * import { checkAddress } from '@fidesorigin/sdk';
- * 
- * const risk = await checkAddress('0x123...', 'YOUR_API_KEY');
- * console.log(risk.risk.level); // 'low', 'medium', 'high', 'critical'
+ * import { checkAddress } from '@fintechguy71/fidesorigin-sdk';
+ *
+ * async function screen(address: string, baseUrl: string, apiKey: string) {
+ *   const row = await checkAddress(address, apiKey, { baseUrl, chain: 'sepolia' });
+ *   console.log(row.risk.level, row.screening?.action, row.errorCode);
+ * }
  * ```
  */
 export async function checkAddress(
@@ -94,12 +96,14 @@ export async function checkAddress(
  * 
  * @example
  * ```typescript
- * import { checkBatchAddresses } from '@fidesorigin/sdk';
- * 
- * const result = await checkBatchAddresses(
- *   ['0x123...', '0x456...'],
- *   'YOUR_API_KEY'
- * );
+ * import { checkBatchAddresses } from '@fintechguy71/fidesorigin-sdk';
+ *
+ * async function screenBatch(addresses: string[], baseUrl: string, apiKey: string, hmacSecret: string) {
+ *   const result = await checkBatchAddresses(addresses, apiKey, {
+ *     baseUrl, hmacSecret, chain: 'sepolia', operation: 'screen',
+ *   });
+ *   for (const row of result.results) console.log(row.index, row.evaluationStatus, row.errorCode);
+ * }
  * ```
  */
 export async function checkBatchAddresses(
@@ -121,11 +125,10 @@ export async function checkBatchAddresses(
  * 
  * @example
  * ```typescript
- * import { isRisky, checkAddress } from '@fidesorigin/sdk';
- * 
- * const risk = await checkAddress('0x123...', 'YOUR_API_KEY');
- * if (isRisky(risk.risk.level, 'medium')) {
- *   console.log('Address is risky!');
+ * import { isRisky, type AddressRisk } from '@fintechguy71/fidesorigin-sdk';
+ *
+ * function showRisk(row: AddressRisk) {
+ *   if (isRisky(row.risk.level, 'medium')) console.log('Review required');
  * }
  * ```
  */
@@ -212,7 +215,8 @@ export function getRiskLabel(riskLevel: RiskLevel): string {
  * 
  * @example
  * ```typescript
- * const riskyAddresses = filterByRiskLevel(results, 'high');
+ * import { filterByRiskLevel, type AddressRisk } from '@fintechguy71/fidesorigin-sdk';
+ * const flagged = (rows: AddressRisk[]) => filterByRiskLevel(rows, 'high');
  * ```
  */
 export function filterByRiskLevel(

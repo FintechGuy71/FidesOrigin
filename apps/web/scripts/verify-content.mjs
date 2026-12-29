@@ -257,6 +257,10 @@ const guardTargetBoundaries = {
 for (const locale of ['en', 'cn', 'tw', 'jp']) {
   const docs = fs.readFileSync(path.join(root, `components/legacy/pages/docs.${locale}.tsx`), 'utf8');
   const sdk = fs.readFileSync(path.join(root, `components/legacy/pages/docs-sdk.${locale}.tsx`), 'utf8');
+  for (const [page, source, pkg] of [['docs', docs, restPackage], ['sdk', sdk, restPackage], ['sdk', sdk, onchainPackage]]) {
+    const install = `npm install ${pkg.name}@${pkg.version}${pkg === onchainPackage ? ' ethers@6' : ''} --save-exact`;
+    if (!source.includes(`<code>${install}</code>`)) failures.push(`${page} ${locale}: expected ${install}`);
+  }
   const api = fs.readFileSync(path.join(root, `components/legacy/pages/docs-api.${locale}.tsx`), 'utf8');
   if (!docs.includes('constructor(address engine) CompliantStableCoin("MyToken", "MTK", engine)') || !docs.includes('import "./CompliantStableCoin.sol";')) failures.push(`docs ${locale}: constructor or local source import is not aligned`);
   if (!sdk.includes('CompliantStableCoin("MyStableCoin", "MSC", engine)') || !sdk.includes('import "./CompliantStableCoin.sol";')) failures.push(`SDK ${locale}: source-aligned inheritance example missing`);

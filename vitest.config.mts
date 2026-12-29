@@ -41,7 +41,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': resolve(__dirname, './apps/web'),
-      '@fidesorigin/sdk': resolve(__dirname, './packages/sdk/src'),
+      '@fintechguy71/fidesorigin-sdk/react': resolve(__dirname, './packages/sdk/src/react/index.ts'),
+      '@fintechguy71/fidesorigin-sdk': resolve(__dirname, './packages/sdk/src/index.ts'),
       react: resolve(__dirname, './node_modules/.pnpm/react@19.2.3/node_modules/react'),
       'react-dom': resolve(__dirname, './node_modules/.pnpm/react-dom@19.2.3_react@19.2.3/node_modules/react-dom'),
     },
