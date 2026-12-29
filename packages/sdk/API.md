@@ -156,7 +156,7 @@ console.log(page.total, inactive.length);
 
 ### Rule Templates
 
-Templates produce `CreateRuleRequest` objects locally. Rule writes require a separate server client with an administrator Bearer JWT in `headers.Authorization` and HMAC signing. Use `admin.createRule(request)` only when you intend to persist a rule.
+Templates produce `CreateRuleRequest` objects locally. For writes, connect a trusted server directly to the backend with an administrator Bearer JWT and HMAC signing. A gateway API key alone does not establish this administrator session. Only call `admin.createRule(request)` when you intend to persist a rule.
 
 ```typescript
 import { RuleTemplates } from '@fintechguy71/fidesorigin-sdk';

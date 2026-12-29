@@ -4,43 +4,11 @@
 
 ### 1. 稳定币发行方集成
 
-```solidity
-import "@fidesorigin/contracts/interfaces/IAssetCompliance.sol";
-
-contract MyStableCoin is ERC20 {
-    IAssetCompliance public complianceEngine;
-    
-    constructor(address _complianceEngine) {
-        complianceEngine = IAssetCompliance(_complianceEngine);
-    }
-    
-    function _update(address from, address to, uint256 amount) internal override {
-        if (from != address(0) && to != address(0)) {
-            complianceEngine.preTransferHook(from, to, amount);
-        }
-        super._update(from, to, amount);
-    }
-}
-```
+请在合约项目中使用完整的 [CompliantStableCoin](../../contracts/contracts/examples/CompliantStableCoin.sol) 示例，构造参数按名称、符号和合规引擎地址传入。该实现覆盖转账前后检查、策略限制和隔离结果。SDK 调用只负责读取和预检。
 
 ### 2. 钱包运营方集成
 
-```solidity
-import "@fidesorigin/contracts/interfaces/IWalletCompliance.sol";
-
-contract MyWallet {
-    IWalletCompliance public complianceEngine;
-    
-    modifier compliant(IWalletCompliance.Operation calldata op) {
-        complianceEngine.preExecutionHook(msg.sender, op);
-        _;
-    }
-    
-    function execute(IWalletCompliance.Operation calldata op) external compliant(op) {
-        // ... 执行逻辑
-    }
-}
-```
+参见 [CompliantSmartWallet](../../contracts/contracts/examples/CompliantSmartWallet.sol) 和 [CompliantSmartWalletBase](../../contracts/contracts/examples/CompliantSmartWalletBase.sol)。构造时按顺序提供所有者、合规引擎、FidesCompliance、操作员和隔离金库地址。签名执行与 SDK 查询属于不同操作。
 
 ### 3. TypeScript SDK 集成
 
@@ -109,16 +77,19 @@ await policyEngine.setIssuerPolicy(stableCoinAddress, {
   blockMixer: true,
   requireDestinationKYC: false,
   cooldownPeriod: 0,
+  blockedTokens: [],
 });
 ```
 
 ### Step 4: 预设风险地址
 ```javascript
-await riskOracle.batchUpdateRiskProfiles(
+// 自有测试部署。合约实例连接获授 ORACLE_ROLE 的签名者。
+await riskRegistry.batchUpdateRiskProfiles(
   [sanctionedAddress1, sanctionedAddress2],
-  [100, 100],        // risk score
-  [3, 3],            // HIGH tier
-  [true, true]       // sanctioned
+  [100, 100],
+  [4, 4],            // CRITICAL
+  [true, true],
+  [[], []]           // 每个地址对应一组 bytes32 标签
 );
 ```
 
@@ -156,22 +127,15 @@ try {
 
 测试网链 ID 为 `11155111`，已部署合约可从 SDK 的 `SEPOLIA_ADDRESSES` 获取。只读示例无需测试币。
 
-获取测试币:
-```
-1. Sepolia ETH: https://sepoliafaucet.com
-2. 通过 FidesOrigin 水龙头获取 TestUSD
-```
-
 ## 常见问题
 
 **Q: 合规检查增加多少 Gas?**
-A: 单次 `validateTransfer` 约 15k-25k Gas。建议对高频小额场景启用 "快速路径" (仅查制裁名单, ~5k Gas)。
+
+合约内执行检查会产生费用。用目标网络和实际调用参数估算，SDK 的只读预检不会提交交易。
 
 **Q: 如何更新制裁名单?**
-A: 通过 RiskOracle 的 `batchUpdateRiskProfiles` 或 `emergencySanction` (紧急模式)。
+A: 自有部署可通过具备 `ORACLE_ROLE` 的授权账户调用 [RiskRegistry](../../contracts/contracts/RiskRegistry.sol) 的 `batchUpdateRiskProfiles`。公开名单由现有发布流程维护。
 
 **Q: 支持哪些链?**
-A: Ethereum, Polygon, Arbitrum, Optimism, Base, BNB Chain。所有 EVM 兼容链均可部署。
 
-**Q: 能否完全绕过合规?**
-A: 不能。合规检查嵌入在 `_update` 和 `execute` 的核心路径中。只有合约 owner 能临时 `toggleCompliance(false)`。
+示例使用 Sepolia 的已部署合约。主网发行方限制仅覆盖特定资产和地址证据，其他部署请独立核对链 ID、地址、代码和权限。

@@ -1,13 +1,8 @@
 # FidesOrigin - API 参考
 
-## 合约地址 (主网)
+## 网络与合约
 
-| 合约 | 地址 | 版本 |
-|------|------|------|
-| ComplianceEngine | `TBD` | v1.0 |
-| RiskRegistry | `TBD` | v1.0 |
-| PolicyEngine | `TBD` | v1.0 |
-| RiskOracle | `TBD` | v1.0 |
+链上 SDK 通过 [Sepolia 配置](../../../packages/config/deployments.json) 读取合约。以太坊主网发行方限制证据使用独立的查询接口，请勿将 Sepolia 的合约地址用于主网。
 
 ## 合约地址 (Sepolia 测试网)
 
@@ -41,7 +36,7 @@ pnpm add @fintechguy71/fidesorigin-sdk@0.6.1 --save-exact
 pnpm add @fintechguy71/on-chain-sdk@0.3.3 ethers@6 --save-exact
 ```
 
-**REST 筛查**使用 `FidesOriginClient`。在服务端设置 `FIDESORIGIN_API_URL` 为服务源地址，客户端会追加 `/api/v1/...`。批量筛查和规则请求需要服务端 HMAC 签名。浏览器通过同源后端代理访问，API 密钥和 HMAC 密钥仅保留在服务端。
+**REST 筛查**使用 `FidesOriginClient`。在服务端设置 `FIDESORIGIN_API_URL` 为服务源地址，客户端会追加 `/api/v1/...`。直连后端时，批量筛查和规则请求需要服务端 HMAC 签名。通过公开网关读取规则时可使用读取密钥。写入规则应由受信任的服务端直连后端，携带管理员 Bearer JWT 并签名。仅有网关管理密钥无法建立后端管理员会话。浏览器通过同源后端代理访问，密钥仅保留在服务端。
 
 ```typescript
 import { FidesOriginClient, verifyScreeningDigest } from '@fintechguy71/fidesorigin-sdk';
@@ -164,42 +159,9 @@ REST 客户端抛出的 `FidesOriginError` 提供 `code`、`status` 和可选的
 
 ## ComplianceEngine API
 
-### View Functions
+调用 [AssetComplianceFacet](../../contracts/contracts/facets/AssetComplianceFacet.sol) 的 `validateTransfer(from, to, amount, assetContract)` 时，调用者须为付款人或具备 `OPERATOR_ROLE`。金额以资产最小单位表示，返回 `Decision` 与原因。第三方通过 SDK 使用 `precheckTransfer`，参见[链上客户端](#链上客户端-fidesoriginsdk)。
 
-#### `validateTransfer(address from, address to, uint256 amount, address assetContract) → (Decision, string)`
-模拟评估一笔转账的合规性。无 Gas 消耗。
-
-**参数**:
-- `from`: 发送方地址
-- `to`: 接收方地址
-- `amount`: 转账金额 (wei/最小单位)
-- `assetContract`: 资产合约地址
-
-**返回**:
-- `Decision`: 0=ALLOW, 1=BLOCK, 2=FLAG, 3=HOLD
-- `reason`: 决策原因描述
-
-#### `preTransferHook(address from, address to, uint256 amount)`
-转账前钩子。如果决策为 BLOCK，交易会 revert。
-
-#### `getAddressRisk(address account) → RiskProfile`
-获取地址完整风险档案。
-
-#### `getRiskTier(address account) → RiskTier`
-获取地址风险等级 (0=UNKNOWN, 1=LOW, 2=MEDIUM, 3=HIGH, 4=CRITICAL)。
-
-#### `isSanctioned(address account) → bool`
-快速检查地址是否在制裁名单。
-
-### Write Functions
-
-#### `holdFunds(address account, address asset, uint256 amount, string reason)`
-冻结指定账户的资产。仅 ADMIN_ROLE 可调用。
-
-#### `releaseHold(address account, address asset)`
-解除冻结。仅 ADMIN_ROLE 可调用。
-
----
+接入资产的前置、后置钩子及隔离处理见 [CompliantStableCoin](../../contracts/contracts/examples/CompliantStableCoin.sol)。请依据目标部署的 ABI 和授权范围调用。
 
 ## RiskRegistry API
 
@@ -208,32 +170,15 @@ REST 客户端抛出的 `FidesOriginError` 提供 `code`、`status` 和可选的
 #### `updateRiskProfile(address account, uint8 riskScore, RiskTier tier, bytes32[] tags, bool sanctionedStatus)`
 更新单个地址风险档案。仅 ORACLE_ROLE 可调用。
 
-#### `batchUpdateRiskProfiles(address[] accounts, uint8[] riskScores, RiskTier[] tiers, bool[] isSanctionedList)`
-批量更新，最多 100 个地址。仅 ORACLE_ROLE 可调用。
+#### `batchUpdateRiskProfiles(address[] addrs, uint8[] riskScores, RiskTier[] tiers, bool[] sanctioned, bytes32[][] tags)`
 
-#### `emergencySanction(address[] accounts, string reason)`
-紧急添加制裁。仅 ADMIN_ROLE 可调用。
-
-#### `removeSanction(address account)`
-移除制裁。仅 ADMIN_ROLE 可调用。
-
-#### `addTag(address account, bytes32 tag)` / `removeTag(address account, bytes32 tag)`
-添加/移除实体标签。仅 OPERATOR_ROLE 可调用。
-
-#### `registerContract(address contractAddr, bytes32 contractType, bool verified, uint8 riskScore)`
-注册合约风险信息。仅 OPERATOR_ROLE 可调用。
+每个数组长度必须一致，最多 100 个地址。需要 `ORACLE_ROLE`。参见 [RiskRegistry](../../contracts/contracts/RiskRegistry.sol) 和[五参数示例](./INTEGRATION_GUIDE.md#step-4-预设风险地址)。
 
 ### View Functions
 
-#### `getRiskProfile(address) → RiskProfile`
-#### `getRiskTier(address) → RiskTier`
-#### `getRiskScore(address) → uint8`
-#### `isSanctioned(address) → bool`
-#### `hasTag(address, bytes32) → bool`
-#### `getTags(address) → bytes32[]`
-#### `getContractRisk(address) → (bool, uint8, bytes32)`
-
----
+- `getRiskProfile(address)` 依次返回分数、风险等级、标签、最后更新时间和制裁标志。
+- 单项查询包括 `getRiskTier(address)`、`getRiskScore(address)`、`isSanctioned(address)`、`getTags(address)`。
+- 单独读取注册表的布尔标志不能替代 SDK 的分范围名单判定。
 
 ## PolicyEngine API
 
@@ -252,6 +197,7 @@ struct IssuerPolicy {
     bool blockMixer;            // 是否阻止混币器
     bool requireDestinationKYC; // 是否要求收款方KYC
     uint256 cooldownPeriod;     // 冷却期(秒)
+    address[] blockedTokens;    // 禁用代币
 }
 ```
 
@@ -263,44 +209,11 @@ struct IssuerPolicy {
 
 ### View Functions
 
-#### `evaluateTransfer(address from, address to, uint256 amount, address operator) → (Decision, string)`
-评估转账 (被 ComplianceEngine 内部调用)。
-
-#### `evaluateOperation(address walletOwner, Operation op, address wallet) → (Decision, string)`
-评估钱包操作。
-
-#### `analyzeOperationRisk(Operation op) → (uint8 riskScore, RiskTier tier, string riskFactors)`
-分析操作风险特征。
-
----
+[PolicyEngine](../../contracts/contracts/PolicyEngine.sol) 的部分检查要求调用方具备 `COMPLIANCE_ENGINE_ROLE`。SDK 的第三方预检不执行这些受限策略钩子。
 
 ## RiskOracle API
 
-### Write Functions
-
-#### `requestRiskUpdate(string source, bytes encryptedSecretsUrls, uint8 donHostedSecretsSlotID, uint64 donHostedSecretsVersion, string[] args) → bytes32 requestId`
-发起 Chainlink Functions 风险数据请求。仅 OPERATOR_ROLE。
-
-#### `updateRiskProfile(address account, uint256 score, uint8 tier, bytes32[] tags, bool isSanctioned)`
-直接更新风险档案 (无需 Chainlink)。仅 OPERATOR_ROLE。
-
-#### `batchUpdateRiskProfiles(address[] accounts, uint256[] scores, uint8[] tiers, bool[] isSanctioned)`
-批量直接更新。
-
-#### `queueRiskUpdate(address account, uint256 score, uint8 tier, bool isSanctioned)`
-将更新加入队列。
-
-#### `executeQueuedUpdates()`
-执行队列中的批量更新。
-
-### View Functions
-
-#### `getRequestInfo(bytes32 requestId) → RequestInfo`
-#### `getAllRequestIds() → bytes32[]`
-#### `getPendingQueueLength() → uint256`
-#### `isRequestFulfilled(bytes32 requestId) → bool`
-
----
+[RiskOracle](../../contracts/contracts/RiskOracle.sol) 负责风险更新请求。不要将其当作批量写入注册表的入口。向自有部署写入档案时使用 [RiskRegistry API](#riskregistry-api)，SDK 读取结果不会发起写入。
 
 ## SDK API
 
@@ -344,14 +257,5 @@ struct IssuerPolicy {
 - `RiskProfileUpdated(account, riskScore, tier, isSanctioned)`
 - SDK 的 `onSanctionAdded` 从 `RiskProfileUpdated` 中筛选制裁标志为真的记录。当前 Sepolia 注册表未发出独立的 `SanctionAdded` 事件。
 - `RiskProfileRemoved(account, riskScore, tier, wasSanctioned, timestamp)`
-- `AddressTagged(account, tag)`
-- `AddressUntagged(account, tag)`
 
-### PolicyEngine
-- `PolicyEvaluated(operator, from, to, amount, decision, reason)`
-- `IssuerPolicySet(issuer, policy)`
-
-### RiskOracle
-- `RiskUpdateRequested(requestId, requestType, requester, source)`
-- `RiskUpdateFulfilled(requestId, success, processedAt)`
-- `RiskProfileUpdated(requestId, account, score, tier, isSanctioned)`
+其他事件以目标部署的 [RiskRegistry](../../contracts/contracts/RiskRegistry.sol)、[PolicyEngine](../../contracts/contracts/PolicyEngine.sol) 和 [RiskOracle](../../contracts/contracts/RiskOracle.sol) ABI 为准。

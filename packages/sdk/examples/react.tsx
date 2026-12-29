@@ -121,7 +121,7 @@ export function ExampleApp() {
   return (
     <FidesOriginProvider>
       <h1>Sepolia address screening</h1>
-      <p>These are read-only checks. Even an allow recommendation grants no transaction permission.</p>
+      <p>The server may record screening requests. An allow recommendation grants no transaction permission.</p>
       <h2>Single address</h2>
       <RiskBadge address={addresses[0]} showDetails />
       <h2>Batch check</h2>

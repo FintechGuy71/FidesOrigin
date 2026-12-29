@@ -142,14 +142,19 @@ function validateSubscriptionEvents(eventTypes: WebSocketEventType[]): void {
  * Supply a verified self-hosted backend URL instead of a retired public hostname.
  * @example
  * ```ts
- * import { FidesOriginWebSocket } from '@fintechguy71/fidesorigin-sdk';
+ * import type { FidesOriginClient } from '@fintechguy71/fidesorigin-sdk';
  *
  * // Server only. Use the streaming endpoint of your self-hosted backend.
- * async function monitor(url: string, apiKey: string) {
- *   const ws = new FidesOriginWebSocket({ url, apiKey, subscriptions: ['risk_alert'] });
+ * async function monitor(client: FidesOriginClient, address: string) {
+ *   const ws = client.createWebSocket({ addresses: [address], subscriptions: ['risk_alert'] });
  *   ws.on('risk_alert', event => console.log(event.type));
- *   await ws.connect();
- *   return () => ws.disconnect();
+ *   try {
+ *     await ws.connect();
+ *     return () => ws.disconnect();
+ *   } catch (error) {
+ *     ws.disconnect();
+ *     throw error;
+ *   }
  * }
  * ```
  */

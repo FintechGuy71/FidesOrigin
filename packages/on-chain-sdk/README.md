@@ -218,7 +218,7 @@ export async function simulate(from: string, to: string, units: bigint, coinAddr
 }
 ```
 
-`outcome` 可为 `allowed`、`blocked`、`held` 或 `engine-unavailable`。只有 `allowed` 对应 `wouldSucceed: true`。旧版合约可能在 HOLD 或跳过引擎检查时返回 `true`，请使用 SDK 推导的结果。模拟无法证明资金已转移。
+`outcome` 可为 `allowed`、`blocked`、`held` 或 `engine-unavailable`。只有 `allowed` 对应 `wouldSucceed: true`。旧版合约可能在 HOLD 或跳过引擎检查时返回 `true`，请使用 SDK 推导的结果。无法识别的决策或本应放行却返回 `false` 的矛盾响应会抛出 `INVALID_SIMULATION_RESULT`，调用方应停止并复核。模拟无法证明资金已转移。
 
 ## 事件监听
 

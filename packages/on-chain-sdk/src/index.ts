@@ -98,6 +98,9 @@ const UNAUTHORIZED_CALLER_SELECTOR = id('UnauthorizedCaller(address)').slice(0, 
  *  - ALLOW / FLAG       → allowed
  */
 export function deriveSimulationOutcome(decision: Decision, reason: string): SimulationOutcome {
+  if (![Decision.ALLOW, Decision.FLAG, Decision.HOLD, Decision.BLOCK].includes(decision)) {
+    throw new FidesOriginError('Unknown stablecoin simulation decision', 'INVALID_SIMULATION_RESULT');
+  }
   if (reason === ENGINE_CHECK_SKIPPED_REASON) return 'engine-unavailable';
   if (decision === Decision.BLOCK) return 'blocked';
   if (decision === Decision.HOLD) return 'held';
@@ -659,6 +662,9 @@ export class FidesOriginSDK {
       await coin.simulateTransfer(from, to, amount);
     const decision = Number(rawDecision) as Decision;
     const outcome = deriveSimulationOutcome(decision, reason);
+    if (outcome === 'allowed' && !contractWouldSucceed) {
+      throw new FidesOriginError('Stablecoin simulation contradicts its decision', 'INVALID_SIMULATION_RESULT');
+    }
     return {
       wouldSucceed: outcome === 'allowed',
       decision,
@@ -788,7 +794,6 @@ export class FidesOriginSDK {
     }
     return this.engineRegistry;
   }
-
 }
 
 /* 文档默认地址集（Sepolia）。生产集成应传入自己的地址集。 */

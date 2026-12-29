@@ -58,11 +58,9 @@ async function main() {
     console.log('Set FIDESORIGIN_HMAC_SECRET to run the signed batch check.');
   }
 
-  // Administrative endpoints require a separate, authorized session.
-  const token = process.env.FIDESORIGIN_ADMIN_TOKEN;
-  if (token) {
-    const admin = new FidesOriginClient({ baseUrl, headers: { Authorization: `Bearer ${token}` } });
-    const { total, rules } = await admin.listRules({ page: 1, pageSize: 5 });
+  // The gateway signs upstream reads. Direct backend access needs the signing secret too.
+  if (process.env.FIDESORIGIN_READ_RULES === 'true') {
+    const { total, rules } = await client.listRules({ page: 1, pageSize: 5 });
     console.log('Active rules', total, rules.map(rule => rule.name));
   }
   console.log('Available rule templates', Object.keys(RuleTemplates));
@@ -72,7 +70,7 @@ async function main() {
   stream.on('risk_alert', event => console.log('Risk alert', event.type));
   stream.on('compliance_alert', event => console.log('Compliance alert', event.type));
   stream.on('error', error => console.error('Monitor error', error.code));
-  // To start monitoring, await stream.connect() and call stream.disconnect() when finished.
+  // Streaming requires a self-hosted backend. Disconnect on failure and when finished.
 }
 
 main().catch(error => {
