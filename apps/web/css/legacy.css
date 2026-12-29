@@ -1388,6 +1388,7 @@ html.js .reveal:not(.visible) {
   color: var(--text);
 }
 .docs-endpoint p {
+  overflow-wrap: anywhere;
   margin-bottom: 16px;
 }
 .docs-endpoint h3 {

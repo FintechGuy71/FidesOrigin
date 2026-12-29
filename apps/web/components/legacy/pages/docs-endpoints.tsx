@@ -27,7 +27,7 @@ const messages = {
     batch:
       'Submit 1–100 addresses. The optional numeric chainId defaults to 11155111. Check errors and failed for rejected entries. Read evaluation_status before using a score. completed means the check ran. invalid means bad input. unavailable means the check failed or timed out. Both errors have record_scope set to unavailable. A zero placeholder grants no approval.',
     rules:
-      'List rules with limit (1–100, default 50) and offset (a multiple of limit). Filter by category or rule_type.',
+      'Use page (starting at 1) and page_size (1–100, default 20), or limit (default 50) and offset (a multiple of limit). Filter by category or rule_type. Use active_only=false to include disabled rules or status=inactive for disabled rules only.',
     create:
       'Rule changes require write access. Use a registered strategy and its condition object. The gateway rejects legacy conditions and actions arrays.',
     edit: 'Update an existing rule by its numeric ID.',
@@ -60,7 +60,7 @@ const messages = {
     batch:
       '每批提交 1 至 100 个地址。chainId 为可选数字，默认 11155111。请检查 errors 和 failed 中的无效项。先读取 evaluation_status。completed 表示已完成评估，invalid 表示输入无效，unavailable 表示超时或评估失败。后两者的 record_scope 均为 unavailable，占位的零分不代表通过。',
     rules:
-      '通过 limit（1 至 100，默认 50）和 offset（limit 的整数倍）分页。可按 category 或 rule_type 筛选。',
+      '使用 page（从 1 开始）和 page_size（1 至 100，默认 20），或用 limit（默认 50）和 offset（limit 的整数倍）分页。可按 category 或 rule_type 筛选。active_only=false 包含停用规则，status=inactive 仅查停用规则。',
     create:
       '修改规则需要写入权限。请使用已注册的策略及对应的 condition 对象。网关会拒绝旧版 conditions 和 actions 数组。',
     edit: '按数字 ID 更新规则。',
@@ -93,7 +93,7 @@ const messages = {
     batch:
       '每批送出 1 至 100 個地址。chainId 為選填數字，預設 11155111。請檢查 errors 和 failed 中的無效項目。先讀取 evaluation_status。completed 表示已完成評估，invalid 表示輸入無效，unavailable 表示逾時或評估失敗。後兩者的 record_scope 均為 unavailable，暫列的零分不代表通過。',
     rules:
-      '以 limit（1 至 100，預設 50）和 offset（limit 的整數倍）分頁。可依 category 或 rule_type 篩選。',
+      '使用 page（從 1 開始）和 page_size（1 至 100，預設 20），或用 limit（預設 50）和 offset（limit 的整數倍）分頁。可依 category 或 rule_type 篩選。active_only=false 包含停用規則，status=inactive 僅查停用規則。',
     create:
       '修改規則需要寫入權限。請使用已註冊的策略及對應的 condition 物件。閘道會拒絕舊版 conditions 和 actions 陣列。',
     edit: '依數字 ID 更新規則。',
@@ -128,7 +128,7 @@ const messages = {
     batch:
       '1 回に 1～100 件のアドレスを送信します。省略可能な数値 chainId の既定値は 11155111 です。無効な項目は errors と failed で確認します。まず evaluation_status を確認します。completed は評価完了、invalid は入力エラー、unavailable はタイムアウトまたは評価失敗です。後者の 2 件では record_scope も unavailable となり、仮の 0 点は承認を意味しません。',
     rules:
-      'limit（1～100、既定値 50）と offset（limit の倍数）でページを指定します。category と rule_type で絞り込めます。',
+      'page（1 から）と page_size（1～100、既定値 20）、または limit（既定値 50）と offset（limit の倍数）でページを指定します。category と rule_type で絞り込めます。active_only=false で無効なルールも含め、status=inactive で無効なルールのみ取得します。',
     create:
       '変更には書き込み権限が必要です。登録済みの戦略と対応する condition オブジェクトを指定します。旧形式の conditions と actions 配列は受け付けません。',
     edit: '数値 ID でルールを更新します。',
