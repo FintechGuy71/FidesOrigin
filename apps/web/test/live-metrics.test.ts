@@ -96,6 +96,7 @@ describe('evidence lifetime', () => {
       });
     }));
     const { result } = renderHook(useLiveMetrics);
+    const feed = renderHook(useLiveMetrics);
     await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
     expect(result.current.riskUnion?.total).toBe(3532);
     await act(async () => { window.dispatchEvent(new Event('online')); });
@@ -104,6 +105,7 @@ describe('evidence lifetime', () => {
     expect(result.current).toMatchObject({
       status: 'live', riskUnion: { total: 3532, issuer_block: 1000, overlap: 40 },
     });
+    expect(feed.result.current.riskUnion).toEqual(result.current.riskUnion);
     expect(calls).toBe(3);
   });
 

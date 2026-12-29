@@ -151,6 +151,18 @@ function readScreening() {
   return screeningInFlight;
 }
 
+// The hero and source panel can fire their retry timers in separate tasks.
+// Share one retry per missing observation even if the first fetch already settled.
+const unionRetries = new WeakMap<Promise<Screening>, Promise<Screening>>();
+
+function retryScreening(previous: Promise<Screening>) {
+  const shared = unionRetries.get(previous);
+  if (shared) return shared;
+  const next = readScreening();
+  unionRetries.set(previous, next);
+  return next;
+}
+
 function getVerifiedMetrics(): Observations {
   const cached = readVerifiedCache();
   if (cached) {
@@ -210,7 +222,7 @@ export function useLiveMetrics(): RuntimeMetricState {
         if (!active || !attempts) return;
         window.clearTimeout(retry);
         retry = window.setTimeout(() => {
-          if (document.visibilityState === 'visible') showScreening(readScreening(), attempts - 1);
+          if (document.visibilityState === 'visible') showScreening(retryScreening(screening), attempts - 1);
         }, 6000);
       };
       void screening.then(
