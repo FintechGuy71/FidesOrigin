@@ -241,7 +241,7 @@ function fresh(name) {
   const age = Date.now() - Date.parse(s?.checked);
   // Verified releases share the gateway's cutoff. Older exports lack that deadline.
   return !data.stale && s?.ok === true && age >= -300000 &&
-    (name==='ethereum' ? activeLabels() || age<=2*3600000 : age<=48*3600000);
+    (name==='ethereum' ? (data.issuer_labels ? activeLabels() : age<=2*3600000) : age<=48*3600000);
 }
 function history(g) {
   const items = [];
@@ -509,7 +509,7 @@ function overview(){
     for (const [lo,hi] of coverage.segments) list.append(el('code','#'+format(lo)+' – #'+format(hi)));
     body.append(list);
   }
-  body.append(el('p','发行方事件检查超过 2 小时、其余来源超过 48 小时按过期处理。'));
+  body.append(el('p','有发行方标签的快照以核验有效期为准，失效后仅供历史查阅。旧版发行方事件检查超过 2 小时、其余来源超过 48 小时按过期处理。'));
   if (source('uksl')) body.append(el('p','UKSL · Contains public sector information licensed under the Open Government Licence v3.0.'),
     el('code','https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/'));
   if (source('trust')) body.append(el('p','TrustSniffer · CC BY 4.0（已筛选和整理）。历史线索只供复核，不参与限制判定。'),

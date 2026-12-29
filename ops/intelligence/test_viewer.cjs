@@ -51,6 +51,15 @@ test('search separates networks and shows issuer status only for mainnet',async 
   assert.equal(await results.locator('img').count(),0);
 });
 
+test('an unverified release keeps the historical read without asserting a current restriction', async t=>{
+  const past = new Date(Date.now()-28*3600000).toISOString();
+  const {page}=await fixture(t,{...snapshot,issuer_labels:{anchor:null},
+    events:[{...event,at:past}],statuses:[{address,asset:'USDT',restricted:true,block:140,at:past}]});
+  const results = await page.locator('#results').innerText();
+  assert.match(results,/USDT · 未知.*历史回读 #140/);
+  assert.doesNotMatch(results,/USDT · 受限|正式限制标签/);
+});
+
 test('coverage gaps, release, destruction, archived hints and stale data remain distinct', async t=>{
   const {page,open}=await fixture(t,{...snapshot,coverage:{...snapshot.coverage,segments:[[101,129],[132,150]]}});
   const result=page.locator('#results');

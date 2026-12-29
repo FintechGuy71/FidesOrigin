@@ -61,7 +61,9 @@ jobs:
       - run: pnpm turbo run build --filter=@fidesorigin/shared --filter=@fidesorigin/config
       - run: pnpm test
       # Turbo skips apps/web (no test script). Use root Vitest config to exclude Playwright.
-      - run: pnpm exec vitest run apps/web/ --maxWorkers=2
+      - run: pnpm exec vitest run apps/web/ --maxWorkers=2 --coverage
+      - run: pnpm --filter @fidesorigin/web exec playwright install --with-deps --only-shell chromium
+      - run: node --test ops/intelligence/test_viewer.cjs
       - run: node --test scripts/lib/ops.test.cjs # [AUDIT FIX 2026-12-10] 上链前链/合约代码闸门的离线回归（23 用例，无外部依赖：ethers 不可解析时该用例自动 skip）
       # [AUDIT FIX 2026-12-10] 根 scripts/ 下另外 4 个测试文件此前从未被任何 workflow 执行：
       #   根 package.json 的 test 是 node scripts/turbo-run.cjs test（即 turbo run test），

@@ -40,6 +40,7 @@ runs:
         attempts=5 delay=60
         if [[ "$PHASE" == before ]]; then attempts=3 delay=15; fi
         for ((i=1; i<=attempts; i++)); do
+          echo "Issuer SDK readback $PHASE attempt $i of $attempts"
           if sample=$(node packages/on-chain-sdk/scripts/verify-issuer.mjs "${args[@]}"); then
             sample=$(jq -ce -s 'select(length == 1) | .[0] | select(.transactionAuthorized == false and .readers == 2)' <<< "$sample")
             printf '%s\n' "$sample"

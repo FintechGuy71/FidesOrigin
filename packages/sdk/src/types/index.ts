@@ -188,12 +188,18 @@ export interface BatchRiskCheckRequest extends ScreeningScope {
 // Response / Result Types
 // ============================================================================
 
-export interface RiskCheckResult {
+/** Older servers may omit status fields. Single checks normally omit evaluation_status. */
+interface EvaluationFields {
+  index?: number;
+  error_code?: string | null;
+  record_scope?: 'live' | 'historical_only' | 'unavailable';
+  evaluation_status?: 'completed' | 'invalid' | 'unavailable';
+}
+
+export interface RiskCheckResult extends EvaluationFields {
   issuer_screening?: IssuerScreening;
   /** Absent on older API versions. */
   screening?: Screening;
-  index?: number;
-  error_code?: string | null;
   /** Address assessed */
   address: string;
   /** Chain */
@@ -259,7 +265,7 @@ export interface RiskCheckResult {
 }
 
 export interface BatchRiskCheckResult {
-  errors?: { address: string; error: string }[];
+  errors?: Array<EvaluationFields & { address: string; error: string }>;
   /** Per-address results */
   results: RiskCheckResult[];
   /** Addresses that could not be assessed. */
@@ -275,6 +281,11 @@ export interface BatchRiskCheckResult {
 }
 
 export interface BatchRiskCheckResponse {
+  errors?: Array<Pick<AddressRisk, 'address' | 'index' | 'errorCode' | 'recordScope' | 'evaluationStatus'> & {
+    error: string;
+  }>;
+  /** Counts from locally checked rows in original input order. */
+  summary: BatchRiskCheckResult['summary'];
   /** Address risk results */
   results: AddressRisk[];
   /** Failed addresses */
@@ -282,7 +293,7 @@ export interface BatchRiskCheckResponse {
 }
 
 /**
- * Dashboard statistics returned by `GET /api/v1/dashboard/summary`.
+ * Admin dashboard statistics. Unavailable metrics and timestamps are null.
  *
  * The backend reports every metric as `{ value, change }`; `change` is the
  * difference against the previous natural day and is `null` for metrics that
@@ -290,11 +301,11 @@ export interface BatchRiskCheckResponse {
  */
 export interface DashboardStats {
   /** HIGH/CRITICAL risk events raised today (backend `today_blocked.value`) */
-  todayBlocked: number;
+  todayBlocked: number | null;
   /** Difference against the previous day (backend `today_blocked.change`) */
   todayBlockedChange: number | null;
-  /** Addresses currently at HIGH/CRITICAL risk (backend `risk_addresses.value`) */
-  riskAddresses: number;
+  /** Distinct addresses in the current release, including review candidates. */
+  riskAddresses: number | null;
   /** Change against the previous day (backend `risk_addresses.change`) */
   riskAddressesChange: number | null;
   /** Share of non-high-risk addresses in percent (backend `compliance_rate.value`) */
@@ -302,13 +313,13 @@ export interface DashboardStats {
   /** Change against the previous day (backend `compliance_rate.change`) */
   complianceRateChange: number | null;
   /** Transactions stored by the monitor (backend `monitored_transactions.value`) */
-  monitoredTransactions: number;
+  monitoredTransactions: number | null;
   /** Change against the previous day (backend `monitored_transactions.change`) */
   monitoredTransactionsChange: number | null;
-  /** Addresses currently flagged high risk (same source as `riskAddresses`) */
-  highRiskCount: number;
+  /** Scored members >= 80 in the current release, null if no separate count is available. */
+  highRiskCount: number | null;
   /** Server generated timestamp of the snapshot (backend `generated_at`) */
-  lastUpdated: string;
+  lastUpdated: string | null;
   /** @deprecated Not provided by `/api/v1/dashboard/summary`. */
   totalAddresses?: number;
   /** @deprecated Not provided by `/api/v1/dashboard/summary`. */
@@ -362,6 +373,8 @@ export interface AddressRisk {
   screening?: Screening;
   index?: number;
   errorCode?: string;
+  recordScope?: RiskCheckResult['record_scope'];
+  evaluationStatus?: RiskCheckResult['evaluation_status'];
   /** Address being assessed */
   address: string;
   /** Blockchain chain */
@@ -528,21 +541,21 @@ export interface UpdateRuleRequest {
 }
 
 export interface RuleListOptions {
-  /** Only return active rules — backend `active_only` (defaults to true server-side) */
+  /** True (default) returns active rules. False includes both active and inactive rules. */
   activeOnly?: boolean;
   /** Filter by rule category — backend `category` */
   category?: string;
   /** Filter by rule type — backend `rule_type` */
   ruleType?: string;
-  /** Page number (1-based) — backend `page` */
+  /** Page number (1-10000) — backend `page` */
   page?: number;
   /** Items per page (1-100) — backend `page_size` */
   pageSize?: number;
-  /** @deprecated Legacy alias — mapped to `activeOnly` (true for 'active', false for 'inactive') */
+  /** Exact 'active' or 'inactive' filter. Cannot be combined with activeOnly. Draft is unsupported. */
   status?: RuleStatus;
   /** @deprecated Legacy alias for `pageSize` */
   limit?: number;
-  /** @deprecated Legacy alias — converted to `page` using the effective page size */
+  /** @deprecated Must be a non-negative multiple of the page size. Do not combine with page. */
   offset?: number;
 }
 
@@ -807,7 +820,7 @@ export interface FidesOriginClient {
   getAddressRisk(address: string, options?: RiskCheckOptions): Promise<AddressRisk>;
 
   /** Get dashboard stats */
-  getDashboardStats(): Promise<DashboardStats>;
+  getDashboardStats(endpoint?: 'stats' | 'summary'): Promise<DashboardStats>;
 
   /** List rules */
   listRules(options?: RuleListOptions): Promise<RuleListResponse>;

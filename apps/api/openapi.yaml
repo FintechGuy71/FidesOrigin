@@ -299,6 +299,11 @@ paths:
         GET /api/v1/dashboard/summary and returns the body verbatim.
 
         Admin-only: requires a JWT with role=admin. Static API keys are rejected.
+        The SDK uses /api/v1/dashboard/stats on both the gateway and FastAPI.
+        For older self-hosted servers, getDashboardStats('summary') selects
+        /api/v1/dashboard/summary directly with the same admin requirement.
+        Unavailable metrics are null. The high-risk count is independent of
+        the total and is unavailable on older responses that omit it.
         Operational counts may be cached for 30 seconds. The release and
         its expiration are checked again for every response.
       operationId: getDashboardStats
@@ -508,12 +513,17 @@ paths:
     get:
       summary: List Compliance Rules
       description: |
-        Paginated list of risk rules. The gateway forwards active_only, page,
-        page_size, category and rule_type to backend GET /api/v1/rules/ and reshapes
+        Paginated list of risk rules. The gateway forwards the selected status
+        filter, page, page_size, category and rule_type to GET /api/v1/rules/ and reshapes
         the upstream PaginatedResponse into {rules, total, page, limit}.
 
-        status is a gateway-only convenience: inactive maps to active_only=false,
-        anything else (including active) maps to active_only=true.
+        Filters apply before counting and pagination. With no filter, only active
+        rules are returned. The SDK sends page and page_size, defaulting to 1 and 20.
+        Raw gateway requests without page, page_size, limit or active_only retain
+        the legacy size of 50. Specify page_size to avoid relying on defaults.
+        For status=inactive the backend must confirm applied_status=inactive,
+        including on empty pages. Older backends can silently ignore this filter.
+        Conflicting aliases, out-of-range pages and partial offsets return 400 BAD_REQUEST.
       operationId: listRules
       tags:
         - Compliance Rules
@@ -524,7 +534,19 @@ paths:
           schema:
             type: string
             enum: [active, inactive]
-          description: Filter by rule status
+          description: Exact status filter. Inactive returns only disabled rules. Omit active_only.
+        - name: active_only
+          in: query
+          schema: { type: boolean }
+          description: True selects active rules and false includes both states. Omit status.
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10000 }
+          description: One-based page number. Omit offset.
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+          description: Items per page. Omit limit.
         - name: category
           in: query
           required: false
@@ -540,24 +562,22 @@ paths:
         - name: limit
           in: query
           required: false
+          deprecated: true
           schema:
             type: integer
-            default: 50
             minimum: 1
             maximum: 100
-          description: Number of items per page
+          description: Legacy alias for page_size.
         - name: offset
           in: query
           required: false
+          deprecated: true
           schema:
             type: integer
-            default: 0
             minimum: 0
           description: |
-            Number of items to skip. The backend only supports page/page_size, so the
-            gateway converts offset to page = offset / limit + 1. offset must therefore
-            be an exact multiple of limit; any other value is rejected with 400
-            BAD_REQUEST instead of silently returning a different page.
+            Legacy number of items to skip. Omit page. Must be a multiple of the
+            effective page size (50 if omitted), with page = offset / size + 1 at most 10000.
       responses:
         '200':
           description: List of rules
@@ -573,6 +593,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '502':
+          description: RULE_FILTER_MISMATCH if the backend contradicts the filter or fails to confirm inactive status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -1698,6 +1724,15 @@ components:
               properties:
                 methodology: { type: string, enum: [sepolia-attributed-v2] }
                 release_status: { type: string, enum: [unverified, current, expired] }
+                high:
+                  type: integer
+                  nullable: true
+                  minimum: 0
+                  description: |
+                    Current release members with a score of at least 80, using
+                    the same snapshot as risk_addresses_high in public stats.
+                    Unscored review candidates contribute only to the total.
+                    Null unless current. Older servers may omit this field.
                 data_version: { type: string, nullable: true }
                 block_number: { type: integer, minimum: 1, nullable: true }
                 root: { type: string, nullable: true }
@@ -2217,6 +2252,10 @@ components:
       type: object
       required: [rules, total, page, limit]
       properties:
+        applied_status:
+          type: string
+          enum: [active, inactive, all]
+          description: Effective rule population confirmed by the backend before pagination.
         rules:
           type: array
           items:

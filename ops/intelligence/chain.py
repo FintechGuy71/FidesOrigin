@@ -143,6 +143,9 @@ def init_chain(db):
         CREATE TABLE IF NOT EXISTS matches (
             tx TEXT NOT NULL, fingerprint TEXT NOT NULL PRIMARY KEY, status TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS retry_queue (
+            tx TEXT PRIMARY KEY, attempt INTEGER NOT NULL
+        );
     """)
 
 

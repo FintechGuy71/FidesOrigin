@@ -53,6 +53,7 @@ def _get_cache() -> "CacheService | None":
         return None
 
 
+@router.get("/stats", response_model=None, summary="仪表盘汇总统计（与网关同路径）")
 @router.get(
     "/summary",
     response_model=None,
@@ -89,6 +90,7 @@ async def get_dashboard_summary(
 async def _screening_metric(db: AsyncSession) -> dict[str, Any]:
     missing = {
         **_metric(None),
+        "high": None,
         "methodology": SCREENING_METHODOLOGY,
         "data_version": None,
         "block_number": None,
@@ -110,6 +112,7 @@ async def _screening_metric(db: AsyncSession) -> dict[str, Any]:
     expired = now >= daily.manifest.expires_at
     return {
         **_metric(None if expired else snapshot["risk_addresses_total"]),
+        "high": None if expired else snapshot["risk_addresses_high"],
         "methodology": snapshot["methodology"],
         "data_version": snapshot["data_version"],
         "block_number": snapshot["block_number"],

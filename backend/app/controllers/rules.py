@@ -3,7 +3,7 @@ FidesOrigin 规则 Controller（重构版）
 API 层：处理 HTTP 请求，委托 Service 层处理业务逻辑
 """
 import hashlib
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +25,11 @@ from app.schemas import (
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/rules", tags=["风险规则"])
 
+
+class RulePage(PaginatedResponse):
+    """Confirm the effective filter even on pages without any rule rows."""
+
+    applied_status: Literal["active", "inactive", "all"]
 
 
 def get_rule_repo(db: AsyncSession = Depends(get_db)) -> RuleRepository:
@@ -53,7 +58,7 @@ def _resolve_audit_principal(request: HTTPRequest, current_user: str) -> str:
 
 @router.get(
     "/",
-    response_model=PaginatedResponse,
+    response_model=RulePage,
     summary="获取规则列表",
     description="获取所有风险规则列表，支持过滤和分页",
     responses={
@@ -64,27 +69,48 @@ def _resolve_audit_principal(request: HTTPRequest, current_user: str) -> str:
     }
 )
 async def get_rules(
-    active_only: bool = Query(default=True, description="仅显示启用的规则"),
+    request: HTTPRequest,
+    active_only: bool | None = Query(default=None, description="默认仅启用，false 包含停用的规则"),
+    rule_status: Literal["active", "inactive"] | None = Query(default=None, alias="status"),
     category: str | None = Query(default=None, description="按类别过滤"),
     rule_type: str | None = Query(default=None, description="按类型过滤"),
     # [AUDIT FIX 2026-12-08] page 加上限：原先只有 ge=1，offset=(page-1)*page_size
     # 可任意大，单条查询即可让数据库扫描并丢弃海量行（深分页 DoS）。
     page: int = Query(default=1, ge=1, le=10000, description="页码（上限 10000）"),
     page_size: int = Query(default=20, ge=1, le=100, description="每页数量"),
+    limit: int | None = Query(default=None, ge=1, le=100, deprecated=True),
+    offset: int | None = Query(default=None, ge=0, deprecated=True),
     repo: RuleRepository = Depends(get_rule_repo),
     _current_user: str = Depends(get_current_user)
-) -> PaginatedResponse:
+) -> RulePage:
     """
     获取风险规则列表
 
-    - **active_only**: 是否只显示启用的规则，默认 true
+    - **active_only**: 是否只显示启用的规则，默认 true，false 返回所有状态
+    - **status**: 仅返回指定状态的规则，不能与 active_only 同时使用
     - **category**: 按类别过滤
     - **rule_type**: 按规则类型过滤
     - **page**: 页码，默认 1
     - **page_size**: 每页数量，默认 20
     """
+    if rule_status is not None and active_only is not None:
+        raise ValidationException("Use either status or active_only")
+    if limit is not None and "page_size" in request.query_params:
+        raise ValidationException("Use either limit or page_size")
+    if limit is not None:
+        page_size = limit
+    if offset is not None:
+        if "page" in request.query_params:
+            raise ValidationException("Use either page or offset")
+        if limit is None and "page_size" not in request.query_params:
+            page_size = 50  # Legacy gateway offset default.
+        if offset % page_size or offset // page_size >= 10000:
+            raise ValidationException("Offset must identify a whole page between 1 and 10000")
+        page = offset // page_size + 1
+
+    is_active = None if active_only is False else rule_status != "inactive"
     total, items = await repo.list(
-        active_only=active_only,
+        is_active=is_active,
         category=category,
         rule_type=rule_type,
         page=page,
@@ -93,7 +119,8 @@ async def get_rules(
 
     pages = (total + page_size - 1) // page_size
 
-    return PaginatedResponse(
+    return RulePage(
+        applied_status="all" if is_active is None else "active" if is_active else "inactive",
         total=total,
         page=page,
         page_size=page_size,

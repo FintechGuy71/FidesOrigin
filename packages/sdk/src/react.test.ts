@@ -163,6 +163,50 @@ describe('useRiskCheck request lifecycle', () => {
     hook.unmount();
   });
 
+  it('retains one indexed error per failed input and recomputed totals in both batch hooks', async () => {
+    const rejected = {
+      address: ADDRESS, index: 1, error: 'Invalid Ethereum address format', error_code: 'invalid_address',
+      evaluation_status: 'invalid', record_scope: 'unavailable',
+    };
+    mockFetch.mockResolvedValue(jsonResponse({ results: [], errors: [rejected] }));
+    const client = new FidesOriginClient({ baseUrl: BASE_URL });
+    const hook = renderHook(() => reactEntry.useBatchRiskCheck([ADDRESS, ADDRESS], { client }));
+    await flush();
+    const summary = { total: 2, unknownRisk: 2, lowRisk: 0, mediumRisk: 0, highRisk: 0 };
+    expect(hook.current()?.data?.summary).toEqual(summary);
+    expect(hook.current()?.data?.errors?.[0]).toMatchObject({ index: 1, evaluationStatus: 'invalid' });
+    hook.unmount();
+
+    const options = renderHook(() => reactEntry.useBatchRiskCheckByOptions({ baseUrl: BASE_URL }));
+    await act(async () => { await options.current()?.check([ADDRESS, ADDRESS], 1); });
+    expect(options.current()?.summary).toEqual(summary);
+    expect(options.current()?.errors).toEqual([
+      {
+        address: '0x742D35CC6634c0532925a3B844BC9e7595f8deeE',
+        index: 0, error: 'missing_result', error_code: 'missing_result',
+        evaluation_status: 'unavailable', record_scope: 'unavailable',
+      },
+      rejected,
+    ]);
+    options.unmount();
+  });
+
+  it('rejects a foreign batch error instead of displaying it for a missing input', async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ results: [riskPayload('low')] }));
+    mockFetch.mockResolvedValueOnce(jsonResponse({
+      results: [], errors: [{ index: 0, address: '0x1111111111111111111111111111111111111111', error: 'bad' }],
+    }));
+    const hook = renderHook(() => reactEntry.useBatchRiskCheckByOptions({ baseUrl: BASE_URL }));
+    await act(async () => { await hook.current()?.check([ADDRESS], 1); });
+    expect(hook.current()?.summary?.lowRisk).toBe(1);
+    await act(async () => { await hook.current()?.check([ADDRESS], 1); });
+    expect(hook.current()?.errors).toEqual([]);
+    expect(hook.current()?.error?.code).toBe('API_ERROR');
+    expect(hook.current()?.data).toEqual([]);
+    expect(hook.current()?.summary).toBeUndefined();
+    hook.unmount();
+  });
+
   it('preserves batch failures in the options hook without inventing a timestamp', async () => {
     mockFetch.mockResolvedValueOnce(jsonResponse({
       results: [{ ...riskPayload('UNKNOWN'), index: 0, error_code: 'timeout' }],
@@ -173,7 +217,10 @@ describe('useRiskCheck request lifecycle', () => {
       index: 0, error_code: 'timeout', overallLevel: 'unknown',
     });
     expect(hook.current()?.data[0].timestamp).toBeUndefined();
-    expect(hook.current()?.errors).toEqual([{ address: ADDRESS, error: 'timeout' }]);
+    expect(hook.current()?.errors).toEqual([{
+      address: ADDRESS, index: 0, error: 'timeout', error_code: 'timeout',
+      record_scope: 'unavailable', evaluation_status: 'unavailable',
+    }]);
     hook.unmount();
   });
 

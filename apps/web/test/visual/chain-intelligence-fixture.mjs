@@ -9,7 +9,7 @@ export function snapshot(
   kind = 'restricted',
   statuses = [],
   includeLabels = false,
-  { generated = new Date().toISOString(), minutes = 10, pending = false } = {}
+  { generated = new Date().toISOString(), eventAt = generated, minutes = 10, pending = false } = {}
 ) {
   const expiry = new Date(Date.parse(generated) + minutes * 60000).toISOString();
   const issuer = includeLabels
@@ -51,7 +51,14 @@ export function snapshot(
     url: '',
     meta: {},
   }));
-  const coverage = { start: 101, end: 150, head: 150, complete: false, segments: [[101, 150]] };
+  const coverage = {
+    start: 101,
+    end: 150,
+    head: 150,
+    latest: generated,
+    complete: false,
+    segments: [[101, 150]],
+  };
   const bytes = gzipSync(
     JSON.stringify({
       generated,
@@ -75,7 +82,7 @@ export function snapshot(
           details: {},
         },
       ],
-      events: [{ address, asset: 'USDT', block: 125, kind, idx: 1, tx, at: generated }],
+      events: [{ address, asset: 'USDT', block: 125, kind, idx: 1, tx, at: eventAt }],
       statuses,
     })
   );

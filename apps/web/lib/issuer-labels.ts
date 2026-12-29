@@ -15,13 +15,6 @@ interface IssuerLabel {
   action: 'REVIEW';
 }
 
-type Observation = Pick<IssuerLabel, 'asset' | 'address' | 'block'> & {
-  at: string;
-  chain?: string;
-};
-type State = Observation & { restricted: boolean };
-type Event = Observation & Pick<IssuerLabel, 'idx' | 'tx'> & { kind: string };
-
 function timestamp(value: unknown) {
   if (typeof value !== 'string' || !value.endsWith('Z')) return NaN;
   const time = Date.parse(value);
@@ -29,57 +22,6 @@ function timestamp(value: unknown) {
     new Date(time).toISOString().replace('.000Z', 'Z') === value.replace('.000Z', 'Z')
     ? time
     : NaN;
-}
-
-// Membership proofs cover positive hits. Never treat a dropped proof, an
-// orphan event or a contradictory release as an empty result.
-function consistentStates(
-  address: string,
-  states: State[],
-  events: Event[],
-  labels: IssuerLabel[],
-  summary: IssuerSummary,
-  head: number
-) {
-  const valid = (row: State | Event) =>
-    row.address === address &&
-    (row.chain === undefined || row.chain === 'eip155:1') &&
-    (row.asset === 'USDT' || row.asset === 'USDC') &&
-    Number.isSafeInteger(row.block) &&
-    row.block > 0 &&
-    row.block <= summary.block;
-  if (states.length > 2 || new Set(states.map((s) => s.asset)).size !== states.length) return false;
-  const decisions = new Map<string, Event>();
-  for (const e of events) {
-    const state = states.find((s) => s.asset === e.asset);
-    if (
-      !valid(e) ||
-      !state ||
-      e.block > state.block ||
-      !(timestamp(e.at) <= timestamp(state.at)) ||
-      !Number.isSafeInteger(e.idx) ||
-      e.idx < 0 ||
-      e.idx > 0xffffffff ||
-      typeof e.tx !== 'string' ||
-      !/^0x[a-f0-9]{64}$/.test(e.tx)
-    )
-      return false;
-    if (e.kind === 'destroyed' && e.asset === 'USDT') continue;
-    if (e.kind !== 'restricted' && e.kind !== 'released') return false;
-    const last = decisions.get(e.asset);
-    if (last && last.block === e.block && last.idx === e.idx) return false;
-    if (!last || last.block < e.block || (last.block === e.block && last.idx < e.idx))
-      decisions.set(e.asset, e);
-  }
-  return states.every(
-    (s) =>
-      valid(s) &&
-      timestamp(s.at) <= head &&
-      Date.parse(summary.expiry) <= timestamp(s.at) + 27 * 3600000 &&
-      events.some((e) => e.asset === s.asset) &&
-      s.restricted === labels.some((row) => row.asset === s.asset) &&
-      s.restricted === (decisions.get(s.asset)?.kind === 'restricted')
-  );
 }
 
 export async function checkIssuer(address: string, signal: AbortSignal) {
@@ -118,8 +60,9 @@ export async function verifyIssuerEvidence(address: string, data: Record<string,
     throw Error('Unconfirmed issuer version');
 
   if (
-    !consistentStates(address, data.statuses, data.events, labels, summary, head) ||
-    !matchesEvidence(labels, data.events, data.statuses, summary)
+    data.statuses.some((row) => row?.address !== address) ||
+    data.events.some((row) => row?.address !== address) ||
+    !matchesEvidence(labels, data.events, data.statuses, summary, head)
   )
     throw Error('Inconsistent issuer evidence');
   for (const label of labels) {

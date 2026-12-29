@@ -94,11 +94,12 @@ function consistentHistory(data: IssuerEvidence): boolean {
 export function consistentIssuer(value: Screening, result?: IssuerScreening): boolean {
   const issuer = value.issuer;
   const flagged = value.reason_codes.includes('issuer_restricted');
-  if (result === undefined) return !issuer && !flagged;
-  if (!result || result.transaction_authorized !== false || value.chain !== 'ethereum' || !value.address ||
-      (value.asset !== null && typeof value.asset !== 'string')) return false;
+  if (value.asset !== null && typeof value.asset !== 'string') return false;
   const asset = value.asset?.toLowerCase();
-  if (asset && !Object.values(issuerContracts).includes(asset)) return false;
+  const applicable = value.chain === 'ethereum' &&
+    (asset === undefined || Object.values(issuerContracts).includes(asset));
+  if (!applicable) return result === undefined && !issuer && !flagged;
+  if (!result || result.transaction_authorized !== false || !value.address) return false;
   if (result.status === 'unavailable') {
     return !issuer && !flagged && value.action !== 'allow' && result.evidence === null &&
       result.action === null && result.risk_score === null;

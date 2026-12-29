@@ -32,6 +32,31 @@ class Releases(unittest.TestCase):
         self.db = connect(Path(tmp.name))
         self.addCleanup(self.db.close)
 
+    def test_trust_generation_is_monotonic_even_when_the_body_is_republished(self):
+        from test_trust import RELEASE, transport
+        from trust import trust
+
+        def report(at, event=RELEASE):
+            return trust(transport([event], lambda m: m.update(
+                generated_at="2026-12-23T" + at + "Z"
+            )))
+
+        change = dict(RELEASE, address="0x" + "cd" * 20)
+        self.assertEqual(publish(self.db, "trust", report("16:00:00")), (1, 0))
+        self.assertEqual(publish(self.db, "trust", report("19:00:00.123")), (0, 0))
+        self.assertEqual(publish(self.db, "trust", report("19:00:00.123")), (0, 0))
+        replaced_manifest = report("19:00:00.123")
+        replaced_manifest["meta"]["manifest_sha256"] = "ff" * 32
+        with self.assertRaises(ValueError):
+            publish(self.db, "trust", replaced_manifest)
+        for at in ("19:00:00.122", "19:00:00.123", "15:00:00"):
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                publish(self.db, "trust", report(at, change))
+        source = snapshot(self.db)["sources"][0]
+        self.assertEqual(source["meta"]["generated_at"], "2026-12-23T19:00:00.123Z")
+        self.assertTrue(source["checked"])
+        self.assertEqual(publish(self.db, "trust", report("19:00:00.124", change)), (1, 1))
+
     def test_matching_sources_one_record_each_and_replay_is_idempotent(self):
         version = release("v1", SAMPLE)
         self.assertEqual(publish(self.db, "ofac", version), (1, 0))

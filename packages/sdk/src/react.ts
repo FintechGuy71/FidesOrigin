@@ -6,7 +6,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { Chain } from './types';
 import { FidesOriginClient } from './client';
-import type { ClientOptions, RiskCheckResult } from './types';
+import type { BatchRiskCheckResult, ClientOptions, RiskCheckResult } from './types';
 import { FidesOriginError } from './error';
 
 import { normalizeRiskLevel, riskFlags } from './risk-mapper';
@@ -175,12 +175,13 @@ export function useRiskCheckByOptions(options: ClientOptions = {}): UseRiskCheck
 export interface UseBatchRiskCheckByOptionsState {
   /** Risk assessment results */
   data: RiskCheckResult[];
+  summary?: BatchRiskCheckResult['summary'];
   /** Loading state */
   loading: boolean;
   /** Error state */
   error: FidesOriginError | null;
   /** Failed address checks */
-  errors: Array<{ address: string; error: string }>;
+  errors: NonNullable<BatchRiskCheckResult['errors']>;
 }
 
 export interface UseBatchRiskCheckByOptionsActions {
@@ -245,7 +246,7 @@ export function useBatchRiskCheckByOptions(options: ClientOptions = {}): UseBatc
 
   const check = useCallback(async (addresses: string[], chainId: string | number) => {
     const requestId = ++requestIdRef.current;
-    setState((prev) => ({ ...prev, loading: true, error: null, errors: [] }));
+    setState({ data: [], loading: true, error: null, errors: [] });
 
     try {
       const result = await clientRef.current!.batchCheckRisk({ addresses, chainId });
@@ -253,7 +254,9 @@ export function useBatchRiskCheckByOptions(options: ClientOptions = {}): UseBatc
       if (requestId !== requestIdRef.current) return;
       // [P0-1] 组件已卸载 → 不再 setState
       if (!mountedRef.current) return;
+      const messages = new Map(result.errors?.map(error => [error.index, error.error]));
       setState({
+        summary: result.summary,
         data: result.results.map((row) => ({
           ...row,
           overallScore: row.risk_score ?? row.overallScore ?? 0,
@@ -266,12 +269,10 @@ export function useBatchRiskCheckByOptions(options: ClientOptions = {}): UseBatc
         })),
         loading: false,
         error: null,
-        errors: [
-          ...(result.errors ?? []),
-          ...result.results.flatMap((row) =>
-            row.error_code ? [{ address: row.address, error: row.error_code }] : []
-          ),
-        ],
+        errors: result.results.flatMap(({ address, index, error_code, record_scope, evaluation_status }) => {
+          if (!error_code) return [];
+          return [{ address, index, error: messages.get(index) ?? error_code, error_code, record_scope, evaluation_status }];
+        }),
       });
     } catch (err) {
       if (requestId !== requestIdRef.current) return;

@@ -1,6 +1,7 @@
 import { FidesOriginClient } from './client';
 import {
   Rule,
+  RuleListOptions,
   CreateRuleRequest,
   UpdateRuleRequest,
 } from './types';
@@ -153,8 +154,9 @@ export const RuleTemplates = {
 export class RulesManager {
   constructor(private client: FidesOriginClient) {}
 
-  async list(): Promise<Rule[]> {
-    return this.client.getRules();
+  /** Without paging options, collect every matching page. Active rules are the default. */
+  async list(options?: RuleListOptions): Promise<Rule[]> {
+    return this.client.getRules(options);
   }
 
   async getActive(): Promise<Rule[]> {

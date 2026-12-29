@@ -39,6 +39,14 @@ class UpstreamHTTPError(OSError):
     """Other HTTP failures are left for the next scheduled check."""
 
 
+class ReceiptFetchError(OSError):
+    """An incomplete fetch can still carry independent replies for verification."""
+
+    def __init__(self, message, partial=None):
+        super().__init__(message)
+        self.partial = partial or {}
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -165,6 +173,7 @@ def receipts(url, txs):
         raise ValueError("incomplete receipt batch")
     result = {}
     seen = set()
+    failed = False
     for item in decoded:
         index = item["id"]
         if (
@@ -172,12 +181,21 @@ def receipts(url, txs):
             or not 0 <= index < len(txs)
             or index in seen
             or item["jsonrpc"] != "2.0"
-            or "error" in item
         ):
             raise ValueError("invalid receipt reply")
         seen.add(index)
+        if "error" in item:
+            error = item["error"]
+            if ("result" in item or not isinstance(error, dict)
+                    or type(error.get("code")) is not int or error["code"] in (401, 403)
+                    or not isinstance(error.get("message"), str)):
+                raise ValueError("invalid receipt error")
+            failed = True
+            continue
         if item["result"]:
             if item["result"]["transactionHash"] != txs[index]:
                 raise ValueError("wrong receipt returned")
             result[txs[index]] = item["result"]
+    if failed:
+        raise ReceiptFetchError("receipt RPC unavailable", result)
     return result

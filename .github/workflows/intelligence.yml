@@ -162,6 +162,7 @@ jobs:
         if: steps.cadence.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          ISSUER_STAGE_ALLOWED: ${{ github.event_name != 'workflow_dispatch' && github.run_attempt == '1' && (github.event_name == 'push' || steps.online.outcome == 'success') }}
         run: python -I -S distribution.py publish "$RUNNER_TEMP/reference"
       - name: Record coverage and surface degraded sources
         if: steps.cadence.outputs.due == 'true'
@@ -203,6 +204,7 @@ jobs:
     needs: [release, issuer-anchor, issuer-before]
     if: >-
       !cancelled() && needs.release.result == 'success' && needs.issuer-anchor.result == 'success' &&
+      needs.issuer-anchor.outputs.already_current != 'true' &&
       needs.release.outputs.required == 'true' && github.run_attempt == '1' &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
       github.ref == 'refs/heads/main'
@@ -212,6 +214,7 @@ jobs:
     timeout-minutes: 32
     env:
       ISSUER_PROPOSAL: ${{ needs.release.outputs.proposal }}
+      ISSUER_MINED: ${{ needs.issuer-anchor.outputs.mined }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -236,6 +239,8 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r requirements-linux.txt
           python -B settlement.py "$RUNNER_TEMP"
+          echo '### Confirmed issuer publication' >> "$GITHUB_STEP_SUMMARY"
+          jq -c '{proposal,mined,height,state,transaction_index,event_index}' "$RUNNER_TEMP/settled.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Activate only the unchanged proposal of this run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -257,10 +262,11 @@ jobs:
   issuer-readback:
     outputs:
       sample: ${{ steps.observe.outputs.sample }}
-    needs: [release, issuer-settlement]
+    needs: [release, issuer-anchor, issuer-settlement]
     if: >-
       always() && !cancelled() &&
       (needs.issuer-settlement.result == 'success' ||
+       needs.issuer-anchor.outputs.already_current == 'true' ||
        (needs.release.outputs.monitor == 'true' &&
         (needs.release.result != 'success' || needs.release.outputs.required != 'true'))) &&
       github.repository == 'FintechGuy71/FidesOrigin' && github.event.repository.private == false &&
@@ -282,15 +288,18 @@ jobs:
         id: observe
         uses: ./.github/actions/issuer-observation
         with:
-          strict: ${{ needs.release.outputs.renewal != '' && needs.release.outputs.renewal != 'resume' }}
+          # A concurrent renewal can make the proposal unnecessary. Read the
+          # application normally without claiming a transaction for this run.
+          strict: ${{ needs.release.outputs.renewal != '' && needs.release.outputs.renewal != 'resume' && (needs.release.outputs.renewal != 'before' || needs.issuer-settlement.result == 'success') }}
           phase: ${{ needs.release.outputs.renewal == 'reserve' && 'reserve' || 'after' }}
 
   # No wallet. Retry the read-only verification independently of the signing job.
   issuer-audit:
-    needs: [release, issuer-readback]
+    needs: [release, issuer-settlement, issuer-readback]
     if: >-
       !cancelled() && needs.issuer-readback.result == 'success' &&
-      needs.release.result == 'success' && needs.release.outputs.renewal != ''
+      needs.release.result == 'success' && needs.release.outputs.renewal != '' &&
+      (needs.release.outputs.renewal != 'before' || needs.issuer-settlement.result == 'success')
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -335,6 +344,9 @@ jobs:
   # Keep the signing key out of checkout, setup, builds and all data parsers.
   issuer-anchor:
     needs: [release, issuer-before]
+    outputs:
+      mined: ${{ steps.commitment.outputs.mined }}
+      already_current: ${{ steps.commitment.outputs.already_current }}
     if: >-
       !cancelled() &&
       needs.release.result == 'success' && needs.release.outputs.required == 'true' &&
@@ -385,6 +397,7 @@ jobs:
           node --test data-sync/test/issuer-anchor.test.js
           node data-sync/scripts/issuer-anchor.cjs --check
       - name: Commit only this verified root on Sepolia
+        id: commitment
         if: github.run_attempt == '1' && github.ref == 'refs/heads/main'
         timeout-minutes: 4
         env:

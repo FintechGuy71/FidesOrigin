@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FidesOriginClient, isSafe, verifyScreeningDigest } from './index';
+import { FidesOriginClient, RiskAssessor, isSafe, verifyScreeningDigest } from './index';
 
 const address = '0x1111111111111111111111111111111111111111';
 const asset = '0x2222222222222222222222222222222222222222';
@@ -136,6 +136,81 @@ describe('screening evidence', () => {
     }
   });
 
+  it.each([
+    undefined,
+    '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+    '0xdac17f958d2ee523a2206206994597c13d831ec7',
+  ])('requires issuer evidence on Ethereum with asset %s across single and batch checks', async (token) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    const chain = 'ethereum';
+    const row = { ...result, chain, screening: decision({ chain, asset: token ?? null }) };
+    for (const payload of [row, row, { results: [row] }, { results: [row] }]) {
+      fetch.mockResolvedValueOnce(Response.json(payload));
+    }
+    const raw = await client.checkRisk({ address, chainId: 1, asset: token });
+    const single = await client.checkAddress(address, { chain, asset: token });
+    const rawBatch = await client.batchCheckRisk({ addresses: [address], chainId: 1, asset: token });
+    const batch = await client.checkBatchAddresses({ addresses: [address], chain, asset: token });
+    for (const item of [raw, rawBatch.results[0]]) {
+      expect(item).toMatchObject({ risk_level: 'UNKNOWN', error_code: 'invalid_issuer_evidence' });
+      expect(item.screening?.action).toBe('review');
+    }
+    for (const profile of [single, batch.results[0]]) {
+      expect(isSafe(profile)).toBe(false);
+      expect(profile.screening?.action).toBe('review');
+    }
+  });
+
+  it('keeps an independent high-score block when negative list evidence expires', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T01:00:00Z'));
+    const chain = 'ethereum';
+    const screening = decision({ chain, action: 'block', risk_score: '95', reason_codes: ['high_risk_score'] });
+    const row = { ...result, chain, screening, risk_score: 95, risk_level: 'CRITICAL' };
+    fetch.mockResolvedValueOnce(Response.json({ results: [row] }));
+    const batch = await client.checkBatchAddresses({ addresses: [address], chain });
+    expect(batch.results[0].screening?.action).toBe('block');
+    expect(batch.results[0].errorCode).toBe('evidence_outside_window');
+    expect(batch.summary).toMatchObject({ total: 1, highRisk: 1, lowRisk: 0 });
+    expect(isSafe(batch.results[0])).toBe(false);
+    fetch.mockResolvedValueOnce(Response.json({ ...row, risk_score: 1 }));
+    const mismatch = await client.checkAddress(address, { chain });
+    expect(mismatch.errorCode).toBe('score_mismatch');
+    expect(mismatch.screening?.action).toBe('review');
+  });
+
+  it('retains a valid Ethereum block and keeps old profile-only responses readable', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    const chain = 'ethereum';
+    const block = decision({ chain, action: 'block', list_status: 'match', risk_score: '95' });
+    fetch.mockResolvedValueOnce(Response.json({ ...result, chain, screening: block, risk_score: 95, risk_level: 'CRITICAL' }));
+    const blocked = await client.checkAddress(address);
+    expect(blocked.screening).toEqual(block);
+    expect(blocked.risk.level).toBe('critical');
+    expect(isSafe(blocked)).toBe(false);
+    fetch.mockResolvedValueOnce(Response.json({ ...result, chain, screening: undefined }));
+    const legacy = await client.checkAddress(address);
+    expect(legacy.risk.level).toBe('low');
+    expect(isSafe(legacy)).toBe(false);
+    fetch.mockResolvedValueOnce(Response.json({ results: [{ ...result, chain, screening: decision({ chain }) }] }));
+    expect((await new RiskAssessor(client).validateAllSafe([address])).safe).toBe(false);
+  });
+
+  it.each([
+    ['ethereum', 'native'], ['ethereum', asset], ['polygon', undefined],
+    ['sepolia', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'],
+  ] as const)('keeps a covered no-match outside issuer scope for %s / %s', async (chain, token) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    fetch.mockResolvedValueOnce(Response.json({
+      ...result, chain, screening: decision({ chain, asset: token ?? null }),
+    }));
+    const profile = await client.checkAddress(address, { chain, asset: token });
+    expect(isSafe(profile)).toBe(true);
+  });
+
   it('binds issuer evidence to the Ethereum decision and never lets it authorize a transaction', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
@@ -180,6 +255,7 @@ describe('screening evidence', () => {
     fetch.mockResolvedValueOnce(Response.json({ ...base, issuer_screening: noHit }));
     const current = await client.checkAddress(address, { chain: 'ethereum' });
     expect(isSafe(current)).toBe(true);
+    expect(isSafe({ ...current, issuerScreening: undefined })).toBe(false);
     expect(isSafe({ ...current, issuerScreening: {
       transaction_authorized: false, status: 'unavailable', evidence: null, action: null, risk_score: null,
     } })).toBe(false);
@@ -348,6 +424,47 @@ describe('screening evidence', () => {
     expect(isSafe(response)).toBe(false);
   });
 
+  it('recalculates batch totals at the exact instant a decision expires', async () => {
+    vi.useFakeTimers();
+    const expiry = Date.parse(noMatch.expires_at);
+    const summary = { total: 1, lowRisk: 1, mediumRisk: 0, highRisk: 0 };
+    const payload = { results: [{ ...result, screening: decision() }], summary };
+    const check = async (now: number) => {
+      vi.setSystemTime(now);
+      fetch.mockResolvedValueOnce(Response.json(payload));
+      return client.batchCheckRisk({ chainId: 11155111, addresses: [address] });
+    };
+    const current = await check(expiry - 1000);
+    expect(current.results[0].screening?.action).toBe('allow');
+    expect(current.summary).toEqual(summary);
+    const expired = await check(expiry);
+    expect(expired.results[0].risk_level).toBe('UNKNOWN');
+    expect(expired.results[0].screening?.action).toBe('review');
+    expect(expired.failed).toEqual([address]);
+    expect(expired.summary).toEqual({ ...summary, lowRisk: 0, unknownRisk: 1 });
+  });
+
+  it('counts each input once, including repeated addresses with missing or duplicate indexes', async () => {
+    const addresses = Array<string>(7).fill(address);
+    const rows = ['HIGH', 'critical', 'MEDIUM', 'low', 'UNKNOWN', 'low', 'low'].map((risk_level, index) =>
+      ({ ...result, screening: undefined, risk_level, index: index === 6 ? 5 : index }));
+    const payload = {
+      results: rows.reverse(),
+      summary: { total: 15, highRisk: 0, mediumRisk: 0, lowRisk: 15 },
+      failed: [asset],
+    };
+    fetch.mockResolvedValueOnce(Response.json(payload));
+    fetch.mockResolvedValueOnce(Response.json(payload));
+    const batch = await client.batchCheckRisk({ chainId: 11155111, addresses });
+    expect(batch.results.map(row => row.index)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(batch.results.slice(5).map(row => row.error_code)).toEqual(['duplicate_index', 'missing_result']);
+    expect(batch.summary).toEqual({ total: 7, highRisk: 2, mediumRisk: 1, lowRisk: 1, unknownRisk: 3 });
+    expect(batch.failed).toEqual([address, address]);
+    const mapped = await client.checkBatchAddresses({ chain: 'sepolia', addresses });
+    expect(mapped.summary).toEqual(batch.summary);
+    expect(mapped.failed).toEqual(batch.failed);
+  });
+
   it('downgrades individual batch rows with errors, high scores or a mismatched outer score', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
@@ -361,6 +478,135 @@ describe('screening evidence', () => {
     const batch = await client.checkBatchAddresses({ chain: 'sepolia', addresses: rows.map(() => address) });
     expect(batch.results.map(row => row.screening?.action)).toEqual(['review', 'review', 'review', 'allow']);
     expect(batch.results.map(isSafe)).toEqual([false, false, false, true]);
+  });
+
+  it('exposes record and evaluation status on raw rows, mapped rows and gateway errors', async () => {
+    const historical = {
+      ...result, record_scope: 'historical_only', risk_level: 'UNKNOWN', risk_score: 0,
+      screening: { ...screening, reason_codes: ['scam_sniffer_historical'] },
+    };
+    fetch.mockResolvedValueOnce(Response.json(historical));
+    fetch.mockResolvedValueOnce(Response.json(historical));
+    const raw = await client.checkRisk({ address, chainId: 11155111, asset, operation: 'transfer' });
+    expect(raw.record_scope).toBe('historical_only');
+    expect((await client.checkAddress(address, intent)).recordScope).toBe('historical_only');
+
+    const addresses = [asset, address, address];
+    const error = {
+      address: asset, index: 0, error: 'Invalid Ethereum address format', error_code: 'invalid_address',
+      evaluation_status: 'invalid', record_scope: 'unavailable',
+    };
+    const payload = {
+      results: [{ ...historical, index: 1, evaluation_status: 'completed' }],
+      errors: [error], failed: [asset],
+    };
+    fetch.mockResolvedValueOnce(Response.json(payload));
+    fetch.mockResolvedValueOnce(Response.json(payload));
+    const batch = await client.batchCheckRisk({ addresses, chainId: 11155111, asset, operation: 'transfer' });
+    expect(batch.errors?.[0].index).toBe(0);
+    expect(batch.errors?.[0].error_code).toBe('invalid_address');
+    expect(batch.errors?.[0].evaluation_status).toBe('invalid');
+    expect(batch.errors?.[0].record_scope).toBe('unavailable');
+    expect(batch.results[1].evaluation_status).toBe('completed');
+    expect(batch.results[1].record_scope).toBe('historical_only');
+    expect(batch.results).toMatchObject([
+      { index: 0, error_code: 'invalid_address', record_scope: 'unavailable', evaluation_status: 'invalid' },
+      { index: 1 },
+      { index: 2, error_code: 'missing_result', record_scope: 'unavailable', evaluation_status: 'unavailable' },
+    ]);
+    const mapped = await client.checkBatchAddresses({ ...intent, addresses });
+    expect(mapped.results).toMatchObject([
+      { index: 0, errorCode: 'invalid_address', recordScope: 'unavailable', evaluationStatus: 'invalid' },
+      { index: 1, recordScope: 'historical_only', evaluationStatus: 'completed' },
+      { index: 2, errorCode: 'missing_result', recordScope: 'unavailable', evaluationStatus: 'unavailable' },
+    ]);
+    expect(mapped.errors).toEqual([{
+      index: 0, address: asset, error: error.error, errorCode: 'invalid_address',
+      recordScope: 'unavailable', evaluationStatus: 'invalid',
+    }]);
+  });
+
+  it.each([{ errors: {} }, { errors: [null] }, { errors: [{ index: 0, address }] }])(
+    'reports a structured API error for malformed batch error metadata %o', async ({ errors }) => {
+      fetch.mockResolvedValueOnce(Response.json({ results: [], errors }));
+      await expect(client.batchCheckRisk({ addresses: [address], chainId: 1 })).rejects.toMatchObject({
+        code: 'API_ERROR',
+      });
+    },
+  );
+
+  it.each([
+    [{ index: 1, address, error: 'bad' }],
+    [{ index: -1, address, error: 'bad' }],
+    [{ index: 0, address: asset, error: 'bad' }],
+    [{ index: 0, address, error: 'bad' }, { index: 0, address, error: 'bad' }],
+    [{ index: 0, address, error: 'bad', evaluation_status: 'completed' }],
+    [{ index: 0, address, error: 'bad', record_scope: 'live' }],
+  ].map(errors => ({ errors })))('rejects ambiguous or contradictory gateway errors %o', async ({ errors }) => {
+    fetch.mockResolvedValueOnce(Response.json({ results: [], errors }));
+    await expect(client.batchCheckRisk({ addresses: [address], chainId: 1 })).rejects.toMatchObject({
+      code: 'API_ERROR',
+    });
+  });
+
+  it('rejects a batch error that also claims a completed result index', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    fetch.mockResolvedValueOnce(Response.json({
+      results: [{ ...result, index: 0, screening: decision(), record_scope: 'live', evaluation_status: 'completed' }],
+      errors: [{ address, index: 0, error: 'bad' }],
+    }));
+    await expect(client.checkBatchAddresses({ addresses: [address], chain: 'sepolia' }))
+      .rejects.toMatchObject({ code: 'API_ERROR' });
+  });
+
+  it('recovers an unindexed legacy error only when the input address identifies one position', async () => {
+    const payload = { results: [], errors: [{ address, error: 'bad' }] };
+    fetch.mockResolvedValueOnce(Response.json(payload));
+    fetch.mockResolvedValueOnce(Response.json(payload));
+    const batch = await client.batchCheckRisk({ addresses: [asset, address], chainId: 1 });
+    expect(batch.errors).toEqual([{
+      address, index: 1, error: 'bad', error_code: 'invalid_address',
+      evaluation_status: 'invalid', record_scope: 'unavailable',
+    }]);
+    expect(batch.results.map(row => row.error_code)).toEqual(['missing_result', 'invalid_address']);
+    await expect(client.batchCheckRisk({ addresses: [address, address], chainId: 1 }))
+      .rejects.toMatchObject({ code: 'API_ERROR' });
+  });
+
+  it('keeps Ethereum evaluation failures separate from issuer validation failures', async () => {
+    const chain = 'ethereum';
+    const timeout = {
+      ...result, chain, index: 0, record_scope: 'unavailable', evaluation_status: 'unavailable',
+      error_code: 'timeout', risk_level: 'UNKNOWN', risk_score: 0, known_address: false, confidence: null,
+      screening: {
+        ...screening, chain, operation: 'screen', asset: null, degraded: true, quality: 'unavailable',
+        reason_codes: ['timeout'], evidence_at: null,
+      },
+    };
+    fetch.mockResolvedValueOnce(Response.json({ results: [timeout] }));
+    const batch = await client.batchCheckRisk({ addresses: [address], chainId: 1 });
+    expect(batch.results[0]).toEqual(timeout);
+    expect(batch.failed).toEqual([address]);
+    expect(batch.summary.unknownRisk).toBe(1);
+  });
+
+  it('never accepts an allow when outer availability fields contradict it, including in a cache', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-03T00:30:00Z'));
+    const live = { ...result, screening: decision(), record_scope: 'live', evaluation_status: 'completed' };
+    fetch.mockResolvedValueOnce(Response.json({ results: [
+      live, { ...live, record_scope: 'unavailable' }, { ...live, evaluation_status: 'invalid' },
+      { ...live, evaluation_status: 'unavailable' }, { ...live, record_scope: 'historical_only' },
+    ] }));
+    const batch = await client.checkBatchAddresses({ addresses: Array<string>(5).fill(address), chain: 'sepolia' });
+    expect(batch.results.map(isSafe)).toEqual([true, false, false, false, false]);
+    expect(batch.results.slice(1).map(row => row.screening?.action)).toEqual(['review', 'review', 'review', 'review']);
+    expect(batch.summary).toEqual({ total: 5, lowRisk: 1, mediumRisk: 0, highRisk: 0, unknownRisk: 4 });
+    expect(batch.failed).toHaveLength(4);
+    const [current] = batch.results;
+    expect(isSafe({ ...current, evaluationStatus: 'unavailable' })).toBe(false);
+    expect(isSafe({ ...current, recordScope: 'historical_only' })).toBe(false);
   });
 
   it('keeps original batch indexes, duplicate addresses, timeouts and missing rows', async () => {

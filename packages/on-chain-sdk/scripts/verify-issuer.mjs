@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { BrowserProvider, Contract } from 'ethers';
 import {
   FidesOriginSDK,
+  hasReadOnlyObservationHeaders,
   ISSUER_REGISTRY,
   ISSUER_TOKENS,
   SEPOLIA_ADDRESSES,
@@ -24,6 +25,8 @@ const abi = [
   'function snapshot() view returns (bytes32,uint64,uint64,uint32)',
 ];
 const allowed = new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call']);
+let stage = 'manifest';
+const startedAt = Date.now();
 
 async function json(url, options = {}, readOnly = false) {
   const response = await fetch(url, {
@@ -32,7 +35,7 @@ async function json(url, options = {}, readOnly = false) {
     signal: AbortSignal.timeout(readOnly ? 55000 : 15000),
   });
   if (!response.ok) throw Error('Public read unavailable');
-  if (readOnly && response.headers.get('X-FidesOrigin-Read-Only') !== 'true')
+  if (readOnly && !hasReadOnlyObservationHeaders(response.headers))
     throw Error('Unconfirmed observation');
   const parts = [];
   let length = 0;
@@ -87,6 +90,7 @@ async function verify(node, query, label, renewal) {
 }
 
 async function application(query, summary, renewal, label) {
+  stage = 'screening';
   const path = 'https://api.fidesorigin.com/v1/public/risk-observation?';
   const params = new URLSearchParams({
     chain: 'ethereum',
@@ -110,6 +114,7 @@ async function application(query, summary, renewal, label) {
     !Number.isFinite(observed.risk_score) ||
     observed.risk_score !== Math.max(75, Number(decision.issuer.base_risk_score))
   ) throw Error('Unverified assessment');
+  stage = 'statistics';
   const stats = await json('https://fidesorigin.com/api/v1/public/stats');
   const union = stats.risk_union;
   if (
@@ -154,6 +159,7 @@ async function main() {
     !Object.hasOwn(ISSUER_TOKENS, probe.asset)
   )
     throw Error('Missing public sample');
+  stage = 'sample';
   const identity = renewal ? renewalIdentity(manifest) : {};
   const evidence = await json(endpoint + '?chain=eip155:1&address=' + probe.address);
   const label = evidence.labels?.find(
@@ -168,6 +174,7 @@ async function main() {
   )
     throw Error('Unexpected live release');
   const query = { chainId: 1, token: ISSUER_TOKENS[probe.asset], address: probe.address, evidence };
+  stage = 'finalized-proof';
   const [result] = await Promise.all(nodes.map((node) => verify(node, query, label, renewal)));
   const assessment = monitor ? await application(query, summary, renewal, label) : {};
   console.log(
@@ -190,7 +197,7 @@ async function main() {
 main().catch(() => {
   // Do not forward upstream redirects, request payloads or arbitrary input to CI logs.
   console.error(
-    'Issuer SDK verification failed. Check the public release and finalized Sepolia snapshot.'
+    'Issuer SDK verification failed. stage=' + stage + ' elapsed_ms=' + (Date.now() - startedAt)
   );
   process.exitCode = 1;
 });

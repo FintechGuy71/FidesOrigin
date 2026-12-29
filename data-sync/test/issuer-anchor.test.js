@@ -9,7 +9,19 @@ const {
   plan,
   checkPair,
   deployment,
+  minedReference,
 } = require('../scripts/issuer-anchor.cjs');
+
+test('settlement receives only a successful bound public receipt reference', () => {
+  const tx = '0x' + 'ab'.repeat(32);
+  const hash = '0x' + 'cd'.repeat(32);
+  const receipt = { transactionHash: tx, blockNumber: '0x88', blockHash: hash, status: '0x1', to: CONTRACT };
+  assert.deepEqual(minedReference(tx, receipt), { tx, block: 136, hash });
+  for (const bad of [{ blockNumber: null }, { blockHash: 'malformed' }, { status: '0x0' },
+    { transactionHash: hash }, { to: OWNER }]) {
+    assert.throws(() => minedReference(tx, { ...receipt, ...bad }));
+  }
+});
 const repo = 'FintechGuy71/FidesOrigin';
 const env = {
   GITHUB_REPOSITORY: repo,

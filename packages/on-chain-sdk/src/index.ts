@@ -60,7 +60,7 @@ import {
   type IssuerTransfer,
   type IssuerTransferPrecheck,
 } from './issuer';
-export { ISSUER_REGISTRY, ISSUER_TOKENS } from './issuer';
+export { ISSUER_REGISTRY, ISSUER_TOKENS, hasReadOnlyObservationHeaders } from './issuer';
 export type {
   IssuerAccount,
   IssuerQuery,
