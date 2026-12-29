@@ -33,6 +33,7 @@ def observe(proposal, *, wait_seconds=1500):
 
 if __name__ == "__main__":
     result = observe(json.loads(os.environ["ISSUER_PROPOSAL"]))
+    result["confirmedAt"] = int(time.time())
     directory = Path(sys.argv[1])
     (directory / "settled.json").write_text(json.dumps(result), encoding="utf-8")
     print("Two independent readers confirmed the commitment", result["height"])

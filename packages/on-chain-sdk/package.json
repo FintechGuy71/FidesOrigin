@@ -26,7 +26,8 @@
   "files": [
     "dist",
     "scripts/verify-pilot.mjs",
-    "scripts/verify-issuer.mjs"
+    "scripts/verify-issuer.mjs",
+    "scripts/issuer-renewal.mjs"
   ],
   "scripts": {
     "build": "tsup",
