@@ -98,6 +98,9 @@ const UNAUTHORIZED_CALLER_SELECTOR = id('UnauthorizedCaller(address)').slice(0, 
  *  - ALLOW / FLAG       → allowed
  */
 export function deriveSimulationOutcome(decision: Decision, reason: string): SimulationOutcome {
+  if (![Decision.ALLOW, Decision.FLAG, Decision.HOLD, Decision.BLOCK].includes(decision)) {
+    throw new FidesOriginError('Unknown stablecoin simulation decision', 'INVALID_SIMULATION_RESULT');
+  }
   if (reason === ENGINE_CHECK_SKIPPED_REASON) return 'engine-unavailable';
   if (decision === Decision.BLOCK) return 'blocked';
   if (decision === Decision.HOLD) return 'held';
@@ -177,7 +180,6 @@ export class FidesOriginSDK {
   private readonly strictUnknown: boolean;
   private readonly merkleProofProvider?: MerkleProofProvider;
   private engineRegistry?: Contract;
-  private coin?: Contract;
 
   /**
    * @param addresses 合约地址集（至少需 complianceEngine 与 riskRegistry）
@@ -654,11 +656,15 @@ export class FidesOriginSDK {
         'STABLE_COIN_ADDRESS_MISSING'
       );
     }
-    const coin = this.getCoinContract(target);
+    // An override is local to this call, including when simulations run concurrently.
+    const coin = new Contract(requireAddress(target, 'coinAddress'), STABLE_COIN_ABI, this.provider);
     const [contractWouldSucceed, rawDecision, reason]: [boolean, bigint, string] =
       await coin.simulateTransfer(from, to, amount);
     const decision = Number(rawDecision) as Decision;
     const outcome = deriveSimulationOutcome(decision, reason);
+    if (outcome === 'allowed' && !contractWouldSucceed) {
+      throw new FidesOriginError('Stablecoin simulation contradicts its decision', 'INVALID_SIMULATION_RESULT');
+    }
     return {
       wouldSucceed: outcome === 'allowed',
       decision,
@@ -770,7 +776,6 @@ export class FidesOriginSDK {
     void this.engine.removeAllListeners();
     void this.registry.removeAllListeners();
     void this.merkleRegistry?.removeAllListeners();
-    void this.coin?.removeAllListeners();
   }
 
   /* ── 内部辅助 ──────────────────────────────────────────────────────────── */
@@ -788,13 +793,6 @@ export class FidesOriginSDK {
       this.engineRegistry = this.registry;
     }
     return this.engineRegistry;
-  }
-
-  private getCoinContract(address: string): Contract {
-    if (!this.coin) {
-      this.coin = new Contract(address, STABLE_COIN_ABI, this.provider);
-    }
-    return this.coin;
   }
 }
 

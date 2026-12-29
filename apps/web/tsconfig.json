@@ -6,7 +6,8 @@
       "@/*": ["./*"],
       "@fidesorigin/shared": ["../../packages/shared/src/index.ts"],
       "@fidesorigin/ui": ["../../packages/ui/src/index.ts"],
-      "@fidesorigin/sdk": ["../../packages/sdk/src/index.ts"]
+      "@fintechguy71/fidesorigin-sdk": ["../../packages/sdk/src/index.ts"],
+      "@fintechguy71/fidesorigin-sdk/react": ["../../packages/sdk/src/react/index.ts"]
     },
     "target": "ES2017",
     "lib": ["dom", "dom.iterable", "esnext"],

@@ -11,13 +11,12 @@
  * 
  * @example
  * ```typescript
- * import { FidesOriginSDK } from '@fidesorigin/on-chain-sdk';
- * 
- * // [AUDIT FIX 2026-12-10 P1-1] options.chainId 现为必填
- * const sdk = new FidesOriginSDK(addresses, provider, undefined, { chainId: 11155111 });
- * const result = await sdk.validateTransfer(from, to, amount, asset);
- * if (result.decision === Decision.BLOCK) {
- *   console.warn('Transfer blocked:', result.reason);
+ * // Public package migration. The third argument contains the options.
+ * import { FidesOriginSDK, SEPOLIA_ADDRESSES } from '@fintechguy71/on-chain-sdk';
+ * import type { Provider } from 'ethers';
+ *
+ * function createPublicClient(provider: Provider) {
+ *   return new FidesOriginSDK(SEPOLIA_ADDRESSES, provider, { chainId: 11155111 });
  * }
  * ```
  */

@@ -53,28 +53,6 @@ function isOptionsEqual(a: ClientOptions, b: ClientOptions): boolean {
   return true;
 }
 
-/**
- * useRiskCheck - React hook for single address risk assessment
- *
- * Provides reactive state management for address risk checks with
- * loading, error, and data states.
- *
- * @param options - SDK client options
- * @returns Risk check state and actions
- *
- * @example
- * ```tsx
- * const { data, loading, error, check } = useRiskCheck({ apiKey: '...' });
- *
- * useEffect(() => {
- *   check('0x...', 'ethereum');
- * }, []);
- *
- * if (loading) return <Spinner />;
- * if (error) return <Error message={error.message} />;
- * return <RiskScore risk={data} />;
- * ```
- */
 const CHAIN_TO_CHAIN_ID: Record<Chain, number> = {
   ethereum: 1,
   sepolia: 11155111,
@@ -98,6 +76,20 @@ function resolveChainId(chain: Chain): number {
   return id;
 }
 
+/**
+ * Run a single check on demand through your application's same-origin proxy.
+ * @example
+ * ```tsx
+ * import { useRiskCheckByOptions } from '@fintechguy71/fidesorigin-sdk/react';
+ *
+ * function Inspect({ address, origin }: { address: string; origin: string }) {
+ *   const { loading, error, check, data } = useRiskCheckByOptions({ baseUrl: origin });
+ *   return <button disabled={loading} onClick={() => check(address, 'sepolia')}>
+ *     {error?.message ?? data?.screening?.action ?? 'Check'}
+ *   </button>;
+ * }
+ * ```
+ */
 export function useRiskCheckByOptions(options: ClientOptions = {}): UseRiskCheckByOptionsResult {
   const clientRef = useRef<FidesOriginClient | null>(null);
   const optionsRef = useRef(options);
@@ -194,26 +186,21 @@ export interface UseBatchRiskCheckByOptionsActions {
 export interface UseBatchRiskCheckByOptionsResult extends UseBatchRiskCheckByOptionsState, UseBatchRiskCheckByOptionsActions {}
 
 /**
- * useBatchRiskCheck - React hook for batch address risk assessment
- *
- * Provides reactive state management for batch risk checks with
- * support for multiple addresses and chains.
+ * Check one batch per chain. The same-origin server proxy signs the request.
  *
  * @param options - SDK client options
  * @returns Batch risk check state and actions
  *
  * @example
  * ```tsx
- * const { data, loading, error, check } = useBatchRiskCheck({ apiKey: '...' });
+ * import { useBatchRiskCheckByOptions } from '@fintechguy71/fidesorigin-sdk/react';
  *
- * useEffect(() => {
- *   check({
- *     addresses: [
- *       { address: '0x...', chain: 'ethereum' },
- *       { address: '0x...', chain: 'polygon' },
- *     ]
- *   });
- * }, []);
+ * function InspectBatch({ addresses, origin }: { addresses: string[]; origin: string }) {
+ *   const { loading, error, check, errors } = useBatchRiskCheckByOptions({ baseUrl: origin });
+ *   return <button disabled={loading} onClick={() => check(addresses, 11155111)}>
+ *     {error?.message ?? (errors?.length ? 'Review errors' : 'Check batch')}
+ *   </button>;
+ * }
  * ```
  */
 export function useBatchRiskCheckByOptions(options: ClientOptions = {}): UseBatchRiskCheckByOptionsResult {
@@ -318,7 +305,7 @@ export interface UseComplianceCheckByOptionsActions {
 export interface UseComplianceCheckByOptionsResult extends UseComplianceCheckByOptionsState, UseComplianceCheckByOptionsActions {}
 
 /**
- * useComplianceCheck - React hook for compliance checking
+ * useComplianceCheckByOptions - React hook for compliance checking
  *
  * @param options - SDK client options
  * @returns Compliance check state and actions

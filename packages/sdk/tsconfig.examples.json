@@ -4,8 +4,14 @@
     "declaration": false,
     "noEmit": true,
     "rootDir": "..",
-    "strict": true
+    "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "paths": {
+      "@fintechguy71/fidesorigin-sdk": ["./src/index.ts"],
+      "@fintechguy71/fidesorigin-sdk/react": ["./src/react/index.ts"]
+    }
   },
-  "include": ["examples/website-react.tsx"],
+  "include": ["examples/*.tsx", "examples/*.ts", "examples/node.js"],
   "exclude": ["node_modules", "dist"]
 }

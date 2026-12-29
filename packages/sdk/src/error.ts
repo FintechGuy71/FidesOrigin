@@ -66,12 +66,14 @@ export interface ErrorContext {
  *
  * @example
  * ```ts
- * try {
- *   await client.checkAddress('invalid');
- * } catch (error) {
- *   if (error instanceof FidesOriginError) {
- *     console.log(error.code); // 'INVALID_ADDRESS'
- *     console.log(error.status); // 400
+ * import { FidesOriginError, type FidesOriginClient } from '@fintechguy71/fidesorigin-sdk';
+ *
+ * async function inspect(client: FidesOriginClient, address: string) {
+ *   try {
+ *     return await client.checkAddress(address, { chain: 'sepolia' });
+ *   } catch (error) {
+ *     if (error instanceof FidesOriginError) console.warn(error.code, error.status);
+ *     throw error;
  *   }
  * }
  * ```

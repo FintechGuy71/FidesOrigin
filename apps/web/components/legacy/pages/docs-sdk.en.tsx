@@ -32,7 +32,7 @@ export default function ContentDocsSdkEN() {
 
     
     <div className="docs-content">
-<h1>SDK <span className="docs-version">REST SDK v0.6.0 · API guide</span></h1>
+<h1>SDK <span className="docs-version">REST SDK v0.6.1 · API guide</span></h1>
 <p className="docs-note">Check the installed version and registry before integration. A verified issuer restriction in <code>issuerScreening</code> sets a risk score floor of 75 for review. A legacy boolean cannot authorize transfers. For Ethereum USDC, USDT or an unspecified asset, missing issuer evidence requires review. Read each index and its evaluation status before using batch totals.</p>
       <p className="docs-lead">JavaScript SDKs for REST API integration, read-only on-chain queries, and explicitly configured contract controls.</p>
 
@@ -74,7 +74,7 @@ export default function ContentDocsSdkEN() {
           <span>npm</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk@0.6.1 --save-exact</code></pre>
       </div>
 
       <h2>Quick Start</h2>
@@ -220,7 +220,7 @@ export default function ContentDocsSdkEN() {
         </table>
       </div>
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.2 · API guide</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.3 · API guide</span></h2>
       <p><code>precheckIssuerTransfer</code> checks issuer evidence against the Sepolia registry. Its read-only result never authorizes a transfer.</p>
       <p>For direct contract interaction, use the On-Chain SDK with the GitHub Packages registry described above. Read-only <code>eth_call</code> queries do not themselves require a transaction fee. A view invoked inside a state-changing transaction still consumes gas within that transaction.</p>
 
@@ -230,7 +230,7 @@ export default function ContentDocsSdkEN() {
           <span>npm</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk ethers@6</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk@0.3.3 ethers@6 --save-exact</code></pre>
       </div>
 
       <h3>Initialize On-Chain SDK</h3>

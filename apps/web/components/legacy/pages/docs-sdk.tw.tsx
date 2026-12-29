@@ -28,7 +28,7 @@ export default function ContentDocsSdkTW() {
 
 
     <div className="docs-content">
-<h1>SDK <span className="docs-version">REST SDK v0.6.0 · 介面指南</span></h1>
+<h1>SDK <span className="docs-version">REST SDK v0.6.1 · 介面指南</span></h1>
 <p className="docs-note">接入前請核實套件的版本和來源。<code>issuerScreening</code> 命中經驗證的發行方限制時，風險評分至少為 75，需複核。舊版布林查詢不能用來放行交易。在以太坊主網查詢 USDC、USDT 或不指定資產時，發行方證據缺失需複核。使用批次統計前，請按索引逐項檢查評估狀態。</p>
       <p className="docs-lead">用於 REST API 整合、唯讀鏈上查詢和明確設定合約控制的 JavaScript SDK。</p>
 
@@ -70,7 +70,7 @@ export default function ContentDocsSdkTW() {
           <span>npm</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk@0.6.1 --save-exact</code></pre>
       </div>
 
       <h2>快速開始</h2>
@@ -181,7 +181,7 @@ export default function ContentDocsSdkTW() {
       </div>
 
 
-<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.2 · 介面指南</span></h2>
+<h2 id="on-chain-sdk">On-Chain SDK <span className="docs-version">v0.3.3 · 介面指南</span></h2>
       <p><code>precheckIssuerTransfer</code> 透過 Sepolia 登錄合約核驗發行方證據。唯讀結果不能授權轉帳。</p>
       <p>如需直接與合約互動，請使用 On-Chain SDK，並沿用上述 GitHub Packages 註冊表設定。唯讀 <code>eth_call</code> 查詢本身不要求支付交易手續費。若在狀態變更交易中呼叫 view 函式，仍會在該交易內消耗 gas。</p>
 
@@ -191,7 +191,7 @@ export default function ContentDocsSdkTW() {
           <span>npm</span>
           <button className="docs-code-copy" aria-label="複製代碼">複製</button>
         </div>
-        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk ethers@6</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/on-chain-sdk@0.3.3 ethers@6 --save-exact</code></pre>
       </div>
 
       <h3>初始化 On-Chain SDK</h3>

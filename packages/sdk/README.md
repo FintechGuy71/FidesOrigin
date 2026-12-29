@@ -1,13 +1,13 @@
 # @fintechguy71/fidesorigin-sdk
 
-Version 0.6.0 requires issuer evidence for applicable Ethereum screening, exposes record and evaluation status, and recomputes batch totals after validation. The SDK provides read-only screening results. Every screening decision has `transaction_authorized: false`.
+Version 0.6.1 corrects the package imports in the TypeScript examples. It retains the 0.6.0 checks for issuer evidence on applicable Ethereum screens, exposes record and evaluation status, and recomputes batch totals after validation. Every screening decision has `transaction_authorized: false`.
 
 ## Install from GitHub Packages
 
 Use Node.js 22 and an account with read access to the package. Set `@fintechguy71:registry=https://npm.pkg.github.com` in your package manager configuration and authenticate with GitHub Packages. Install it with your project's React 18 or 19 peer dependency.
 
 ```sh
-pnpm add @fintechguy71/fidesorigin-sdk@0.6.0 react@19
+pnpm add @fintechguy71/fidesorigin-sdk@0.6.1 --save-exact
 ```
 
 ## Screen an address

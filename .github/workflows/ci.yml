@@ -94,6 +94,8 @@ jobs:
       # [CI-FIX] subgraph build 需要先生成类型文件
       - run: cd apps/subgraph && pnpm codegen
       - run: pnpm build
+      - name: Compile SDK consumers against the built package exports
+        run: node scripts/check-sdk-consumers.mjs
       - name: Audit production dependencies
         run: pnpm audit --prod --audit-level high
 

@@ -86,7 +86,7 @@ export default function ContentDocsEN() {
           <span>Shell</span>
           <button className="docs-code-copy" aria-label="Copy code">Copy</button>
         </div>
-        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk</code></pre>
+        <pre tabIndex={0}><code>npm install @fintechguy71/fidesorigin-sdk@0.6.1 --save-exact</code></pre>
       </div>
 
       <h3>3. Integrate in Solidity</h3>
