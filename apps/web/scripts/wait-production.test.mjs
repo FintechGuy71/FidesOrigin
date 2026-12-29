@@ -34,16 +34,16 @@ test('requires the target revision on all four public homepages without cache bu
   assert.deepEqual(seen.sort(), ['https://fidesorigin.com/', 'https://fidesorigin.com/cn', 'https://fidesorigin.com/jp', 'https://fidesorigin.com/tw']);
 });
 
-test('only the homepage uses the localized union while both releases are current', () => {
+test('homepage verification requires a current union and never accepts the daily count', () => {
   const now = Date.now();
   const daily = { risk_addresses_total: 144 };
   const union = { total: 3457, expires_at: new Date(now + 5000).toISOString() };
   const evidence = { ...daily, risk_union: union };
-  for (const [locale, label, listLabel] of [
-    ['/', 'Unique risk addresses', 'Addresses in screening data'],
-    ['/cn', '风险地址 · 去重', '筛查名单收录地址'],
-    ['/tw', '風險地址 · 去重', '篩查名單收錄地址'],
-    ['/jp', 'リスクアドレス（重複除外）', '審査リストのアドレス数'],
+  for (const [locale, label] of [
+    ['/', 'Unique risk addresses'],
+    ['/cn', '风险地址 · 去重'],
+    ['/tw', '風險地址 · 去重'],
+    ['/jp', 'リスクアドレス（重複除外）'],
   ]) {
     assert.deepEqual(homeRiskMetric(locale, { releaseStatus: 'current', evidence }), { label, count: 3457 });
     for (const metrics of [
@@ -54,7 +54,7 @@ test('only the homepage uses the localized union while both releases are current
       { releaseStatus: 'current', evidence: {
         ...daily, risk_union: { ...union, expires_at: new Date(now).toISOString() },
       } },
-    ]) assert.deepEqual(homeRiskMetric(locale, metrics), { label: listLabel, count: 144 });
+    ]) assert.throws(() => homeRiskMetric(locale, metrics), /current risk union/);
   }
   assert.equal(evidence.risk_addresses_total, 144);
 });

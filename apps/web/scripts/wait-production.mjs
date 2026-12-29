@@ -52,19 +52,19 @@ export async function waitForRelease(sha, { fetchPage = fetch, sleep = pause, at
   }
 }
 
-// Only the homepage switches to the deduplicated union. The verification
-// panel continues reporting the independent daily list through a rotation.
+// A missing or stale union cannot certify the homepage, even if the daily list is valid.
 export function homeRiskMetric(locale, { releaseStatus, evidence }) {
-  const [dailyLabel, unionLabel] = {
-    '/': ['Addresses in screening data', 'Unique risk addresses'],
-    '/cn': ['筛查名单收录地址', '风险地址 · 去重'],
-    '/tw': ['篩查名單收錄地址', '風險地址 · 去重'],
-    '/jp': ['審査リストのアドレス数', 'リスクアドレス（重複除外）'],
+  const label = {
+    '/': 'Unique risk addresses',
+    '/cn': '风险地址 · 去重',
+    '/tw': '風險地址 · 去重',
+    '/jp': 'リスクアドレス（重複除外）',
   }[locale];
   const union = evidence.risk_union;
-  return releaseStatus === 'current' && union && Date.parse(union.expires_at) > Date.now()
-    ? { label: unionLabel, count: union.total }
-    : { label: dailyLabel, count: evidence.risk_addresses_total };
+  if (releaseStatus !== 'current' || !union || !(Date.parse(union.expires_at) > Date.now())) {
+    throw new Error('Homepage requires a current risk union');
+  }
+  return { label, count: union.total };
 }
 
 // CountUp can still display zero or an intermediate number when the status

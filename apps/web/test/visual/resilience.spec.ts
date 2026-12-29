@@ -150,7 +150,7 @@ test("an unfiltered response and a fresh v1 session cannot replace the tagged sn
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await expect(page.locator('[data-metrics-status="cached"] time')).toHaveAttribute("datetime", siteMetrics.evidenceAt);
-  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText(siteMetrics.riskAddresses);
+  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("—");
 });
 
 test("verified metrics are reused across client-side navigation", async ({ page }) => {
@@ -166,13 +166,13 @@ test("verified metrics are reused across client-side navigation", async ({ page 
   });
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
-  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("150");
+  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("—");
   await page.getByRole("link", { name: "Pricing", exact: true }).first().click();
   await expect(page).toHaveURL(/\/pricing$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.locator('[data-metrics-status="live"]').first()).toBeVisible();
-  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("150");
+  await expect(page.locator(".origin-metric .fio-num").first()).toHaveText("—");
   expect(statsRequests).toBe(1);
   expect(onchainRequests).toBe(1);
 });
