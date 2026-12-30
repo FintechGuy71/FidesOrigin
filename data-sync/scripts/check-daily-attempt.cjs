@@ -104,8 +104,17 @@ async function exercise(left, right) {
     const failWrite = () => { throw Error('receipt I/O'); };
     await assert.rejects(reserveWithReceipt(at(right, 17), lastWake, prior, failWrite), /receipt I\/O/);
     assert.deepEqual(await inspectPublication(at(left, 17), lastWake), prior);
+    // Evidence may change between the inspection and the locked recheck.
+    // Neither connection may create or alter a claim when that happens.
+    async function rejectChangedPublication() {
+      const attempts = () => left.query('SELECT * FROM daily_sync_attempts ORDER BY chain, run_id');
+      const before = await attempts();
+      assert.equal(await inspectPublication(at(left, 17), lastWake), null);
+      await assert.rejects(admission(at(right, 17), lastWake, prior), /Prior publication changed/);
+      assert.deepEqual((await attempts()).rows, before.rows);
+    }
     await left.query('DELETE FROM daily_sync_outbox WHERE version = $1', [version]);
-    await assert.rejects(admission(at(right, 17), lastWake, prior), /Prior publication changed/);
+    await rejectChangedPublication();
     await left.query("INSERT INTO daily_sync_outbox VALUES ('sepolia', $1)", [version]);
     await assert.rejects(admission(at(right, 18), run(14, 18), prior), /Prior publication changed/);
     assert.equal((await left.query('SELECT * FROM daily_sync_attempts')).rowCount, 1);
@@ -118,6 +127,7 @@ async function exercise(left, right) {
       await left.query(`INSERT INTO daily_sync_attempts VALUES
         ('sepolia','31',NULL,'2026-12-17 00:01Z',$1,$2,NULL)`,
       [status === 'started' ? null : '2026-12-17 00:02Z', status]);
+      await rejectChangedPublication();
       await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
       await left.query("DELETE FROM daily_sync_attempts WHERE run_id = '31'");
     }
@@ -134,8 +144,10 @@ async function exercise(left, right) {
     await left.query("UPDATE daily_sync_releases SET status = 'active'");
     assert.equal((await admission(at(left,17),lastWake)).admitted, false);
     await left.query("UPDATE daily_sync_releases SET manifest = $1", [{ ...manifest, commit: 'a'.repeat(40) }]);
+    await rejectChangedPublication();
     await assert.rejects(admission(at(left,17),lastWake), /unresolved/);
     await left.query("UPDATE daily_sync_releases SET manifest = $1", [manifest]);
+    assert.deepEqual(await inspectPublication(at(left, 17), lastWake), prior);
     // Earlier publishers could perform a manual live run before 07:17.
     // If today's version was already activated, no wake may publish again.
     await left.query("UPDATE daily_sync_releases SET status = 'superseded'");

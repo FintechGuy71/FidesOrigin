@@ -147,12 +147,46 @@ test('output and cleanup failures stay distinct and never leak Docker text or wo
   assert.doesNotMatch(sim.reports.join(' '), /NEVER_LOG_THIS|untrusted/);
 });
 
-test('the production CLI fits the four-minute budget and only prints bounded diagnostics', async () => {
-  // Run the unmodified entry point with virtual Docker, socket, timers and output.
+// Run the entry point without granting access to real Docker, sockets or workflow files.
+async function runCli(mode, modules, { container, onTimeout = () => {} } = {}) {
   const code = fs.readFileSync(require.resolve('./redis-runner.cjs'), 'utf8');
   const entry = { exports: {} };
-  const process = { env: { GITHUB_ACTIONS: 'true', GITHUB_OUTPUT: 'virtual' }, argv: ['node', 'redis', 'start'] };
-  const logs = [], calls = [];
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_OUTPUT: 'virtual', REDIS_RUNNER_ID: container };
+  const process = { env, argv: ['node', 'redis', mode] };
+  const logs = [];
+  const emit = (...args) => logs.push(args.join(' '));
+  const load = name => { assert.ok(Object.hasOwn(modules, name)); return modules[name]; };
+  load.main = entry;
+  await vm.runInNewContext(code, {
+    module: entry, require: load, process, console: { log: emit, error: emit },
+    setTimeout: onTimeout, clearTimeout() {},
+  });
+  return { exitCode: process.exitCode, logs };
+}
+
+test('the CLI rejects invalid commands and reports stop failures without exposing input or Docker text', async () => {
+  for (const [mode, container, expected] of [
+    [canary, id, 'stage=mode reason=failed'],
+    ['stop', canary, 'stage=stop-id reason=failed'],
+    ['stop', id, 'stage=stop reason=timeout'],
+  ]) {
+    const calls = [];
+    const modules = {
+      'node:crypto': {}, 'node:timers/promises': {}, 'node:fs': {}, 'node:net': {},
+      'node:child_process': { execFileSync(tool, args, opts) {
+        calls.push([tool, ...args, Array.from(opts.stdio)]);
+        throw failure();
+      } },
+    };
+    const { exitCode, logs } = await runCli(mode, modules, { container });
+    assert.equal(exitCode, 1);
+    assert.deepEqual(logs, ['::error::Job-local Redis ' + expected]);
+    assert.deepEqual(calls, mode === 'stop' && container === id ? [['docker', 'rm', '-f', id, ['ignore', 'pipe', 'pipe']]] : []);
+  }
+});
+
+test('the production CLI fits the four-minute budget and only prints bounded diagnostics', async () => {
+  const calls = [];
   let budget = 0, probes = 0;
   const modules = {
     'node:crypto': require('node:crypto'),
@@ -177,14 +211,8 @@ test('the production CLI fits the four-minute budget and only prints bounded dia
       return socket;
     } },
   };
-  const load = name => { assert.ok(Object.hasOwn(modules, name)); return modules[name]; };
-  load.main = entry;
-  const emit = (...args) => logs.push(args.join(' '));
-  await vm.runInNewContext(code, {
-    module: entry, require: load, process, console: { log: emit, error: emit },
-    setTimeout: (fn, ms) => { budget += ms; }, clearTimeout() {},
-  });
-  assert.equal(process.exitCode, 1);
+  const { exitCode, logs } = await runCli('start', modules, { onTimeout: (fn, ms) => { budget += ms; } });
+  assert.equal(exitCode, 1);
   assert.deepEqual(calls, ['pull', 'pull', 'run', 'port', ...Array(12).fill('exec'), 'port', 'rm']);
   assert.ok(budget > 0 && budget <= 210000, 'leave at least 30s of workflow margin');
   assert.match(logs.join(' '), /stage=pull-ecr reason=rate-limit.*stage=output reason=disk-full/);
