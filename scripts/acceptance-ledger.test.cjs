@@ -173,11 +173,6 @@ test('a live precheck only skips Redis for a verified previous publication and a
   const duplicate = dailyEvidence(run, skipped);
   assert.equal(duplicate.status, 'duplicate');
   assert.deepEqual(duplicate.prior, prior);
-  for (const key of ['precheck','redis','prior']) {
-    const incomplete = { ...skipped };
-    delete incomplete[key];
-    assert.throws(() => dailyEvidence(run, incomplete));
-  }
   for (const patch of [{ redis: 'success' }, { redis: 'failure' }, { precheck: 'skipped' }, { precheck: 'failure' },
     { prior: null }, { claim: 'skipped' }, { claim: 'failure' }, { admitted: null }, { sync: 'success' }]) {
     assert.throws(() => dailyEvidence(run, { ...skipped, ...patch }));
@@ -189,6 +184,26 @@ test('a live precheck only skips Redis for a verified previous publication and a
   }
   assert.throws(() => dailyEvidence(run, { ...wake, precheck: 'success', redis: 'skipped', prior }, release, sync));
   assert.throws(() => dailyEvidence(run, skipped, release, sync));
+});
+
+test('partial preparation receipts never prove activation, a lost race or a verified duplicate', () => {
+  const duplicate = { ...wake, admitted: false, tests: 'skipped', preflight: 'skipped', sync: 'skipped',
+    finality: 'skipped', activate: 'skipped', finish: 'skipped' };
+  const ready = { precheck: 'success', redis: 'success', prior: null };
+  const skipped = { precheck: 'success', redis: 'skipped', prior: { runId: '40', version: release.version } };
+  for (const [scenario, receipt, preparation, reports, status] of [
+    ['activation', wake, ready, [release, sync], 'activated'],
+    ['lost race', duplicate, ready, [], 'duplicate'],
+    ['verified duplicate', duplicate, skipped, [], 'duplicate'],
+  ]) {
+    const inspect = fields => dailyEvidence(run, { ...receipt, ...fields }, ...reports);
+    assert.equal(inspect(preparation).status, status);
+    for (const key of Object.keys(preparation)) {
+      const { [key]: value, ...pair } = preparation;
+      assert.throws(() => inspect(pair), scenario + ' missing ' + key);
+      assert.throws(() => inspect({ [key]: value }), scenario + ' only ' + key);
+    }
+  }
 });
 
 test('a clear precheck still requires Redis and can lose the claim race without changing old records', () => {
