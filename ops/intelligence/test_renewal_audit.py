@@ -34,6 +34,17 @@ class Tests(unittest.TestCase):
         self.timing = {"confirmedAt": self.start + 1100, "activatedAt": self.start + 1110,
                            "release": self.after["release"], "height": 200}
 
+    def test_publication_summary_uses_the_same_times_as_the_independent_audit(self):
+        from publication_summary import summarize
+
+        activation = dict(self.timing, previousRoot=self.before["root"])
+        settled = dict(proposal=self.pre["proposal"], height=200, minedAt=self.event["minedAt"],
+                       mined=dict(tx=self.event["txHash"], block=self.event["block"]),
+                       state=[self.after["root"], 20, self.start + 126000, 12])
+        row = summarize(self.after, [activation, settled], "123", self.start + 1300)
+        report = compare(self.pre, self.event, self.timing, self.after)
+        self.assertEqual(row["seconds"], report["seconds"])
+
     def test_only_same_root_finalized_and_read_back_can_pass(self):
         result = compare(self.pre, self.event, self.timing, self.after)
         self.assertEqual(result["seconds"], {"minedToActivation": 990, "confirmedToActivation": 10,

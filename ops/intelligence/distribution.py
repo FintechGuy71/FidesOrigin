@@ -425,9 +425,11 @@ def activate(store, directory):
     check(time.time() < proposal["expires"], "expired evidence")
     switch(store, prior, canonical(final))
     if "confirmedAt" in observed:
+        previous = current.get("issuer_labels") or {}
         (directory / "activation.json").write_bytes(canonical({
             "confirmedAt": observed["confirmedAt"], "activatedAt": int(time.time()),
             "height": anchor["block"], "release": digest,
+            "previousRoot": previous.get("root") if previous.get("anchor") else None,
         }))
     print("Activated finalized issuer snapshot", proposal["run"], anchor["block"], digest)
 

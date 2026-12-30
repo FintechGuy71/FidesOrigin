@@ -30,7 +30,7 @@
 
 发布任务为已确认和待换根的版本分别生成按摘要命名的 `membership-*.json.gz`。后端核对摘要、成员根和数量，再按小写 EVM 地址与当前筛查名单求并集。网关核对发行方版本、根、区块和有效期后，在 `GET /v1/public/stats` 附加可选的 `risk_union`（`evm-address-union-v1`）。
 
-首页显示 `total = screening + issuer_addresses - overlap`。`screening` 等于原字段 `risk_addresses_total`，包含待复核地址。`issuer_addresses` 已跨资产去重，`issuer_labels` 单列标签数，`overlap` 只扣除两组共有的地址。有效期取名单、发行方快照和锚点中最早的截止时间。同根刷新复用已核验的成员交集，期限取较早值。异根时网关重新读取清单，必要时请求后端按目标根重新计算整份统计。无法验证并集或证据到期时，首页恢复筛查名单的标题和数量。Sepolia 链上档案数独立更新。
+首页显示 `total = screening + issuer_addresses - overlap`。`screening` 等于原字段 `risk_addresses_total`，包含待复核地址。`issuer_addresses` 已跨资产去重，`issuer_labels` 单列标签数，`overlap` 只扣除两组共有的地址。有效期取名单、发行方快照和锚点中最早的截止时间。同根刷新复用已核验的成员交集，期限取较早值。异根时网关重新读取清单，必要时请求后端按目标根重新计算整份统计。无法验证并集或证据到期时，首页去重总量暂显短横线，基础名单数仍见核验页。Sepolia 链上档案数独立更新。
 
 ### 链上确认与发布回读
 
@@ -49,6 +49,12 @@
 云端回读失败会间隔一分钟重试，最多执行五次。最终失败标记任务异常，不触发签名、写入评分或自动回滚。回退时可暂停签名任务或整个 Public intelligence，网关和官网会按时效停止提供有效标签。旧链上记录不可撤销，纠正时须使用更新的源块和复核后的完整集合。回退证据应核验备用清单中各文件的摘要，使用 `distribution.switch` 恢复时移除旧标签锚点及 `membership`，待新一轮终局复核。应用可单独回滚官网和网关至上一生产部署，随后通过 PR 恢复代码。
 
 签名前等待缓存轮换并回读公开样本，换根时同时验证候选证明。同根续签沿用已确认的锚点及原期限。写入后，独立的 `issuer-settlement` 任务等待两节点终局一致，重新核对提案、当前清单与证据，在同一轮切换锚点并触发 SDK 回读。确认超时或状态冲突时禁止强制切换，后续采集轮次重新核验。签名阈值和合约权限保持不变。
+
+### 每轮发布观测
+
+每次换根或同根发布都会重新计算承诺期限。数据持续变化时优先换根，保留原有的 35 小时有效期及 12 小时续签门槛。若根不变且源块继续前进，生成提案 23 小时后才进入同根续签窗口。无需为了采样而延迟发布、缩短期限或额外签名。
+
+在 Public intelligence 工作流的 issuer-readback 摘要查看当前根最早可续签的 UTC 时间。发生交易时，复用两节点已查验的区块头和本轮清单切换记录，按秒报告出块到切换、终局确认到切换、出块到应用回读的间隔。最后一项优先使用严格样本的观测时间，普通样本计至回读后的报告步骤，含排队、重试及任务开销，不代表停机时长。换根与同根按切换前后的公开清单分类，链上是否为首次自然续签由独立验收核定。区块时间不一致或读数缺失时对应耗时留空。若同一轮清单摘要、根、源块或有效期不匹配，则拒绝拼接记录。诊断只使用现有读数，不参与签名、激活或首次验收判定，失败不会阻塞发布。
 
 ### 首次自然同根续签验收
 
@@ -101,3 +107,10 @@ node verify_watch.cjs $data
 ```
 
 两项浏览器检查使用项目 apps/web 的 Playwright 和本地 Chromium。若依赖安装在另一份工作树，可在该命令的进程内指定 NODE_PATH 指向其 apps/web/node_modules。真实回放固定使用两笔历史 USDC 限制和解除回执，不会改变运行库。独立审计重算条目指纹、版本集合、HTML 摘要及缓存回执。审计证明本地材料一致性，不能据此保证上游无遗漏、持续实时或符合任何具体监管要求。
+
+The read-only `renewal_check` rehearsal pins Sepolia block 12428335 and its
+historical transaction. If PublicNode cannot serve archive data, it must
+still confirm finality and the pinned block hash, time and transaction at
+index 112. Tenderly must complete the entire archive check. The summary
+reports the actual archive count. A disagreement fails the check. This
+path never writes acceptance and live renewals always require two full readers.

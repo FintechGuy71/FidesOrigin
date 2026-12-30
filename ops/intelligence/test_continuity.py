@@ -253,10 +253,13 @@ class ContinuityTests(unittest.TestCase):
                 (Path(temp)/"settled.json").write_bytes(canonical(bad))
                 with self.assertRaisesRegex(ValueError, "settlement evidence"):
                     activate(store, Path(temp))
-            observed = complete
+            observed = dict(complete, confirmedAt=now-8)
             (Path(temp)/"settled.json").write_bytes(canonical(observed))
             activate(store, Path(temp))
             updated = json.loads(store.get("current.json"))
+            timing = json.loads((Path(temp)/"activation.json").read_bytes())
+            self.assertEqual(timing["previousRoot"], doc["issuer_labels"]["root"])
+            self.assertEqual(timing["release"], updated["sha256"])
             self.assertFalse(updated["anchor_due"])
             self.assertEqual(updated["issuer_labels"]["anchor"]["source_block"], 200)
             self.assertEqual(updated["membership"], doc["membership"])

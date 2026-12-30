@@ -48,11 +48,21 @@ class IssuerReceiptTests(unittest.TestCase):
             with self.subTest(receipt=bad), self.assertRaises(ValueError):
                 self.settle(receipt={**self.receipt, **bad})
 
+    def test_block_time_is_reported_only_when_both_readers_agree(self):
+        self.header["timestamp"] = hex(1100)
+        self.assertEqual(self.settle()["minedAt"], 1100)
+        for timestamp in (None, hex(1101), "invalid", "0x0"):
+            with self.subTest(timestamp=timestamp):
+                # Diagnostic gaps cannot change the receipt or stop activation.
+                result = self.settle(header=dict(self.header, timestamp=timestamp))
+                self.assertIsNone(result["minedAt"])
+                self.assertEqual(result["event_index"], 7)
+
     def test_transient_read_failure_only_retries_the_original_hash(self):
         with patch("settlement.rpc", side_effect=[TimeoutError(), self.receipt, self.header]) as reads, \
                 patch("settlement.time.sleep"):
             state = (self.proposal["root"], 200, 127000, 34)
-            self.assertEqual(settlement.verify_mined(NODES[0], self.mined, state), (0, 7))
+            self.assertEqual(settlement.verify_mined(NODES[0], self.mined, state), (0, 7, None))
             self.assertEqual(reads.call_args_list[0], reads.call_args_list[1])
 
     def test_snapshot_alone_cannot_replace_a_canonical_receipt(self):
