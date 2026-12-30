@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -57,7 +58,9 @@ def verify_mined(node, mined, state):
         and event["data"] == f"0x{expiry:064x}{count:064x}",
         "unexpected issuer publication",
     )
-    return index, int(event["logIndex"], 16)
+    stamp = header.get("timestamp")
+    mined_at = int(stamp, 16) if isinstance(stamp, str) and re.fullmatch(r"0x[1-9a-f][0-9a-f]{0,15}", stamp) else None
+    return index, int(event["logIndex"], 16), mined_at
 
 
 def observe(proposal, *, wait_seconds=1500):
@@ -86,9 +89,11 @@ def settle(proposal, mined):
     check(mined["block"] <= result["height"], "original block not finalized")
     with ThreadPoolExecutor(2) as pool:
         first, second = pool.map(lambda node: verify_mined(node, mined, result["state"]), NODES)
-    check(first == second, "commitment receipt disagreement")
+    check(first[:2] == second[:2], "commitment receipt disagreement")
+    # Timing is diagnostic. Never postpone an otherwise verified publication.
+    mined_at = first[2] if first[2] == second[2] else None
     return {**result, "proposal": proposal, "mined": mined,
-            "transaction_index": first[0], "event_index": first[1]}
+            "transaction_index": first[0], "event_index": first[1], "minedAt": mined_at}
 
 
 if __name__ == "__main__":

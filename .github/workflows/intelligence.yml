@@ -97,7 +97,8 @@ jobs:
           SAMPLE: ${{ steps.sample.outputs.sample }}
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r requirements-linux.txt
-          python -B -m unittest test_renewal_audit test_renewal_chain
+          python -B -m unittest test_renewal_audit test_renewal_chain test_publication_summary
+          python -I -S publication_summary.py
           for delay in 0 15 45; do
             sleep "$delay"
             if python -B renewal_rehearsal.py; then exit 0; fi
@@ -201,6 +202,8 @@ jobs:
   # Wait outside the signer job and its shared nonce lock. No wallet or
   # Redis credentials here. Only the activation step rotates the release.
   issuer-settlement:
+    outputs:
+      timing: ${{ steps.timing.outputs.timing }}
     needs: [release, issuer-anchor, issuer-before]
     if: >-
       !cancelled() && needs.release.result == 'success' && needs.issuer-anchor.result == 'success' &&
@@ -258,6 +261,14 @@ jobs:
           done
           exit 1
 
+      # Both files were produced by this run after receipt verification and switching.
+      - name: Forward public timing to the read-only application check
+        id: timing
+        continue-on-error: true
+        run: |
+          timing=$(jq -cs . "$RUNNER_TEMP/activation.json" "$RUNNER_TEMP/settled.json")
+          echo "timing=$timing" >> "$GITHUB_OUTPUT"
+
   # Independent post-publication readback. No token, signer, visitor or write route.
   issuer-readback:
     outputs:
@@ -292,6 +303,16 @@ jobs:
           # application normally without claiming a transaction for this run.
           strict: ${{ needs.release.outputs.renewal != '' && needs.release.outputs.renewal != 'resume' && (needs.release.outputs.renewal != 'before' || needs.issuer-settlement.result == 'success') }}
           phase: ${{ needs.release.outputs.renewal == 'reserve' && 'reserve' || 'after' }}
+
+      - name: Report observed latency and the next same-root window
+        if: >-
+          !cancelled() && (steps.observe.outcome == 'success' || needs.issuer-settlement.result == 'success')
+        continue-on-error: true
+        env:
+          SAMPLE: ${{ steps.observe.outputs.sample }}
+          TIMING: ${{ needs.issuer-settlement.outputs.timing }}
+          SETTLED: ${{ needs.issuer-settlement.result }}
+        run: python3 -I -S ops/intelligence/publication_summary.py
 
   # No wallet. Retry the read-only verification independently of the signing job.
   issuer-audit:
