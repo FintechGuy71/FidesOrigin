@@ -107,3 +107,10 @@ node verify_watch.cjs $data
 ```
 
 两项浏览器检查使用项目 apps/web 的 Playwright 和本地 Chromium。若依赖安装在另一份工作树，可在该命令的进程内指定 NODE_PATH 指向其 apps/web/node_modules。真实回放固定使用两笔历史 USDC 限制和解除回执，不会改变运行库。独立审计重算条目指纹、版本集合、HTML 摘要及缓存回执。审计证明本地材料一致性，不能据此保证上游无遗漏、持续实时或符合任何具体监管要求。
+
+The read-only `renewal_check` rehearsal pins Sepolia block 12428335 and its
+historical transaction. If PublicNode cannot serve archive data, it must
+still confirm finality and the pinned block hash, time and transaction at
+index 112. Tenderly must complete the entire archive check. The summary
+reports the actual archive count. A disagreement fails the check. This
+path never writes acceptance and live renewals always require two full readers.

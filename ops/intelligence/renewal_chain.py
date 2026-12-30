@@ -17,6 +17,12 @@ EVENT = "0x" + keccak(text="Published(bytes32,uint64,uint64,uint32)").hex()
 PUBLISH = "0x" + keccak(text="publish(bytes32,uint64,uint64,uint32)")[:4].hex()
 
 
+class MissingRead(ValueError):
+    def __init__(self, node, method):
+        self.method = method
+        super().__init__(f"reader {NODES.index(node)} missing {method}")
+
+
 def read(node, method, params):
     # Cloud runners may be throttled on individual archive calls. Keep both
     # independent readers and never retry an actual disagreement as a miss.
@@ -27,10 +33,10 @@ def read(node, method, params):
             return rpc(node, method, params)
         except (OSError, ValueError):
             if delay == 8:
-                raise ValueError(f"reader {NODES.index(node)} missing {method}") from None
+                raise MissingRead(node, method) from None
 
 
-def verify_renewal(proposal, before, height):
+def renewal_reader(proposal, before, height):
     """Read fixed heights so retries still attest the original transaction."""
     start = before["block"]
     source, root, count = proposal["block"], proposal["root"], proposal["count"]
@@ -101,6 +107,11 @@ def verify_renewal(proposal, before, height):
             check(read(node, "eth_call", [QUERY, hex(h)]) == expected, "renewal state mismatch")
         return {"txHash": txid, "block": mined, "minedAt": at, "blockHash": block["hash"]}
 
+    return inspect
+
+
+def verify_renewal(proposal, before, height):
+    inspect = renewal_reader(proposal, before, height)
     with ThreadPoolExecutor(2) as pool:
         first, second = pool.map(inspect, NODES)
     check(first == second, "renewal readers disagree")
